@@ -1,0 +1,740 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/tests/integration/decision-set-currentness-postgres.test.ts
+1: import { randomUUID } from 'node:crypto';
+2: 
+3: import type { OperationalScope, ScopedTransactionExecutor } from '@app/core-runtime';
+4: import { DateTime, Effect, Match, Result, Schema } from 'effect';
+5: import { expect, it } from 'effect-rstest';
+6: 
+7: import {
+8:   makeTestDatabaseFromClient,
+9:   testDatabaseClients,
+10: } from '../../../../packages/core-runtime/tests/support/database.ts';
+11: import { installOperationalScope } from '../../../../packages/core-runtime/src/db/scoped-transaction.ts';
+12: import { coreRelations } from '../../../../packages/core-runtime/src/db/schema.ts';
+13: import {
+14:   CreateApplicabilityBindingPayloadSchema,
+15:   CreateRuleRevisionPayloadSchema,
+16:   CreateRulePayloadSchema,
+17:   EndApplicabilityBindingPayloadSchema,
+18:   RetireRulePayloadSchema,
+19: } from '../../shared/actions/policy-administration.ts';
+20: import { CreateClosedAssortmentBoundaryPayloadSchema } from '../../shared/actions/boundary-administration.ts';
+21: import {
+22:   AssortmentApplicableBoundaryQueryV1Schema,
+23:   AssortmentOrdinaryCandidateQueryV1Schema,
+24: } from '../../shared/domain/decision-set-query.ts';
+25: import { readAssortmentDecisionSetV1, verifyAssortmentDecisionSetV1 } from '../../src/services/decision-set-reader.ts';
+26: import { boundaryAdministrationPersistenceForScope } from '../../src/services/boundary-administration.service.ts';
+27: import {
+28:   assortmentMeaningFingerprint,
+29:   assortmentPolicyPersistenceForScope,
+30:   bindingRef,
+31:   ruleRevisionRef,
+32:   stableRuleRef,
+33: } from '../../src/services/policy-administration.service.ts';
+34: import {
+35:   AssortmentOrdinaryResolutionInputSchema,
+36:   resolveAssortmentOrdinary,
+37: } from '../../shared/domain/ordinary-resolution.ts';
+38: import { AssortmentCustomerGroupMembershipSetSchema } from '../../shared/domain/ports/owner-evidence.ts';
+39: import {
+40:   AssortmentGovernedDecisionSchema,
+41:   AssortmentVisibilityRequestSchema,
+42: } from '../../shared/domain/decision-contracts.ts';
+43: import { AssortmentPolicyPersistenceUnavailable } from '../../shared/domain/policy-errors.ts';
+44: import { assortmentDecisionEvidenceRepositoryForScope } from '../../src/services/decision-evidence.repository.ts';
+45: import { assortmentDecisionExplanationReadService } from '../../src/services/decision-explanation-read.service.ts';
+46: 
+47: const historicalEvidenceUnavailable = () =>
+48:   new AssortmentPolicyPersistenceUnavailable({
+49:     code: 'assortment_policy_persistence_unavailable',
+50:     reason: 'Historical fixture evidence unavailable',
+51:   });
+52: 
+53: const tenantId = randomUUID();
+54: const legalEntityId = randomUUID();
+55: const principalId = randomUUID();
+56: const operationTime = '2030-02-01T00:00:00.000Z';
+57: const scope = {
+58:   authContextRef: `job:assortment-decision-set:${randomUUID()}`,
+59:   authMethod: 'system',
+60:   correlationId: randomUUID(),
+61:   legalEntityId,
+62:   principalId,
+63:   tenantId,
+64: } satisfies OperationalScope;
+65: const productRef = {
+66:   moduleId: 'commerce.catalog',
+67:   resourceId: randomUUID(),
+68:   resourceType: 'catalog.product',
+69:   tenantId,
+70: } as const;
+71: const profileRef = {
+72:   moduleId: 'commerce.customer-context',
+73:   resourceId: randomUUID(),
+74:   resourceType: 'commerce.customer-context.retail-customer-profile',
+75:   tenantId,
+76: } as const;
+77: const channelRef = {
+78:   moduleId: 'commerce.channel',
+79:   resourceId: 'decision-set-channel',
+80:   resourceType: 'commerce.channel.channel',
+81:   tenantId,
+82: } as const;
+83: const sellingLegalEntityRef = {
+84:   moduleId: 'party.registry',
+85:   resourceId: legalEntityId,
+86:   resourceType: 'party.registry.legal-entity',
+87:   tenantId,
+88: } as const;
+89: const query = Schema.decodeUnknownSync(AssortmentOrdinaryCandidateQueryV1Schema)({
+90:   decisionPurpose: 'VISIBILITY',
+91:   kind: 'ORDINARY_CANDIDATES',
+92:   legalEntityId,
+93:   operationTime,
+94:   subject: {
+95:     kind: 'IDENTIFIED',
+96:     subject: { kind: 'RETAIL_CUSTOMER_PROFILE', profileRef },
+97:   },
+98:   target: { kind: 'PRODUCT', productRef },
+99:   tenantId,
+100:   trustedContext: {
+101:     channelRef,
+102:     operationTime,
+103:     sellingLegalEntityRef,
+104:     tenantId,
+105:   },
+106:   version: 1,
+107: });
+108: 
+109: it.live('invalidates empty Assortment Candidate and Boundary sets when matching facts are added', () =>
+110:   Effect.scoped(
+111:     Effect.gen(function* decisionSetCurrentnessPostgres() {
+112:       const { admin: adminClient } = yield* testDatabaseClients;
+113:       const ownerDatabase = yield* makeTestDatabaseFromClient(adminClient, coreRelations);
+114:       const runScoped = <Value, Failure>(
+115:         operation: (transaction: ScopedTransactionExecutor) => Effect.Effect<Value, Failure>,
+116:       ) =>
+117:         ownerDatabase.transaction((transaction) =>
+118:           Effect.gen(function* scopedAssortmentOperation() {
+119:             const scoped = yield* installOperationalScope(transaction, scope);
+120:             return yield* operation(scoped);
+121:           }),
+122:         );
+123: 
+124:       const foreignTenantId = randomUUID();
+125:       const foreignQuery = Schema.decodeUnknownSync(AssortmentOrdinaryCandidateQueryV1Schema)({
+126:         decisionPurpose: 'VISIBILITY',
+127:         kind: 'ORDINARY_CANDIDATES',
+128:         legalEntityId,
+129:         operationTime,
+130:         subject: {
+131:           kind: 'IDENTIFIED',
+132:           subject: {
+133:             kind: 'RETAIL_CUSTOMER_PROFILE',
+134:             profileRef: { ...profileRef, tenantId: foreignTenantId },
+135:           },
+136:         },
+137:         target: { kind: 'PRODUCT', productRef: { ...productRef, tenantId: foreignTenantId } },
+138:         tenantId: foreignTenantId,
+139:         trustedContext: {
+140:           channelRef: { ...channelRef, tenantId: foreignTenantId },
+141:           operationTime,
+142:           sellingLegalEntityRef: { ...sellingLegalEntityRef, tenantId: foreignTenantId },
+143:           tenantId: foreignTenantId,
+144:         },
+145:         version: 1,
+146:       });
+147:       const foreignRead = yield* runScoped((transaction) =>
+148:         Effect.result(readAssortmentDecisionSetV1(transaction, foreignQuery)),
+149:       );
+150:       expect(Result.isFailure(foreignRead)).toBe(true);
+151: 
+152:       const otherLegalEntityId = randomUUID();
+153:       const otherEntityQuery = Schema.decodeUnknownSync(AssortmentOrdinaryCandidateQueryV1Schema)({
+154:         decisionPurpose: 'VISIBILITY',
+155:         kind: 'ORDINARY_CANDIDATES',
+156:         legalEntityId: otherLegalEntityId,
+157:         operationTime,
+158:         subject: { kind: 'IDENTIFIED', subject: { kind: 'RETAIL_CUSTOMER_PROFILE', profileRef } },
+159:         target: { kind: 'PRODUCT', productRef },
+160:         tenantId,
+161:         trustedContext: {
+162:           channelRef,
+163:           operationTime,
+164:           sellingLegalEntityRef: { ...sellingLegalEntityRef, resourceId: otherLegalEntityId },
+165:           tenantId,
+166:         },
+167:         version: 1,
+168:       });
+169:       const otherEntityRead = yield* runScoped((transaction) =>
+170:         Effect.result(readAssortmentDecisionSetV1(transaction, otherEntityQuery)),
+171:       );
+172:       expect(Result.isFailure(otherEntityRead)).toBe(true);
+173: 
+174:       const createRuleInput = Schema.decodeUnknownSync(CreateRulePayloadSchema)({
+175:         effect: 'ALLOW',
+176:         provenanceRef: 'decision-set-currentness:create-rule',
+177:         purpose: 'VISIBILITY',
+178:         reason: 'Seed the owner fence without creating a binding',
+179:         selector: { kind: 'ALL' },
+180:         stableCode: `decision-set.${tenantId}`,
+181:       });
+182:       const created = yield* runScoped((transaction) =>
+183:         assortmentPolicyPersistenceForScope(transaction, scope).createRule({
+184:           ...createRuleInput,
+185:           actionInvocationId: randomUUID(),
+186:           actorPrincipalId: principalId,
+187:           tenantId,
+188:         }),
+189:       );
+190:       if (!('initialRuleRevisionId' in created)) {
+191:         throw new Error('Expected a new Assortment Rule Revision');
+192:       }
+193: 
+194:       const empty = yield* runScoped((transaction) => readAssortmentDecisionSetV1(transaction, query));
+195:       expect(empty.kind).toBe('COMPLETE_ORDINARY_CANDIDATE_SET');
+196:       if (empty.kind !== 'COMPLETE_ORDINARY_CANDIDATE_SET') {
+197:         throw new Error('Expected the ordinary Candidate set');
+198:       }
+199:       expect(empty.candidates).toEqual([]);
+200:       const expectedProofRef = empty.completeness.evidence.proof.evidenceRef;
+201:       const verify = () =>
+202:         runScoped((transaction) => verifyAssortmentDecisionSetV1(transaction, { expectedProofRef, query, version: 1 }));
+203:       expect(yield* verify()).toEqual({ state: 'CURRENT', version: 1 });
+204: 
+205:       const createBindingInput = Schema.decodeUnknownSync(CreateApplicabilityBindingPayloadSchema)({
+206:         audience: { kind: 'SHARED' },
+207:         commercialScope: { channelRef, sellingLegalEntityRef },
+208:         effectiveFrom: DateTime.formatIso(DateTime.makeUnsafe(new Date('2030-01-01T00:00:00.000Z'))),
+209:         provenanceRef: 'decision-set-currentness:create-binding',
+210:         reason: 'Make the Rule Revision applicable',
+211:         ruleRevisionRef: {
+212:           ownerModuleId: 'commerce.assortment',
+213:           revision: '1',
+214:           sourceRef: {
+215:             moduleId: 'commerce.assortment',
+216:             resourceId: created.initialRuleRevisionId,
+217:             resourceType: 'commerce.assortment.rule-revision',
+218:             tenantId,
+219:           },
+220:         },
+221:       });
+222:       const binding = yield* runScoped((transaction) =>
+223:         assortmentPolicyPersistenceForScope(transaction, scope).createBinding({
+224:           ...createBindingInput,
+225:           actionInvocationId: randomUUID(),
+226:           actorPrincipalId: principalId,
+227:           legalEntityId,
+228:           tenantId,
+229:         }),
+230:       );
+231:       expect(binding).toMatchObject({ created: true });
+232:       expect(yield* verify()).toEqual({ state: 'STALE', version: 1 });
+233:       const current = yield* runScoped((transaction) => readAssortmentDecisionSetV1(transaction, query));
+234:       expect(current.kind).toBe('COMPLETE_ORDINARY_CANDIDATE_SET');
+235:       if (current.kind !== 'COMPLETE_ORDINARY_CANDIDATE_SET') {
+236:         throw new Error('Expected the ordinary Candidate set');
+237:       }
+238:       expect(current.candidates).toHaveLength(1);
+239:       expect(current.candidates[0]).toMatchObject({ effect: 'ALLOW', selector: { kind: 'ALL' } });
+240:       expect(
+241:         yield* runScoped((transaction) =>
+242:           verifyAssortmentDecisionSetV1(transaction, {
+243:             expectedProofRef: current.completeness.evidence.proof.evidenceRef,
+244:             query,
+245:             version: 1,
+246:           }),
+247:         ),
+248:       ).toEqual({ state: 'CURRENT', version: 1 });
+249: 
+250:       const boundaryQuery = Schema.decodeUnknownSync(AssortmentApplicableBoundaryQueryV1Schema)({
+251:         decisionPurpose: 'VISIBILITY',
+252:         kind: 'APPLICABLE_BOUNDARIES',
+253:         legalEntityId,
+254:         operationTime,
+255:         subject: query.subject.kind === 'IDENTIFIED' ? query.subject.subject : undefined,
+256:         target: { kind: 'PRODUCT', productRef },
+257:         tenantId,
+258:         trustedContext: { channelRef, operationTime, sellingLegalEntityRef, tenantId },
+259:         version: 1,
+260:       });
+261:       const emptyBoundaries = yield* runScoped((transaction) =>
+262:         readAssortmentDecisionSetV1(transaction, boundaryQuery),
+263:       );
+264:       expect(emptyBoundaries.kind).toBe('COMPLETE_BOUNDARY_SET');
+265:       if (emptyBoundaries.kind !== 'COMPLETE_BOUNDARY_SET') {
+266:         throw new Error('Expected the Boundary set');
+267:       }
+268:       expect(emptyBoundaries.boundaries).toEqual([]);
+269:       const emptyBoundaryProofRef = emptyBoundaries.completeness.evidence.proof.evidenceRef;
+270:       const createBoundaryInput = Schema.decodeUnknownSync(CreateClosedAssortmentBoundaryPayloadSchema)({
+271:         admissionSet: { entries: [{ kind: 'PRODUCT', productRef }] },
+272:         commercialScope: { channelRef, sellingLegalEntityRef },
+273:         decisionPurpose: 'VISIBILITY',
+274:         effectiveFrom: '2030-01-01T00:00:00.000Z',
+275:         provenanceRef: 'decision-set-currentness:create-boundary',
+276:         reason: 'Make a previously empty Boundary predicate nonempty',
+277:         subject: boundaryQuery.subject,
+278:       });
+279:       const createdBoundary = yield* runScoped((transaction) =>
+280:         boundaryAdministrationPersistenceForScope(transaction, scope).create({
+281:           ...createBoundaryInput,
+282:           actionInvocationId: randomUUID(),
+283:           actorPrincipalId: principalId,
+284:           legalEntityId,
+285:           tenantId,
+286:         }),
+287:       );
+288:       expect(createdBoundary).toMatchObject({ created: true });
+289:       expect(
+290:         yield* runScoped((transaction) =>
+291:           verifyAssortmentDecisionSetV1(transaction, {
+292:             expectedProofRef: emptyBoundaryProofRef,
+293:             query: boundaryQuery,
+294:             version: 1,
+295:           }),
+296:         ),
+297:       ).toEqual({ state: 'STALE', version: 1 });
+298:       const currentBoundaries = yield* runScoped((transaction) =>
+299:         readAssortmentDecisionSetV1(transaction, boundaryQuery),
+300:       );
+301:       expect(currentBoundaries.kind).toBe('COMPLETE_BOUNDARY_SET');
+302:       if (currentBoundaries.kind !== 'COMPLETE_BOUNDARY_SET') {
+303:         throw new Error('Expected the Boundary set');
+304:       }
+305:       expect(currentBoundaries.boundaries).toHaveLength(1);
+306:       expect(currentBoundaries.boundaries[0]?.admissionSet).toEqual([{ kind: 'PRODUCT', productRef }]);
+307:       expect(
+308:         yield* runScoped((transaction) =>
+309:           verifyAssortmentDecisionSetV1(transaction, {
+310:             expectedProofRef: currentBoundaries.completeness.evidence.proof.evidenceRef,
+311:             query: boundaryQuery,
+312:             version: 1,
+313:           }),
+314:         ),
+315:       ).toEqual({ state: 'CURRENT', version: 1 });
+316:     }),
+317:   ),
+318: );
+319: 
+320: for (const audienceKind of ['SHARED', 'COMMERCE_CUSTOMER_GROUP', 'SUBJECT'] as const) {
+321:   it.live(`preserves ${audienceKind} Product DENY after Rule retirement until explicit Binding End`, () =>
+322:     Effect.scoped(
+323:       Effect.gen(function* retirementPreservesApplicability() {
+324:         const { admin } = yield* testDatabaseClients;
+325:         const database = yield* makeTestDatabaseFromClient(admin, coreRelations);
+326:         const scenarioTenantId = randomUUID();
+327:         const scenarioLegalEntityId = randomUUID();
+328:         const scenarioPrincipalId = randomUUID();
+329:         const scenarioScope = {
+330:           authContextRef: `job:retirement:${randomUUID()}`,
+331:           authMethod: 'system',
+332:           correlationId: randomUUID(),
+333:           legalEntityId: scenarioLegalEntityId,
+334:           principalId: scenarioPrincipalId,
+335:           tenantId: scenarioTenantId,
+336:         } satisfies OperationalScope;
+337:         const scenarioRef = (moduleId: string, resourceType: string, resourceId: string) => ({
+338:           moduleId,
+339:           resourceId,
+340:           resourceType,
+341:           tenantId: scenarioTenantId,
+342:         });
+343:         const scenarioProduct = scenarioRef('commerce.catalog', 'catalog.product', randomUUID());
+344:         const scenarioProfile = scenarioRef(
+345:           'commerce.customer-context',
+346:           'commerce.customer-context.retail-customer-profile',
+347:           randomUUID(),
+348:         );
+349:         const scenarioGroup = scenarioRef(
+350:           'commerce.customer-context',
+351:           'commerce.customer-context.customer-group',
+352:           randomUUID(),
+353:         );
+354:         const scenarioChannel = scenarioRef('commerce.channel', 'commerce.channel.channel', randomUUID());
+355:         const scenarioSeller = scenarioRef('party.registry', 'party.registry.legal-entity', scenarioLegalEntityId);
+356:         const scenarioCommercialScope = { channelRef: scenarioChannel, sellingLegalEntityRef: scenarioSeller };
+357:         const scenarioSubject = {
+358:           kind: 'IDENTIFIED',
+359:           subject: { kind: 'RETAIL_CUSTOMER_PROFILE', profileRef: scenarioProfile },
+360:         } as const;
+361:         const startedAt = '2030-01-01T00:00:00.000Z';
+362:         const beforeRetirementAt = '2030-02-01T00:00:00.000Z';
+363:         const retiredAt = '2030-03-01T00:00:00.000Z';
+364:         const afterRetirementAt = '2030-03-01T00:00:01.000Z';
+365:         const beforeEndAt = '2030-03-31T23:59:59.999Z';
+366:         const endedAt = '2030-04-01T00:00:00.000Z';
+367:         const runScoped = <Value, Failure>(
+368:           operation: (transaction: ScopedTransactionExecutor) => Effect.Effect<Value, Failure>,
+369:         ) =>
+370:           database.transaction((transaction) =>
+371:             Effect.gen(function* retirementScopedOperation() {
+372:               const scoped = yield* installOperationalScope(transaction, scenarioScope);
+373:               return yield* operation(scoped);
+374:             }),
+375:           );
+376:         const queryAt = (instant: string) =>
+377:           Schema.decodeUnknownSync(AssortmentOrdinaryCandidateQueryV1Schema)({
+378:             decisionPurpose: 'VISIBILITY',
+379:             kind: 'ORDINARY_CANDIDATES',
+380:             legalEntityId: scenarioLegalEntityId,
+381:             operationTime: instant,
+382:             subject: scenarioSubject,
+383:             target: { kind: 'PRODUCT', productRef: scenarioProduct },
+384:             tenantId: scenarioTenantId,
+385:             trustedContext: { ...scenarioCommercialScope, operationTime: instant, tenantId: scenarioTenantId },
+386:             version: 1,
+387:           });
+388:         const readAt = (instant: string) =>
+389:           runScoped((transaction) => readAssortmentDecisionSetV1(transaction, queryAt(instant))).pipe(
+390:             Effect.map((set) => {
+391:               if (set.kind !== 'COMPLETE_ORDINARY_CANDIDATE_SET') {
+392:                 throw new Error('Expected the complete persisted ordinary Candidate set');
+393:               }
+394:               return set;
+395:             }),
+396:           );
+397:         const broadInput = Schema.decodeUnknownSync(CreateRulePayloadSchema)({
+398:           effect: 'ALLOW',
+399:           provenanceRef: 'retirement:baseline',
+400:           purpose: 'VISIBILITY',
+401:           reason: 'Broad baseline for the retirement regression',
+402:           selector: { kind: 'ALL' },
+403:           stableCode: `retirement.allow.${scenarioTenantId}`,
+404:         });
+405:         const specificCode = `retirement.deny.${scenarioTenantId}`;
+406:         const specificInput = Schema.decodeUnknownSync(CreateRulePayloadSchema)({
+407:           effect: 'DENY',
+408:           provenanceRef: 'retirement:specific-deny',
+409:           purpose: 'VISIBILITY',
+410:           reason: 'Retirement must preserve existing exact Product exclusion',
+411:           selector: { kind: 'PRODUCT', productRef: scenarioProduct },
+412:           stableCode: specificCode,
+413:         });
+414:         const broad = yield* runScoped((transaction) =>
+415:           assortmentPolicyPersistenceForScope(transaction, scenarioScope).createRule({
+416:             ...broadInput,
+417:             actionInvocationId: randomUUID(),
+418:             actorPrincipalId: scenarioPrincipalId,
+419:             tenantId: scenarioTenantId,
+420:           }),
+421:         ).pipe(
+422:           Effect.map((created) => {
+423:             if (!('initialRuleRevisionId' in created)) {
+424:               throw new Error('Expected broad Rule');
+425:             }
+426:             return created;
+427:           }),
+428:         );
+429:         const specific = yield* runScoped((transaction) =>
+430:           assortmentPolicyPersistenceForScope(transaction, scenarioScope).createRule({
+431:             ...specificInput,
+432:             actionInvocationId: randomUUID(),
+433:             actorPrincipalId: scenarioPrincipalId,
+434:             tenantId: scenarioTenantId,
+435:           }),
+436:         ).pipe(
+437:           Effect.map((created) => {
+438:             if (!('initialRuleRevisionId' in created)) {
+439:               throw new Error('Expected specific Rule');
+440:             }
+441:             return created;
+442:           }),
+443:         );
+444:         const specificAudience = Match.value(audienceKind).pipe(
+445:           Match.when('SHARED', () => ({ kind: 'SHARED' as const })),
+446:           Match.when('COMMERCE_CUSTOMER_GROUP', () => ({
+447:             groupRef: scenarioGroup,
+448:             kind: 'COMMERCE_CUSTOMER_GROUP' as const,
+449:           })),
+450:           Match.when('SUBJECT', () => ({ kind: 'SUBJECT' as const, subject: scenarioSubject.subject })),
+451:           Match.exhaustive,
+452:         );
+453:         const broadBindingInput = Schema.decodeUnknownSync(CreateApplicabilityBindingPayloadSchema)({
+454:           audience: { kind: 'SHARED' },
+455:           commercialScope: scenarioCommercialScope,
+456:           effectiveFrom: startedAt,
+457:           provenanceRef: 'retirement:baseline-binding',
+458:           reason: 'Make the broad baseline applicable',
+459:           ruleRevisionRef: ruleRevisionRef(scenarioTenantId, broad.initialRuleRevisionId, 1),
+460:         });
+461:         yield* runScoped((transaction) =>
+462:           assortmentPolicyPersistenceForScope(transaction, scenarioScope).createBinding({
+463:             ...broadBindingInput,
+464:             actionInvocationId: randomUUID(),
+465:             actorPrincipalId: scenarioPrincipalId,
+466:             legalEntityId: scenarioLegalEntityId,
+467:             tenantId: scenarioTenantId,
+468:           }),
+469:         );
+470:         const specificBindingInput = Schema.decodeUnknownSync(CreateApplicabilityBindingPayloadSchema)({
+471:           ...broadBindingInput,
+472:           audience: specificAudience,
+473:           effectiveFrom: startedAt,
+474:           provenanceRef: 'retirement:specific-binding',
+475:           reason: 'Persist a live specific DENY Binding',
+476:           ruleRevisionRef: ruleRevisionRef(scenarioTenantId, specific.initialRuleRevisionId, 1),
+477:         });
+478:         const specificBinding = yield* runScoped((transaction) =>
+479:           assortmentPolicyPersistenceForScope(transaction, scenarioScope).createBinding({
+480:             ...specificBindingInput,
+481:             actionInvocationId: randomUUID(),
+482:             actorPrincipalId: scenarioPrincipalId,
+483:             legalEntityId: scenarioLegalEntityId,
+484:             tenantId: scenarioTenantId,
+485:           }),
+486:         ).pipe(
+487:           Effect.map((created) => {
+488:             if (!('bindingId' in created)) {
+489:               throw new Error('Expected specific Binding');
+490:             }
+491:             return created;
+492:           }),
+493:         );
+494:         const resolve = (set: Effect.Success<ReturnType<typeof readAt>>) => {
+495:           const setQuery = set.query;
+496:           // This test translates only the Assortment owner's equivalent v1 predicate vocabulary.
+497:           // Candidates, fact proofs, exact query scope and the actual PostgreSQL set proof are retained.
+498:           const completeness = {
+499:             ...set.completeness,
+500:             evidence: {
+501:               ...set.completeness.evidence,
+502:               predicate: 'all current Candidate-producing bindings and immutable revisions for this exact decision',
+503:               scope: 'commerce.assortment.ordinary-candidates',
+504:             },
+505:           };
+506:           const membershipProof = {
+507:             evidenceRef: scenarioRef(
+508:               'commerce.customer-context',
+509:               'commerce.customer-context.membership-set-proof',
+510:               'fixture-proof',
+511:             ),
+512:             ownerModuleId: 'commerce.customer-context',
+513:           };
+514:           // Injected GROUP proof is a resolver fixture, not evidence of a production Membership source.
+515:           const memberships = Schema.decodeUnknownSync(Schema.toType(AssortmentCustomerGroupMembershipSetSchema))({
+516:             asOf: setQuery.operationTime,
+517:             completeness: {
+518:               predicate: 'all current customer-group memberships',
+519:               proof: membershipProof,
+520:               scope: 'customer-context.memberships',
+521:               state: 'COMPLETE',
+522:             },
+523:             items: [
+524:               {
+525:                 effectiveFrom: DateTime.makeUnsafe(startedAt),
+526:                 effectiveTo: null,
+527:                 groupRef: scenarioGroup,
+528:                 membershipRef: scenarioRef(
+529:                   'commerce.customer-context',
+530:                   'commerce.customer-context.customer-group-membership',
+531:                   'fixture-membership',
+532:                 ),
+533:                 profileRef: scenarioProfile,
+534:                 revision: '1',
+535:                 state: 'VALID',
+536:               },
+537:             ],
+538:             profileRef: scenarioProfile,
+539:           });
+540:           return resolveAssortmentOrdinary(
+541:             Schema.decodeUnknownSync(Schema.toType(AssortmentOrdinaryResolutionInputSchema))({
+542:               candidates: set.candidates,
+543:               completeness,
+544:               decisionPurpose: setQuery.decisionPurpose,
+545:               factCurrentness: set.factCurrentness,
+546:               memberships,
+547:               subject: setQuery.subject,
+548:               target: setQuery.target,
+549:               tenantId: setQuery.tenantId,
+550:               trustedContext: setQuery.trustedContext,
+551:             }),
+552:           );
+553:         };
+554:         const verify = (set: Effect.Success<ReturnType<typeof readAt>>) =>
+555:           runScoped((transaction) =>
+556:             verifyAssortmentDecisionSetV1(transaction, {
+557:               expectedProofRef: set.completeness.evidence.proof.evidenceRef,
+558:               query: set.query,
+559:               version: 1,
+560:             }),
+561:           );
+562:         const before = yield* readAt(beforeRetirementAt);
+563:         expect(before.candidates).toHaveLength(2);
+564:         expect(resolve(before)).toMatchObject({
+565:           evidence: {
+566:             maximalCandidates: [
+567:               {
+568:                 bindingRef: bindingRef(scenarioTenantId, specificBinding.bindingId),
+569:                 effect: 'DENY',
+570:                 ruleRevision: { revision: '1', sourceRef: { resourceId: specific.initialRuleRevisionId } },
+571:                 stableRuleRef: stableRuleRef(scenarioTenantId, specific.stableRuleId),
+572:               },
+573:             ],
+574:           },
+575:           kind: 'RESOLVED',
+576:           outcome: 'INELIGIBLE',
+577:         });
+578:         const preservedCandidates = JSON.stringify(before.candidates);
+579:         const historicalRequest = Schema.decodeUnknownSync(Schema.toType(AssortmentVisibilityRequestSchema))({
+580:           decisionPurpose: 'VISIBILITY',
+581:           productRef: scenarioProduct,
+582:           subject: before.query.subject,
+583:           trustedContext: before.query.trustedContext,
+584:         });
+585:         const historicalDecision = Schema.decodeUnknownSync(Schema.toType(AssortmentGovernedDecisionSchema))({
+586:           evidence: {
+587:             candidates: before.candidates,
+588:             factCurrentness: before.factCurrentness,
+589:             operationTime: before.query.operationTime,
+590:             setCompleteness: [before.completeness.evidence],
+591:             subject: before.query.subject,
+592:             target: before.query.target,
+593:             trustedContext: before.query.trustedContext,
+594:           },
+595:           outcome: 'INELIGIBLE',
+596:         });
+597:         const historicalReference = yield* runScoped((transaction) =>
+598:           assortmentDecisionEvidenceRepositoryForScope(transaction, scenarioScope).persist({
+599:             decision: historicalDecision,
+600:             request: historicalRequest,
+601:           }),
+602:         );
+603:         const explainHistory = () =>
+604:           runScoped((transaction) =>
+605:             assortmentDecisionExplanationReadService(scenarioScope, (reference) =>
+606:               assortmentDecisionEvidenceRepositoryForScope(transaction, scenarioScope)
+607:                 .resolve(reference)
+608:                 .pipe(Effect.mapError(historicalEvidenceUnavailable)),
+609:             ).explain({ evidenceRef: historicalReference, request: historicalRequest }),
+610:           );
+611:         const explanationBeforeRetirement = yield* explainHistory();
+612:         expect(explanationBeforeRetirement.outcome).toBe('INELIGIBLE');
+613:         expect(explanationBeforeRetirement.evidence.candidates).toEqual(before.candidates);
+614:         const fixedBeforeRetirementProof = yield* readAt(afterRetirementAt);
+615:         expect(yield* verify(fixedBeforeRetirementProof)).toEqual({ state: 'CURRENT', version: 1 });
+616:         const retirement = {
+617:           ...Schema.decodeUnknownSync(RetireRulePayloadSchema)({
+618:             effectiveAt: retiredAt,
+619:             expectedBasisFingerprint: assortmentMeaningFingerprint({
+620:               latestRevisionId: specific.initialRuleRevisionId,
+621:               latestRevisionNumber: 1,
+622:               retired: false,
+623:               stableCode: specificCode,
+624:             }),
+625:             provenanceRef: 'retirement:retire-lineage',
+626:             reason: 'Prevent new applicability without ending existing Bindings',
+627:             stableRuleRef: stableRuleRef(scenarioTenantId, specific.stableRuleId),
+628:           }),
+629:           actionInvocationId: randomUUID(),
+630:           actorPrincipalId: scenarioPrincipalId,
+631:           tenantId: scenarioTenantId,
+632:         };
+633:         expect(
+634:           yield* runScoped((transaction) =>
+635:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).retireRule(retirement),
+636:           ),
+637:         ).toEqual({ retired: true });
+638:         expect(yield* verify(fixedBeforeRetirementProof)).toEqual({ state: 'STALE', version: 1 });
+639:         const atRetirement = yield* readAt(retiredAt);
+640:         const afterRetirement = yield* readAt(afterRetirementAt);
+641:         expect(atRetirement.candidates).toEqual(before.candidates);
+642:         expect(afterRetirement.candidates).toEqual(before.candidates);
+643:         expect(resolve(atRetirement)).toMatchObject({ kind: 'RESOLVED', outcome: 'INELIGIBLE' });
+644:         expect(resolve(afterRetirement)).toMatchObject({ kind: 'RESOLVED', outcome: 'INELIGIBLE' });
+645:         expect(yield* explainHistory()).toEqual(explanationBeforeRetirement);
+646:         expect(yield* verify(afterRetirement)).toEqual({ state: 'CURRENT', version: 1 });
+647:         expect(
+648:           yield* runScoped((transaction) =>
+649:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).retireRule(retirement),
+650:           ),
+651:         ).toEqual({ retired: false });
+652:         expect(yield* verify(afterRetirement)).toEqual({ state: 'CURRENT', version: 1 });
+653:         expect((yield* readAt(afterRetirementAt)).completeness.evidence.proof).toEqual(
+654:           afterRetirement.completeness.evidence.proof,
+655:         );
+656:         expect(
+657:           yield* runScoped((transaction) =>
+658:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).retireRule({
+659:               ...retirement,
+660:               reason: 'Changed intent under the same invocation',
+661:             }),
+662:           ),
+663:         ).toEqual({ conflict: 'IDEMPOTENCY_REUSED', kind: 'conflict' });
+664:         const revisionInput = Schema.decodeUnknownSync(CreateRuleRevisionPayloadSchema)({
+665:           effect: 'ALLOW',
+666:           expectedLatestRevision: 1,
+667:           provenanceRef: 'retirement:forbidden-revision',
+668:           purpose: 'VISIBILITY',
+669:           reason: 'A retired lineage must reject fresh Revision creation',
+670:           selector: { kind: 'ALL' },
+671:           stableRuleRef: retirement.stableRuleRef,
+672:         });
+673:         expect(
+674:           yield* runScoped((transaction) =>
+675:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).createRuleRevision({
+676:               ...revisionInput,
+677:               actionInvocationId: randomUUID(),
+678:               actorPrincipalId: scenarioPrincipalId,
+679:               tenantId: scenarioTenantId,
+680:             }),
+681:           ),
+682:         ).toEqual({ conflict: 'LIFECYCLE', kind: 'conflict' });
+683:         expect(
+684:           yield* runScoped((transaction) =>
+685:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).createBinding({
+686:               ...specificBindingInput,
+687:               actionInvocationId: randomUUID(),
+688:               actorPrincipalId: scenarioPrincipalId,
+689:               legalEntityId: scenarioLegalEntityId,
+690:               tenantId: scenarioTenantId,
+691:             }),
+692:           ),
+693:         ).toEqual({ conflict: 'LIFECYCLE', kind: 'conflict' });
+694:         expect(yield* verify(afterRetirement)).toEqual({ state: 'CURRENT', version: 1 });
+695:         const specificBindingBasis = assortmentMeaningFingerprint({
+696:           bindingKind: audienceKind,
+697:           channelResourceId: scenarioChannel.resourceId,
+698:           customerGroupResourceId: audienceKind === 'COMMERCE_CUSTOMER_GROUP' ? scenarioGroup.resourceId : null,
+699:           effectiveFrom: startedAt,
+700:           marketResourceId: null,
+701:           ruleRevisionId: specific.initialRuleRevisionId,
+702:           storefrontResourceId: null,
+703:           subjectKind: audienceKind === 'SUBJECT' ? 'RETAIL_CUSTOMER_PROFILE' : null,
+704:           subjectResourceId: audienceKind === 'SUBJECT' ? scenarioProfile.resourceId : null,
+705:         });
+706:         const endInput = Schema.decodeUnknownSync(EndApplicabilityBindingPayloadSchema)({
+707:           applicabilityBindingRef: bindingRef(scenarioTenantId, specificBinding.bindingId),
+708:           effectiveAt: endedAt,
+709:           expectedBasisFingerprint: specificBindingBasis,
+710:           provenanceRef: 'retirement:explicit-end',
+711:           reason: 'Only explicit Binding End stops existing applicability',
+712:         });
+713:         expect(
+714:           yield* runScoped((transaction) =>
+715:             assortmentPolicyPersistenceForScope(transaction, scenarioScope).endBinding({
+716:               ...endInput,
+717:               actionInvocationId: randomUUID(),
+718:               actorPrincipalId: scenarioPrincipalId,
+719:               legalEntityId: scenarioLegalEntityId,
+720:               tenantId: scenarioTenantId,
+721:             }),
+722:           ),
+723:         ).toEqual({ ended: true });
+724:         expect(yield* verify(afterRetirement)).toEqual({ state: 'STALE', version: 1 });
+725:         const justBeforeEnd = yield* readAt(beforeEndAt);
+726:         expect(justBeforeEnd.candidates).toEqual(before.candidates);
+727:         expect(resolve(justBeforeEnd)).toMatchObject({ kind: 'RESOLVED', outcome: 'INELIGIBLE' });
+728:         const atEnd = yield* readAt(endedAt);
+729:         expect(atEnd.candidates).toHaveLength(1);
+730:         expect(atEnd.candidates[0]).toMatchObject({ effect: 'ALLOW', selector: { kind: 'ALL' } });
+731:         expect(resolve(atEnd)).toMatchObject({ kind: 'RESOLVED', outcome: 'ELIGIBLE' });
+732:         expect(yield* verify(atEnd)).toEqual({ state: 'CURRENT', version: 1 });
+733:         expect(JSON.stringify(before.candidates)).toBe(preservedCandidates);
+734:         expect(yield* explainHistory()).toEqual(explanationBeforeRetirement);
+735:       }),
+736:     ),
+737:   );
+738: }

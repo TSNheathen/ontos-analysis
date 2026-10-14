@@ -1,0 +1,94 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/actions/boundary-administration.ts
+
+00001 import { DateTime, Schema } from 'effect';
+00002 import {
+00003   AssortmentCatalogSelectorSchema,
+00004   AssortmentCommercialScopeSchema,
+00005   AssortmentDecisionPurposeSchema,
+00006   AssortmentOwnerResourceRefSchema,
+00007   AssortmentPurchasingSubjectSchema,
+00008   AssortmentClosedBoundaryRefSchema,
+00009 } from '../domain/decision-contracts.ts';
+00010 
+00011 const ReasonSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));
+00012 const ProvenanceRefSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));
+00013 const InstantSchema = Schema.DateTimeUtcFromString;
+00014 const FingerprintSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
+00015 
+00016 /** Owner-emitted collection revision identity; it is never accepted in a write payload. */
+00017 export const AssortmentCollectionRevisionRefSchema = AssortmentOwnerResourceRefSchema.check(
+00018   Schema.makeFilter((ref) =>
+00019     ref.moduleId === 'commerce.assortment' && ref.resourceType === 'commerce.assortment.collection-revision'
+00020       ? undefined
+00021       : 'reference must identify an Assortment collection revision',
+00022   ),
+00023 );
+00024 
+00025 export const AssortmentAdmissionSetInputSchema = Schema.Struct({
+00026   entries: Schema.Array(AssortmentCatalogSelectorSchema),
+00027 });
+00028 
+00029 export const CreateClosedAssortmentBoundaryPayloadSchema = Schema.Struct({
+00030   admissionSet: AssortmentAdmissionSetInputSchema,
+00031   commercialScope: AssortmentCommercialScopeSchema,
+00032   decisionPurpose: AssortmentDecisionPurposeSchema,
+00033   effectiveFrom: InstantSchema,
+00034   provenanceRef: ProvenanceRefSchema,
+00035   reason: ReasonSchema,
+00036   subject: AssortmentPurchasingSubjectSchema,
+00037 });
+00038 export type CreateClosedAssortmentBoundaryPayload = typeof CreateClosedAssortmentBoundaryPayloadSchema.Type;
+00039 
+00040 const AdmissionSetEvidenceSchema = Schema.Struct({
+00041   collectionRevisionRef: AssortmentCollectionRevisionRefSchema,
+00042   contentHash: FingerprintSchema,
+00043   memberCount: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+00044   setKind: Schema.Literals(['EMPTY', 'ENTRIES']),
+00045 });
+00046 
+00047 export const CreateClosedAssortmentBoundaryResultSchema = Schema.Struct({
+00048   admissionSet: AdmissionSetEvidenceSchema,
+00049   boundaryRef: AssortmentClosedBoundaryRefSchema,
+00050   created: Schema.Boolean,
+00051 });
+00052 
+00053 export const EndClosedAssortmentBoundaryPayloadSchema = Schema.Struct({
+00054   boundaryRef: AssortmentClosedBoundaryRefSchema,
+00055   effectiveAt: InstantSchema,
+00056   expectedBasisFingerprint: FingerprintSchema,
+00057   provenanceRef: ProvenanceRefSchema,
+00058   reason: ReasonSchema,
+00059 });
+00060 export type EndClosedAssortmentBoundaryPayload = typeof EndClosedAssortmentBoundaryPayloadSchema.Type;
+00061 
+00062 export const EndClosedAssortmentBoundaryResultSchema = Schema.Struct({
+00063   boundaryRef: AssortmentClosedBoundaryRefSchema,
+00064   ended: Schema.Boolean,
+00065 });
+00066 
+00067 export const ReplaceClosedAssortmentBoundaryPayloadSchema = Schema.Struct({
+00068   effectiveAt: InstantSchema,
+00069   existingBoundaryRef: AssortmentClosedBoundaryRefSchema,
+00070   expectedExistingBasisFingerprint: FingerprintSchema,
+00071   proposedAdmissionSet: AssortmentAdmissionSetInputSchema,
+00072   proposedCommercialScope: AssortmentCommercialScopeSchema,
+00073   proposedDecisionPurpose: AssortmentDecisionPurposeSchema,
+00074   proposedEffectiveFrom: InstantSchema,
+00075   proposedSubject: AssortmentPurchasingSubjectSchema,
+00076   provenanceRef: ProvenanceRefSchema,
+00077   reason: ReasonSchema,
+00078 }).check(
+00079   Schema.makeFilter((payload) =>
+00080     DateTime.formatIso(payload.effectiveAt) === DateTime.formatIso(payload.proposedEffectiveFrom)
+00081       ? undefined
+00082       : 'a boundary replacement must end and create at one trusted effective time',
+00083   ),
+00084 );
+00085 export type ReplaceClosedAssortmentBoundaryPayload = typeof ReplaceClosedAssortmentBoundaryPayloadSchema.Type;
+00086 
+00087 export const ReplaceClosedAssortmentBoundaryResultSchema = Schema.Struct({
+00088   createdBoundaryRef: AssortmentClosedBoundaryRefSchema,
+00089   endedBoundaryRef: AssortmentClosedBoundaryRefSchema,
+00090   replaced: Schema.Boolean,
+00091 });

@@ -1,0 +1,1211 @@
+1: import { tenantLegalEntityRlsPolicies, tenantRlsPolicies } from '@app/core-runtime';
+2: import { defineRelations, sql } from 'drizzle-orm';
+3: import {
+4:   boolean,
+5:   check,
+6:   foreignKey,
+7:   index,
+8:   integer,
+9:   jsonb,
+10:   pgSchema,
+11:   text,
+12:   timestamp,
+13:   unique,
+14:   uniqueIndex,
+15:   uuid,
+16: } from 'drizzle-orm/pg-core';
+17: import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+18: import type { OwnerExecutionOutcome, PrivacyMeasureHandoff } from '@app/privacy/domain/privacy-measure-handoff';
+19: 
+20: import type { AresAppliedEvidence, AresAppliedEvidenceSchema } from '../../shared/domain/ares-application.ts';
+21: import type { PartySubjectEvidence, PartyEvidenceEvaluation } from '../../shared/domain/identity-contracts.ts';
+22: import type { MergeSelectionEvidenceStep, MergeSurvivorSelectionReason } from '../../shared/domain/merge-selection.ts';
+23: import type { PartyRef } from '../../shared/resources/party.ts';
+24: 
+25: export const PARTY_SCHEMA_NAME = 'party';
+26: type EncodedAresAppliedEvidence = typeof AresAppliedEvidenceSchema.Encoded;
+27: 
+28: export const PARTY_TABLE_INVENTORY = [
+29:   'counterparties',
+30:   'counterparty_admin_read_models',
+31:   'counterparty_role_admin_read_models',
+32:   'counterparty_role_periods',
+33:   'duplicate_candidate_case_parties',
+34:   'duplicate_candidate_cases',
+35:   'parties',
+36:   'party_aliases',
+37:   'party_contact_point_purposes',
+38:   'party_contact_points',
+39:   'party_corrections',
+40:   'party_fact_assertions',
+41:   'party_identifier_claims',
+42:   'party_match_decisions',
+43:   'party_merges',
+44:   'party_official_identifiers',
+45:   'party_relationships',
+46:   'privacy_measure_executions',
+47: ] as const;
+48: 
+49: export const partySchema = pgSchema(PARTY_SCHEMA_NAME);
+50: 
+51: const createdAt = () => timestamp('created_at', { withTimezone: true }).defaultNow().notNull();
+52: const updatedAt = () => timestamp('updated_at', { withTimezone: true }).defaultNow().notNull();
+53: const recordedAt = () => timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull();
+54: const validFrom = () => timestamp('valid_from', { withTimezone: true }).notNull();
+55: const validTo = () => timestamp('valid_to', { withTimezone: true });
+56: const provenanceColumns = () => ({
+57:   provenanceSource: text('provenance_source').notNull(),
+58:   provenanceMethod: text('provenance_method').notNull(),
+59:   externalEvidence: jsonb('external_evidence').$type<EncodedAresAppliedEvidence>(),
+60:   provenanceAuthoritative: boolean('provenance_authoritative').default(false).notNull(),
+61:   evidenceReference: text('evidence_reference'),
+62: });
+63: 
+64: const verificationColumns = () => ({
+65:   verificationState: text('verification_state').default('UNVERIFIED').notNull(),
+66:   verificationMethod: text('verification_method'),
+67:   verifierReference: text('verifier_reference'),
+68:   verifiedByPrincipalId: uuid('verified_by_principal_id'),
+69:   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+70:   acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),
+71:   acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),
+72:   policyVersion: text('policy_version').notNull(),
+73: });
+74: 
+75: const activePeriodColumns = () => ({
+76:   validFrom: validFrom(),
+77:   validTo: validTo(),
+78:   recordedAt: recordedAt(),
+79:   state: text('state').default('ACTIVE').notNull(),
+80:   isCurrent: boolean('is_current').default(true).notNull(),
+81: });
+82: 
+83: const endedPeriodColumns = () => ({
+84:   ...activePeriodColumns(),
+85:   endReason: text('end_reason'),
+86:   endProvenanceSource: text('end_provenance_source'),
+87:   endProvenanceMethod: text('end_provenance_method'),
+88:   endEvidenceRefs: jsonb('end_evidence_refs').$type<readonly string[]>(),
+89:   endedByActionInvocationId: uuid('ended_by_action_invocation_id'),
+90:   endedByPrincipalId: uuid('ended_by_principal_id'),
+91:   endedRecordedAt: timestamp('ended_recorded_at', { withTimezone: true }),
+92: });
+93: 
+94: const activePeriodConstraints = (
+95:   prefix: string,
+96:   table: Readonly<Record<'validFrom' | 'validTo' | 'state' | 'isCurrent', AnyPgColumn>>,
+97: ) => [
+98:   check(`${prefix}_interval_ck`, sql`${table.validTo} is null or ${table.validTo} >= ${table.validFrom}`),
+99:   check(
+100:     `${prefix}_state_ck`,
+101:     sql`${table.state} in ('ACTIVE', 'ENDED', 'SUPERSEDED', 'RETRACTED', 'DISPUTED') and ((${table.state} = 'ACTIVE' and ${table.isCurrent}) or (${table.state} <> 'ACTIVE' and not ${table.isCurrent}))`,
+102:   ),
+103: ];
+104: 
+105: const contactEvidenceConstraints = (
+106:   prefix: string,
+107:   table: Readonly<
+108:     Record<keyof ReturnType<typeof endedPeriodColumns> | keyof ReturnType<typeof verificationColumns>, AnyPgColumn>
+109:   >,
+110: ) => [
+111:   check(
+112:     `${prefix}_end_evidence_ck`,
+113:     sql`(${table.validTo} is null and ${table.endReason} is null and ${table.endProvenanceSource} is null and ${table.endProvenanceMethod} is null and ${table.endEvidenceRefs} is null and ${table.endedByActionInvocationId} is null and ${table.endedByPrincipalId} is null and ${table.endedRecordedAt} is null) or (${table.validTo} is not null and ${table.endReason} = btrim(${table.endReason}) and length(${table.endReason}) > 0 and ${table.endProvenanceSource} = btrim(${table.endProvenanceSource}) and length(${table.endProvenanceSource}) > 0 and ${table.endProvenanceMethod} = btrim(${table.endProvenanceMethod}) and length(${table.endProvenanceMethod}) > 0 and jsonb_typeof(${table.endEvidenceRefs}) = 'array' and jsonb_array_length(${table.endEvidenceRefs}) <= 32 and ${table.endedByActionInvocationId} is not null and ${table.endedByPrincipalId} is not null and ${table.endedRecordedAt} is not null and ${table.endedRecordedAt} >= ${table.recordedAt})`,
+114:   ),
+115:   check(
+116:     `${prefix}_verification_ck`,
+117:     sql`${table.verificationState} in ('UNVERIFIED', 'VERIFIED', 'REJECTED') and (${table.verificationState} <> 'VERIFIED' or (${table.verifiedAt} is not null and length(btrim(${table.verificationMethod})) > 0 and length(btrim(${table.verifierReference})) > 0))`,
+118:   ),
+119: ];
+120: 
+121: const enableGovernedRls = <Table>(table: { readonly enableRLS: () => Table }): Table => table.enableRLS();
+122: 
+123: const externalEvidenceConstraint = (name: string, column: AnyPgColumn) =>
+124:   check(
+125:     name,
+126:     sql`${column} is null or coalesce((jsonb_typeof(${column}) = 'object' and octet_length(${column}::text) <= 4096 and ${column} ?& array['authorityPolicyKey', 'authorityPolicyVersion', 'cacheAgeSeconds', 'decidedAt', 'evidenceRef', 'fact', 'observedAt', 'outcome', 'provider', 'providerChangedOn', 'providerRecordRef', 'queryIco', 'reasonCode', 'servedAt'] and ${column} - array['authorityPolicyKey', 'authorityPolicyVersion', 'cacheAgeSeconds', 'decidedAt', 'evidenceRef', 'fact', 'observedAt', 'outcome', 'provider', 'providerChangedOn', 'providerRecordRef', 'queryIco', 'reasonCode', 'servedAt'] = '{}'::jsonb and ${column}->>'provider' = 'ares' and ${column}->>'authorityPolicyKey' = 'party_registry.ares_enrichment' and ${column}->>'authorityPolicyVersion' = '1' and coalesce(${column}->>'queryIco', '') ~ '^[0-9]{8}$' and coalesce(length(${column}->>'evidenceRef'), 0) between 1 and 200 and ${column}->>'fact' in ('BUSINESS_NAME', 'ICO', 'REGISTERED_ADDRESS', 'PARTY_CANDIDATE') and ${column}->>'outcome' in ('PREFILL_ONLY', 'APPLY_ENRICHMENT', 'NO_CHANGE', 'NEEDS_CONFIRMATION', 'CORRECTION_CANDIDATE', 'IDENTITY_AMBIGUITY') and coalesce(${column}->>'reasonCode', '') ~ '^[a-z][a-z0-9]*(_[a-z0-9]+)*$' and length(${column}->>'reasonCode') <= 100 and jsonb_typeof(${column}->'cacheAgeSeconds') = 'number' and coalesce(${column}->>'cacheAgeSeconds', '') ~ '^[0-9]+$' and coalesce(${column}->>'observedAt', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$' and coalesce(${column}->>'servedAt', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$' and coalesce(${column}->>'decidedAt', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$' and (${column}->'providerChangedOn' = 'null'::jsonb or coalesce(${column}->>'providerChangedOn', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') and (${column}->'providerRecordRef' = 'null'::jsonb or (jsonb_typeof(${column}->'providerRecordRef') = 'string' and length(${column}->>'providerRecordRef') between 1 and 200))), false)`,
+127:   );
+128: 
+129: export interface PartyCandidateIdentifierSnapshot {
+130:   readonly identifierTypeKey: 'CZ_DIC' | 'ICO';
+131:   readonly namespace: string;
+132:   readonly normalizedValue: string;
+133:   readonly verificationState: 'REJECTED' | 'UNVERIFIED' | 'VERIFIED';
+134: }
+135: 
+136: export interface PartyCandidateSnapshot {
+137:   readonly subjectEvidence?: readonly PartySubjectEvidence[];
+138:   readonly contactSignals?: readonly string[];
+139:   readonly evidenceArtifactRefs?: readonly string[];
+140:   readonly intent?: string;
+141:   readonly names: readonly string[];
+142:   readonly officialIdentifiers?: readonly PartyCandidateIdentifierSnapshot[];
+143:   readonly partyType?: 'ORGANIZATION' | 'PERSON' | 'UNRESOLVED';
+144:   readonly policyVersion?: string;
+145:   readonly provenance: {
+146:     readonly externalEvidence?: AresAppliedEvidence;
+147:     readonly method: string;
+148:     readonly source: string;
+149:   };
+150:   readonly sourceRecordRefs?: readonly string[];
+151:   readonly validFrom: string;
+152: }
+153: 
+154: export interface PartyEvidenceExplanation {
+155:   readonly evidenceRefs?: readonly string[];
+156:   readonly identifierType?: 'CZ_DIC' | 'ICO';
+157:   readonly namespace?: string;
+158:   readonly normalizedValue?: string;
+159:   readonly officialIdentifierRef?: {
+160:     readonly moduleId: 'party.registry';
+161:     readonly resourceId: string;
+162:     readonly resourceType: 'party.registry.party-official-identifier';
+163:     readonly tenantId: string;
+164:   };
+165:   readonly outcome?: 'AMBIGUOUS' | 'MATCHED' | 'NO_MATCH';
+166:   readonly reason: string;
+167:   readonly ruleKey: string;
+168:   readonly verification?: 'REJECTED' | 'UNVERIFIED' | 'VERIFIED';
+169: }
+170: 
+171: export interface PartyMergeConsumerReadiness {
+172:   readonly collisionCount?: number;
+173:   readonly consumerKey: string;
+174:   readonly status: 'BLOCKED' | 'READY' | 'UNAVAILABLE';
+175: }
+176: 
+177: export interface PartyMergeReadinessEvidence {
+178:   readonly version: 1;
+179:   readonly confirmedDuplicateDecisionId: string;
+180:   readonly decisionActorPrincipalId: string;
+181:   readonly absorbedPartyRefs: readonly PartyRef[];
+182:   readonly selectionPolicyVersion: string;
+183:   readonly selectionReason: MergeSurvivorSelectionReason;
+184:   readonly selectionEvidenceChain: readonly MergeSelectionEvidenceStep[];
+185:   readonly blockingReasons: readonly string[];
+186:   readonly consumerStatuses: readonly PartyMergeConsumerReadiness[];
+187: }
+188: 
+189: export const parties = enableGovernedRls(
+190:   partySchema.table(
+191:     'parties',
+192:     {
+193:       partyId: uuid('party_id').defaultRandom().primaryKey(),
+194:       tenantId: uuid('tenant_id').notNull(),
+195:       currentType: text('current_type').notNull(),
+196:       currentDisplayName: text('current_display_name'),
+197:       revision: integer('revision').default(1).notNull(),
+198:       createdAt: createdAt(),
+199:       updatedAt: updatedAt(),
+200:       archivedAt: timestamp('archived_at', { withTimezone: true }),
+201:     },
+202:     (table) => [
+203:       unique('party_parties_tenant_id_uk').on(table.tenantId, table.partyId),
+204:       index('party_parties_current_name_idx')
+205:         .on(table.tenantId, table.currentDisplayName)
+206:         .where(sql`${table.archivedAt} is null`),
+207:       check('party_parties_type_ck', sql`${table.currentType} in ('PERSON', 'ORGANIZATION', 'UNRESOLVED')`),
+208:       check(
+209:         'party_parties_display_name_ck',
+210:         sql`${table.currentDisplayName} is null or (${table.currentDisplayName} = btrim(${table.currentDisplayName}) and length(${table.currentDisplayName}) > 0)`,
+211:       ),
+212:       check('party_parties_revision_ck', sql`${table.revision} > 0`),
+213:       ...tenantRlsPolicies('party_parties_tenant', table.tenantId),
+214:     ],
+215:   ),
+216: );
+217: 
+218: export const partyFactAssertions = enableGovernedRls(
+219:   partySchema.table(
+220:     'party_fact_assertions',
+221:     {
+222:       assertionId: uuid('assertion_id').defaultRandom().primaryKey(),
+223:       tenantId: uuid('tenant_id').notNull(),
+224:       partyId: uuid('party_id').notNull(),
+225:       factKind: text('fact_kind').notNull(),
+226:       evidenceEvaluation: jsonb('evidence_evaluation').$type<PartyEvidenceEvaluation>(),
+227:       normalizedValue: text('normalized_value').notNull(),
+228:       ...activePeriodColumns(),
+229:       ...provenanceColumns(),
+230:       ...verificationColumns(),
+231:       supersedesAssertionId: uuid('supersedes_assertion_id'),
+232:       retractsAssertionId: uuid('retracts_assertion_id'),
+233:     },
+234:     (table) => [
+235:       unique('party_fact_assertions_tenant_id_uk').on(table.tenantId, table.assertionId),
+236:       foreignKey({
+237:         columns: [table.tenantId, table.partyId],
+238:         foreignColumns: [parties.tenantId, parties.partyId],
+239:         name: 'party_fact_assertions_tenant_party_fk',
+240:       }).onDelete('restrict'),
+241:       foreignKey({
+242:         columns: [table.tenantId, table.supersedesAssertionId],
+243:         foreignColumns: [table.tenantId, table.assertionId],
+244:         name: 'party_fact_assertions_tenant_supersedes_fk',
+245:       }).onDelete('restrict'),
+246:       foreignKey({
+247:         columns: [table.tenantId, table.retractsAssertionId],
+248:         foreignColumns: [table.tenantId, table.assertionId],
+249:         name: 'party_fact_assertions_tenant_retracts_fk',
+250:       }).onDelete('restrict'),
+251:       index('party_fact_assertions_current_idx')
+252:         .on(table.tenantId, table.partyId, table.factKind)
+253:         .where(sql`${table.state} = 'ACTIVE' and ${table.isCurrent}`),
+254:       check('party_fact_assertions_kind_ck', sql`${table.factKind} in ('PARTY_TYPE', 'DISPLAY_NAME')`),
+255:       check(
+256:         'party_fact_assertions_value_ck',
+257:         sql`${table.normalizedValue} = btrim(${table.normalizedValue}) and length(${table.normalizedValue}) > 0`,
+258:       ),
+259:       ...activePeriodConstraints('party_fact_assertions', table),
+260:       check(
+261:         'party_fact_assertions_verification_ck',
+262:         sql`${table.verificationState} in ('UNVERIFIED', 'VERIFIED', 'REJECTED') and (${table.verificationState} <> 'VERIFIED' or ${table.verifiedAt} is not null)`,
+263:       ),
+264:       externalEvidenceConstraint('party_fact_assertions_external_evidence_ck', table.externalEvidence),
+265:       ...tenantRlsPolicies('party_fact_assertions_tenant', table.tenantId),
+266:     ],
+267:   ),
+268: );
+269: 
+270: export const partyOfficialIdentifiers = enableGovernedRls(
+271:   partySchema.table(
+272:     'party_official_identifiers',
+273:     {
+274:       officialIdentifierId: uuid('official_identifier_id').defaultRandom().primaryKey(),
+275:       tenantId: uuid('tenant_id').notNull(),
+276:       partyId: uuid('party_id').notNull(),
+277:       identifierTypeKey: text('identifier_type_key').notNull(),
+278:       namespace: text('namespace').notNull(),
+279:       jurisdiction: text('jurisdiction').default('CZ').notNull(),
+280:       normalizedValue: text('normalized_value').notNull(),
+281:       ...activePeriodColumns(),
+282:       provenanceSource: text('provenance_source').notNull(),
+283:       provenanceMethod: text('provenance_method').notNull(),
+284:       externalEvidence: jsonb('external_evidence').$type<EncodedAresAppliedEvidence>(),
+285:       verificationState: text('verification_state').default('UNVERIFIED').notNull(),
+286:       verifiedByPrincipalId: uuid('verified_by_principal_id'),
+287:       verifiedAt: timestamp('verified_at', { withTimezone: true }),
+288:       acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),
+289:       acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),
+290:       policyVersion: text('policy_version').notNull(),
+291:       supersedesOfficialIdentifierId: uuid('supersedes_official_identifier_id'),
+292:       retractsOfficialIdentifierId: uuid('retracts_official_identifier_id'),
+293:     },
+294:     (table) => [
+295:       unique('party_official_identifiers_tenant_id_uk').on(table.tenantId, table.officialIdentifierId),
+296:       foreignKey({
+297:         columns: [table.tenantId, table.partyId],
+298:         foreignColumns: [parties.tenantId, parties.partyId],
+299:         name: 'party_official_identifiers_tenant_party_fk',
+300:       }).onDelete('restrict'),
+301:       foreignKey({
+302:         columns: [table.tenantId, table.supersedesOfficialIdentifierId],
+303:         foreignColumns: [table.tenantId, table.officialIdentifierId],
+304:         name: 'party_official_identifiers_tenant_supersedes_fk',
+305:       }).onDelete('restrict'),
+306:       foreignKey({
+307:         columns: [table.tenantId, table.retractsOfficialIdentifierId],
+308:         foreignColumns: [table.tenantId, table.officialIdentifierId],
+309:         name: 'party_official_identifiers_tenant_retracts_fk',
+310:       }).onDelete('restrict'),
+311:       index('party_official_identifiers_party_idx').on(table.tenantId, table.partyId, table.identifierTypeKey),
+312:       check('party_official_identifiers_type_ck', sql`${table.identifierTypeKey} in ('ICO', 'CZ_DIC')`),
+313:       check(
+314:         'party_official_identifiers_normalized_value_ck',
+315:         sql`(${table.identifierTypeKey} = 'ICO' and ${table.normalizedValue} ~ '^[0-9]{8}$') or (${table.identifierTypeKey} = 'CZ_DIC' and ${table.normalizedValue} ~ '^CZ[0-9]{8,10}$')`,
+316:       ),
+317:       ...activePeriodConstraints('party_official_identifiers', table),
+318:       check(
+319:         'party_official_identifiers_verification_ck',
+320:         sql`${table.verificationState} in ('UNVERIFIED', 'VERIFIED', 'REJECTED') and (${table.verificationState} <> 'VERIFIED' or ${table.verifiedAt} is not null)`,
+321:       ),
+322:       externalEvidenceConstraint('party_official_identifiers_external_evidence_ck', table.externalEvidence),
+323:       ...tenantRlsPolicies('party_official_identifiers_tenant', table.tenantId),
+324:     ],
+325:   ),
+326: );
+327: 
+328: export const partyIdentifierClaims = enableGovernedRls(
+329:   partySchema.table(
+330:     'party_identifier_claims',
+331:     {
+332:       identifierClaimId: uuid('identifier_claim_id').defaultRandom().primaryKey(),
+333:       tenantId: uuid('tenant_id').notNull(),
+334:       identifierTypeKey: text('identifier_type_key').notNull(),
+335:       namespace: text('namespace').notNull(),
+336:       normalizedValue: text('normalized_value').notNull(),
+337:       partyId: uuid('party_id').notNull(),
+338:       officialIdentifierId: uuid('official_identifier_id').notNull(),
+339:       claimedAt: timestamp('claimed_at', { withTimezone: true }).defaultNow().notNull(),
+340:     },
+341:     (table) => [
+342:       unique('party_identifier_claims_tenant_id_uk').on(table.tenantId, table.identifierClaimId),
+343:       unique('party_identifier_claims_exact_claim_uk').on(
+344:         table.tenantId,
+345:         table.identifierTypeKey,
+346:         table.namespace,
+347:         table.normalizedValue,
+348:       ),
+349:       foreignKey({
+350:         columns: [table.tenantId, table.partyId],
+351:         foreignColumns: [parties.tenantId, parties.partyId],
+352:         name: 'party_identifier_claims_tenant_party_fk',
+353:       }).onDelete('restrict'),
+354:       foreignKey({
+355:         columns: [table.tenantId, table.officialIdentifierId],
+356:         foreignColumns: [partyOfficialIdentifiers.tenantId, partyOfficialIdentifiers.officialIdentifierId],
+357:         name: 'party_identifier_claims_tenant_identifier_fk',
+358:       }).onDelete('restrict'),
+359:       index('party_identifier_claims_party_lookup_idx').on(table.tenantId, table.partyId),
+360:       check('party_identifier_claims_type_ck', sql`${table.identifierTypeKey} in ('ICO', 'CZ_DIC')`),
+361:       ...tenantRlsPolicies('party_identifier_claims_tenant', table.tenantId),
+362:     ],
+363:   ),
+364: );
+365: 
+366: export const partyContactPoints = enableGovernedRls(
+367:   partySchema.table(
+368:     'party_contact_points',
+369:     {
+370:       contactPointId: uuid('contact_point_id').defaultRandom().primaryKey(),
+371:       tenantId: uuid('tenant_id').notNull(),
+372:       partyId: uuid('party_id').notNull(),
+373:       contactPointType: text('contact_point_type').notNull(),
+374:       displayValue: text('display_value'),
+375:       normalizedValue: text('normalized_value'),
+376:       normalizationVersion: text('normalization_version'),
+377:       phoneCountryCode: text('phone_country_code'),
+378:       phoneExtension: text('phone_extension'),
+379:       addressLine1: text('address_line_1'),
+380:       addressLine2: text('address_line_2'),
+381:       city: text('city'),
+382:       postalCode: text('postal_code'),
+383:       region: text('region'),
+384:       countryCode: text('country_code'),
+385:       privacyClassification: text('privacy_classification').notNull(),
+386:       preferred: boolean('preferred').default(false).notNull(),
+387:       revision: integer('revision').default(1).notNull(),
+388:       ...endedPeriodColumns(),
+389:       ...provenanceColumns(),
+390:       additionalEvidenceRefs: jsonb('additional_evidence_refs').$type<readonly string[]>().default([]).notNull(),
+391:       ...verificationColumns(),
+392:       supersedesContactPointId: uuid('supersedes_contact_point_id'),
+393:       retractsContactPointId: uuid('retracts_contact_point_id'),
+394:     },
+395:     (table) => [
+396:       unique('party_contact_points_tenant_id_uk').on(table.tenantId, table.contactPointId),
+397:       unique('party_contact_points_tenant_party_id_uk').on(table.tenantId, table.partyId, table.contactPointId),
+398:       foreignKey({
+399:         columns: [table.tenantId, table.partyId],
+400:         foreignColumns: [parties.tenantId, parties.partyId],
+401:         name: 'party_contact_points_tenant_party_fk',
+402:       }).onDelete('restrict'),
+403:       foreignKey({
+404:         columns: [table.tenantId, table.supersedesContactPointId],
+405:         foreignColumns: [table.tenantId, table.contactPointId],
+406:         name: 'party_contact_points_tenant_supersedes_fk',
+407:       }).onDelete('restrict'),
+408:       foreignKey({
+409:         columns: [table.tenantId, table.retractsContactPointId],
+410:         foreignColumns: [table.tenantId, table.contactPointId],
+411:         name: 'party_contact_points_tenant_retracts_fk',
+412:       }).onDelete('restrict'),
+413:       index('party_contact_points_current_idx')
+414:         .on(table.tenantId, table.partyId, table.contactPointType)
+415:         .where(sql`${table.state} = 'ACTIVE' and ${table.isCurrent}`),
+416:       uniqueIndex('party_contact_points_current_preferred_uk')
+417:         .on(table.tenantId, table.partyId, table.contactPointType)
+418:         .where(
+419:           sql`${table.preferred} and ${table.contactPointType} in ('EMAIL', 'PHONE') and ${table.state} = 'ACTIVE' and ${table.isCurrent}`,
+420:         ),
+421:       check('party_contact_points_type_ck', sql`${table.contactPointType} in ('EMAIL', 'PHONE', 'ADDRESS')`),
+422:       check(
+423:         'party_contact_points_shape_ck',
+424:         sql`(${table.contactPointType} = 'EMAIL' and length(btrim(${table.displayValue})) > 0 and length(btrim(${table.normalizedValue})) > 0 and length(btrim(${table.normalizationVersion})) > 0 and ${table.phoneCountryCode} is null and ${table.phoneExtension} is null and ${table.addressLine1} is null and ${table.city} is null and ${table.postalCode} is null and ${table.countryCode} is null) or (${table.contactPointType} = 'PHONE' and length(btrim(${table.displayValue})) > 0 and ${table.normalizedValue} ~ '^\\+[1-9][0-9]{6,14}$' and length(btrim(${table.normalizationVersion})) > 0 and (${table.phoneCountryCode} is null or ${table.phoneCountryCode} ~ '^[A-Z]{2}$') and (${table.phoneExtension} is null or ${table.phoneExtension} ~ '^[0-9]{1,12}$') and ${table.addressLine1} is null and ${table.city} is null and ${table.postalCode} is null and ${table.countryCode} is null) or (${table.contactPointType} = 'ADDRESS' and ${table.normalizedValue} is null and ${table.normalizationVersion} is null and ${table.phoneCountryCode} is null and ${table.phoneExtension} is null and ${table.countryCode} ~ '^[A-Z]{2}$' and num_nonnulls(nullif(btrim(${table.addressLine1}), ''), nullif(btrim(${table.addressLine2}), ''), nullif(btrim(${table.city}), ''), nullif(btrim(${table.postalCode}), ''), nullif(btrim(${table.region}), '')) >= 2 and not ${table.preferred})`,
+425:       ),
+426:       check(
+427:         'party_contact_points_privacy_ck',
+428:         sql`${table.privacyClassification} in ('PUBLIC', 'BUSINESS_SENSITIVE', 'PERSONAL')`,
+429:       ),
+430:       check(
+431:         'party_contact_points_additional_evidence_ck',
+432:         sql`jsonb_typeof(${table.additionalEvidenceRefs}) = 'array' and jsonb_array_length(${table.additionalEvidenceRefs}) <= 32`,
+433:       ),
+434:       ...activePeriodConstraints('party_contact_points', table),
+435:       ...contactEvidenceConstraints('party_contact_points', table),
+436:       check('party_contact_points_revision_ck', sql`${table.revision} > 0`),
+437:       externalEvidenceConstraint('party_contact_points_external_evidence_ck', table.externalEvidence),
+438:       ...tenantRlsPolicies('party_contact_points_tenant', table.tenantId),
+439:     ],
+440:   ),
+441: );
+442: 
+443: export const partyContactPointPurposes = enableGovernedRls(
+444:   partySchema.table(
+445:     'party_contact_point_purposes',
+446:     {
+447:       contactPointPurposeId: uuid('contact_point_purpose_id').defaultRandom().primaryKey(),
+448:       tenantId: uuid('tenant_id').notNull(),
+449:       partyId: uuid('party_id').notNull(),
+450:       contactPointId: uuid('contact_point_id').notNull(),
+451:       purposeKey: text('purpose_key').notNull(),
+452:       registryContext: text('registry_context').default('GENERAL').notNull(),
+453:       jurisdiction: text('jurisdiction').default('ZZ').notNull(),
+454:       preferred: boolean('preferred').default(false).notNull(),
+455:       ...endedPeriodColumns(),
+456:       ...provenanceColumns(),
+457:       ...verificationColumns(),
+458:       revision: integer('revision').default(1).notNull(),
+459:     },
+460:     (table) => [
+461:       unique('party_contact_point_purposes_tenant_id_uk').on(table.tenantId, table.contactPointPurposeId),
+462:       foreignKey({
+463:         columns: [table.tenantId, table.partyId, table.contactPointId],
+464:         foreignColumns: [partyContactPoints.tenantId, partyContactPoints.partyId, partyContactPoints.contactPointId],
+465:         name: 'party_contact_point_purposes_contact_fk',
+466:       }).onDelete('restrict'),
+467:       index('party_contact_point_purposes_current_idx')
+468:         .on(table.tenantId, table.partyId, table.purposeKey)
+469:         .where(sql`${table.state} = 'ACTIVE' and ${table.isCurrent}`),
+470:       uniqueIndex('party_contact_point_purposes_current_preferred_uk')
+471:         .on(table.tenantId, table.partyId, table.purposeKey, table.registryContext, table.jurisdiction)
+472:         .where(sql`${table.preferred} and ${table.state} = 'ACTIVE' and ${table.isCurrent}`),
+473:       uniqueIndex('party_contact_point_purposes_current_registered_uk')
+474:         .on(table.tenantId, table.partyId, table.registryContext, table.jurisdiction)
+475:         .where(sql`${table.purposeKey} = 'REGISTERED' and ${table.state} = 'ACTIVE' and ${table.isCurrent}`),
+476:       check(
+477:         'party_contact_point_purposes_key_ck',
+478:         sql`${table.purposeKey} in ('REGISTERED', 'BILLING', 'DELIVERY', 'CORRESPONDENCE')`,
+479:       ),
+480:       check(
+481:         'party_contact_point_purposes_registry_ck',
+482:         sql`(${table.purposeKey} <> 'REGISTERED') or (${table.registryContext} <> 'GENERAL' and ${table.jurisdiction} ~ '^[A-Z]{2}$' and ${table.jurisdiction} <> 'ZZ')`,
+483:       ),
+484:       ...activePeriodConstraints('party_contact_point_purposes', table),
+485:       ...contactEvidenceConstraints('party_contact_point_purposes', table),
+486:       check('party_contact_point_purposes_revision_ck', sql`${table.revision} > 0`),
+487:       externalEvidenceConstraint('party_contact_point_purposes_external_evidence_ck', table.externalEvidence),
+488:       ...tenantRlsPolicies('party_contact_point_purposes_tenant', table.tenantId),
+489:     ],
+490:   ),
+491: );
+492: 
+493: export const partyRelationships = enableGovernedRls(
+494:   partySchema.table(
+495:     'party_relationships',
+496:     {
+497:       relationshipId: uuid('relationship_id').defaultRandom().primaryKey(),
+498:       tenantId: uuid('tenant_id').notNull(),
+499:       fromPartyId: uuid('from_party_id').notNull(),
+500:       toPartyId: uuid('to_party_id').notNull(),
+501:       relationshipType: text('relationship_type').notNull(),
+502:       revision: integer('revision').default(1).notNull(),
+503:       validFrom: timestamp('valid_from', { withTimezone: true }),
+504:       validTo: validTo(),
+505:       recordedAt: recordedAt(),
+506:       assertionState: text('assertion_state').default('ACTIVE').notNull(),
+507:       provenanceSource: text('provenance_source').notNull(),
+508:       provenanceMethod: text('provenance_method').notNull(),
+509:       acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),
+510:       acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),
+511:       policyVersion: text('policy_version').notNull(),
+512:       endReason: text('end_reason'),
+513:       endProvenanceSource: text('end_provenance_source'),
+514:       endProvenanceMethod: text('end_provenance_method'),
+515:       endEvidenceReference: text('end_evidence_reference'),
+516:       endedByActionInvocationId: uuid('ended_by_action_invocation_id'),
+517:       endedByPrincipalId: uuid('ended_by_principal_id'),
+518:       endedRecordedAt: timestamp('ended_recorded_at', { withTimezone: true }),
+519:       supersedesRelationshipId: uuid('supersedes_relationship_id'),
+520:       retractsRelationshipId: uuid('retracts_relationship_id'),
+521:     },
+522:     (table) => [
+523:       unique('party_relationships_tenant_id_uk').on(table.tenantId, table.relationshipId),
+524:       foreignKey({
+525:         columns: [table.tenantId, table.fromPartyId],
+526:         foreignColumns: [parties.tenantId, parties.partyId],
+527:         name: 'party_relationships_tenant_from_party_fk',
+528:       }).onDelete('restrict'),
+529:       foreignKey({
+530:         columns: [table.tenantId, table.toPartyId],
+531:         foreignColumns: [parties.tenantId, parties.partyId],
+532:         name: 'party_relationships_tenant_to_party_fk',
+533:       }).onDelete('restrict'),
+534:       foreignKey({
+535:         columns: [table.tenantId, table.supersedesRelationshipId],
+536:         foreignColumns: [table.tenantId, table.relationshipId],
+537:         name: 'party_relationships_tenant_supersedes_fk',
+538:       }).onDelete('restrict'),
+539:       foreignKey({
+540:         columns: [table.tenantId, table.retractsRelationshipId],
+541:         foreignColumns: [table.tenantId, table.relationshipId],
+542:         name: 'party_relationships_tenant_retracts_fk',
+543:       }).onDelete('restrict'),
+544:       index('party_relationships_interval_idx').on(
+545:         table.tenantId,
+546:         table.fromPartyId,
+547:         table.toPartyId,
+548:         table.relationshipType,
+549:         table.validFrom,
+550:         table.validTo,
+551:       ),
+552:       check('party_relationships_type_ck', sql`${table.relationshipType} = 'CONTACT_PERSON_OF'`),
+553:       check('party_relationships_endpoints_ck', sql`${table.fromPartyId} <> ${table.toPartyId}`),
+554:       check(
+555:         'party_relationships_interval_ck',
+556:         sql`${table.validTo} is null or ${table.validFrom} is null or ${table.validTo} > ${table.validFrom}`,
+557:       ),
+558:       check(
+559:         'party_relationships_assertion_state_ck',
+560:         sql`${table.assertionState} in ('ACTIVE', 'SUPERSEDED', 'RETRACTED', 'DISPUTED')`,
+561:       ),
+562:       check('party_relationships_revision_ck', sql`${table.revision} > 0`),
+563:       check(
+564:         'party_relationships_end_reason_ck',
+565:         sql`${table.endReason} is null or (${table.endReason} = btrim(${table.endReason}) and length(${table.endReason}) > 0)`,
+566:       ),
+567:       check(
+568:         'party_relationships_end_provenance_ck',
+569:         sql`(${table.endProvenanceSource} is null and ${table.endProvenanceMethod} is null and ${table.endEvidenceReference} is null and ${table.endedByActionInvocationId} is null and ${table.endedByPrincipalId} is null and ${table.endedRecordedAt} is null and ${table.endReason} is null) or (${table.validTo} is not null and length(btrim(${table.endProvenanceSource})) > 0 and length(btrim(${table.endProvenanceMethod})) > 0 and ${table.endedByActionInvocationId} is not null and ${table.endedByPrincipalId} is not null and ${table.endedRecordedAt} is not null)`,
+570:       ),
+571:       ...tenantRlsPolicies('party_relationships_tenant', table.tenantId),
+572:     ],
+573:   ),
+574: );
+575: 
+576: export const counterparties = enableGovernedRls(
+577:   partySchema.table(
+578:     'counterparties',
+579:     {
+580:       counterpartyId: uuid('counterparty_id').defaultRandom().primaryKey(),
+581:       tenantId: uuid('tenant_id').notNull(),
+582:       partyId: uuid('party_id').notNull(),
+583:       legalEntityId: uuid('legal_entity_id').notNull(),
+584:       creationReason: text('creation_reason').notNull(),
+585:       evidenceRefs: jsonb('evidence_refs').$type<readonly string[]>().notNull(),
+586:       sourceRecordRefs: jsonb('source_record_refs').$type<readonly string[]>().notNull(),
+587:       provenanceSource: text('provenance_source').notNull(),
+588:       provenanceMethod: text('provenance_method').notNull(),
+589:       acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),
+590:       acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),
+591:       policyVersion: text('policy_version').notNull(),
+592:       recordedAt: recordedAt(),
+593:       createdAt: createdAt(),
+594:       updatedAt: updatedAt(),
+595:       archivedAt: timestamp('archived_at', { withTimezone: true }),
+596:     },
+597:     (table) => [
+598:       unique('party_counterparties_tenant_id_uk').on(table.tenantId, table.counterpartyId),
+599:       unique('party_counterparties_scope_id_uk').on(table.tenantId, table.legalEntityId, table.counterpartyId),
+600:       unique('party_counterparties_projection_source_uk').on(
+601:         table.tenantId,
+602:         table.counterpartyId,
+603:         table.legalEntityId,
+604:         table.partyId,
+605:       ),
+606:       unique('party_counterparties_context_uk').on(table.tenantId, table.partyId, table.legalEntityId),
+607:       foreignKey({
+608:         columns: [table.tenantId, table.partyId],
+609:         foreignColumns: [parties.tenantId, parties.partyId],
+610:         name: 'party_counterparties_tenant_party_fk',
+611:       }).onDelete('restrict'),
+612:       index('party_counterparties_current_idx')
+613:         .on(table.tenantId, table.legalEntityId, table.partyId)
+614:         .where(sql`${table.archivedAt} is null`),
+615:       check(
+616:         'party_counterparties_creation_reason_ck',
+617:         sql`${table.creationReason} = btrim(${table.creationReason}) and length(${table.creationReason}) > 0`,
+618:       ),
+619:       check(
+620:         'party_counterparties_evidence_ck',
+621:         sql`jsonb_typeof(${table.evidenceRefs}) = 'array' and jsonb_array_length(${table.evidenceRefs}) between 1 and 32 and jsonb_typeof(${table.sourceRecordRefs}) = 'array' and jsonb_array_length(${table.sourceRecordRefs}) <= 32`,
+622:       ),
+623:       ...tenantLegalEntityRlsPolicies('party_counterparties_scope', table.tenantId, table.legalEntityId),
+624:     ],
+625:   ),
+626: );
+627: 
+628: export const counterpartyRolePeriods = enableGovernedRls(
+629:   partySchema.table(
+630:     'counterparty_role_periods',
+631:     {
+632:       rolePeriodId: uuid('role_period_id').defaultRandom().primaryKey(),
+633:       tenantId: uuid('tenant_id').notNull(),
+634:       legalEntityId: uuid('legal_entity_id').notNull(),
+635:       counterpartyId: uuid('counterparty_id').notNull(),
+636:       roleType: text('role_type').notNull(),
+637:       addReason: text('add_reason').notNull(),
+638:       addEvidenceRefs: jsonb('add_evidence_refs').$type<readonly string[]>().notNull(),
+639:       validFrom: validFrom(),
+640:       validTo: validTo(),
+641:       recordedAt: recordedAt(),
+642:       state: text('state').default('ACTIVE').notNull(),
+643:       isCurrent: boolean('is_current').default(false).notNull(),
+644:       endReason: text('end_reason'),
+645:       endProvenanceSource: text('end_provenance_source'),
+646:       endProvenanceMethod: text('end_provenance_method'),
+647:       endEvidenceRefs: jsonb('end_evidence_refs').$type<readonly string[]>(),
+648:       endedByActionInvocationId: uuid('ended_by_action_invocation_id'),
+649:       endedByPrincipalId: uuid('ended_by_principal_id'),
+650:       endedRecordedAt: timestamp('ended_recorded_at', { withTimezone: true }),
+651:       provenanceSource: text('provenance_source').notNull(),
+652:       provenanceMethod: text('provenance_method').notNull(),
+653:       acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),
+654:       acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),
+655:       policyVersion: text('policy_version').notNull(),
+656:     },
+657:     (table) => [
+658:       unique('party_counterparty_role_periods_tenant_id_uk').on(table.tenantId, table.rolePeriodId),
+659:       unique('party_counterparty_role_periods_projection_source_uk').on(
+660:         table.tenantId,
+661:         table.counterpartyId,
+662:         table.rolePeriodId,
+663:       ),
+664:       foreignKey({
+665:         columns: [table.tenantId, table.legalEntityId, table.counterpartyId],
+666:         foreignColumns: [counterparties.tenantId, counterparties.legalEntityId, counterparties.counterpartyId],
+667:         name: 'party_role_periods_scope_counterparty_fk',
+668:       }).onDelete('restrict'),
+669:       check('party_counterparty_role_periods_type_ck', sql`${table.roleType} in ('CUSTOMER', 'SUPPLIER')`),
+670:       check(
+671:         'party_counterparty_role_periods_interval_ck',
+672:         sql`${table.validTo} is null or ${table.validTo} >= ${table.validFrom}`,
+673:       ),
+674:       check(
+675:         'party_counterparty_role_periods_state_ck',
+676:         sql`${table.state} in ('ACTIVE', 'ENDED', 'SUPERSEDED', 'RETRACTED', 'DISPUTED') and (${table.state} = 'ACTIVE' or not ${table.isCurrent})`,
+677:       ),
+678:       check(
+679:         'party_counterparty_role_periods_add_evidence_ck',
+680:         sql`${table.addReason} = btrim(${table.addReason}) and length(${table.addReason}) > 0 and jsonb_typeof(${table.addEvidenceRefs}) = 'array' and jsonb_array_length(${table.addEvidenceRefs}) between 1 and 32`,
+681:       ),
+682:       check(
+683:         'party_counterparty_role_periods_end_evidence_ck',
+684:         sql`((${table.state} = 'ACTIVE' and ((${table.validTo} is null and ${table.endReason} is null and ${table.endEvidenceRefs} is null and ${table.endedByActionInvocationId} is null and ${table.endedByPrincipalId} is null and ${table.endedRecordedAt} is null) or (${table.validTo} is not null and length(btrim(${table.endReason})) > 0 and jsonb_typeof(${table.endEvidenceRefs}) = 'array' and jsonb_array_length(${table.endEvidenceRefs}) between 1 and 32 and ${table.endedByActionInvocationId} is not null and ${table.endedByPrincipalId} is not null and ${table.endedRecordedAt} is not null))) or (${table.state} = 'ENDED' and ${table.validTo} is not null and length(btrim(${table.endReason})) > 0 and jsonb_typeof(${table.endEvidenceRefs}) = 'array' and jsonb_array_length(${table.endEvidenceRefs}) between 1 and 32 and ${table.endedByActionInvocationId} is not null and ${table.endedByPrincipalId} is not null and ${table.endedRecordedAt} is not null) or (${table.state} in ('SUPERSEDED', 'RETRACTED', 'DISPUTED'))) and ((${table.validTo} is null and ${table.endProvenanceSource} is null and ${table.endProvenanceMethod} is null) or (${table.validTo} is not null and ${table.endProvenanceSource} = btrim(${table.endProvenanceSource}) and length(${table.endProvenanceSource}) > 0 and ${table.endProvenanceMethod} = btrim(${table.endProvenanceMethod}) and length(${table.endProvenanceMethod}) > 0))`,
+685:       ),
+686:       ...tenantLegalEntityRlsPolicies('party_role_periods_scope', table.tenantId, table.legalEntityId),
+687:     ],
+688:   ),
+689: );
+690: 
+691: export const counterpartyAdminReadModels = enableGovernedRls(
+692:   partySchema.table(
+693:     'counterparty_admin_read_models',
+694:     {
+695:       counterpartyId: uuid('counterparty_id').primaryKey(),
+696:       tenantId: uuid('tenant_id').notNull(),
+697:       legalEntityId: uuid('legal_entity_id').notNull(),
+698:       storedPartyId: uuid('stored_party_id').notNull(),
+699:       createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+700:       archivedAt: timestamp('archived_at', { withTimezone: true }),
+701:     },
+702:     (table) => [
+703:       unique('party_counterparty_admin_models_tenant_id_uk').on(table.tenantId, table.counterpartyId),
+704:       foreignKey({
+705:         columns: [table.tenantId, table.counterpartyId, table.legalEntityId, table.storedPartyId],
+706:         foreignColumns: [
+707:           counterparties.tenantId,
+708:           counterparties.counterpartyId,
+709:           counterparties.legalEntityId,
+710:           counterparties.partyId,
+711:         ],
+712:         name: 'party_counterparty_admin_model_source_fk',
+713:       }).onDelete('restrict'),
+714:       foreignKey({
+715:         columns: [table.tenantId, table.storedPartyId],
+716:         foreignColumns: [parties.tenantId, parties.partyId],
+717:         name: 'party_counterparty_admin_model_party_fk',
+718:       }).onDelete('restrict'),
+719:       ...tenantRlsPolicies('counterparty_admin_read_models_tenant', table.tenantId),
+720:     ],
+721:   ),
+722: );
+723: 
+724: export const counterpartyRoleAdminReadModels = enableGovernedRls(
+725:   partySchema.table(
+726:     'counterparty_role_admin_read_models',
+727:     {
+728:       rolePeriodId: uuid('role_period_id').primaryKey(),
+729:       tenantId: uuid('tenant_id').notNull(),
+730:       counterpartyId: uuid('counterparty_id').notNull(),
+731:       roleType: text('role_type').notNull(),
+732:       addReason: text('add_reason').notNull(),
+733:       addEvidenceRefs: jsonb('add_evidence_refs').$type<readonly string[]>().notNull(),
+734:       validFrom: validFrom(),
+735:       validTo: validTo(),
+736:       recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
+737:       state: text('state').notNull(),
+738:       endReason: text('end_reason'),
+739:       endProvenanceSource: text('end_provenance_source'),
+740:       endProvenanceMethod: text('end_provenance_method'),
+741:       endEvidenceRefs: jsonb('end_evidence_refs').$type<readonly string[]>(),
+742:       provenanceSource: text('provenance_source').notNull(),
+743:       provenanceMethod: text('provenance_method').notNull(),
+744:     },
+745:     (table) => [
+746:       unique('party_counterparty_role_admin_models_tenant_id_uk').on(table.tenantId, table.rolePeriodId),
+747:       foreignKey({
+748:         columns: [table.tenantId, table.counterpartyId, table.rolePeriodId],
+749:         foreignColumns: [
+750:           counterpartyRolePeriods.tenantId,
+751:           counterpartyRolePeriods.counterpartyId,
+752:           counterpartyRolePeriods.rolePeriodId,
+753:         ],
+754:         name: 'party_counterparty_role_admin_model_source_fk',
+755:       }).onDelete('restrict'),
+756:       foreignKey({
+757:         columns: [table.tenantId, table.counterpartyId],
+758:         foreignColumns: [counterpartyAdminReadModels.tenantId, counterpartyAdminReadModels.counterpartyId],
+759:         name: 'party_counterparty_role_admin_model_counterparty_fk',
+760:       }).onDelete('restrict'),
+761:       index('party_counterparty_role_admin_models_history_idx').on(
+762:         table.tenantId,
+763:         table.counterpartyId,
+764:         table.validFrom,
+765:         table.roleType,
+766:       ),
+767:       check('party_counterparty_role_admin_models_type_ck', sql`${table.roleType} in ('CUSTOMER', 'SUPPLIER')`),
+768:       check(
+769:         'party_counterparty_role_admin_models_state_ck',
+770:         sql`${table.state} in ('ACTIVE', 'ENDED', 'SUPERSEDED', 'RETRACTED', 'DISPUTED')`,
+771:       ),
+772:       check(
+773:         'party_counterparty_role_admin_models_interval_ck',
+774:         sql`${table.validTo} is null or ${table.validTo} >= ${table.validFrom}`,
+775:       ),
+776:       check(
+777:         'party_counterparty_role_admin_models_add_evidence_ck',
+778:         sql`${table.addReason} = btrim(${table.addReason}) and length(${table.addReason}) > 0 and jsonb_typeof(${table.addEvidenceRefs}) = 'array' and jsonb_array_length(${table.addEvidenceRefs}) between 1 and 32`,
+779:       ),
+780:       check(
+781:         'party_counterparty_role_admin_models_end_evidence_ck',
+782:         sql`(${table.validTo} is null and ${table.endReason} is null and ${table.endProvenanceSource} is null and ${table.endProvenanceMethod} is null and ${table.endEvidenceRefs} is null) or (${table.validTo} is not null and length(btrim(${table.endReason})) > 0 and length(btrim(${table.endProvenanceSource})) > 0 and length(btrim(${table.endProvenanceMethod})) > 0 and jsonb_typeof(${table.endEvidenceRefs}) = 'array' and jsonb_array_length(${table.endEvidenceRefs}) between 1 and 32)`,
+783:       ),
+784:       ...tenantRlsPolicies('counterparty_role_admin_read_models_tenant', table.tenantId),
+785:     ],
+786:   ),
+787: );
+788: 
+789: export const duplicateCandidateCases = enableGovernedRls(
+790:   partySchema.table(
+791:     'duplicate_candidate_cases',
+792:     {
+793:       candidateCaseId: uuid('candidate_case_id').defaultRandom().primaryKey(),
+794:       tenantId: uuid('tenant_id').notNull(),
+795:       candidateFingerprint: text('candidate_fingerprint').notNull(),
+796:       evaluationFingerprint: text('evaluation_fingerprint').notNull(),
+797:       priorCandidateCaseId: uuid('prior_candidate_case_id'),
+798:       candidateSnapshot: jsonb('candidate_snapshot').$type<PartyCandidateSnapshot>().notNull(),
+799:       evaluatedEvidence: jsonb('evaluated_evidence').$type<readonly PartyEvidenceExplanation[]>().notNull(),
+800:       matchRuleVersion: text('match_rule_version').notNull(),
+801:       lifecycleState: text('lifecycle_state').default('OPEN').notNull(),
+802:       revision: integer('revision').default(1).notNull(),
+803:       assignedPrincipalId: uuid('assigned_principal_id'),
+804:       resolutionOutcome: text('resolution_outcome'),
+805:       selectedPartyId: uuid('selected_party_id'),
+806:       resolutionActionInvocationId: uuid('resolution_action_invocation_id'),
+807:       resolutionReason: text('resolution_reason'),
+808:       resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+809:       createdAt: createdAt(),
+810:       updatedAt: updatedAt(),
+811:     },
+812:     (table) => [
+813:       unique('party_duplicate_cases_tenant_id_uk').on(table.tenantId, table.candidateCaseId),
+814:       uniqueIndex('party_duplicate_cases_fingerprint_uk')
+815:         .on(table.tenantId, table.evaluationFingerprint, table.matchRuleVersion)
+816:         .where(sql`${table.lifecycleState} in ('OPEN', 'NEEDS_EVIDENCE')`),
+817:       index('party_duplicate_cases_input_history_idx').on(table.tenantId, table.candidateFingerprint, table.createdAt),
+818:       foreignKey({
+819:         columns: [table.tenantId, table.priorCandidateCaseId],
+820:         foreignColumns: [table.tenantId, table.candidateCaseId],
+821:         name: 'party_duplicate_cases_prior_case_fk',
+822:       }).onDelete('restrict'),
+823:       check(
+824:         'party_duplicate_cases_prior_case_ck',
+825:         sql`${table.priorCandidateCaseId} is null or ${table.priorCandidateCaseId} <> ${table.candidateCaseId}`,
+826:       ),
+827:       check('party_duplicate_cases_evaluation_fingerprint_ck', sql`${table.evaluationFingerprint} ~ '^[0-9a-f]{64}$'`),
+828:       foreignKey({
+829:         columns: [table.tenantId, table.selectedPartyId],
+830:         foreignColumns: [parties.tenantId, parties.partyId],
+831:         name: 'party_duplicate_cases_selected_party_fk',
+832:       }).onDelete('restrict'),
+833:       check('party_duplicate_cases_fingerprint_ck', sql`${table.candidateFingerprint} ~ '^[0-9a-f]{64}$'`),
+834:       check(
+835:         'party_duplicate_cases_snapshot_ck',
+836:         sql`coalesce(jsonb_typeof(${table.candidateSnapshot}), '') = 'object' and coalesce(jsonb_typeof(${table.candidateSnapshot}->'names'), '') = 'array' and jsonb_array_length(${table.candidateSnapshot}->'names') <= 32 and coalesce(jsonb_typeof(${table.candidateSnapshot}->'provenance'), '') = 'object' and coalesce(length(btrim(${table.candidateSnapshot}->'provenance'->>'source')), 0) between 1 and 500 and coalesce(length(btrim(${table.candidateSnapshot}->'provenance'->>'method')), 0) between 1 and 500 and coalesce(${table.candidateSnapshot}->>'validFrom', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$'`,
+837:       ),
+838:       check('party_duplicate_cases_revision_ck', sql`${table.revision} > 0`),
+839:       check(
+840:         'party_duplicate_cases_lifecycle_ck',
+841:         sql`${table.lifecycleState} in ('OPEN', 'NEEDS_EVIDENCE', 'RESOLVED', 'DISMISSED')`,
+842:       ),
+843:       check(
+844:         'party_duplicate_cases_resolution_ck',
+845:         sql`${table.resolutionOutcome} is null or ${table.resolutionOutcome} in ('MATCH_EXISTING', 'CREATE_NEW', 'CORRECT_CLAIM_AND_MATCH', 'NEEDS_EVIDENCE', 'DISMISSED_AS_NON_SUBJECT', 'CONFIRMED_DUPLICATE_PARTIES')`,
+846:       ),
+847:       ...tenantRlsPolicies('party_duplicate_cases_tenant', table.tenantId),
+848:     ],
+849:   ),
+850: );
+851: 
+852: export const duplicateCandidateCaseParties = enableGovernedRls(
+853:   partySchema.table(
+854:     'duplicate_candidate_case_parties',
+855:     {
+856:       candidateCasePartyId: uuid('candidate_case_party_id').defaultRandom().primaryKey(),
+857:       tenantId: uuid('tenant_id').notNull(),
+858:       candidateCaseId: uuid('candidate_case_id').notNull(),
+859:       partyId: uuid('party_id').notNull(),
+860:       rank: integer('rank').notNull(),
+861:       evidenceExplanation: jsonb('evidence_explanation').$type<PartyEvidenceExplanation>().notNull(),
+862:     },
+863:     (table) => [
+864:       unique('party_case_parties_tenant_id_uk').on(table.tenantId, table.candidateCasePartyId),
+865:       unique('party_case_parties_candidate_party_uk').on(table.tenantId, table.candidateCaseId, table.partyId),
+866:       foreignKey({
+867:         columns: [table.tenantId, table.candidateCaseId],
+868:         foreignColumns: [duplicateCandidateCases.tenantId, duplicateCandidateCases.candidateCaseId],
+869:         name: 'party_case_parties_tenant_case_fk',
+870:       }).onDelete('restrict'),
+871:       foreignKey({
+872:         columns: [table.tenantId, table.partyId],
+873:         foreignColumns: [parties.tenantId, parties.partyId],
+874:         name: 'party_duplicate_candidate_case_parties_tenant_party_fk',
+875:       }).onDelete('restrict'),
+876:       check('party_case_parties_rank_ck', sql`${table.rank} > 0`),
+877:       ...tenantRlsPolicies('party_case_parties_tenant', table.tenantId),
+878:     ],
+879:   ),
+880: );
+881: 
+882: export const partyMatchDecisions = enableGovernedRls(
+883:   partySchema.table(
+884:     'party_match_decisions',
+885:     {
+886:       matchDecisionId: uuid('match_decision_id').defaultRandom().primaryKey(),
+887:       tenantId: uuid('tenant_id').notNull(),
+888:       actionInvocationId: uuid('action_invocation_id').notNull(),
+889:       candidateFingerprint: text('candidate_fingerprint').notNull(),
+890:       matchRuleVersion: text('match_rule_version').notNull(),
+891:       operation: text('operation').notNull().default('LEGACY'),
+892:       committedCreateOutcome: text('committed_create_outcome'),
+893:       evidenceEvaluation: jsonb('evidence_evaluation').$type<PartyEvidenceEvaluation>(),
+894:       outcome: text('outcome').notNull(),
+895:       partyId: uuid('party_id'),
+896:       candidateCaseId: uuid('candidate_case_id'),
+897:       evidenceExplanation: jsonb('evidence_explanation').$type<readonly PartyEvidenceExplanation[]>().notNull(),
+898:       decidedAt: timestamp('decided_at', { withTimezone: true }).defaultNow().notNull(),
+899:     },
+900:     (table) => [
+901:       unique('party_match_decisions_tenant_id_uk').on(table.tenantId, table.matchDecisionId),
+902:       unique('party_match_decisions_action_invocation_uk').on(table.tenantId, table.actionInvocationId),
+903:       foreignKey({
+904:         columns: [table.tenantId, table.partyId],
+905:         foreignColumns: [parties.tenantId, parties.partyId],
+906:         name: 'party_match_decisions_tenant_party_fk',
+907:       }).onDelete('restrict'),
+908:       foreignKey({
+909:         columns: [table.tenantId, table.candidateCaseId],
+910:         foreignColumns: [duplicateCandidateCases.tenantId, duplicateCandidateCases.candidateCaseId],
+911:         name: 'party_match_decisions_tenant_case_fk',
+912:       }).onDelete('restrict'),
+913:       check('party_match_decisions_fingerprint_ck', sql`${table.candidateFingerprint} ~ '^[0-9a-f]{64}$'`),
+914:       check(
+915:         'party_match_decisions_outcome_ck',
+916:         sql`${table.outcome} in ('CREATED', 'MATCHED', 'NO_MATCH', 'AMBIGUOUS')`,
+917:       ),
+918:       check(
+919:         'party_match_decisions_result_ck',
+920:         sql`(${table.outcome} in ('CREATED', 'MATCHED') and ${table.partyId} is not null and ${table.candidateCaseId} is null) or (${table.outcome} = 'AMBIGUOUS' and ${table.partyId} is null and ${table.candidateCaseId} is not null) or (${table.outcome} = 'NO_MATCH' and ${table.partyId} is null and ${table.candidateCaseId} is null)`,
+921:       ),
+922:       check(
+923:         'party_match_decisions_operation_ck',
+924:         sql`${table.operation} in ('CREATE', 'MATCH', 'REVIEW_MATCH', 'REVIEW_CREATE', 'LIFECYCLE', 'LEGACY')`,
+925:       ),
+926:       check(
+927:         'party_match_decisions_create_result_ck',
+928:         sql`case when ${table.operation} in ('CREATE', 'REVIEW_CREATE') then ${table.committedCreateOutcome} is not null and ${table.outcome} <> 'NO_MATCH' and ${table.committedCreateOutcome} = case when ${table.outcome} = 'MATCHED' then 'MATCHED_EXISTING' else ${table.outcome} end else ${table.committedCreateOutcome} is null end`,
+929:       ),
+930:       ...tenantRlsPolicies('party_match_decisions_tenant', table.tenantId),
+931:     ],
+932:   ),
+933: );
+934: 
+935: export const partyMerges = enableGovernedRls(
+936:   partySchema.table(
+937:     'party_merges',
+938:     {
+939:       mergeId: uuid('merge_id').defaultRandom().primaryKey(),
+940:       tenantId: uuid('tenant_id').notNull(),
+941:       survivorPartyId: uuid('survivor_party_id').notNull(),
+942:       status: text('status').notNull(),
+943:       policyVersion: text('policy_version').notNull(),
+944:       readinessEvidence: jsonb('readiness_evidence').$type<PartyMergeReadinessEvidence>().notNull(),
+945:       createdAt: createdAt(),
+946:     },
+947:     (table) => [
+948:       unique('party_merges_tenant_id_uk').on(table.tenantId, table.mergeId),
+949:       foreignKey({
+950:         columns: [table.tenantId, table.survivorPartyId],
+951:         foreignColumns: [parties.tenantId, parties.partyId],
+952:         name: 'party_merges_tenant_survivor_fk',
+953:       }).onDelete('restrict'),
+954:       check('party_merges_status_ck', sql`${table.status} in ('PREPARED', 'BLOCKED')`),
+955:       check(
+956:         'party_merges_prepared_evidence_ck',
+957:         sql`
+958:         coalesce((jsonb_typeof(${table.readinessEvidence}) = 'object'
+959:         and octet_length(${table.readinessEvidence}::text) <= 65536
+960:         and ${table.readinessEvidence}->'version' = '1'::jsonb
+961:         and coalesce(length(btrim(${table.readinessEvidence}->>'confirmedDuplicateDecisionId')), 0) between 1 and 300
+962:         and coalesce(length(btrim(${table.readinessEvidence}->>'decisionActorPrincipalId')), 0) between 1 and 300
+963:         and coalesce(length(btrim(${table.readinessEvidence}->>'selectionPolicyVersion')), 0) between 1 and 300
+964:         and coalesce(${table.readinessEvidence}->>'selectionReason', '') in ('AUTHORITATIVE_EVIDENCE', 'REFERENCE_STABILITY', 'LIFECYCLE', 'DATA_COMPLETENESS', 'CREATION_AGE', 'STABLE_RESOURCE_IDENTITY')
+965:         and coalesce(jsonb_typeof(${table.readinessEvidence}->'absorbedPartyRefs'), '') = 'array'
+966:         and jsonb_array_length(${table.readinessEvidence}->'absorbedPartyRefs') between 1 and 100
+967:         and coalesce(jsonb_typeof(${table.readinessEvidence}->'selectionEvidenceChain'), '') = 'array'
+968:         and jsonb_array_length(${table.readinessEvidence}->'selectionEvidenceChain') between 3 and 8
+969:         and not jsonb_path_exists(${table.readinessEvidence}->'selectionEvidenceChain', '$[*] ? (!exists(@.candidateSnapshots) || @.candidateSnapshots.type() != "array" || @.candidateSnapshots.size() < 2)')
+970:         and not jsonb_path_exists(${table.readinessEvidence}->'absorbedPartyRefs', '$[*] ? (!exists(@.tenantId) || !exists(@.resourceId) || @.tenantId != $tenant || @.resourceId == $survivor || @.moduleId != "party.registry" || @.resourceType != "party.registry.party")', jsonb_build_object('tenant', ${table.tenantId}::text, 'survivor', ${table.survivorPartyId}::text))
+971:         and ${table.readinessEvidence}->'selectionEvidenceChain'->0->>'criterion' = 'CONFIRMED_DUPLICATE_SET'
+972:         and ${table.readinessEvidence}->'selectionEvidenceChain'->1->>'criterion' = 'IDENTITY_SAFETY'
+973:         and ${table.readinessEvidence}->'selectionEvidenceChain'->-1->>'criterion' = ${table.readinessEvidence}->>'selectionReason'
+974:         and ${table.readinessEvidence}->'selectionEvidenceChain'->-1->'winnerPartyRef'->>'resourceId' = ${table.survivorPartyId}::text
+975:         and ${table.readinessEvidence}->'selectionEvidenceChain'->-1->'winnerPartyRef'->>'tenantId' = ${table.tenantId}::text
+976:         ), false)
+977:       `,
+978:       ),
+979:       ...tenantRlsPolicies('party_merges_tenant', table.tenantId),
+980:     ],
+981:   ),
+982: );
+983: 
+984: export const partyAliases = enableGovernedRls(
+985:   partySchema.table(
+986:     'party_aliases',
+987:     {
+988:       partyAliasId: uuid('party_alias_id').defaultRandom().primaryKey(),
+989:       tenantId: uuid('tenant_id').notNull(),
+990:       aliasPartyId: uuid('alias_party_id').notNull(),
+991:       canonicalPartyId: uuid('canonical_party_id').notNull(),
+992:       mergeId: uuid('merge_id').notNull(),
+993:       createdAt: createdAt(),
+994:     },
+995:     (table) => [
+996:       unique('party_aliases_tenant_id_uk').on(table.tenantId, table.partyAliasId),
+997:       unique('party_aliases_alias_uk').on(table.tenantId, table.aliasPartyId),
+998:       foreignKey({
+999:         columns: [table.tenantId, table.aliasPartyId],
+1000:         foreignColumns: [parties.tenantId, parties.partyId],
+1001:         name: 'party_aliases_tenant_alias_fk',
+1002:       }).onDelete('restrict'),
+1003:       foreignKey({
+1004:         columns: [table.tenantId, table.canonicalPartyId],
+1005:         foreignColumns: [parties.tenantId, parties.partyId],
+1006:         name: 'party_aliases_tenant_canonical_fk',
+1007:       }).onDelete('restrict'),
+1008:       foreignKey({
+1009:         columns: [table.tenantId, table.mergeId],
+1010:         foreignColumns: [partyMerges.tenantId, partyMerges.mergeId],
+1011:         name: 'party_aliases_tenant_merge_fk',
+1012:       }).onDelete('restrict'),
+1013:       check('party_aliases_not_self_ck', sql`${table.aliasPartyId} <> ${table.canonicalPartyId}`),
+1014:       ...tenantRlsPolicies('party_aliases_tenant', table.tenantId),
+1015:     ],
+1016:   ),
+1017: );
+1018: 
+1019: export const partyCorrections = enableGovernedRls(
+1020:   partySchema.table(
+1021:     'party_corrections',
+1022:     {
+1023:       correctionId: uuid('correction_id').defaultRandom().primaryKey(),
+1024:       tenantId: uuid('tenant_id').notNull(),
+1025:       partyId: uuid('party_id').notNull(),
+1026:       partyFactAssertionId: uuid('party_fact_assertion_id'),
+1027:       officialIdentifierId: uuid('official_identifier_id'),
+1028:       contactPointId: uuid('contact_point_id'),
+1029:       relationshipId: uuid('relationship_id'),
+1030:       replacementPartyFactAssertionId: uuid('replacement_party_fact_assertion_id'),
+1031:       replacementOfficialIdentifierId: uuid('replacement_official_identifier_id'),
+1032:       replacementContactPointId: uuid('replacement_contact_point_id'),
+1033:       replacementRelationshipId: uuid('replacement_relationship_id'),
+1034:       reason: text('reason').notNull(),
+1035:       evidenceRefs: jsonb('evidence_refs').$type<readonly string[]>().notNull(),
+1036:       actingPrincipalId: uuid('acting_principal_id').notNull(),
+1037:       approvingPrincipalId: uuid('approving_principal_id'),
+1038:       actionInvocationId: uuid('action_invocation_id').notNull(),
+1039:       policyVersion: text('policy_version').notNull(),
+1040:       recordedAt: recordedAt(),
+1041:     },
+1042:     (table) => [
+1043:       unique('party_corrections_tenant_id_uk').on(table.tenantId, table.correctionId),
+1044:       unique('party_corrections_action_invocation_uk').on(table.tenantId, table.actionInvocationId),
+1045:       foreignKey({
+1046:         columns: [table.tenantId, table.partyId],
+1047:         foreignColumns: [parties.tenantId, parties.partyId],
+1048:         name: 'party_corrections_tenant_party_fk',
+1049:       }).onDelete('restrict'),
+1050:       foreignKey({
+1051:         columns: [table.tenantId, table.partyFactAssertionId],
+1052:         foreignColumns: [partyFactAssertions.tenantId, partyFactAssertions.assertionId],
+1053:         name: 'party_corrections_tenant_fact_fk',
+1054:       }).onDelete('restrict'),
+1055:       foreignKey({
+1056:         columns: [table.tenantId, table.officialIdentifierId],
+1057:         foreignColumns: [partyOfficialIdentifiers.tenantId, partyOfficialIdentifiers.officialIdentifierId],
+1058:         name: 'party_corrections_tenant_identifier_fk',
+1059:       }).onDelete('restrict'),
+1060:       foreignKey({
+1061:         columns: [table.tenantId, table.contactPointId],
+1062:         foreignColumns: [partyContactPoints.tenantId, partyContactPoints.contactPointId],
+1063:         name: 'party_corrections_tenant_contact_fk',
+1064:       }).onDelete('restrict'),
+1065:       foreignKey({
+1066:         columns: [table.tenantId, table.relationshipId],
+1067:         foreignColumns: [partyRelationships.tenantId, partyRelationships.relationshipId],
+1068:         name: 'party_corrections_tenant_relationship_fk',
+1069:       }).onDelete('restrict'),
+1070:       foreignKey({
+1071:         columns: [table.tenantId, table.replacementPartyFactAssertionId],
+1072:         foreignColumns: [partyFactAssertions.tenantId, partyFactAssertions.assertionId],
+1073:         name: 'party_corrections_tenant_replacement_fact_fk',
+1074:       }).onDelete('restrict'),
+1075:       foreignKey({
+1076:         columns: [table.tenantId, table.replacementOfficialIdentifierId],
+1077:         foreignColumns: [partyOfficialIdentifiers.tenantId, partyOfficialIdentifiers.officialIdentifierId],
+1078:         name: 'party_corrections_tenant_replacement_id_fk',
+1079:       }).onDelete('restrict'),
+1080:       foreignKey({
+1081:         columns: [table.tenantId, table.replacementContactPointId],
+1082:         foreignColumns: [partyContactPoints.tenantId, partyContactPoints.contactPointId],
+1083:         name: 'party_corrections_tenant_replacement_contact_fk',
+1084:       }).onDelete('restrict'),
+1085:       foreignKey({
+1086:         columns: [table.tenantId, table.replacementRelationshipId],
+1087:         foreignColumns: [partyRelationships.tenantId, partyRelationships.relationshipId],
+1088:         name: 'party_corrections_tenant_replacement_rel_fk',
+1089:       }).onDelete('restrict'),
+1090:       check(
+1091:         'party_corrections_target_ck',
+1092:         sql`num_nonnulls(${table.partyFactAssertionId}, ${table.officialIdentifierId}, ${table.contactPointId}, ${table.relationshipId}) = 1`,
+1093:       ),
+1094:       check(
+1095:         'party_corrections_replacement_ck',
+1096:         sql`num_nonnulls(${table.replacementPartyFactAssertionId}, ${table.replacementOfficialIdentifierId}, ${table.replacementContactPointId}, ${table.replacementRelationshipId}) <= 1`,
+1097:       ),
+1098:       check(
+1099:         'party_corrections_reason_ck',
+1100:         sql`${table.reason} = btrim(${table.reason}) and length(${table.reason}) > 0`,
+1101:       ),
+1102:       ...tenantRlsPolicies('party_corrections_tenant', table.tenantId),
+1103:     ],
+1104:   ),
+1105: );
+1106: 
+1107: /** Immutable owner receipt committed atomically with the exact Privacy Measure effect. */
+1108: export const privacyMeasureExecutions = enableGovernedRls(
+1109:   partySchema.table(
+1110:     'privacy_measure_executions',
+1111:     {
+1112:       outcomeId: uuid('outcome_id').primaryKey(),
+1113:       tenantId: uuid('tenant_id').notNull(),
+1114:       legalEntityId: uuid('legal_entity_id').notNull(),
+1115:       measureId: text('measure_id').notNull(),
+1116:       taskId: text('task_id').notNull(),
+1117:       owningCapability: text('owning_capability').notNull(),
+1118:       idempotencyKey: text('idempotency_key').notNull(),
+1119:       sourceDecisionRef: text('source_decision_ref').notNull(),
+1120:       sourceDecisionRevision: integer('source_decision_revision').notNull(),
+1121:       handoffFingerprint: text('handoff_fingerprint').notNull(),
+1122:       handoff: jsonb('handoff').$type<PrivacyMeasureHandoff>().notNull(),
+1123:       outcome: jsonb('outcome').$type<OwnerExecutionOutcome>().notNull(),
+1124:       actionInvocationId: uuid('action_invocation_id').notNull(),
+1125:       actorPrincipalId: uuid('actor_principal_id').notNull(),
+1126:       occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+1127:       recordedAt: recordedAt(),
+1128:     },
+1129:     (table) => [
+1130:       unique('party_privacy_measure_executions_scope_outcome_uk').on(
+1131:         table.tenantId,
+1132:         table.legalEntityId,
+1133:         table.outcomeId,
+1134:       ),
+1135:       unique('party_privacy_measure_executions_idempotency_uk').on(
+1136:         table.tenantId,
+1137:         table.legalEntityId,
+1138:         table.idempotencyKey,
+1139:       ),
+1140:       unique('party_privacy_measure_executions_measure_owner_uk').on(
+1141:         table.tenantId,
+1142:         table.legalEntityId,
+1143:         table.measureId,
+1144:         table.owningCapability,
+1145:       ),
+1146:       check('party_privacy_measure_executions_revision_ck', sql`${table.sourceDecisionRevision} > 0`),
+1147:       check('party_privacy_measure_executions_handoff_ck', sql`jsonb_typeof(${table.handoff}) = 'object'`),
+1148:       check('party_privacy_measure_executions_outcome_ck', sql`jsonb_typeof(${table.outcome}) = 'object'`),
+1149:       check('party_privacy_measure_executions_fingerprint_ck', sql`${table.handoffFingerprint} ~ '^[a-f0-9]{64}$'`),
+1150:       ...tenantLegalEntityRlsPolicies('party_privacy_measure_executions_scope', table.tenantId, table.legalEntityId),
+1151:     ],
+1152:   ),
+1153: );
+1154: 
+1155: export const partyDatabaseSchema = {
+1156:   counterparties,
+1157:   counterpartyAdminReadModels,
+1158:   counterpartyRoleAdminReadModels,
+1159:   counterpartyRolePeriods,
+1160:   duplicateCandidateCaseParties,
+1161:   duplicateCandidateCases,
+1162:   parties,
+1163:   partyAliases,
+1164:   partyContactPointPurposes,
+1165:   partyContactPoints,
+1166:   partyCorrections,
+1167:   partyFactAssertions,
+1168:   partyIdentifierClaims,
+1169:   partyMatchDecisions,
+1170:   partyMerges,
+1171:   partyOfficialIdentifiers,
+1172:   partyRelationships,
+1173:   privacyMeasureExecutions,
+1174: } as const;
+1175: 
+1176: export const PARTY_TABLES = [
+1177:   counterparties,
+1178:   counterpartyAdminReadModels,
+1179:   counterpartyRoleAdminReadModels,
+1180:   counterpartyRolePeriods,
+1181:   duplicateCandidateCaseParties,
+1182:   duplicateCandidateCases,
+1183:   parties,
+1184:   partyAliases,
+1185:   partyContactPointPurposes,
+1186:   partyContactPoints,
+1187:   partyCorrections,
+1188:   partyFactAssertions,
+1189:   partyIdentifierClaims,
+1190:   partyMatchDecisions,
+1191:   partyMerges,
+1192:   partyOfficialIdentifiers,
+1193:   partyRelationships,
+1194:   privacyMeasureExecutions,
+1195: ] as const;
+1196: 
+1197: export type PartyRecord = typeof parties.$inferSelect;
+1198: export type NewPartyRecord = typeof parties.$inferInsert;
+1199: export type PartyFactAssertionRecord = typeof partyFactAssertions.$inferSelect;
+1200: export type NewPartyFactAssertionRecord = typeof partyFactAssertions.$inferInsert;
+1201: export type PartyOfficialIdentifierRecord = typeof partyOfficialIdentifiers.$inferSelect;
+1202: export type NewPartyOfficialIdentifierRecord = typeof partyOfficialIdentifiers.$inferInsert;
+1203: export type PartyContactPointRecord = typeof partyContactPoints.$inferSelect;
+1204: export type NewPartyContactPointRecord = typeof partyContactPoints.$inferInsert;
+1205: export type PartyRelationshipRecord = typeof partyRelationships.$inferSelect;
+1206: export type NewPartyRelationshipRecord = typeof partyRelationships.$inferInsert;
+1207: export type CounterpartyRecord = typeof counterparties.$inferSelect;
+1208: export type NewCounterpartyRecord = typeof counterparties.$inferInsert;
+1209: 
+1210: /** Relational Queries v2 entry point for the Party Registry owner. */
+1211: export const partyRelations = defineRelations(partyDatabaseSchema);

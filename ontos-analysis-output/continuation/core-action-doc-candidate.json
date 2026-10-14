@@ -1,0 +1,114 @@
+{
+  "candidate_id": "CORE-ACTION-DOC-01",
+  "title": "Core Action guide stále slibuje samostatně uložený přechod do running, aktuální runtime jej rollbackuje s business transakcí",
+  "summary": "ACTIONS.md popisuje durable received→running před business transakcí. Aktuální runtime pouze oznámí stage a stav running zapisuje až uvnitř owner-authorized business transakce. Po definite rollback může být původně received invocation znovu received i po spuštění handleru.",
+  "type": "Dokumentační rozpor v již dodaném Core lifecycle; nejde o tvrzení druhého committed effectu.",
+  "domains": [
+    "Core",
+    "owner-local Action consumers"
+  ],
+  "issues": [
+    254,
+    97,
+    374
+  ],
+  "flow": "Action descriptor → Core runAction → scoped business transaction → invocation persistence/commit resolution",
+  "history": [
+    {
+      "source": "ACTIONS.md current invocation lifecycle",
+      "rule": "Step9 transition independently; Step10 open tx afterwards."
+    },
+    {
+      "source": "PR618/commit55c53375667286003938d4ae369f7bb36819ccfa",
+      "rule": "Owner authorization overlay moved running transition into owner-authorized transaction; doc did not follow."
+    },
+    {
+      "source": "#97 confirmed decision",
+      "rule": "Core owns effect deduplication, not arbitrary result replay. This candidate does not dispute that split."
+    }
+  ],
+  "conflicting_assertions": [
+    "ACTIONS.md L42 says persist received→running independently before tx.",
+    "runtime L1771–1774 only notifies invocation_running stage; L1848–1863 passes scopedTransaction to transitionInvocationToRunning after transaction-local owner auth."
+  ],
+  "evidence": [
+    {
+      "kind": "code",
+      "path": "app/docs/architecture/ACTIONS.md",
+      "symbol": "Invocation Lifecycle steps 1–10",
+      "lines": "33–43",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md#L33-L43",
+      "quote": "\n1. Decode the request and validate its structural input schema. A decoding or structural validation failure does not create an Action Invocation Log and does not enter the Action lifecycle. The Action handler remains responsible for domain invariants and may return a typed domain rejection.\n2. Resolve and validate trusted tenant, legal-entity, principal, authentication, and correlation context separately from the Action payload. A payload must never supply or override trusted identity. A Shell-user call crossing a MicroVertical seam obtains this context only after the receiving BFF verifies the Shell-issued EdDSA assertion for its exact topology app ID. The assertion proves authentication and context only; it grants no Action permission and carries no Policy decision or business payload.\n3. Acquire one request snapshot and gate the owning structured entrypoint before request hashing, invocation creation, SpiceDB, Policy, or private handler resolution. Definite denial creates no invocation/evidence; an unavailable check fails closed.\n4. Insert or resolve the Action Invocation Log outside and before the business transaction. The invocation is the durable idempotency anchor. If it cannot be persisted, stop processing with a typed infrastructure failure.\n5. Reject request-hash conflicts and treat an already `succeeded` invocation as committed without rerunning the handler or replaying a stored result.\n6. Enter the authentication boundary and check the Action permission through Core's SpiceDB service. The descriptor `actionKey` is losslessly encoded as `ak_` plus unpadded base64url for SpiceDB's restricted object-id alphabet; the trusted `principalId` remains the exact subject identifier.\n7. If permission allows, evaluate every referenced Policy sequentially and fail-fast in descriptor order. Policy input contains only the decoded payload, trusted principal context, sanitized transport/target metadata, and Action identity.\n8. If permission or a Policy denies, atomically finalize the still-`received` invocation as `rejected` outside the business transaction and return the corresponding typed denial. A permission-check or Policy-evaluation failure returns a sanitized typed error and leaves the invocation open for retry.\n9. Only after permission and all Policies allow, persist the accepted invocation transition from `received` to `running` independently so a definite business rollback leaves it open.\n10. Open the Core-owned transaction, lock and recheck the invocation, install and verify the transaction-local operational database scope, then lock the tenant and authoritatively recheck tenant `write` access. Only then may Core construct owner-local services, create the collector, resolve the private handler, and execute it. Competing requests may repeat read-only gates, but their handlers must never run concurrently."
+    },
+    {
+      "kind": "code",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "symbol": "authorizeAndEvaluatePolicies",
+      "lines": "1767–1784",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1767-L1784",
+      "quote": "    const authorizeAndEvaluatePolicies = Effect.fn('ActionRuntime.authorizeAndEvaluatePolicies')(\n      function* authorizeAndEvaluatePoliciesEffect() {\n        yield* authorizePermissions();\n        const allowedPolicies = yield* evaluatePolicies();\n        // Keep the public stage contract stable. The durable status transition happens inside the\n        // owner-authorized transaction below, after the transaction-local fence has passed.\n        notifyStage('invocation_running');\n        return allowedPolicies;\n      },\n    );\n    const allowedPolicies = yield* authorizeAndEvaluatePolicies();\n    const admittedCompositionRevision = yield* resolveCompositionRevision(principal);\n\n    const executeTransactionAndHandleExit = Effect.fn('ActionRuntime.executeTransactionAndHandleExit')(\n      function* executeTransactionAndHandleExitEffect() {\n        const transactionBodyCompleted = yield* Ref.make(false);\n        const transactionBodyExit = yield* Ref.make<Exit.Exit<unknown, unknown> | null>(null);\n        const transactionProgram: ("
+    },
+    {
+      "kind": "code",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "symbol": "executeTransaction running transition",
+      "lines": "1833–1865",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1833-L1865",
+      "quote": "          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);"
+    },
+    {
+      "kind": "code",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "symbol": "transitionInvocationToRunning",
+      "lines": "540–555",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L540-L555",
+      "quote": "  const transitionInvocationToRunning: ActionRepositoryService['transitionInvocationToRunning'] = Effect.fn(\n    'makeActionRepository.transitionInvocationToRunning',\n  )(function* transitionInvocationToRunningEffect(executor: ActionInvocationStateExecutor, invocationId: string) {\n    const failureReason = 'Unable to transition the Action invocation to running';\n    const transitioned = yield* executor\n      .update(actionInvocations)\n      .set({ status: 'running' })\n      .where(\n        and(\n          eq(actionInvocations.actionInvocationId, invocationId),\n          inArray(actionInvocations.status, ['received', 'running']),\n          isNull(actionInvocations.completedAt),\n        ),\n      )\n      .returning(invocationSelection)\n      .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));"
+    },
+    {
+      "kind": "history",
+      "url": "https://github.com/TechsioCZ/ontos/pull/618",
+      "commit": "55c53375667286003938d4ae369f7bb36819ccfa",
+      "snapshot": "continuation/action-running-change.txt",
+      "note": "Exact removed database.executor call and added scopedTransaction call."
+    }
+  ],
+  "expected_behavior": "Dokument guide má podle vlastního výslovného pravidla durable running i po business rollback. Kód používá jiný lifecycle. Audit neurčuje, která varianta má být cílová; obě zachovávají open invocation a idempotency anchor.",
+  "scenario": {
+    "preconditions": "Nová invocation, povolené permission/policies/owner overlay, funkční DB.",
+    "initial_state": "Independently created invocation status received, completedAt null.",
+    "steps": [
+      "Runtime announced invocation_running outside business tx.",
+      "Inside business tx sets status running and invokes handler.",
+      "Handler returns definite typed rejection and business tx rolls back.",
+      "Later commit resolution reads still-open invocation."
+    ]
+  },
+  "actual_behavior": "ODVOZENO Z KÓDU: status running se rollbackuje spolu s transaction. received neprokazuje, že handler nebyl spuštěn. resolveActionCommit správně vrací open pro received i running; samotná retry/effect deduplication tímto nálezem vyvrácena není.",
+  "verification_type": "ODVOZENO Z KÓDU + potvrzený textový rozpor; žádný test spuštěn.",
+  "impact": "PODMÍNĚNÁ PREDIKCE: pozdější operátorská interpretace, monitoring nebo návrh open-invocation support flow podle guide může nesprávně rozlišovat received a running. Není doložen aktuální consumer, který by tuto chybnou interpretaci prováděl.",
+  "interstage_importance": "General scanning, permanent failure finalization a support workflow jsou v guide explicitně deferred; budou stavět na popsaném lifecycle. Rozpor již existuje, ale dopad do budoucího consumeru je podmíněný.",
+  "severity": {
+    "level": "nízká",
+    "reason": "Dokumentační detail může zkreslit recovery/evidence interpretaci; aktuální open resolution i commit marker fungují pro oba stavy."
+  },
+  "confidence": {
+    "level": "vysoká pro rozdíl text/kód",
+    "reason": "Přímý scopedTransaction call a git diff; nízká jistota reálného operátorského dopadu."
+  },
+  "remediation": "V tomto úzkém hledání current architecture docs + root issues + PR618/97/374 nebyla nalezena samostatná doc náprava ani explicitní rozhodnutí, že guide step9 už neplatí. PR618 je změna implementace na pinned main, nikoli čekající oprava.",
+  "counterevidence": [
+    "Guide obecně říká leave invocation open; received i running jsou open, takže vyšší invariant není porušen.",
+    "Transaction lock stále serializuje handlers; succeeded marker atomically commits.",
+    "#97 nedává generic original-result replay promise.",
+    "committed rejection sentinel je úspěšná handler value, nikoli rollback-worthy failure; není součástí tohoto nálezu."
+  ],
+  "limitations": [
+    "Statický source audit; nebyly spuštěny runtime testy.",
+    "Není doložen aktuální monitoring/support consumer rozlišující tyto stavy.",
+    "Nemění ani nerozhoduje cílový lifecycle."
+  ]
+}

@@ -1,0 +1,163 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/party-registry/shared/domain/identity-contracts.ts
+
+00001 import { Brand, Schema } from 'effect';
+00002 
+00003 import { DuplicateCandidateCaseRefSchema } from '../resources/duplicate-candidate-case.ts';
+00004 import { PartyMatchDecisionRefSchema } from '../resources/party-match-decision.ts';
+00005 import { PartyRefSchema } from '../resources/party.ts';
+00006 import type { PartyRef } from '../resources/party.ts';
+00007 import { AresAppliedEvidenceSchema } from './ares-application.ts';
+00008 import { OfficialIdentifierInputSchema } from './identifier-contracts.ts';
+00009 
+00010 export const PartyTypeSchema = Schema.Literals(['PERSON', 'ORGANIZATION', 'UNRESOLVED']);
+00011 export type PartyType = typeof PartyTypeSchema.Type;
+00012 export const isPartyTypeEnrichment = (current: PartyType, requested: PartyType): boolean =>
+00013   current === requested || (current === 'UNRESOLVED' && requested !== 'UNRESOLVED');
+00014 export const IsoTimestampSchema = Schema.DateTimeUtcFromString;
+00015 export const PartyIdSchema = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('PartyId'));
+00016 export type PartyId = typeof PartyIdSchema.Type;
+00017 const PartySubjectKeySchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(200)).pipe(
+00018   Schema.brand('PartySubjectKey'),
+00019 );
+00020 export type PartySubjectKey = typeof PartySubjectKeySchema.Type;
+00021 export const partyIdFromString = Brand.nominal<PartyId>();
+00022 export const partySubjectKeyFromString = Brand.nominal<PartySubjectKey>();
+00023 export const PartyDisplayNameSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(300));
+00024 const ProvenanceSchema = Schema.Struct({
+00025   externalEvidence: Schema.optionalKey(AresAppliedEvidenceSchema),
+00026   method: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+00027   source: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+00028 });
+00029 
+00030 /** Evidence is an explicit attestation accepted by the authenticated owner Action. References
+00031  * locate supporting material; their spelling and a claimed provider label confer no authority.
+00032  * Provider-only and managed Legal Entity inputs are not supported attestation sources. */
+00033 export const PartySubjectEvidenceSchema = Schema.Struct({
+00034   basis: Schema.Literals(['DIRECT_INTERACTION', 'REVIEWED_DOCUMENT']),
+00035   evidenceRef: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+00036   kind: Schema.Literal('ACTOR_ATTESTATION'),
+00037   observedSubject: Schema.Literals([
+00038     'PERSON',
+00039     'ORGANIZATION',
+00040     'CONCRETE_SUBJECT',
+00041     'TECHNICAL_RECORD',
+00042     'MANAGED_LEGAL_ENTITY',
+00043   ]),
+00044   statement: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(1000)),
+00045   subjectKey: PartySubjectKeySchema,
+00046 });
+00047 export type PartySubjectEvidence = typeof PartySubjectEvidenceSchema.Type;
+00048 export const PartySubjectEvidenceListSchema = Schema.Array(PartySubjectEvidenceSchema).check(Schema.isMaxLength(32));
+00049 export const PartySubjectEligibilityVersion = 'party-concrete-subject.v1' as const;
+00050 export const PartyTypeRuleVersion = 'party-subject-type.v1' as const;
+00051 export const PartyEvidenceEvaluationSchema = Schema.Struct({
+00052   evidence: PartySubjectEvidenceListSchema,
+00053   reasonCode: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+00054   subjectEligibilityVersion: Schema.String,
+00055   subjectEligible: Schema.Boolean,
+00056   typeRuleVersion: Schema.String,
+00057   typeSupported: Schema.Boolean,
+00058 });
+00059 export type PartyEvidenceEvaluation = typeof PartyEvidenceEvaluationSchema.Type;
+00060 
+00061 export const PartyCandidateSchema = Schema.Struct({
+00062   displayName: Schema.optionalKey(PartyDisplayNameSchema),
+00063   evidenceRefs: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))).check(
+00064     Schema.isMaxLength(100),
+00065   ),
+00066   officialIdentifiers: Schema.Array(OfficialIdentifierInputSchema).check(Schema.isMaxLength(20)),
+00067   partyType: PartyTypeSchema,
+00068   provenance: ProvenanceSchema,
+00069   subjectEvidence: Schema.optionalKey(PartySubjectEvidenceListSchema),
+00070   validFrom: IsoTimestampSchema,
+00071 });
+00072 export type PartyCandidate = typeof PartyCandidateSchema.Type;
+00073 
+00074 export const PartySchema = Schema.Struct({
+00075   archivedAt: Schema.OptionFromNullOr(IsoTimestampSchema),
+00076   createdAt: IsoTimestampSchema,
+00077   displayName: Schema.OptionFromNullOr(PartyDisplayNameSchema),
+00078   partyRef: PartyRefSchema,
+00079   partyType: PartyTypeSchema,
+00080   revision: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThan(0)),
+00081   updatedAt: IsoTimestampSchema,
+00082 });
+00083 export type Party = typeof PartySchema.Type;
+00084 
+00085 export const makePartyRef = (tenantId: string, partyId: string): PartyRef => ({
+00086   moduleId: 'party.registry',
+00087   resourceId: partyId,
+00088   resourceType: 'party.registry.party',
+00089   tenantId,
+00090 });
+00091 
+00092 export const PartyCreateOutcomeSchema = Schema.Union([
+00093   Schema.Struct({
+00094     decisionRef: PartyMatchDecisionRefSchema,
+00095     outcome: Schema.Literal('CREATED'),
+00096     partyRef: PartyRefSchema,
+00097   }),
+00098   Schema.Struct({
+00099     decisionRef: PartyMatchDecisionRefSchema,
+00100     outcome: Schema.Literal('MATCHED_EXISTING'),
+00101     partyRef: PartyRefSchema,
+00102   }),
+00103   Schema.Struct({
+00104     caseRef: DuplicateCandidateCaseRefSchema,
+00105     decisionRef: PartyMatchDecisionRefSchema,
+00106     outcome: Schema.Literal('AMBIGUOUS'),
+00107   }),
+00108 ]);
+00109 export type PartyCreateOutcome = typeof PartyCreateOutcomeSchema.Type;
+00110 
+00111 const partyNotFoundFields = {
+00112   code: Schema.Literal('party_not_found'),
+00113   partyId: PartyIdSchema,
+00114   reason: Schema.String,
+00115 } as const;
+00116 const PartyNotFoundSchema = Schema.TaggedStruct('PartyNotFound', partyNotFoundFields);
+00117 export const PartyNotFound = Schema.TaggedError<typeof PartyNotFoundSchema.Type>()(
+00118   'PartyNotFound',
+00119   partyNotFoundFields,
+00120 );
+00121 export type PartyNotFoundError = InstanceType<typeof PartyNotFound>;
+00122 
+00123 const partyLifecycleConflictFields = {
+00124   code: Schema.Literal('party_lifecycle_conflict'),
+00125   reason: Schema.String,
+00126   requestedState: Schema.Literals(['ACTIVE', 'ARCHIVED']),
+00127 } as const;
+00128 const PartyLifecycleConflictSchema = Schema.TaggedStruct('PartyLifecycleConflict', partyLifecycleConflictFields);
+00129 export const PartyLifecycleConflict = Schema.TaggedError<typeof PartyLifecycleConflictSchema.Type>()(
+00130   'PartyLifecycleConflict',
+00131   partyLifecycleConflictFields,
+00132 );
+00133 
+00134 const partyEvidenceInsufficientFields = {
+00135   code: Schema.Literal('party_evidence_insufficient'),
+00136   reason: Schema.String,
+00137 } as const;
+00138 const PartyEvidenceInsufficientSchema = Schema.TaggedStruct(
+00139   'PartyEvidenceInsufficient',
+00140   partyEvidenceInsufficientFields,
+00141 );
+00142 export const PartyEvidenceInsufficient = Schema.TaggedError<typeof PartyEvidenceInsufficientSchema.Type>()(
+00143   'PartyEvidenceInsufficient',
+00144   partyEvidenceInsufficientFields,
+00145 );
+00146 export type PartyEvidenceInsufficientError = InstanceType<typeof PartyEvidenceInsufficient>;
+00147 
+00148 const partyPersistenceUnavailableFields = {
+00149   code: Schema.Literal('party_persistence_unavailable'),
+00150   reason: Schema.String,
+00151 } as const;
+00152 const PartyPersistenceUnavailableSchema = Schema.TaggedStruct(
+00153   'PartyPersistenceUnavailable',
+00154   partyPersistenceUnavailableFields,
+00155 );
+00156 export const PartyPersistenceUnavailable = Schema.TaggedError<typeof PartyPersistenceUnavailableSchema.Type>()(
+00157   'PartyPersistenceUnavailable',
+00158   partyPersistenceUnavailableFields,
+00159 );
+00160 export type PartyPersistenceUnavailableError = InstanceType<typeof PartyPersistenceUnavailable>;

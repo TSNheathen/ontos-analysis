@@ -1,0 +1,71 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/search-projection.ts
+1: import { Schema } from 'effect';
+2: 
+3: import {
+4:   AssortmentDiscoveryDisclosureContextSchema,
+5:   AssortmentDiscoveryDisclosureCoverageSchema,
+6: } from './disclosure-contracts.ts';
+7: import { CatalogProductRefSchema } from './decision-contracts.ts';
+8: 
+9: const contextEquivalence = Schema.toEquivalence(AssortmentDiscoveryDisclosureContextSchema);
+10: const productEquivalence = Schema.toEquivalence(CatalogProductRefSchema);
+11: 
+12: export class AssortmentSearchProjectionDuplicateSliceError extends Schema.TaggedError<AssortmentSearchProjectionDuplicateSliceError>()(
+13:   'AssortmentSearchProjectionDuplicateSliceError',
+14:   { code: Schema.Literal('DUPLICATE_PROJECTION_SLICE') },
+15: ) {}
+16: 
+17: /**
+18:  * This is a projection verification state, not an Assortment outcome or a
+19:  * claim about authoritative VISIBILITY currentness.
+20:  */
+21: export const AssortmentSearchProjectionVerificationSchema = Schema.Literals([
+22:   'ESTABLISHED',
+23:   'STALE',
+24:   'UNCERTAIN',
+25:   'UNVERIFIABLE',
+26:   'INVALIDATED',
+27: ]);
+28: 
+29: /** One Product's rebuildable disclosure allowance for one exact request context. */
+30: export const AssortmentSearchProjectionEntrySchema = Schema.Struct({
+31:   context: AssortmentDiscoveryDisclosureContextSchema,
+32:   coverage: AssortmentDiscoveryDisclosureCoverageSchema,
+33:   productRef: CatalogProductRefSchema,
+34:   verification: AssortmentSearchProjectionVerificationSchema,
+35: }).check(
+36:   Schema.makeFilter((entry) => {
+37:     const coverageState = entry.coverage.state;
+38:     const verificationMatchesCoverage =
+39:       coverageState === 'INVALIDATED' ? entry.verification === 'INVALIDATED' : entry.verification !== 'INVALIDATED';
+40:     const productMatchesCoverage = productEquivalence(entry.productRef, entry.coverage.productRef);
+41:     const contextMatchesCoverage = contextEquivalence(entry.context, entry.coverage.context);
+42:     return verificationMatchesCoverage && productMatchesCoverage && contextMatchesCoverage
+43:       ? undefined
+44:       : 'Projection entry must bind verification, Product, and coverage to one exact context';
+45:   }),
+46: );
+47: export type AssortmentSearchProjectionEntry = typeof AssortmentSearchProjectionEntrySchema.Type;
+48: 
+49: const projectionSliceMatches = (
+50:   left: Pick<AssortmentSearchProjectionEntry, 'context' | 'productRef'>,
+51:   right: Pick<AssortmentSearchProjectionEntry, 'context' | 'productRef'>,
+52: ): boolean => contextEquivalence(left.context, right.context) && productEquivalence(left.productRef, right.productRef);
+53: 
+54: /** Rebuildable owner-local state. No event offset, TTL, timestamp, index flag, or page count is included. */
+55: export const AssortmentSearchProjectionStateSchema = Schema.Struct({
+56:   entries: Schema.Array(AssortmentSearchProjectionEntrySchema),
+57: }).check(
+58:   Schema.makeFilter((state) =>
+59:     state.entries.every((entry, index) =>
+60:       state.entries.slice(0, index).every((previous) => !projectionSliceMatches(previous, entry)),
+61:     )
+62:       ? undefined
+63:       : 'Projection state may contain one entry per exact context and Product slice',
+64:   ),
+65: );
+66: export type AssortmentSearchProjectionState = typeof AssortmentSearchProjectionStateSchema.Type;
+67: 
+68: /** Shared exact-slice comparison for the projection service and its invalidation path. */
+69: export const isAssortmentSearchProjectionSlice = projectionSliceMatches;

@@ -1,0 +1,280 @@
+{
+  "candidate_id": "INV-C4-01",
+  "title": "Recovery již úspěšného Protection effectu odmítne legitimní Current AT_RISK revision jako OWNER_STATE_CONFLICT",
+  "type": "implementační rozpor effect recovery a monotonic Protection health lifecycle",
+  "scope": {
+    "domain": "Inventory",
+    "provider": "Podporovaná CorrectCatalogToStockBinding Action → Current Commitment Protection P2 AT_RISK; immutable effect ledger drží původní úspěšné establishment P1",
+    "consumer": "RecoverInventoryEffect public Action → reconcileTerminalOwner → applyProtectionResolution → Current owner repository",
+    "issue_branches": [
+      794,
+      814,
+      845,
+      846,
+      847,
+      851,
+      852,
+      857,
+      882
+    ],
+    "boundary": "Již terminal SUCCEEDED establishment ledger po podporované owner-local binding correction. Žádný nový backend effect, no Order/Fulfillment truth port; dnešní adapter unavailable větev se vůbec nevolá.",
+    "excluded": [
+      "ONT-AUD-0013 whole Release",
+      "ONT-AUD-0015 new Establish Action metadata intent replay",
+      "ONT-AUD-0033 source-assertion retry"
+    ]
+  },
+  "history": {
+    "root_url": "https://github.com/TechsioCZ/ontos/issues/794",
+    "leaf_urls": [
+      "https://github.com/TechsioCZ/ontos/issues/845",
+      "https://github.com/TechsioCZ/ontos/issues/846",
+      "https://github.com/TechsioCZ/ontos/issues/847",
+      "https://github.com/TechsioCZ/ontos/issues/882"
+    ],
+    "states_separate_from_implementation": "#845/#846/#847/#882 closed, specified/status:now jsou delivery stav; ne důkaz recovery correctness.",
+    "decisive_comments": [
+      "https://github.com/TechsioCZ/ontos/issues/845#issuecomment-5677368396",
+      "https://github.com/TechsioCZ/ontos/issues/846#issuecomment-5677379677",
+      "https://github.com/TechsioCZ/ontos/issues/847#issuecomment-5677391568"
+    ],
+    "remediation_history": "PR889 provedl production binding correction a AT_RISK propagation; current helper recovery prošel pozdějšími 32c5103706d5bbe63e6eb18e54a9d176da606d53 / 4907f904f36782aee2708a95b0e53e0b05036cbd owner-recovery opravami. PR1144 deklaruje native Confirmation/Protection recovery tests, ale neprokazuje tuto kombinaci terminal establishment + newer health revision.",
+    "supersession": "ADR26 superseduje ADR25 cardinality/authority. #253 comment5661414584 nahrazuje jen pořadí; #875 NOW activation nezrušila owner-local health/recovery. #846 current body + HITL synchronization explicitně zachovávají fence a AT_RISK after binding correction.",
+    "actual_children": "Fresh REST #794→#810→#845/#846/#847; #794→#811→#851/#852/#855; #794→#804→#830/#831/#828. #882 acceptance crossref není v #810 child setu; #253 sequencing není root parent."
+  },
+  "assertions": [
+    {
+      "source": "https://github.com/TechsioCZ/ontos/issues/845#issuecomment-5677368396",
+      "quote": "Exact retry successful effect -> same authoritative outcome, no duplicate effect.",
+      "claim": "Pozdější health transition nemění business intent původního establishment effectu."
+    },
+    {
+      "source": "https://github.com/TechsioCZ/ontos/issues/846",
+      "quote": "The protected obligation is AT_RISK and requires Reconciliation. Inventory does not retarget Reservation, Allocations or Protection from X to Y.",
+      "claim": "Novější AT_RISK revision je podporovaný owner state téže identity, ne contradiction establishment effectu."
+    },
+    {
+      "source": "https://github.com/TechsioCZ/ontos/issues/857",
+      "quote": "Audit/history není náhrada Current owner proof.",
+      "claim": "Immutable establishment snapshot a Current health patří k různým otázkám; současná revision nemusí být byte-identická s historií."
+    },
+    {
+      "source": "app/verticals/inventory/shared/inventory-public-operations.ts:521–538",
+      "quote": "Recovery can prove original success, definitive non-effect, existing terminal state, or continuing uncertainty.",
+      "claim": "Existing terminal state je explicitně podporované veřejné Recovery outcome."
+    }
+  ],
+  "code_evidence": [
+    {
+      "file": "app/verticals/inventory/src/actions/recover-inventory-effect.action.ts",
+      "symbol": "makeRecoverInventoryEffectActionService / exact target guard",
+      "lines": [
+        156,
+        178
+      ],
+      "line_count": 288,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/recover-inventory-effect.action.ts#L156-L178",
+      "quote": "  readonly records: InventoryEffectRecoveryRecordReader;\n  readonly recovery: InventoryEffectRecoveryService;\n}): RecoverInventoryEffectServices => ({\n  recover: Effect.fn('RecoverInventoryEffectActionService.recover')(function* recover(payload, scope) {\n    const current = yield* dependencies.records.read(payload.effectId);\n    if (Option.isSome(current)) {\n      const original = current.value;\n      if (\n        original.tenantId !== scope.tenantId ||\n        legalEntityForIntent(original.intent) !== scope.legalEntityId ||\n        !sameTarget(targetForIntent(original.intent), payload.targetRef)\n      ) {\n        return yield* actionRejected(payload.effectId, 'ORIGINAL_EFFECT_SCOPE_MISMATCH');\n      }\n    }\n    const request: InventoryEffectRecoveryRequest = {\n      effectId: payload.effectId,\n      expectedKind: payload.expectedKind,\n      tenantId: scope.tenantId,\n    };\n    return yield* dependencies.recovery.recover(request);\n  }),\n});"
+    },
+    {
+      "file": "app/verticals/inventory/src/actions/recover-inventory-effect.action.ts",
+      "symbol": "factory binds transaction-scoped recovery owners",
+      "lines": [
+        265,
+        283
+      ],
+      "line_count": 288,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/recover-inventory-effect.action.ts#L265-L283",
+      "quote": "  (transaction, scope) => {\n    const records = inventoryEffectLedgerPersistenceForScope(transaction, scope);\n    return InventoryEffectRecoveryAuthorityPort.pipe(\n      Effect.flatMap((authority) =>\n        makeInventoryEffectRecoveryService({\n          authority,\n          ledger: makeInventoryEffectLedgerService(records, DateTime.now.pipe(Effect.map(DateTime.formatIso))),\n          owners: makeInventoryEffectRecoveryOwnerPersistence({\n            creates: reservationCreateEffectPersistenceForScope(transaction, scope),\n            obligations: inventoryObligationPersistenceForScope(transaction, scope),\n            physicalEffects: physicalStockEffectPersistenceForScope(transaction, scope),\n            protections: commitmentProtectionPersistenceForScope(transaction, scope),\n            releases: reservationReleaseEffectPersistenceForScope(transaction, scope),\n          }),\n          records,\n        }),\n      ),\n      Effect.map((recovery) => makeRecoverInventoryEffectActionService({ records, recovery })),\n    );"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/inventory-effect-recovery.service.ts",
+      "symbol": "applyProtectionResolution strict canonical comparison",
+      "lines": [
+        220,
+        235
+      ],
+      "line_count": 555,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-recovery.service.ts#L220-L235",
+      "quote": "const applyProtectionResolution = Effect.fn('InventoryEffectRecovery.applyProtectionResolution')(\n  function* applyProtection(\n    persistence: Pick<CommitmentProtectionPersistence, 'createOrRead'>,\n    recoveryEffectId: InventoryEffectRecoveryRequest['effectId'],\n    protection: typeof CommitmentProtectionSchema.Type,\n  ) {\n    const stored = yield* persistence\n      .createOrRead(protection)\n      .pipe(Effect.mapError((cause) => ownerFailure(recoveryEffectId, 'OWNER_PERSISTENCE_UNAVAILABLE', cause)));\n    if (!sameEncoded(canonicalProtection, stored.protection, protection)) {\n      return yield* ownerFailure(recoveryEffectId, 'OWNER_STATE_CONFLICT');\n    }\n    return yield* Effect.void;\n  },\n);\n"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/inventory-effect-recovery.service.ts",
+      "symbol": "reconcileTerminalOwner / isTerminal",
+      "lines": [
+        330,
+        351
+      ],
+      "line_count": 555,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-recovery.service.ts#L330-L351",
+      "quote": "const terminal = (record: InventoryEffectLedgerRecord): InventoryEffectRecoveryResult => ({\n  _tag: 'ALREADY_TERMINAL',\n  effectId: record.effectId,\n  record,\n});\n\nconst reconcileTerminalOwner = Effect.fn('InventoryEffectRecovery.reconcileTerminalOwner')(\n  function* reconcileTerminalOwner(\n    owners: InventoryEffectRecoveryOwnerPersistence,\n    record: InventoryEffectLedgerRecord,\n  ) {\n    if (record.resolution === null) {\n      return yield* rejected(record.effectId, 'INVALID_AUTHORITY_OUTCOME');\n    }\n    yield* validateProtectionResolution(record.effectId, record.resolution);\n    yield* owners.apply(record, record.resolution);\n    return terminal(record);\n  },\n);\n\nconst isTerminal = (record: InventoryEffectLedgerRecord) =>\n  record.currentState === 'SUCCEEDED' || record.currentState === 'REJECTED';"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/inventory-effect-recovery.service.ts",
+      "symbol": "recoverOne terminal path before adapter",
+      "lines": [
+        494,
+        512
+      ],
+      "line_count": 555,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-recovery.service.ts#L494-L512",
+      "quote": "    const recoverOne = Effect.fn('InventoryEffectRecovery.recoverOne')(function* recoverOne(\n      request: InventoryEffectRecoveryRequest,\n    ) {\n      const read = yield* dependencies.records.read(request.effectId).pipe(Effect.result);\n      if (Result.isFailure(read)) {\n        return indeterminate(request, DateTime.formatIso(yield* DateTime.now), 'OWNER_UNAVAILABLE', null);\n      }\n      if (Option.isNone(read.success)) {\n        return indeterminate(request, DateTime.formatIso(yield* DateTime.now), 'TEMPORARY_NOT_FOUND', null);\n      }\n      const original = read.success.value;\n      yield* validateOriginal(request, original);\n      if (isTerminal(original)) {\n        return yield* reconcileTerminalOwner(dependencies.owners, original);\n      }\n      const recovered = yield* dependencies.ledger.recover(request.tenantId, request.effectId, original.intent);\n      if (isTerminal(recovered.record)) {\n        return yield* reconcileTerminalOwner(dependencies.owners, recovered.record);\n      }"
+    },
+    {
+      "file": "app/verticals/inventory/src/persistence/commitment-protection-repository.ts",
+      "symbol": "createOrRead returns existing Current snapshot",
+      "lines": [
+        258,
+        306
+      ],
+      "line_count": 448,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/commitment-protection-repository.ts#L258-L306",
+      "quote": "  const createOrRead: CommitmentProtectionPersistence['createOrRead'] = Effect.fn(\n    'CommitmentProtectionPersistence.createOrRead',\n  )(function* createOrReadProtection(candidate) {\n    yield* requireCandidateTenant(candidate);\n    const bindingRequirements = candidate.confirmation.reservation.requirements.map((requirement) => ({\n      bindingId: requirement.bindingRef.resourceId,\n      exactSelectionMeaning: requirement.exactSelectionMeaning,\n      stockItemId: requirement.stockItem.stockItemRef.resourceId,\n      tenantId: candidate.ref.tenantId,\n    }));\n    yield* lockBindingCorrectionScopes(transaction, bindingRequirements).pipe(\n      Effect.mapError((cause) => unavailable(candidate.authorityEvidence.effectId, cause)),\n    );\n    const [existingBeforeInsert] = yield* transaction\n      .select()\n      .from(inventoryCommitmentProtections)\n      .where(\n        and(\n          eq(inventoryCommitmentProtections.tenantId, operationScope.tenantId),\n          or(\n            eq(inventoryCommitmentProtections.protectionId, candidate.ref.resourceId),\n            and(\n              eq(inventoryCommitmentProtections.reservationId, candidate.confirmation.reservation.ref.resourceId),\n              eq(inventoryCommitmentProtections.attemptId, candidate.confirmation.reservation.origin.attemptId),\n            ),\n            eq(inventoryCommitmentProtections.confirmationId, candidate.confirmation.ref.resourceId),\n            eq(inventoryCommitmentProtections.authorityEffectId, candidate.authorityEvidence.effectId),\n          ),\n        ),\n      )\n      .limit(1)\n      .pipe(Effect.mapError((cause) => unavailable(candidate.authorityEvidence.effectId, cause)));\n    if (existingBeforeInsert !== undefined) {\n      if (\n        existingBeforeInsert.reservationId === candidate.confirmation.reservation.ref.resourceId &&\n        existingBeforeInsert.attemptId === candidate.confirmation.reservation.origin.attemptId &&\n        existingBeforeInsert.protectionId !== candidate.ref.resourceId\n      ) {\n        return yield* rejected(candidate.authorityEvidence.effectId, 'SIBLING_PROTECTION_FORBIDDEN');\n      }\n      if (\n        existingBeforeInsert.protectionId !== candidate.ref.resourceId ||\n        existingBeforeInsert.confirmationId !== candidate.confirmation.ref.resourceId ||\n        existingBeforeInsert.authorityEffectId !== candidate.authorityEvidence.effectId\n      ) {\n        return yield* rejected(candidate.authorityEvidence.effectId, 'PROTECTION_IDENTITY_CONFLICT');\n      }\n      return { outcome: 'EXISTING' as const, protection: yield* decodeRow(existingBeforeInsert) };\n    }"
+    },
+    {
+      "file": "app/verticals/inventory/src/persistence/commitment-protection-repository.ts",
+      "symbol": "saveRevision CAS and immutable history append",
+      "lines": [
+        381,
+        408
+      ],
+      "line_count": 448,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/commitment-protection-repository.ts#L381-L408",
+      "quote": "  const saveRevision: CommitmentProtectionPersistence['saveRevision'] = Effect.fn(\n    'CommitmentProtectionPersistence.saveRevision',\n  )(function* saveProtectionRevision({ current, next }) {\n    yield* requireCandidateTenant(current);\n    if (next.ref.tenantId !== operationScope.tenantId || !Schema.is(CommitmentProtectionSchema)(next)) {\n      return yield* rejected(current.authorityEvidence.effectId, 'INVALID_PROTECTION');\n    }\n    const [row] = yield* transaction\n      .update(inventoryCommitmentProtections)\n      .set(valuesFor(next))\n      .where(\n        and(\n          eq(inventoryCommitmentProtections.tenantId, operationScope.tenantId),\n          eq(inventoryCommitmentProtections.protectionId, current.ref.resourceId),\n          eq(inventoryCommitmentProtections.currentRevision, current.revision),\n        ),\n      )\n      .returning()\n      .pipe(Effect.mapError((cause) => mapCommitmentProtectionWriteError(current.authorityEvidence.effectId, cause)));\n    if (row === undefined) {\n      return yield* rejected(current.authorityEvidence.effectId, 'REVISION_CONFLICT');\n    }\n    const persisted = yield* decodeRow(row);\n    yield* appendHistory(persisted);\n    return persisted;\n  });\n\n  return Object.freeze({ createOrRead, findByRef, findByReservationAttempt, readHistory, saveRevision });"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/binding-correction-impact.service.ts",
+      "symbol": "apply AT_RISK protection revision",
+      "lines": [
+        143,
+        160
+      ],
+      "line_count": 199,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/binding-correction-impact.service.ts#L143-L160",
+      "quote": "    const protectionOutcomes = yield* Effect.forEach(\n      protections.values(),\n      (protection) => {\n        if (sameCorrectionObservation(protection, input)) {\n          return Effect.succeed(Option.none<CommitmentProtection>());\n        }\n        return markCommitmentProtectionAtRisk(protection, {\n          _tag: 'BINDING_CORRECTION',\n          correctionEvidenceRef: input.correctionEvidenceRef,\n          effectiveAt: input.correctedBinding.effectiveFrom,\n        }).pipe(\n          Effect.mapError(unavailable),\n          Effect.flatMap((next) => persistence.saveProtection(protection, next)),\n          Effect.asSome,\n        );\n      },\n      { concurrency: 1 },\n    );"
+    },
+    {
+      "file": "app/verticals/inventory/src/persistence/binding-correction-impact-repository.ts",
+      "symbol": "saveProtection binds current owner persistence",
+      "lines": [
+        180,
+        195
+      ],
+      "line_count": 195,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/binding-correction-impact-repository.ts#L180-L195",
+      "quote": "          purchaseDemandOccurrenceId: debt.purchaseDemandOccurrenceId,\n          tenantId: debt.tenantId,\n        })\n        .onConflictDoNothing()\n        .returning({ reconciliationId: inventoryBindingCorrectionReconciliations.reconciliationId })\n        .pipe(\n          Effect.mapError(unavailable),\n          Effect.map(([inserted]) => (inserted === undefined ? 'EXACT_REPLAY' : 'APPENDED')),\n        ),\n    lockAffected,\n    saveConfirmation: (current, next) =>\n      confirmations.saveRevision({ current, next }).pipe(Effect.mapError(unavailable)),\n    saveProtection: (current, next) => protections.saveRevision({ current, next }).pipe(Effect.mapError(unavailable)),\n  };\n  return Object.freeze(persistence);\n};"
+    },
+    {
+      "file": "app/verticals/inventory/src/actions/correct-catalog-to-stock-binding.action.ts",
+      "symbol": "registered Action applies correction impact",
+      "lines": [
+        130,
+        147
+      ],
+      "line_count": 356,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/correct-catalog-to-stock-binding.action.ts#L130-L147",
+      "quote": "      }),\n    );\n\nexport const handleCorrectCatalogToStockBinding = Effect.fn('CorrectCatalogToStockBindingAction.handle')(\n  function* handle(\n    payload: CorrectCatalogToStockBindingPayload,\n    context: ActionHandlerContext<typeof domainEvents, CorrectCatalogToStockBindingServices>,\n  ) {\n    const previousBinding = yield* requireExactCurrentBinding(context.services.bindings, payload);\n    const binding = yield* makeCatalogToStockBindingLifecycle(context.services.bindings, {\n      makeBindingId: () => payload.bindingRef.resourceId,\n      now: DateTime.now.pipe(Effect.map(DateTime.formatIso)),\n    }).correct({ candidate: payload.candidate, evidence: payload.evidence });\n    const impact = yield* context.services.impacts.apply({\n      correctedBinding: binding,\n      correctionEvidenceRef: payload.evidence.ownerEvidenceRef,\n      previousBinding,\n    });"
+    },
+    {
+      "file": "app/verticals/inventory/shared/domain/commitment-protection.ts",
+      "symbol": "markCommitmentProtectionAtRisk increments health revision",
+      "lines": [
+        258,
+        276
+      ],
+      "line_count": 276,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/commitment-protection.ts#L258-L276",
+      "quote": "});\n\nexport const markCommitmentProtectionAtRisk = Effect.fn('CommitmentProtection.markAtRisk')(function* markAtRisk(\n  current: CommitmentProtection,\n  observation: Exclude<typeof CommitmentProtectionHealthObservationSchema.Type, { readonly _tag: 'ESTABLISHED' }>,\n) {\n  if (observation.effectiveAt < current.establishedAt) {\n    return yield* rejected(current.authorityEvidence.effectId, 'INVALID_PROTECTION');\n  }\n  return yield* Schema.decodeEffect(CommitmentProtectionSchema)({\n    ...current,\n    health: { observation, reconciliationRequired: true, state: 'AT_RISK' },\n    revision: current.revision + 1,\n  }).pipe(\n    Effect.mapError((cause) =>\n      Object.assign(rejected(current.authorityEvidence.effectId, 'INVALID_PROTECTION'), { cause }),\n    ),\n  );\n});"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/commitment-protection.service.ts",
+      "symbol": "resultForCurrentEffect distinguishes establishment from Current health",
+      "lines": [
+        286,
+        308
+      ],
+      "line_count": 642,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/commitment-protection.service.ts#L286-L308",
+      "quote": "const resultForCurrentEffect = Effect.fn('CommitmentProtection.resultForCurrentEffect')(function* currentResult(\n  protections: CommitmentProtectionPersistence,\n  effect: CommitmentProtectionEffect,\n  replayed: boolean,\n) {\n  return yield* Match.value(effect).pipe(\n    Match.tag('NOT_PROTECTABLE', (notProtectable) => Effect.succeed(resultForEffect(notProtectable, replayed))),\n    Match.tag('PROTECTED', (protectedEffect) =>\n      protections.findByRef(protectedEffect.protection.ref).pipe(\n        Effect.map((current) =>\n          resultForEffect(\n            Option.match(current, {\n              onNone: () => protectedEffect,\n              onSome: (protection): CommitmentProtectionEffect => ({ ...protectedEffect, protection }),\n            }),\n            replayed,\n          ),\n        ),\n      ),\n    ),\n    Match.exhaustive,\n  );\n});"
+    },
+    {
+      "file": "app/verticals/inventory/shared/inventory-public-operations.ts",
+      "symbol": "published Recovery terminal result contract",
+      "lines": [
+        521,
+        545
+      ],
+      "line_count": 794,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/inventory-public-operations.ts#L521-L545",
+      "quote": "  {\n    authority: 'Inventory consults the original selected-backend owner recovery adapter for the exact durable target.',\n    boundaries: ['ONE_CONFIGURATION_ONE_BACKEND', 'OWNER_CONTRACT_ONLY', 'RECOVER_ORIGINAL_IDENTITY'],\n    businessIntent: 'Resolve one uncertain Inventory effect using its original owner-scoped identity and intent.',\n    idempotency: {\n      identity: 'The original effect ID, kind, target, backend, scope, and intent are immutable recovery identity.',\n      recovery:\n        'Recovery can prove original success, definitive non-effect, existing terminal state, or continuing uncertainty.',\n      retry: 'Repeat only the same original effect identity; a fresh key is a different mutation, not recovery.',\n    },\n    inputPrecision:\n      'Exact original effect ID + kind + durable target ResourceRef; original stored intent remains authoritative.',\n    key: 'commerce.inventory.recover-inventory-effect',\n    kind: 'ACTION',\n    outcomes: {\n      sourceSchemaName: 'RecoverInventoryEffectResultSchema',\n      vocabulary: ['RECOVERED', 'DEFINITIVE_NON_EFFECT', 'ALREADY_TERMINAL', 'INDETERMINATE'],\n    },\n    owner: INVENTORY_OWNER,\n    safeCallerNextSteps: [\n      'Continue only on proven success.',\n      'Stop on definitive non-effect/rejection.',\n      'Retry original recovery on INDETERMINATE.',\n    ],\n    scopeSubject: 'Original owner-scoped Inventory Effect + exact durable target',"
+    },
+    {
+      "file": "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+      "symbol": "terminal ledger cannot change resolution",
+      "lines": [
+        380,
+        411
+      ],
+      "line_count": 421,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts#L380-L411",
+      "quote": "      if (current.revision !== expected.revision) {\n        return yield* rejected(expected.effectId, 'REVISION_CONFLICT');\n      }\n      if (!sameInventoryEffectIntent(current.intent, expected.intent)) {\n        return yield* conflict(current, expected.intent);\n      }\n      if (isTerminal(current.currentState)) {\n        return yield* rejected(expected.effectId, 'TERMINAL_EFFECT_IMMUTABLE');\n      }\n      if (!validTransition(current.currentState, requested.currentState)) {\n        return yield* rejected(expected.effectId, 'INVALID_TRANSITION');\n      }\n      if (isTerminal(requested.currentState) && requested.resolution === null) {\n        return yield* rejected(expected.effectId, 'INVALID_RESOLUTION');\n      }\n      if (\n        requested.resolution !== null &&\n        (inventoryEffectLedgerStateForResolution(requested.resolution) !== requested.currentState ||\n          !resolutionMatchesIntent(current.intent, requested.resolution))\n      ) {\n        return yield* rejected(expected.effectId, 'INVALID_RESOLUTION');\n      }\n      const next: InventoryEffectLedgerRecord = {\n        ...current,\n        currentState: requested.currentState,\n        resolution: requested.resolution,\n        revision: current.revision + 1,\n        updatedAt: yield* now,\n      };\n      const saved = yield* persistence.save(current, next);\n      return yield* Option.match(saved, {\n        onNone: () => Effect.fail(rejected(expected.effectId, 'REVISION_CONFLICT')),"
+    },
+    {
+      "file": "app/verticals/inventory/drizzle/20260924220523_inventory-effect-ledger/migration.sql",
+      "symbol": "immutable terminal ledger trigger",
+      "lines": [
+        254,
+        283
+      ],
+      "line_count": 643,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260924220523_inventory-effect-ledger/migration.sql#L254-L283",
+      "quote": "CREATE FUNCTION \"inventory\".\"enforce_effect_ledger_transition\"() RETURNS trigger\nLANGUAGE plpgsql\nSET search_path = pg_catalog, inventory\nAS $$\nBEGIN\n  IF TG_OP = 'DELETE'\n    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id\n    OR NEW.effect_id IS DISTINCT FROM OLD.effect_id\n    OR NEW.effect_kind IS DISTINCT FROM OLD.effect_kind\n    OR NEW.legal_entity_id IS DISTINCT FROM OLD.legal_entity_id\n    OR NEW.customer_configuration_id IS DISTINCT FROM OLD.customer_configuration_id\n    OR NEW.reservation_id IS DISTINCT FROM OLD.reservation_id\n    OR NEW.attempt_id IS DISTINCT FROM OLD.attempt_id\n    OR NEW.authority_configuration_id IS DISTINCT FROM OLD.authority_configuration_id\n    OR NEW.authority_backend_kind IS DISTINCT FROM OLD.authority_backend_kind\n    OR NEW.authority_backend_id IS DISTINCT FROM OLD.authority_backend_id\n    OR NEW.intent_json IS DISTINCT FROM OLD.intent_json\n    OR NEW.intent_canonical IS DISTINCT FROM OLD.intent_canonical\n    OR NEW.requested_at IS DISTINCT FROM OLD.requested_at\n    OR NEW.current_revision IS DISTINCT FROM OLD.current_revision + 1\n    OR OLD.current_state IN ('SUCCEEDED', 'REJECTED')\n    OR OLD.current_state NOT IN ('REQUESTED', 'INDETERMINATE')\n    OR NEW.current_state NOT IN ('INDETERMINATE', 'SUCCEEDED', 'REJECTED')\n    OR NEW.updated_at < OLD.updated_at\n  THEN\n    RAISE EXCEPTION USING\n      ERRCODE = '23514',\n      CONSTRAINT = 'inventory_effect_ledger_transition_ck',\n      MESSAGE = 'Inventory effect ledger transition mutates immutable intent or violates monotonic lifecycle';\n  END IF;"
+    }
+  ],
+  "expected": "Podporovaný recovery původního již dokončeného establishment effectu rozpozná zachovanou identity/foundation a existující authoritative terminal outcome, aniž vrací legitimní pozdější AT_RISK revision jako konflikt nebo ji nahrazuje starým PROTECTED stavem. Nevyvozuje se Current readiness z historického success.",
+  "scenario": [
+    "Owner establishment E vytvoří P1 PROTECTED rev1 a durable effect ledger SUCCEEDED s resolution PROTECTED(P1). Zůstane stejná Reservation/Attempt/backend/effect identity.",
+    "Owner-valid CorrectCatalogToStockBinding později napraví S→X na S→Y. Production impact path vytvoří P2 rev2 AT_RISK přes saveRevision; P stále fence nad původním X. Immutable effect ledger zůstává SUCCEEDED/P1.",
+    "Autorizovaný caller volá public RecoverInventoryEffect s původním E, expectedKind ESTABLISH_COMMITMENT_PROTECTION a exact P targetRef; trusted Tenant/LE odpovídá původnímu intentu. Nová Recovery Action identity nezkouší claimovat nový Protection intent.",
+    "recoverOne přečte SUCCEEDED ledger a přímo zavolá reconcileTerminalOwner, bez selected backend adapteru. owners.apply zvolí applyProtectionResolution.",
+    "createOrRead(P1) najde stejnou P identity a vrátí současný P2. Helper porovná celý canonical JSON P2==P1; kvůli revision/health/observation je false.",
+    "Helper vrátí InventoryEffectRecoveryRejected(reason=OWNER_STATE_CONFLICT), takže Recovery nemůže vrátit ALREADY_TERMINAL. Owner P2 i původní SUCCEEDED ledger zůstávají zachované."
+  ],
+  "code_behavior": {
+    "derived": "ODVOZENO Z KÓDU: terminal recovery vždy owners.apply; Protection apply provádí exact full-snapshot equality místo odlišení historical establishment od následné health revision; Current createOrRead běžně vrací P2. Binding correction producer nepíše effect_ledger a terminální ledger je immutable.",
+    "conditional_prediction": "PODMÍNĚNÁ PREDIKCE: při běžné nativní transaction implementaci caller dostane typed policy rejection a Recovery Action selže/rollbackuje svou transaction. Nebyl pozorován konkrétní HTTP status; žádné DB/provider testy nespouštěny."
+  },
+  "impact": "Legitimní již dokončený effect se nedá přes public Recovery po owner correction potvrdit. Operator/consumer dostane false owner-state conflict pro validní fenced AT_RISK historii, což blokuje tento reconciliation krok. Netvrdím loss/oversell, nové provider volání, unsafe release ani rollback předchozí Correction.",
+  "inter_stage_importance": "Dnešní owner recovery #847/#882 má stabilizovat originál před downstream integration; false conflict komplikuje pozdější #875/#877 owner recovery handoff. Future Order orchestration není podmínkou lokální vady a není zde rozpracována.",
+  "severity": "medium",
+  "severity_rationale": "Deterministický correctness/liveness problém podporované public Recovery kombinace bez ztráty stock fence. Read-only Current Protection proof zůstává použitelný; není doložen financial/data-loss/unsafe guarantee dopad.",
+  "confidence": {
+    "level": "high static",
+    "rationale": "Oba konce běžné production chain a přesná schema/full equality doloženy; terminal větev nepotřebuje chybějící adapter. Runtime HTTP/DB nebyl spuštěn."
+  },
+  "existing_remediation": "Nenalezen konkrétní fix tohoto exact terminal+newer-health case v fresh PR889/1144 bodies/comments/review-comments a relevantních leaves; PR1067 je unrelated development port/module contract změna. Git history helperu obsahuje 32c5103706d5bbe63e6eb18e54a9d176da606d53 a4907f904f36782aee2708a95b0e53e0b05036cbd opravy, ale stále full equality. Čtené Recovery unit testy (756–936) řeší in-time initial Protection a invalid proof, ne validní binding-corrected P2 terminal replay.",
+  "counterevidence_and_limits": [
+    "Fresh EstablishCommitmentProtection replay má samostatné ONT-AUD-0015 metadata conflict; zde RecoverInventoryEffect načítá uložený intent a nikdy tyto dispatch metadata neregeneruje.",
+    "resultForCurrentEffect běžné Establish service umí současný P2 použít pro AT_RISK response; generic Recovery owner helper tuto cestu nesdílí.",
+    "Owner Recovery pro create explicitně uznává legitimní COMMITTED_OBLIGATION descendant foundation; Protection nepoužívá obdobné foundation comparison.",
+    "Scope invalid/foreign P či skutečně jiný proof je správně rejected; nález vyžaduje stejnou validní foundation a legitimní rev2 AT_RISK po Correction.",
+    "Dokončené establishment P1 se nesmí prezentovat jako Current PROTECTED readiness. Expected recovery resolution není návrh na downgrade P2 nebo rewrite ledger history.",
+    "Testy neprovedeny. Native default backend unavailable nebrání této terminal cestě, protože žádný adapter call nenastane. Setup/provider deployment není tvrzen."
+  ],
+  "search_scope": "Přečteny canonical39 findings, coverage/remaining a C3 inventory-ledger všech9řádků + c3 independent replay. Všechny Inventory .ts/.sql staticky searched effect/recovery/Protection/AT_RISK/native event registries, přesné producer correction → repository CAS/history a consumer Recovery → ledger/factory/schema, relevantní Core transaction. Nejde o plné multi-process/domain uzavření."
+}

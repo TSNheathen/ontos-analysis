@@ -1,0 +1,165 @@
+1: import { Schema } from 'effect';
+2: 
+3: import { sameCatalogRevisionReference } from './catalog-revision-reference.ts';
+4: import type {
+5:   CatalogSelection,
+6:   CatalogSelectionEvidence,
+7:   CatalogSelectionMembership,
+8:   CatalogSelectionRevision,
+9: } from './catalog-selection-evidence.ts';
+10: import { CatalogSelectionSchema } from './catalog-selection-evidence.ts';
+11: 
+12: type Basis = CatalogSelectionEvidence['basis'];
+13: 
+14: /** Only an owner Current read may construct these facts; a historical projection is not Current proof. */
+15: export type CatalogSelectionCurrentFacts = {
+16:   readonly assessedAt: CatalogSelectionEvidence['assessedAt'];
+17:   readonly basis: Basis;
+18:   readonly purpose: string;
+19:   readonly selection: CatalogSelection;
+20:   readonly source: 'CATALOG_OWNER_CURRENT_READ';
+21: } & (
+22:   | { readonly reason: string; readonly status: 'INDETERMINATE' | 'INVALID' }
+23:   | {
+24:       /** Includes Product Type, required values, axes, inherited values, units, and all indirect dependencies. */
+25:       readonly dependentFactsComplete: boolean;
+26:       readonly membership: CatalogSelectionMembership;
+27:       readonly productLifecycle: 'ACTIVE' | 'DRAFT' | 'RETIRED';
+28:       readonly status: 'OBSERVED';
+29:       readonly validUntil?: Extract<CatalogSelectionEvidence, { status: 'VALID' }>['validUntil'];
+30:       readonly variantLifecycle: 'ACTIVE' | 'WORK_IN_PROGRESS' | 'RETIRED';
+31:     }
+32: );
+33: 
+34: export interface CatalogSelectionAssessmentInput {
+35:   readonly assessedAt: CatalogSelectionEvidence['assessedAt'];
+36:   readonly current: CatalogSelectionCurrentFacts;
+37:   readonly purpose: string;
+38:   readonly selection: CatalogSelection;
+39: }
+40: 
+41: const sameSelection = Schema.toEquivalence(CatalogSelectionSchema);
+42: const sameRef = (left: CatalogSelectionRevision['resourceRef'], right: CatalogSelectionRevision['resourceRef']) =>
+43:   left.moduleId === right.moduleId &&
+44:   left.tenantId === right.tenantId &&
+45:   left.resourceType === right.resourceType &&
+46:   left.resourceId === right.resourceId;
+47: 
+48: const matchingBasis = (basis: Basis, role: Basis[number]['role'], selected: CatalogSelectionRevision): boolean =>
+49:   basis.some(
+50:     (fact) => fact.subject === undefined && fact.role === role && sameCatalogRevisionReference(fact.source, selected),
+51:   );
+52: 
+53: const hasRoleForRef = (
+54:   basis: Basis,
+55:   role: Basis[number]['role'],
+56:   ref: CatalogSelectionRevision['resourceRef'],
+57: ): boolean =>
+58:   basis.some((fact) => fact.subject === undefined && fact.role === role && sameRef(fact.source.resourceRef, ref));
+59: 
+60: const hasExclusiveTypeProof = (basis: Basis, selection: CatalogSelection): boolean => {
+61:   const typed = basis.filter((fact) => fact.subject === undefined && fact.role === 'PRODUCT_TYPE').length;
+62:   const untyped = basis.filter(
+63:     (fact) =>
+64:       fact.subject === undefined &&
+65:       fact.role === 'PRODUCT_TYPE_UNTYPED_DECISION' &&
+66:       fact.provenance === 'CATALOG_OWNER_CONFIRMED_UNTYPED_DECISION' &&
+67:       sameRef(fact.source.resourceRef, selection.productRef),
+68:   ).length;
+69:   return typed + untyped === 1;
+70: };
+71: 
+72: const assessPinnedRevisions = (
+73:   selection: CatalogSelection,
+74:   basis: Basis,
+75: ): { readonly reason: string; readonly status: 'INVALID' | 'INDETERMINATE' } | undefined => {
+76:   const pinned: readonly (readonly [Basis[number]['role'], CatalogSelectionRevision])[] = [
+77:     ...(selection.packageOption === undefined
+78:       ? []
+79:       : [['PACKAGE_CONTENT', selection.packageOption.contentRevision] as const]),
+80:     ...(selection.setComposition === undefined ? [] : [['SET_COMPOSITION', selection.setComposition] as const]),
+81:     ...(selection.configuration === undefined
+82:       ? []
+83:       : [
+84:           ['CONFIGURATION_DEFINITION', selection.configuration.definition] as const,
+85:           ...selection.configuration.choices.flatMap((choice) => [
+86:             ...(choice.attributeDefinition === undefined
+87:               ? []
+88:               : [['ATTRIBUTE_DEFINITION', choice.attributeDefinition] as const]),
+89:             ...(choice.unit === undefined ? [] : [['UNIT', choice.unit] as const]),
+90:           ]),
+91:         ]),
+92:   ];
+93:   for (const [role, revision] of pinned) {
+94:     if (matchingBasis(basis, role, revision)) {
+95:       continue;
+96:     }
+97:     if (hasRoleForRef(basis, role, revision.resourceRef)) {
+98:       return { reason: `Pinned ${role} revision is not Current; explicit reselection is required`, status: 'INVALID' };
+99:     }
+100:     return { reason: `Exact ${role} Current revision is unverified`, status: 'INDETERMINATE' };
+101:   }
+102:   return undefined;
+103: };
+104: 
+105: const matchesObservation = (input: CatalogSelectionAssessmentInput): boolean =>
+106:   input.current.source === 'CATALOG_OWNER_CURRENT_READ' &&
+107:   input.current.assessedAt === input.assessedAt &&
+108:   input.current.purpose === input.purpose &&
+109:   sameSelection(input.current.selection, input.selection);
+110: 
+111: const matchesMembership = (
+112:   membership: CatalogSelectionMembership,
+113:   selection: CatalogSelection,
+114:   basis: Basis,
+115:   assessedAt: CatalogSelectionEvidence['assessedAt'],
+116: ): boolean =>
+117:   membership.source === 'CATALOG_OWNER_CURRENT_READ' &&
+118:   membership.observedAt === assessedAt &&
+119:   sameRef(membership.productRef, selection.productRef) &&
+120:   sameRef(membership.variant.resourceRef, selection.variantRef) &&
+121:   matchingBasis(basis, 'VARIANT', membership.variant);
+122: 
+123: /** Pure decision over owner-supplied Current facts; never discovers, upgrades, or substitutes a selection. */
+124: export const assessCatalogSelection = (input: CatalogSelectionAssessmentInput): CatalogSelectionEvidence => {
+125:   const { assessedAt, current, purpose, selection } = input;
+126:   const base = { assessedAt, basis: current.basis, purpose, selection };
+127:   const indeterminate = (reason: string): CatalogSelectionEvidence => ({ ...base, reason, status: 'INDETERMINATE' });
+128:   const invalid = (reason: string): CatalogSelectionEvidence => ({ ...base, reason, status: 'INVALID' });
+129: 
+130:   if (!matchesObservation(input)) {
+131:     return indeterminate('Current read does not attest this exact selection, purpose, and assessment time');
+132:   }
+133:   if (current.status !== 'OBSERVED') {
+134:     return current.status === 'INVALID' ? invalid(current.reason) : indeterminate(current.reason);
+135:   }
+136: 
+137:   const { basis, membership } = current;
+138:   if (!matchesMembership(membership, selection, basis, assessedAt)) {
+139:     return indeterminate('Exact Product–Variant membership is not owner-attested at this assessment time');
+140:   }
+141:   if (!hasRoleForRef(basis, 'PRODUCT', selection.productRef)) {
+142:     return indeterminate('Current Product revision is missing');
+143:   }
+144:   if (!hasExclusiveTypeProof(basis, selection) || !current.dependentFactsComplete) {
+145:     return indeterminate('Required direct or indirect Catalog facts are not completely attested');
+146:   }
+147:   if (basis.some((fact) => fact.source.resourceRef.tenantId !== selection.productRef.tenantId)) {
+148:     return indeterminate('Catalog basis contains a different Tenant');
+149:   }
+150:   if (current.validUntil !== undefined && current.validUntil <= assessedAt) {
+151:     return indeterminate('Current assessment validity has expired');
+152:   }
+153:   if (current.productLifecycle !== 'ACTIVE' || current.variantLifecycle !== 'ACTIVE') {
+154:     return invalid('Product or Variant is not active for a new selection');
+155:   }
+156: 
+157:   const pinnedDecision = assessPinnedRevisions(selection, basis);
+158:   if (pinnedDecision !== undefined) {
+159:     return pinnedDecision.status === 'INVALID' ? invalid(pinnedDecision.reason) : indeterminate(pinnedDecision.reason);
+160:   }
+161:   if (current.validUntil !== undefined) {
+162:     return { ...base, membership, status: 'VALID', validUntil: current.validUntil };
+163:   }
+164:   return { ...base, membership, status: 'VALID' };
+165: };

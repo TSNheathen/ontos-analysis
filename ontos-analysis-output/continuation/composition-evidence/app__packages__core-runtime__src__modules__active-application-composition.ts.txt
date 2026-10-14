@@ -1,0 +1,56 @@
+# app/packages/core-runtime/src/modules/active-application-composition.ts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L54-L99
+54: export const validateActiveApplicationCompositionSnapshot = Effect.fn('ActiveApplicationComposition.validateSnapshot')(
+55:   function* validateSnapshot(snapshot: ActiveApplicationCompositionSnapshot) {
+56:     const decoded = yield* Schema.decodeEffect(Schema.toType(ActiveApplicationCompositionSnapshotSchema), {
+57:       onExcessProperty: 'error',
+58:     })(snapshot).pipe(Effect.mapError(unavailableActiveApplicationComposition));
+59:     const observedAt = DateTime.make(DateTime.toEpochMillis(decoded.observedAt));
+60:     const validUntil = DateTime.make(DateTime.toEpochMillis(decoded.validUntil));
+61:     if (Option.isNone(observedAt) || Option.isNone(validUntil)) {
+62:       return yield* unavailableActiveApplicationComposition('Application Composition authority dates are invalid');
+63:     }
+64:     // Utc values have one lazy parts cache. Hydrate it before freezing a private copy so native
+65:     // DateTime operations remain usable and caller-owned values cannot extend a validated lease.
+66:     Object.freeze(DateTime.toPartsUtc(observedAt.value));
+67:     Object.freeze(DateTime.toPartsUtc(validUntil.value));
+68:     const observed = Object.freeze(observedAt.value);
+69:     const expires = Object.freeze(validUntil.value);
+70:     const now = yield* Clock.currentTimeMillis;
+71:     if (DateTime.toEpochMillis(observed) > now || DateTime.toEpochMillis(expires) <= now) {
+72:       return yield* unavailableActiveApplicationComposition(
+73:         'Application Composition authority is expired or not yet valid',
+74:       );
+75:     }
+76:     yield* buildApplicationCompositionCatalog(decoded.composition).pipe(
+77:       Effect.mapError(unavailableActiveApplicationComposition),
+78:     );
+79:     if (DateTime.toEpochMillis(expires) <= (yield* Clock.currentTimeMillis)) {
+80:       return yield* unavailableActiveApplicationComposition(
+81:         'Application Composition authority expired during validation',
+82:       );
+83:     }
+84:     return Object.freeze({
+85:       ...decoded,
+86:       composition: freezeApplicationCompositionArtifact(decoded.composition),
+87:       observedAt: observed,
+88:       validUntil: expires,
+89:     });
+90:   },
+91: );
+92: 
+93: const configuredActiveApplicationCompositionSnapshot = (encoded: string) => {
+94:   if (
+95:     encoded.length > ONTOS_APPLICATION_COMPOSITION_MAX_BYTES ||
+96:     new TextEncoder().encode(encoded).byteLength > ONTOS_APPLICATION_COMPOSITION_MAX_BYTES
+97:   ) {
+98:     return Effect.fail(
+99:       unavailableActiveApplicationComposition('Application Composition snapshot exceeds its byte budget'),
+
+## L122-L126
+122:         Effect.flatMap(configuredActiveApplicationCompositionSnapshot),
+123:       ),
+124:     });
+125:   }),
+126: );

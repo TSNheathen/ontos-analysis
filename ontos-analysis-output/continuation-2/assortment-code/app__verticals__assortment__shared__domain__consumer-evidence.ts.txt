@@ -1,0 +1,192 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/consumer-evidence.ts
+1: import { Schema } from 'effect';
+2: 
+3: import {
+4:   AssortmentDecisionSubjectSchema,
+5:   AssortmentEvidenceReferenceSchema,
+6:   AssortmentPurchaseConstituentSchema,
+7:   AssortmentSetPurchaseCompositionSchema,
+8:   AssortmentTrustedCommerceContextSchema,
+9:   composeAssortmentPurchaseOutcome,
+10: } from './decision-contracts.ts';
+11: import type { AssortmentPurchaseConstituent, AssortmentSetPurchaseComposition } from './decision-contracts.ts';
+12: 
+13: const constituentEquivalence = Schema.toEquivalence(AssortmentPurchaseConstituentSchema);
+14: const evidenceReferenceEquivalence = Schema.toEquivalence(AssortmentEvidenceReferenceSchema);
+15: 
+16: const AssortmentDecisionEvidenceReferenceSchema = AssortmentEvidenceReferenceSchema.check(
+17:   Schema.makeFilter((reference) =>
+18:     reference.ownerModuleId === 'commerce.assortment' &&
+19:     reference.evidenceRef.moduleId === 'commerce.assortment' &&
+20:     reference.evidenceRef.resourceType === 'commerce.assortment.decision-evidence'
+21:       ? undefined
+22:       : 'consumer evidence must reference immutable Assortment Decision Evidence',
+23:   ),
+24: );
+25: 
+26: export const AssortmentConsumerDecisionEvidenceReferenceSchema = AssortmentDecisionEvidenceReferenceSchema;
+27: export type AssortmentConsumerDecisionEvidenceReference = typeof AssortmentConsumerDecisionEvidenceReferenceSchema.Type;
+28: 
+29: const EligibleConstituentEvidenceSchema = Schema.Struct({
+30:   constituent: AssortmentPurchaseConstituentSchema,
+31:   decisionEvidence: AssortmentDecisionEvidenceReferenceSchema,
+32:   outcome: Schema.Literal('ELIGIBLE'),
+33: });
+34: 
+35: const IneligibleConstituentEvidenceSchema = Schema.Struct({
+36:   constituent: AssortmentPurchaseConstituentSchema,
+37:   decisionEvidence: AssortmentDecisionEvidenceReferenceSchema,
+38:   outcome: Schema.Literal('INELIGIBLE'),
+39:   safeReasonCode: Schema.Literals(['BOUNDARY_EXCLUDED', 'RULE_DENIED']),
+40: });
+41: 
+42: const IndeterminateConstituentEvidenceSchema = Schema.Union([
+43:   Schema.Struct({
+44:     constituent: AssortmentPurchaseConstituentSchema,
+45:     outcome: Schema.Literal('INDETERMINATE'),
+46:     retryable: Schema.Literal(true),
+47:     safeReasonCode: Schema.Literals(['DEPENDENCY_UNAVAILABLE', 'CURRENTNESS_UNCERTAIN']),
+48:   }),
+49:   Schema.Struct({
+50:     constituent: AssortmentPurchaseConstituentSchema,
+51:     outcome: Schema.Literal('INDETERMINATE'),
+52:     retryable: Schema.Literal(false),
+53:     safeReasonCode: Schema.Literals(['CONFIGURATION_CONFLICT', 'MISSING_CONFIGURATION', 'RETRY_EXHAUSTED']),
+54:   }),
+55: ]);
+56: 
+57: export const AssortmentConsumerConstituentEvidenceSchema = Schema.Union([
+58:   EligibleConstituentEvidenceSchema,
+59:   IneligibleConstituentEvidenceSchema,
+60:   IndeterminateConstituentEvidenceSchema,
+61: ]);
+62: export type AssortmentConsumerConstituentEvidence = typeof AssortmentConsumerConstituentEvidenceSchema.Type;
+63: 
+64: const expectedConstituents = (
+65:   topLevel: AssortmentPurchaseConstituent,
+66:   composition: AssortmentSetPurchaseComposition | undefined,
+67: ): readonly AssortmentPurchaseConstituent[] =>
+68:   composition === undefined ? [topLevel] : [topLevel, ...composition.requiredComponents];
+69: 
+70: const isExpectedConstituent = (
+71:   constituent: AssortmentPurchaseConstituent,
+72:   expected: readonly AssortmentPurchaseConstituent[],
+73: ): boolean => expected.some((candidate) => constituentEquivalence(candidate, constituent));
+74: 
+75: const hasDuplicateConstituent = (evaluated: readonly AssortmentConsumerConstituentEvidence[]): boolean =>
+76:   evaluated.some((item, index) =>
+77:     evaluated.slice(0, index).some((previous) => constituentEquivalence(previous.constituent, item.constituent)),
+78:   );
+79: 
+80: const hasDuplicateEvidenceReference = (evaluated: readonly AssortmentConsumerConstituentEvidence[]): boolean => {
+81:   const authoritative = evaluated.filter(
+82:     (item): item is typeof EligibleConstituentEvidenceSchema.Type | typeof IneligibleConstituentEvidenceSchema.Type =>
+83:       item.outcome !== 'INDETERMINATE',
+84:   );
+85:   return authoritative.some((item, index) =>
+86:     authoritative
+87:       .slice(0, index)
+88:       .some((previous) => evidenceReferenceEquivalence(previous.decisionEvidence, item.decisionEvidence)),
+89:   );
+90: };
+91: 
+92: const revisionEquals = (
+93:   left: AssortmentSetPurchaseComposition['setCompositionRevision'],
+94:   right: AssortmentSetPurchaseComposition['setCompositionRevision'],
+95: ): boolean =>
+96:   left.ownerModuleId === right.ownerModuleId &&
+97:   left.revision === right.revision &&
+98:   left.sourceRef.moduleId === right.sourceRef.moduleId &&
+99:   left.sourceRef.resourceId === right.sourceRef.resourceId &&
+100:   left.sourceRef.resourceType === right.sourceRef.resourceType &&
+101:   left.sourceRef.tenantId === right.sourceRef.tenantId;
+102: 
+103: const constituentTenant = (constituent: AssortmentPurchaseConstituent): string =>
+104:   constituent.catalogSelection.productRef.tenantId;
+105: 
+106: const evidenceReferencesUseTenant = (
+107:   evaluated: readonly AssortmentConsumerConstituentEvidence[],
+108:   tenantId: string,
+109: ): boolean =>
+110:   evaluated.every(
+111:     (item) =>
+112:       constituentTenant(item.constituent) === tenantId &&
+113:       (item.outcome === 'INDETERMINATE' ||
+114:         (item.decisionEvidence.evidenceRef.tenantId === tenantId &&
+115:           (item.decisionEvidence.sourceRevision === undefined ||
+116:             item.decisionEvidence.sourceRevision.sourceRef.tenantId === tenantId))),
+117:   );
+118: 
+119: const subjectUsesTenant = (subject: typeof AssortmentDecisionSubjectSchema.Type, tenantId: string): boolean => {
+120:   if (subject.kind === 'GUEST_PURCHASE_CONTEXT') {
+121:     return (
+122:       subject.guestEvidence.evidenceRef.tenantId === tenantId &&
+123:       (subject.guestEvidence.sourceRevision === undefined ||
+124:         subject.guestEvidence.sourceRevision.sourceRef.tenantId === tenantId)
+125:     );
+126:   }
+127:   return (
+128:     (subject.subject.kind === 'RETAIL_CUSTOMER_PROFILE' ? subject.subject.profileRef : subject.subject.counterpartyRef)
+129:       .tenantId === tenantId
+130:   );
+131: };
+132: 
+133: /**
+134:  * Safe pre-attempt evidence for Cart, proposal, approval, Bundle, and accepted
+135:  * history. Full Boundary, Candidate, Membership, and policy paths remain
+136:  * owner-local behind the immutable Decision Evidence references.
+137:  */
+138: export const AssortmentProspectivePurchaseEvidenceSchema = Schema.Struct({
+139:   composedOutcome: Schema.Literals(['ELIGIBLE', 'INELIGIBLE', 'INDETERMINATE']),
+140:   evaluatedConstituents: Schema.Array(AssortmentConsumerConstituentEvidenceSchema).check(Schema.isMinLength(1)),
+141:   setComposition: Schema.optionalKey(AssortmentSetPurchaseCompositionSchema),
+142:   subject: AssortmentDecisionSubjectSchema,
+143:   topLevelConstituent: AssortmentPurchaseConstituentSchema,
+144:   trustedContext: AssortmentTrustedCommerceContextSchema,
+145: }).check(
+146:   Schema.makeFilter((evidence) => {
+147:     const isSet = evidence.topLevelConstituent.catalogSelection.variantKind === 'SET';
+148:     if (evidence.topLevelConstituent.role !== 'TOP_LEVEL' || isSet !== (evidence.setComposition !== undefined)) {
+149:       return 'consumer evidence must describe one top-level constituent and its pinned Set composition when applicable';
+150:     }
+151:     if (
+152:       isSet &&
+153:       evidence.setComposition !== undefined &&
+154:       evidence.topLevelConstituent.catalogSelection.variantKind === 'SET' &&
+155:       !revisionEquals(
+156:         evidence.topLevelConstituent.catalogSelection.setCompositionRevision,
+157:         evidence.setComposition.setCompositionRevision,
+158:       )
+159:     ) {
+160:       return 'consumer evidence Set composition must match the top-level pinned revision';
+161:     }
+162:     const expected = expectedConstituents(evidence.topLevelConstituent, evidence.setComposition);
+163:     if (
+164:       hasDuplicateConstituent(evidence.evaluatedConstituents) ||
+165:       hasDuplicateEvidenceReference(evidence.evaluatedConstituents) ||
+166:       evidence.evaluatedConstituents.some((item) => !isExpectedConstituent(item.constituent, expected)) ||
+167:       (evidence.composedOutcome !== 'INELIGIBLE' &&
+168:         !evidence.evaluatedConstituents.some((item) =>
+169:           constituentEquivalence(item.constituent, evidence.topLevelConstituent),
+170:         )) ||
+171:       !evidenceReferencesUseTenant(evidence.evaluatedConstituents, evidence.trustedContext.tenantId) ||
+172:       constituentTenant(evidence.topLevelConstituent) !== evidence.trustedContext.tenantId ||
+173:       !subjectUsesTenant(evidence.subject, evidence.trustedContext.tenantId)
+174:     ) {
+175:       return 'consumer evidence may retain each expected constituent and Decision Evidence reference at most once';
+176:     }
+177:     const composed = composeAssortmentPurchaseOutcome(evidence.evaluatedConstituents);
+178:     if (composed !== evidence.composedOutcome) {
+179:       return 'consumer evidence composed outcome must equal the actual evaluated constituent outcomes';
+180:     }
+181:     if (evidence.composedOutcome === 'ELIGIBLE' && evidence.evaluatedConstituents.length !== expected.length) {
+182:       return 'positive Set evidence requires every pinned constituent';
+183:     }
+184:     return true;
+185:   }),
+186: );
+187: export type AssortmentProspectivePurchaseEvidence = typeof AssortmentProspectivePurchaseEvidenceSchema.Type;
+188: 
+189: /** Attempt-bound confirmation identity is deliberately not part of this pre-attempt contract. */
+190: export const AssortmentConsumerEvidenceContractVersionSchema = Schema.Literal('assortment.consumer-evidence.v1');

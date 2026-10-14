@@ -1,0 +1,1106 @@
+{
+  "package": "stock-tax",
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-13T10:59:28.074921+00:00",
+  "findings": [
+    {
+      "candidate_id": "STOCK-TAX-01",
+      "title": "Veřejné TAX vyhodnocení předpokládá ordinary domestic taxable scope místo jeho doložení",
+      "summary": "Main v purchase evaluation hardcodes ORDINARY_DOMESTIC a TAXABLE. Veřejný request nemá žádné pole pro required režim/treatment ani purchase-bound eligibility; domácí speciální případ může projít ordinary VAT cestou. Samostatný coverage kernel unsupported vstupy zvládá, ale veřejná cesta je k němu nepředává.",
+      "type": "implementace versus zachovaný closed-world kontrakt; provider/consumer mezera",
+      "domains": [
+        "TAX",
+        "Catalog",
+        "Pricing",
+        "Commerce"
+      ],
+      "issues": [
+        907,
+        918,
+        924,
+        937,
+        938,
+        944,
+        964
+      ],
+      "flow": "Pricing published values + Catalog classification + Commerce purchase → public tax-evaluation → final order-tax-finalization → future #330 Bundle",
+      "history": "#918 stanoví uzavřený domestic ordinary taxable scope a explicitní TAX_CASE_UNSUPPORTED pro reverse charge, exemption a jiné neaktivované režimy. PO registr #907 revize 6 (6112360638) nahrazuje payer-only seller prerequisite, seller external-evidence a GROSS-only Shipping; neaktivuje exemption/special/international scope a výslovně ponechává ostatní unsupported režimy. Lokální patch #918 tuto zachovanou hranici opakuje. ADR-0029 potvrzuje nový seller režim/NET-GROSS basis, nikoli implicitní ordinary treatment. Implementace #1209 je na main; #1210 je otevřené následné oprávné PR, nikoli oprava tohoto SHA.",
+      "conflicting_assertions": [
+        "#918 F28-F30: exact unsupported regime vrací TAX_CASE_UNSUPPORTED; neexistuje implicitní domestic-rate/standard-rate fallback. F32: currency sama neurčuje jurisdiction ani treatment.",
+        "TaxEvaluationRequestSchema přijímá purchase, places, Pricing/Catalog/Shipping, ale žádné requiredTaxRegimes/requiredTaxTreatments ani eligibility. evaluateProspectiveLaunchTax L495-496 dosazuje ORDINARY_DOMESTIC a TAXABLE bez vstupu/proof.",
+        "Samostatný evaluateLaunchTaxCoverage umí kontrolovat explicitní regimes/treatments. Jeho použití v public purchase kernelu však odstraňuje možnost obdržet unsupported requirement."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/tax-evaluation-contracts.ts#L59-L72",
+          "path": "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+          "symbol": "TaxEvaluationRequestSchema",
+          "lines": [
+            59,
+            72
+          ],
+          "quote": "export const TaxEvaluationRequestSchema = Schema.Struct({\n  catalog: Schema.NonEmptyArray(OccurrenceCatalogEvidenceSchema).check(distinctOccurrenceIds),\n  decompositionNeed: CustomerSafeTaxDecompositionNeedSchema,\n  places: TaxJurisdictionInputSchema,\n  pricing: Schema.Struct({\n    pricingResultRef: PricingResultRefSchema,\n    publishedLines: Schema.Array(PublishedPricingLineSchema),\n  }),\n  purchase: TaxPurchaseBindingSchema,\n  setSupplyMeanings: Schema.optionalKey(Schema.Array(SetSupplyMeaningDeclarationSchema).check(distinctOccurrenceIds)),\n  shipping: Schema.optionalKey(ShippingEvaluationInputSchema),\n  taxRelevantTime: TaxRelevantTimeSchema,\n});\nexport type TaxEvaluationRequest = typeof TaxEvaluationRequestSchema.Type;"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-evaluation.ts#L493-L500",
+          "path": "app/verticals/tax/src/domain/tax-evaluation.ts",
+          "symbol": "evaluateProspectiveLaunchTax",
+          "lines": [
+            493,
+            500
+          ],
+          "quote": "  const coverage = evaluateLaunchTaxCoverage({\n    currency: request.purchase.currency,\n    requiredTaxRegimes: ['ORDINARY_DOMESTIC'],\n    requiredTaxTreatments: ['TAXABLE'],\n    sellerVatRegime: ownState.sellerVatRegime,\n    supplyMeanings,\n  });\n  const jurisdiction = determineTaxJurisdiction(request.places);"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/launch-coverage.ts#L55-L58",
+          "path": "app/verticals/tax/src/domain/launch-coverage.ts",
+          "symbol": "requireOrdinaryDomesticRegime",
+          "lines": [
+            55,
+            58
+          ],
+          "quote": "const requireOrdinaryDomesticRegime = (\n  regimes: NonEmptyReadonlyArray<RequiredTaxRegime>,\n): Result.Result<void, TaxCaseUnsupported> => {\n  const [unsupported] = Arr.sort(regimes.filter(Schema.is(UnsupportedTaxRegimeSchema)), Order.String);"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/actions/order-tax-finalization.ts#L20-L27",
+          "path": "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+          "symbol": "FrozenOrderCandidateSchema",
+          "lines": [
+            20,
+            27
+          ],
+          "quote": "const { taxRelevantTime: _taxRelevantTime, ...frozenCandidateFields } = TaxEvaluationRequestSchema.fields;\n\n/**\n * The exact frozen purchase candidate of one submission with its server-resolved owner evidence (#944 F1). Its\n * Tax-Relevant Time is not part of it: final Launch Order Tax-Relevant Time is exactly T (#941 F2-F4, #944 F3).\n */\nexport const FrozenOrderCandidateSchema = Schema.Struct(frozenCandidateFields);\nexport type FrozenOrderCandidate = typeof FrozenOrderCandidateSchema.Type;"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/918",
+          "path": "sources/issues.json",
+          "symbol": "#918",
+          "lines": null,
+          "quote": "F28 Exact unsupported regime vrací TAX_CASE_UNSUPPORTED. F29 Neexistuje implicitní domestic-rate fallback. F30 Neexistuje implicitní standard-rate fallback. F32 Currency sama neurčuje jurisdiction nebo treatment."
+        },
+        {
+          "kind": "comment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/918#issuecomment-6112368093",
+          "path": "sources/comments-918-stock-tax.json",
+          "symbol": "6112368093",
+          "lines": null,
+          "quote": "<!-- tax-907-po-post-dev-20261011:issue-918 -->\n## Závazný PO patch — Launch cutline\n\nZdroj: [nový řídicí komentář #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638), **907-Q02/Q03/Q04/Q07**. Jeden lokální komentář této série, dále jen aktualizovat.\n\n**Supersedes:** seller VAT-payer-only prerequisite a případný GROSS-only Shipping cutline. Launch podporuje merchant-declared `VAT_PAYER` i `NON_PAYER`. Neplátce je úspěšný `SELLER_NOT_VAT_PAYER`, nikoli `TAX_PREREQUISITE_NOT_MET`; chybějící deklarace pokrývající business čas je `TAX_STATE_INDETERMINATE` bez úspěšného final výsledku.\n\n**Q07=B: NET i GROSS doprava jsou povinný podporovaný Launch vstup**, i pro plátce. Samotná NET báze není unsupported. Současná GROSS-only implementace potřebuje cílený patch #933/#938/#962; schválení není tvrzení, že už kód vyhovuje.\n\nCZK, běžný domácí B2C/B2B rozsah, přesný seller/purchase/Selection binding a ostatní unsupported režimy zůstávají. Nezavádí se obecná exemption či mezinárodní engine. Právní kontrola/produkční aktivace zůstává oddělená.\n\nAkceptace: payer/non-payer/undeclared; NET/GROSS Shipping se stejnou i různými sazbami; žádná tichá změna báze nebo domestic fallback. Vazby #922 #928 #933 #938 #939 #940 #962 #964. Labels, state a body beze změny."
+        },
+        {
+          "kind": "pr",
+          "url": "https://github.com/TechsioCZ/ontos/pull/1210",
+          "path": "sources/prs.json",
+          "symbol": "PR #1210",
+          "lines": null,
+          "quote": "[TechsioCZ/ontos#907](https://github.com/TechsioCZ/ontos/issues/907) | [Original implementation #1209](https://github.com/TechsioCZ/ontos/pull/1209) | [Approved PO register, revision 6](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638)\n\n## Why the change\n\nPublic TAX evaluation now requires purchase-bound supported-case eligibility and lets TAX-declared non-payers complete without rate classification, closing the two public-contract gaps left by #907.\n\n## Special things to note\n\n- Eligibility remains `CALLER_SUPPLIED_UNVERIFIED` receiving evidence; issuer verification, real foreign-owner handoffs and production activation remain gated.\n- Pre-contract stored finals preserve their original intent fingerprint and frozen result; new evaluations without usable eligibility fail closed.\n- Validation passed: full `mise exec -- pnpm check`, 521 TAX unit tests, 82 real PostgreSQL integration tests including generated-client HTTP, the clean-commit TAX Node build, and commit/push hooks; the three public baseline regressions failed on main `70519ca` before the repair.\n\n## Change outline\n\n```diff\n evaluate(exact purchase, T, TAX-owned seller declaration)\n- assume ORDINARY_DOMESTIC / TAXABLE\n+ require eligibility bound to the same purchase and T\n+ check purpose, claimed provenance, completeness, regimes and treatments\n+ missing / unusable -> typed non-success\n+ known unsupported requirement -> TAX_CASE_UNSUPPORTED\n- require Catalog rate classification for every request\n+ VAT_PAYER -> usable classification + applicable rules\n+ NON_PAYER -> SELLER_NOT_VAT_PAYER + exact zero, without classification or rule reads\n```\n\n```diff\n finalize / retry(submission, frozen candidate, T)\n+ canonical intent includes supplied eligibility\n+ new final retains the eligibility observation\n  identical intent -> recover the stored result and T\n  changed intent -> conflict\n+ legacy final -> recover with its original fingerprint and absent proof\n```\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n  * Tax evaluations now support eligibility evidence tied to the purchase and tax-relevant time, including checks for required tax regimes and treatments.\n  * Catalog evidence can be omitted or supplied partially; evaluations can distinguish missing evidence from invalid purchase details.\n* **Bug Fixes**\n  * Eligibility and purchase changes are handled consistently across retries, while historical results remain recoverable.\n  * Unsupported requirements and malformed or unbound eligibility are handled explicitly.\n* **Tests**\n  * Expanded coverage for evaluation and order finalisation, including payer and non-payer outcomes, retries, concurrency and historical results.\n* **Documentation**\n  * Updated tax acceptance guidance for eligibility handoffs and coverage limits.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "state": "open",
+          "base_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "head_sha": "604dc9617d691a786edd53f90b82b3f9352d5fc3",
+          "merged_at": null
+        }
+      ],
+      "expected_behavior": "Přesný nepodporovaný purchase case má skončit TAX_CASE_UNSUPPORTED, nikoli ordinary domestic taxable Decision. Pokud potřebný scope nelze doložit, zdroje neopravňují k tichému předpokladu ordinary/taxable. Tím se nepožaduje vytvoření světového tax enginu ani aktivace budoucích režimů; jde o fail-closed hranici již dodaného veřejného TAX kontraktu.",
+      "scenario": [
+        "Předpoklady: oprávněný trusted caller, CZ tenant/SLE, platná VAT_PAYER deklarace v čase T, Catalog evidence a domestic Tax Rule pro sazbu, CZK Pricing lines, CZ owner-resolved places.",
+        "Věcný exact nákup zároveň vyžaduje nepodporovaný treatment (např. special/exemption domestic case); tento fact cannot be expressed in current public request.",
+        "Caller odešle jinak strukturálně platný request v rámci své operace. Public schema jej přijme a structural binding může být platný.",
+        "evaluateProspectiveLaunchTax vloží místo skutečného requirement constant ORDINARY_DOMESTIC/TAXABLE; coverage gate proto neposoudí věcný special requirement.",
+        "Při úspěchu ostatních evidence/rule/basis kroků se publikuje ordinary taxable Tax Decision/Result; stejný request shape tvoří FrozenOrderCandidate pro owner-local finalization."
+      ],
+      "actual_behavior": "ODVOZENO Z KÓDU: veřejný kernel nikdy nedostane od requestu jiné required režimy/treatments než ORDINARY_DOMESTIC/TAXABLE. PODMÍNĚNÁ PREDIKCE: pokud všechny ostatní public požadavky uspějí, purchase, jehož věcný special režim není representovatelný, dostane ordinary Tax výsledek místo scope failure. Nejde o tvrzení o již implementovaném Checkout či Order consumeru. Public final candidate zdědí stejné pole-set z TaxEvaluationRequestSchema; to ukazuje přenos mezery do existující owner-local finalization.",
+      "verification_type": "ODVOZENO Z KÓDU; PODMÍNĚNÁ PREDIKCE runtime; ne testem reprodukováno tímto auditem",
+      "impact": "Neaktivovaný case lze interpretovat a případně owner-local finalizovat jako běžný VAT case. Výsledná sazba/částka/treatment mohou být věcně nesprávné a zmrazený final zachová nesprávný předpoklad. Dopad vyžaduje caller/request s nepodporovaným věcným requirementem a úspěch ostatních inputs; absence živého downstream Order/Checkout omezuje současný zákaznický dopad.",
+      "interstage_importance": "Příští Commerce/Checkout/Bundle práce by mohla považovat successful TAX response za důkaz closed-world eligibility. Immutable final-T kontrakt pak zafixuje nedoložený scope. Public acceptance kernel musí být hodnocen odděleně od standalone coverage unit testů.",
+      "severity": {
+        "level": "vysoká",
+        "reason": "Porušení fail-closed closed-world tax hranice může vydat successful nesprávný treatment a final; nejde jen o administrativní stav. Aktuální prod incident není doložen."
+      },
+      "confidence": {
+        "level": "vysoká",
+        "reason": "Přímé konstanty, absence vstupu v public schématu, zachovaná specifikace a explicitní známé opravné PR se shodují. Konkrétní runtime response není v auditu spuštěna."
+      },
+      "remediation": {
+        "status": "známá rozpracovaná oprava, main stále dotčen",
+        "records": [
+          {
+            "url": "https://github.com/TechsioCZ/ontos/pull/1210",
+            "state": "OPEN / unmerged",
+            "base_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "head_sha": "604dc9617d691a786edd53f90b82b3f9352d5fc3",
+            "scope": "purchase-bound supported-case eligibility"
+          }
+        ],
+        "search_scope": "issues.json, prs.json/relevant-prs snapshot, #907 full comments and local #918/#937/#938 patches; source search TaxEvaluationRequest/evaluateProspectiveLaunchTax/final candidate. PR body tvrzení o baseline třech selhávajících regression tests je evidence autora, ne zde zopakovaný běh."
+      },
+      "counterevidence": [
+        "Standalone evaluateLaunchTaxCoverage má explicitní required režimy/treatments a umí unsupported odmítnout. Tím ale není public purchase request pokryt.",
+        "determineTaxJurisdiction odmítá foreign places; měna i multi-supply Set mají vlastní gate. Nález proto netvrdí, že každý zahraniční purchase projde, nýbrž že nepodporovaný requirement mimo tyto controllable dimensions chybí.",
+        "Caller-supplied facts jsou úmyslně CALLER_SUPPLIED_UNVERIFIED do reálné owner integrace #892; tento známý režim neruší structural closed-world scope contract.",
+        "PO Q02 rozšířilo seller stav o NON_PAYER, nikoli ordinary scope o special treatments."
+      ],
+      "limitations": [
+        "Bez host mise/dependencies a bezpečně připravené izolované databáze nebyly testy spuštěny.",
+        "Skutečný cizí owner eligibility/handoff a issuer verification jsou gated; nepožaduji jejich předčasné dodání.",
+        "#1210 head nebyl checkoutnut ani vykonán, audit posuzuje pinned main."
+      ],
+      "independent_verification": {
+        "reviewer": "privacy-payment",
+        "path": "independent-review-stock-tax-by-privacy-payment.json",
+        "result": "Staticky potvrzeno bez runtime"
+      }
+    },
+    {
+      "candidate_id": "STOCK-TAX-02",
+      "title": "NON_PAYER nepotřebuje sazební klasifikaci, ale veřejný request pořád vyžaduje její obálku pro každou occurrence",
+      "summary": "Public schema vyžaduje neprázdný catalog seznam TaxClassificationInput a structural gate jej vyžaduje pro každou occurrence ještě před seller read. Kernel NON_PAYER klasifikaci nepotřebuje; supported neplátce bez tohoto payload nemůže vstoupit do úspěšné public evaluation/finalization.",
+      "type": "nepromítnutá schválená supersession do public request/structural gate",
+      "domains": [
+        "TAX",
+        "Catalog",
+        "Commerce"
+      ],
+      "issues": [
+        907,
+        918,
+        926,
+        936,
+        937,
+        938,
+        944,
+        964
+      ],
+      "flow": "exact Selection/supply + Pricing → public TaxEvaluationRequest decode/binding → seller regime read → NON_PAYER kernel → finalization",
+      "history": "Původní #926 požadoval rate classification pro podporovaný případ. PO Q02 explicitně podporuje deklarovaného NON_PAYER a říká nevyžadovat sazební klasifikaci/Tax Rule. Lokální #926 comment 6112391918 (viz snapshot/přesný link) superseduje univerzální požadavek rate classification pro neplátce, ale zachovává přesnou Selection, supply/Set význam a lineage. Kód pro non-payer Decision/0.00 je na main a správně nečte pravidla; public request a předřazená strukturální kontrola zůstaly univerzální. Otevřené #1210 popisuje closing tohoto public-contract gap.",
+      "conflicting_assertions": [
+        "PO registr Q02: pro neplátce nevyžadovat sazební klasifikaci/Tax Rule; #926 lokální patch: NON_PAYER ji nepotřebuje.",
+        "TaxEvaluationRequestSchema L60: catalog je Schema.NonEmptyArray(OccurrenceCatalogEvidenceSchema). Occurrence wrapper obsahuje classificationInput; ten L44-53 vyžaduje evidencePurpose TAX, neprázdné materialCatalogEvidence a completeness variant.",
+        "catalogBound požaduje stejně mnoho Catalog entries jako demand occurrences a přesnou Selection; taxEvaluationFromReads provede request rejection ještě před declarations.atInstant.",
+        "nonPayerUnitMeaning přitom používá jen unit + published Pricing line, žádný classification input."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/tax-evaluation-contracts.ts#L60-L60",
+          "path": "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+          "symbol": "TaxEvaluationRequestSchema",
+          "lines": [
+            60,
+            60
+          ],
+          "quote": "  catalog: Schema.NonEmptyArray(OccurrenceCatalogEvidenceSchema).check(distinctOccurrenceIds),"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts#L44-L53",
+          "path": "app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts",
+          "symbol": "TaxClassificationInputSchema",
+          "lines": [
+            44,
+            53
+          ],
+          "quote": "export const TaxClassificationInputSchema = Schema.Struct({\n  catalogSelection: CatalogSelectionSchema,\n  evidencePurpose: Schema.Literal('TAX'),\n  materialCatalogEvidence: Schema.NonEmptyArray(CatalogTaxEvidenceSchema).check(\n    distinctBy(({ catalogFactRef }: CatalogTaxEvidence) => catalogFactRef, 'Each material Catalog fact appears once'),\n  ),\n  materialEvidenceCompleteness: CatalogTaxEvidenceCompletenessSchema,\n});\n\nexport type TaxClassificationInput = typeof TaxClassificationInputSchema.Type;"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-evaluation-request.ts#L18-L30",
+          "path": "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+          "symbol": "catalogBound",
+          "lines": [
+            18,
+            30
+          ],
+          "quote": "const catalogBound = (request: TaxEvaluationRequest): boolean => {\n  const byOccurrence = new Map(request.catalog.map((entry) => [entry.occurrenceId, entry]));\n  return (\n    byOccurrence.size === request.purchase.purchaseDemandOccurrences.length &&\n    request.purchase.purchaseDemandOccurrences.every((occurrence) => {\n      const entry = byOccurrence.get(occurrence.occurrenceId);\n      return (\n        entry !== undefined &&\n        isSameCatalogSelection(entry.classificationInput.catalogSelection, occurrence.catalogSelection)\n      );\n    })\n  );\n};"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-evaluation.service.ts#L156-L169",
+          "path": "app/verticals/tax/src/services/tax-evaluation.service.ts",
+          "symbol": "taxEvaluationFromReads.evaluate",
+          "lines": [
+            156,
+            169
+          ],
+          "quote": "    const rejections: readonly TaxEvaluationRequestRejectionReason[] = [\n      ...taxEvaluationRequestRejections(request),\n      ...(DateTime.isGreaterThan(request.taxRelevantTime, taxEvaluationTime)\n        ? (['FUTURE_TAX_RELEVANT_TIME'] as const)\n        : []),\n    ];\n    const [firstRejection, ...otherRejections] = rejections;\n    if (firstRejection !== undefined) {\n      return Option.some({\n        _tag: 'TAX_EVALUATION_REQUEST_REJECTED' as const,\n        reasons: [firstRejection, ...otherRejections],\n      });\n    }\n    const codes = requiredTaxClassificationCodes(request);"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-evaluation.ts#L189-L201",
+          "path": "app/verticals/tax/src/domain/tax-evaluation.ts",
+          "symbol": "nonPayerUnitMeaning",
+          "lines": [
+            189,
+            201
+          ],
+          "quote": "const nonPayerUnitMeaning = (\n  request: TaxEvaluationRequest,\n  unit: TaxableSupplyUnit,\n): Evaluated<NonPayerUnitMeaning> => {\n  const occurrence = request.purchase.purchaseDemandOccurrences.find(\n    ({ occurrenceId }) => occurrenceId === unit.mapping.occurrenceId,\n  );\n  if (occurrence === undefined) {\n    return indeterminate();\n  }\n  return pipe(\n    lineTaxableBasisForOccurrence(request.pricing.publishedLines, occurrence.occurrenceId),\n    Result.map(({ basisComponent }) => ({ lineComponent: basisComponent, unit })),"
+        },
+        {
+          "kind": "comment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/926#issuecomment-6112391918",
+          "path": "sources/comments-926-stock-tax.json",
+          "symbol": "6112391918",
+          "lines": null,
+          "quote": "<!-- tax-907-po-post-dev-20261011:issue-926 -->\n## Závazný PO patch — Catalog Tax-purpose handoff\n\nZdroj: [nové PO rozhodnutí #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638), **907-Q02/Q13.4**, retained H12/D9. Tento lokální komentář pouze aktualizovat.\n\nDoplňuje chybějící Launch tvar: pro **payer sazební klasifikaci** Catalog publikuje jednoznačný `TAX_CATEGORY` fact pro přesnou Catalog Selection, s potřebnou owner-qualified completeness, materiálními revizemi a skutečným původem. TAX jej interpretuje jako classification code; nevytváří vlastní Product/SKU/category registry. Nulový či víceznačný rozhodující podklad nevede k guessed classification.\n\nSuperseduje univerzální požadavek rate classification pro neplátce: `NON_PAYER` ji nepotřebuje. Přesná Selection, supply/Set význam, unsupported multi-supply cutline a lineage však zůstávají potřebné; nulová daň není důvodem zahodit identitu dodávky.\n\nKlient odpovídá za věcnou pravdivost vstupu; nevzniká dodatečné povinné externí ověřování. Catalog ownership a kontraktní validita/completeness se tím neruší. **Q13.4 schvaluje samostatné Catalog předání, ne tvrzení, že tento runtime kontrakt již existuje.** Caller-supplied test data nejsou produkční owner evidence.\n\nAkceptace: přesná Selection, jedna/žádná/konfliktní kategorie, relevantní změna revize, neplátce bez rate kategorie a zachované supply hranice. Vazby #928 #934 #936 #942 #961 #964. Labels/state/body beze změny; downstream execution gates zachovány."
+        },
+        {
+          "kind": "comment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638",
+          "path": "sources/comments-907-stock-tax.json",
+          "symbol": "6112360638",
+          "lines": null,
+          "quote": "907-Q02: Zachovat jednotky a lineage, pro neplátce nevyžadovat sazební klasifikaci/Tax Rule."
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/actions/order-tax-finalization.ts#L20-L27",
+          "path": "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+          "symbol": "FrozenOrderCandidateSchema",
+          "lines": [
+            20,
+            27
+          ],
+          "quote": "const { taxRelevantTime: _taxRelevantTime, ...frozenCandidateFields } = TaxEvaluationRequestSchema.fields;\n\n/**\n * The exact frozen purchase candidate of one submission with its server-resolved owner evidence (#944 F1). Its\n * Tax-Relevant Time is not part of it: final Launch Order Tax-Relevant Time is exactly T (#941 F2-F4, #944 F3).\n */\nexport const FrozenOrderCandidateSchema = Schema.Struct(frozenCandidateFields);\nexport type FrozenOrderCandidate = typeof FrozenOrderCandidateSchema.Type;"
+        },
+        {
+          "kind": "pr",
+          "url": "https://github.com/TechsioCZ/ontos/pull/1210",
+          "path": "sources/prs.json",
+          "symbol": "PR #1210",
+          "lines": null,
+          "quote": "[TechsioCZ/ontos#907](https://github.com/TechsioCZ/ontos/issues/907) | [Original implementation #1209](https://github.com/TechsioCZ/ontos/pull/1209) | [Approved PO register, revision 6](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638)\n\n## Why the change\n\nPublic TAX evaluation now requires purchase-bound supported-case eligibility and lets TAX-declared non-payers complete without rate classification, closing the two public-contract gaps left by #907.\n\n## Special things to note\n\n- Eligibility remains `CALLER_SUPPLIED_UNVERIFIED` receiving evidence; issuer verification, real foreign-owner handoffs and production activation remain gated.\n- Pre-contract stored finals preserve their original intent fingerprint and frozen result; new evaluations without usable eligibility fail closed.\n- Validation passed: full `mise exec -- pnpm check`, 521 TAX unit tests, 82 real PostgreSQL integration tests including generated-client HTTP, the clean-commit TAX Node build, and commit/push hooks; the three public baseline regressions failed on main `70519ca` before the repair.\n\n## Change outline\n\n```diff\n evaluate(exact purchase, T, TAX-owned seller declaration)\n- assume ORDINARY_DOMESTIC / TAXABLE\n+ require eligibility bound to the same purchase and T\n+ check purpose, claimed provenance, completeness, regimes and treatments\n+ missing / unusable -> typed non-success\n+ known unsupported requirement -> TAX_CASE_UNSUPPORTED\n- require Catalog rate classification for every request\n+ VAT_PAYER -> usable classification + applicable rules\n+ NON_PAYER -> SELLER_NOT_VAT_PAYER + exact zero, without classification or rule reads\n```\n\n```diff\n finalize / retry(submission, frozen candidate, T)\n+ canonical intent includes supplied eligibility\n+ new final retains the eligibility observation\n  identical intent -> recover the stored result and T\n  changed intent -> conflict\n+ legacy final -> recover with its original fingerprint and absent proof\n```\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n  * Tax evaluations now support eligibility evidence tied to the purchase and tax-relevant time, including checks for required tax regimes and treatments.\n  * Catalog evidence can be omitted or supplied partially; evaluations can distinguish missing evidence from invalid purchase details.\n* **Bug Fixes**\n  * Eligibility and purchase changes are handled consistently across retries, while historical results remain recoverable.\n  * Unsupported requirements and malformed or unbound eligibility are handled explicitly.\n* **Tests**\n  * Expanded coverage for evaluation and order finalisation, including payer and non-payer outcomes, retries, concurrency and historical results.\n* **Documentation**\n  * Updated tax acceptance guidance for eligibility handoffs and coverage limits.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "state": "open",
+          "base_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "head_sha": "604dc9617d691a786edd53f90b82b3f9352d5fc3",
+          "merged_at": null
+        }
+      ],
+      "expected_behavior": "Deklarovaný NON_PAYER se zachovaným exact purchase/Selection, supply/Set meaning, Quantity/Unit a published Pricing má umět publikovat SELLER_NOT_VAT_PAYER/0.00 bez sazební klasifikační evidence. Payer může sazební classification nadále vyžadovat. Nález neruší identitu dodávky ani supported supply cutline.",
+      "scenario": [
+        "Tenant/SLE má platnou NON_PAYER deklaraci v čase T; exact purchase a published Pricing lines jsou jinak validní.",
+        "Caller pro ordinary non-Set occurrence nemá/nepotřebuje sazební klasifikační data; v purchase již předá Selection a requested Quantity/Unit.",
+        "Pokud vynechá catalog nebo odešle catalog=[], public payload schema neprojde.",
+        "U purchase s více occurrences může poslat katalogový entry jen pro část; schema může projít, ale catalogBound vrátí STRUCTURAL_BINDING_INVALID před seller read.",
+        "Při owner-local finalization FrozenOrderCandidate používá stejné univerzální schema fields. Stejná mezera tedy není omezena na preview."
+      ],
+      "actual_behavior": "ODVOZENO Z KÓDU: public decode vyžaduje katalogovou klasifikační obálku, poté gate požaduje entry pro každý occurrence bez ohledu na režim. Teprve po této kontrole se čte deklarace a kernel následně NON_PAYER classification ignoruje. Supported neplátce bez katalogové klasifikační obálky je odmítnut nebo nemůže být dekódován. Nejde o tvrzení, že musí mít použitelný TAX_CATEGORY fact: kernel skutečně může ignorovat NOT_USABLE/NOT_ESTABLISHED obsah, pokud je univerzální obálka vyplněna.",
+      "verification_type": "ODVOZENO Z KÓDU; ne testem reprodukováno tímto auditem",
+      "impact": "Legitimní NON_PAYER request/final candidate bez nepotřebného rate-classification payload je blokován. Caller musí vytvořit klasifikační obálku jen pro splnění vstupního kontraktu, i když se její obsah při výpočtu nevyužije. To může zavést chybnou downstream povinnost Catalog Tax-category pro všechny sellers nebo povzbudit syntetické evidence.",
+      "interstage_importance": "Catalog Q13.4 handoff a pozdější Commerce submitter by mohly stavět na zbylé univerzální povinnosti, zatímco non-payer produktový kontrakt ji už zrušil. Úspěch kernel unit testů nezaručuje průchod skutečné public request/finalization hranice.",
+      "severity": {
+        "level": "střední",
+        "reason": "Odmítá explicitně podporovaný seller case na public boundary. Ztrátu uložených dat ani produkční incident audit nedokládá."
+      },
+      "confidence": {
+        "level": "vysoká",
+        "reason": "Schéma, binding, pořadí seller read, NON_PAYER větev a přesná supersession jsou dohledané; explicitně potvrzuje PR #1210."
+      },
+      "remediation": {
+        "status": "známá rozpracovaná oprava, main stále dotčen",
+        "records": [
+          {
+            "url": "https://github.com/TechsioCZ/ontos/pull/1210",
+            "state": "OPEN / unmerged",
+            "base_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "head_sha": "604dc9617d691a786edd53f90b82b3f9352d5fc3",
+            "scope": "NON_PAYER public evaluations without rate classification"
+          }
+        ],
+        "search_scope": "Stejné TAX issue/comment/PR snapshots a source cesta jako STOCK-TAX-01; prohlédnuty unit fixtures a public/integration existing tests."
+      },
+      "counterevidence": [
+        "NON_PAYER kernel už správně publikuje 0.00 bez rule reads a v Decision nenese taxClassification. Nález je public input gate, ne aritmetika tohoto treatmentu.",
+        "Existující tax-evaluation unit test deklaruje no classification/rule/shipping read, ale volá evaluationRequest() fixture, která předem obsahuje catalogEntry pro všechny occurrences; tím absent payload neprokazuje.",
+        "NOT_USABLE nebo completeness NOT_ESTABLISHED mohou naplnit univerzální obálku bez použitelné sazby; nelze proto tvrdit, že non-payer musí mít platnou rate kategorii nebo že každý neplátce selže.",
+        "Exact Selection/supply evidence zůstává legitimní povinností; PO patch výslovně neodstraňuje identitu dodávky."
+      ],
+      "limitations": [
+        "Žádné nové testy/PoC ani runtime běh. HTTP status pro absent payload nebyl empiricky reprodukován; schema rejection a tagged structural rejection jsou odvozené z příslušné cesty.",
+        "Živý Catalog Tax-purpose handoff zatím neexistuje, což je známá gated návaznost; samostatně ji nevydávám za aktuální runtime bug.",
+        "PR #1210 tvrzení o prošlých regresích není auditně zopakované."
+      ],
+      "independent_verification": {
+        "reviewer": "privacy-payment",
+        "path": "independent-review-stock-tax-by-privacy-payment.json",
+        "result": "Staticky potvrzeno bez runtime"
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "TAX",
+      "contract": "Public supported-case scope → Decision/Result → Frozen final candidate",
+      "issue_branches": [
+        907,
+        908,
+        918,
+        924,
+        937,
+        938,
+        944,
+        964
+      ],
+      "status": "prověřeno",
+      "verification": "statické obě směry + issue body/PO patch/comments + PR baseline/head metadata",
+      "provider": "Public TaxEvaluationRequest + caller supplied Catalog/Pricing/place facts",
+      "consumer": "evaluateProspectiveLaunchTax; FrozenOrderCandidate/finalEvaluationRequest",
+      "limits": "Runtime nebyl spuštěn; #1210 unmerged; future Checkout/Order není reálný consumer.",
+      "examined_files": [
+        "docs/contexts/tax/CONTEXT.md",
+        "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+        "app/verticals/tax/src/domain/tax-evaluation.ts",
+        "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+        "app/verticals/tax/src/services/tax-evaluation.service.ts",
+        "app/verticals/tax/src/domain/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts",
+        "app/verticals/tax/src/domain/tax-classification.ts",
+        "app/verticals/tax/shared/apis/tax-evaluation.ts",
+        "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+        "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+        "app/verticals/tax/src/domain/order-tax-finalization.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation.test.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation-fixtures.ts",
+        "app/verticals/tax/tests/integration/tax-evaluation-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    },
+    {
+      "domain": "TAX/Catalog",
+      "contract": "NON_PAYER versus sazební classification povinnost",
+      "issue_branches": [
+        907,
+        926,
+        918,
+        938,
+        944
+      ],
+      "status": "prověřeno",
+      "verification": "public schema → binding → seller read → kernel + exact Q02/Q13.4 supersession + existing fixture/test review",
+      "provider": "Catalog occurrence TaxClassificationInput; exact purchase Selection",
+      "consumer": "public tax-evaluation a frozen owner final candidate",
+      "limits": "Schema rejection odvozena, ne HTTP reprodukce.",
+      "examined_files": [
+        "docs/contexts/tax/CONTEXT.md",
+        "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+        "app/verticals/tax/src/domain/tax-evaluation.ts",
+        "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+        "app/verticals/tax/src/services/tax-evaluation.service.ts",
+        "app/verticals/tax/src/domain/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts",
+        "app/verticals/tax/src/domain/tax-classification.ts",
+        "app/verticals/tax/shared/apis/tax-evaluation.ts",
+        "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+        "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+        "app/verticals/tax/src/domain/order-tax-finalization.ts",
+        "app/verticals/catalog/shared/domain/catalog-selection-purpose.ts",
+        "app/verticals/catalog/shared/apis/pricing-purpose-equivalence.ts",
+        "app/verticals/catalog/src/api/pricing-purpose-equivalence.read.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation.test.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation-fixtures.ts",
+        "app/verticals/tax/tests/integration/tax-evaluation-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    },
+    {
+      "domain": "Pricing/TAX",
+      "contract": "NET Line Commercial Values; independent NET/GROSS Shipping basis; exact unit VAT rounding",
+      "issue_branches": [
+        738,
+        892,
+        907,
+        921,
+        931,
+        933,
+        935,
+        937
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Accepted ADR-0029 + PO local #921/#931/#933/#935/#937 comments + relevant TAX evaluation kernel and existing unit payable examples; provider package/source text searched, actual commercial-total→Tax published-line adaptation not reviewed",
+      "provider": "Pricing pre-tax owner amounts; Shipping separately owner-issued source",
+      "consumer": "TAX taxable basis/shipping allocation/evaluation",
+      "limits": "Real Pricing→TAX #892 integration gated, caller supplied UNVERIFIED evidence; standalone arithmetic functions not exhaustively reviewed/test-run; NET/GROSS prior contradiction is superseded, not current finding.",
+      "examined_files": [
+        "docs/contexts/tax/CONTEXT.md",
+        "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+        "app/verticals/tax/src/domain/tax-evaluation.ts",
+        "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+        "app/verticals/tax/src/services/tax-evaluation.service.ts",
+        "app/verticals/tax/src/domain/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts",
+        "app/verticals/tax/src/domain/tax-classification.ts",
+        "app/verticals/tax/shared/apis/tax-evaluation.ts",
+        "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+        "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+        "app/verticals/tax/src/domain/order-tax-finalization.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-external-owner-evidence-live.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation.test.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation-fixtures.ts",
+        "app/verticals/tax/tests/integration/tax-evaluation-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    },
+    {
+      "domain": "Catalog/Inventory",
+      "contract": "Exact Selection meaning + Quantity/Unit → one Stock Item and demand occurrence preservation",
+      "issue_branches": [
+        794,
+        798,
+        814,
+        818,
+        822,
+        827,
+        862,
+        882
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Accepted ADR-0024 + Inventory context/root/acceptance; binding/domain resolver and Stock Item schema source",
+      "provider": "CatalogSelection + opaque exactSelectionMeaning + requested Quantity/Unit",
+      "consumer": "Inventory CatalogStockDemand/makeCatalogToStockBindingResolver",
+      "limits": "Catalog producer for opaque Inventory exactSelectionMeaning not identified in named Catalog symbols search; no finding asserted without owner handoff/supersession verification. Persistence/concurrency/reservation lifecycle only sampled.",
+      "examined_files": [
+        "docs/contexts/inventory/CONTEXT.md",
+        "app/verticals/inventory/shared/domain/current-stock-evidence-for-availability.ts",
+        "app/verticals/inventory/shared/domain/current-relevant-stock-position-set.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+        "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding-resolution.ts",
+        "app/verticals/inventory/shared/domain/stock-item.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding.ts",
+        "app/verticals/catalog/shared/domain/catalog-selection-purpose.ts",
+        "app/verticals/catalog/shared/apis/pricing-purpose-equivalence.ts",
+        "app/verticals/catalog/src/api/pricing-purpose-equivalence.read.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    },
+    {
+      "domain": "Inventory/Availability",
+      "contract": "Per-position STOCK_EVIDENCE_ONLY + relevant Position-set completeness → qualified reusable quantity → exact prospective availability",
+      "issue_branches": [
+        794,
+        853,
+        862,
+        874,
+        882,
+        1014,
+        1018,
+        1019,
+        1020,
+        1021,
+        1022,
+        1038
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Both public Inventory evidence schemas, completeness service+repository and Availability evaluator/currentness/consumer schemas+services; explicit PARK #874 boundary",
+      "provider": "Inventory current-stock-evidence-for-availability + current-relevant-stock-position-set",
+      "consumer": "Availability ownerQualification/evaluator/currentness; public unavailable owner adapter",
+      "limits": "#874 PARK: trusted cross-domain owner composition intentionally unavailable. Owner-local doubles do not prove live integration; no incomplete future function reported as defect. Full reservation/recovery/source-coverage arithmetic not exhaustively reviewed.",
+      "examined_files": [
+        "docs/contexts/inventory/CONTEXT.md",
+        "app/verticals/availability/src/services/availability-evaluation.service.ts",
+        "app/verticals/availability/shared/domain/availability-decision.ts",
+        "app/verticals/availability/shared/domain/availability-promise-policy.ts",
+        "app/verticals/availability/shared/domain/availability-owner-ports.ts",
+        "app/verticals/availability/src/api/current-availability.read.ts",
+        "app/verticals/availability/src/services/availability-consumer-contract.service.ts",
+        "app/verticals/availability/src/services/availability-currentness.service.ts",
+        "app/verticals/inventory/shared/domain/current-stock-evidence-for-availability.ts",
+        "app/verticals/inventory/shared/domain/current-relevant-stock-position-set.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+        "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding-resolution.ts",
+        "app/verticals/inventory/shared/domain/stock-item.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    },
+    {
+      "domain": "Future Order handoff",
+      "contract": "Immutable final Tax at T versus Attempt proofs / Bundle replacement",
+      "issue_branches": [
+        329,
+        330,
+        331,
+        944
+      ],
+      "status": "částečně prověřeno",
+      "verification": "ADR-0027 and current finalization/public candidate contract + retained downstream roadmap boundaries",
+      "provider": "TAX final Order handoff; Availability replacement disposition",
+      "consumer": "planned Bundle/Commitment",
+      "limits": "Future consumers only handoff review, no implementation or activation.",
+      "examined_files": [
+        "docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md",
+        "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+        "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+        "app/verticals/tax/src/domain/order-tax-finalization.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+      ],
+      "issue_branches_basis": "Actual children from issue-branches.json/tree snapshots; IDs here mark touched contractual chain, not automatic complete leaf audit."
+    }
+  ],
+  "source_records": [
+    {
+      "path": "baseline.json",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "path": "sources/issues.json",
+      "fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "issues": [
+        794,
+        853,
+        862,
+        874,
+        882,
+        907,
+        918,
+        924,
+        926,
+        936,
+        937,
+        938,
+        944,
+        964,
+        1014,
+        1038
+      ]
+    },
+    {
+      "path": "sources/prs.json",
+      "fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "pr": 1210,
+      "state": "open",
+      "base": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "head": "604dc9617d691a786edd53f90b82b3f9352d5fc3"
+    },
+    {
+      "path": "sources/comments-921-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.267422+00:00",
+      "comments": [
+        5866017992,
+        6112450976
+      ]
+    },
+    {
+      "path": "sources/comments-918-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.125428+00:00",
+      "comments": [
+        5865982539,
+        6112368093
+      ]
+    },
+    {
+      "path": "sources/comments-790-stock-tax-review.json",
+      "fetched_at": "2026-10-13T10:56:43.073520+00:00",
+      "comments": [
+        5677650782
+      ]
+    },
+    {
+      "path": "sources/comments-874-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.268781+00:00",
+      "comments": [
+        5996226462
+      ]
+    },
+    {
+      "path": "sources/comments-768-stock-tax-review.json",
+      "fetched_at": "2026-10-13T10:56:43.073155+00:00",
+      "comments": [
+        5676699691
+      ]
+    },
+    {
+      "path": "sources/comments-908-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.266444+00:00",
+      "comments": [
+        5866134104,
+        6112453056
+      ]
+    },
+    {
+      "path": "sources/comments-933-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.267888+00:00",
+      "comments": [
+        5858648598,
+        6112373184
+      ]
+    },
+    {
+      "path": "sources/comments-964-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.127300+00:00",
+      "comments": [
+        5868569348,
+        6112446567
+      ]
+    },
+    {
+      "path": "sources/comments-752-stock-tax-review.json",
+      "fetched_at": "2026-10-13T10:56:43.072786+00:00",
+      "comments": [
+        5677008923
+      ]
+    },
+    {
+      "path": "sources/comments-944-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.126456+00:00",
+      "comments": [
+        5859306985,
+        6112403969
+      ]
+    },
+    {
+      "path": "sources/comments-931-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.267648+00:00",
+      "comments": [
+        5858635230,
+        6112375195
+      ]
+    },
+    {
+      "path": "sources/comments-912-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.267132+00:00",
+      "comments": [
+        5867380596,
+        6112461066
+      ]
+    },
+    {
+      "path": "sources/comments-853-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.268619+00:00",
+      "comments": [
+        5677485035
+      ]
+    },
+    {
+      "path": "sources/comments-926-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.125716+00:00",
+      "comments": [
+        5857606331,
+        6112391918
+      ]
+    },
+    {
+      "path": "sources/comments-937-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.125953+00:00",
+      "comments": [
+        5866778771,
+        6112378947
+      ]
+    },
+    {
+      "path": "sources/comments-907-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.264594+00:00",
+      "comments": [
+        5868746344,
+        6055172256,
+        6062681515,
+        6084611784,
+        6085477375,
+        6087942276,
+        6111731445,
+        6112360638,
+        6114946566
+      ]
+    },
+    {
+      "path": "sources/comments-938-stock-tax.json",
+      "fetched_at": "2026-10-13T10:54:49.126195+00:00",
+      "comments": [
+        5865520691,
+        6112381195
+      ]
+    },
+    {
+      "path": "sources/comments-1038-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.268455+00:00",
+      "comments": []
+    },
+    {
+      "path": "sources/comments-911-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.266861+00:00",
+      "comments": [
+        5866619663,
+        6112457369
+      ]
+    },
+    {
+      "path": "sources/comments-935-stock-tax.json",
+      "fetched_at": "2026-10-13T10:53:32.268203+00:00",
+      "comments": [
+        5858659929,
+        5866543222,
+        6112376998
+      ]
+    },
+    {
+      "kind": "code_review_manifest",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "app/README.md",
+        "docs/README.md",
+        "docs/contexts/inventory/CONTEXT.md",
+        "docs/contexts/tax/CONTEXT.md",
+        "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+        "docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md",
+        "docs/adr/0026-single-inventory-backend-and-reservation.md",
+        "docs/adr/0024-inventory-demand-before-stock-allocation.md",
+        "docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+        "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+        "app/verticals/tax/src/domain/tax-evaluation.ts",
+        "app/verticals/tax/shared/domain/tax-evaluation-contracts.ts",
+        "app/verticals/tax/src/services/tax-evaluation.service.ts",
+        "app/verticals/tax/src/domain/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/launch-coverage.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-classification.ts",
+        "app/verticals/tax/src/domain/tax-classification.ts",
+        "app/verticals/tax/shared/apis/tax-evaluation.ts",
+        "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+        "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+        "app/verticals/tax/src/domain/order-tax-finalization.ts",
+        "app/verticals/availability/src/services/availability-evaluation.service.ts",
+        "app/verticals/availability/shared/domain/availability-decision.ts",
+        "app/verticals/availability/shared/domain/availability-promise-policy.ts",
+        "app/verticals/availability/shared/domain/availability-owner-ports.ts",
+        "app/verticals/availability/src/api/current-availability.read.ts",
+        "app/verticals/availability/src/services/availability-consumer-contract.service.ts",
+        "app/verticals/availability/src/services/availability-currentness.service.ts",
+        "app/verticals/inventory/shared/domain/current-stock-evidence-for-availability.ts",
+        "app/verticals/inventory/shared/domain/current-relevant-stock-position-set.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+        "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding-resolution.ts",
+        "app/verticals/inventory/shared/domain/stock-item.ts",
+        "app/verticals/inventory/shared/domain/catalog-to-stock-binding.ts",
+        "app/verticals/catalog/shared/domain/catalog-selection-purpose.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-external-owner-evidence-live.ts",
+        "app/verticals/catalog/shared/apis/pricing-purpose-equivalence.ts",
+        "app/verticals/catalog/src/api/pricing-purpose-equivalence.read.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation.test.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation-fixtures.ts",
+        "app/verticals/tax/tests/integration/tax-evaluation-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+        "app/packages/pricing-contracts/src/domain/quotation.ts",
+        "app/packages/pricing-contracts/src/domain/price-source-provenance.ts",
+        "app/packages/pricing-contracts/src/domain/material-evidence.ts",
+        "app/packages/pricing-contracts/src/domain/commitment-confirmation.ts",
+        "app/packages/pricing-contracts/src/domain/accepted-order-handoff.ts"
+      ],
+      "limits": "Zdrojové TS pro pět domén byly indexovány pro vyhledávání; indexované soubory nejsou automaticky prohlédnuté. U velkých integration/test/adapter souborů prohlédnuty pouze relevantní symboly/výňatky. Pricing→TAX arithmetic contractual review nepředstavuje exhaustive amount-path code audit."
+    },
+    {
+      "kind": "issues_review_manifest",
+      "bodies_examined": [
+        794,
+        862,
+        882,
+        907,
+        1014,
+        918,
+        926,
+        1038,
+        752,
+        768,
+        790
+      ],
+      "comments_examined": {
+        "907": [
+          5868746344,
+          6055172256,
+          6062681515,
+          6084611784,
+          6085477375,
+          6087942276,
+          6111731445,
+          6112360638,
+          6114946566
+        ],
+        "908": [
+          5866134104,
+          6112453056
+        ],
+        "911": [
+          5866619663,
+          6112457369
+        ],
+        "912": [
+          5867380596,
+          6112461066
+        ],
+        "921": [
+          5866017992,
+          6112450976
+        ],
+        "931": [
+          5858635230,
+          6112375195
+        ],
+        "933": [
+          5858648598,
+          6112373184
+        ],
+        "935": [
+          5858659929,
+          5866543222,
+          6112376998
+        ],
+        "1038": [],
+        "853": [
+          5677485035
+        ],
+        "874": [
+          5996226462
+        ],
+        "918": [
+          5865982539,
+          6112368093
+        ],
+        "926": [
+          5857606331,
+          6112391918
+        ],
+        "937": [
+          5866778771,
+          6112378947
+        ],
+        "938": [
+          5865520691,
+          6112381195
+        ],
+        "944": [
+          5859306985,
+          6112403969
+        ],
+        "964": [
+          5868569348,
+          6112446567
+        ],
+        "752": [
+          5677008923
+        ],
+        "768": [
+          5676699691
+        ],
+        "790": [
+          5677650782
+        ]
+      },
+      "root_tree_only": [
+        798,
+        813,
+        812,
+        804,
+        808,
+        801,
+        796,
+        806,
+        811,
+        810,
+        910,
+        916,
+        909,
+        911,
+        913,
+        912,
+        914,
+        908,
+        917,
+        915,
+        1020,
+        1022,
+        1019,
+        1021,
+        1016,
+        1017,
+        1018,
+        1015
+      ],
+      "limits": "Body absent from bodies_examined nebyl plně prohlédnut; existence odkazu/labels/tree není behavior audit. Comment sets downloaded in full, decisive local PO patches read; other comment sets contextual only."
+    },
+    {
+      "kind": "actual_issue_tree_navigation",
+      "path": "issue-branches.json",
+      "branches": {
+        "794": [
+          798,
+          813,
+          812,
+          804,
+          808,
+          801,
+          796,
+          806,
+          811,
+          810
+        ],
+        "798": [
+          818,
+          821,
+          819,
+          820
+        ],
+        "813": [
+          861,
+          862,
+          860,
+          879
+        ],
+        "862": [
+          880,
+          882
+        ],
+        "882": [],
+        "907": [
+          910,
+          916,
+          909,
+          911,
+          913,
+          912,
+          914,
+          908,
+          917,
+          915
+        ],
+        "908": [
+          918,
+          921,
+          919,
+          920
+        ],
+        "910": [
+          926,
+          928,
+          930,
+          929,
+          927
+        ],
+        "911": [
+          934,
+          935,
+          933,
+          931,
+          932
+        ],
+        "912": [
+          939,
+          938,
+          937,
+          936,
+          940
+        ],
+        "913": [
+          944,
+          942,
+          941,
+          943
+        ],
+        "914": [
+          945,
+          946,
+          948,
+          947
+        ],
+        "915": [
+          956,
+          955,
+          949,
+          950
+        ],
+        "916": [
+          958,
+          960,
+          959,
+          957
+        ],
+        "917": [
+          963,
+          964,
+          961,
+          962
+        ],
+        "1014": [
+          1020,
+          1022,
+          1019,
+          1021,
+          1016,
+          1017,
+          1018,
+          1015,
+          1038
+        ],
+        "1015": [],
+        "1016": [],
+        "1017": [],
+        "1018": [],
+        "1019": [],
+        "1020": [],
+        "1021": [],
+        "1022": [],
+        "1038": []
+      },
+      "limits": "Children membership used for routing, not all leaves substantively reviewed."
+    },
+    {
+      "kind": "independent_review",
+      "path": "independent-review-stock-tax-by-privacy-payment.json",
+      "reviewer": "privacy-payment",
+      "conclusion": "STOCK-TAX-01/02 staticky potvrzené; #918/#926 supersession a #1210 unmerged zohledněny; 02 pouze klasifikační obálka nikoli usable TAX_CATEGORY."
+    }
+  ],
+  "tests": [
+    {
+      "status": "nespuštěno",
+      "reason": "Host mise/dependencies nejsou připravené dle společného baseline; bezpečná oddělená PostgreSQL test služba není potvrzena. Test fixtures/prostředí pouze staticky prohlédnuty; zákaz nových testů/PoC respektován.",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "commands_run": [],
+      "reviewed_existing_tests": [
+        "app/verticals/tax/tests/unit/tax-evaluation.test.ts",
+        "app/verticals/tax/tests/unit/tax-evaluation-fixtures.ts",
+        "app/verticals/tax/tests/integration/tax-evaluation-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "topic": "Catalog opaque exactSelectionMeaning producer for Inventory",
+      "detail": "Inventory public demand kontrakt nese opaque Catalog-owned meaning id/kind, ale named Catalog source search ExactCatalogSelectionMeaning/selectionMeaning neukázal producer. Přímý handoff/provider identity scope nutno ověřit dál; není potvrzený nález."
+    },
+    {
+      "topic": "Legal/Billing later-event/partial-credit activation",
+      "detail": "PO Q11.2 a PARTIAL_CREDIT_RULE_APPROVED otevřené; owner-readiness NON_PRODUCTION/NONE není prod approval."
+    }
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "topic": "Staré TAX payer-only/external registration a GROSS-only Shipping texty",
+      "detail": "Supersedováno explicitně Q01-Q09 lokálními komentáři a ADR-0029; main kernel podporuje NON_PAYER a NET/GROSS Shipping. Samotný rozpor starší body versus schválený patch není aktuální nález."
+    },
+    {
+      "topic": "Availability public adapter intentionally unavailable",
+      "detail": "Explicitní #874 PARK a unavailable layer; chybějící live cross-domain integrace není vydávána za současnou implementační chybu."
+    }
+  ],
+  "independent_review_outgoing": "stock-tax-commercial-review.json",
+  "message_delivery_limitation": "Parent direct messages attempted twice and rejected due parent pending message limit; progress note delivered; final explicit send will be retried.",
+  "product_integrity": {
+    "git_status_command": "git -C /tmp/ontos-audit-zcm2o889/ontos status --porcelain=v1",
+    "result": "",
+    "no_product_edits": true,
+    "no_remote_writes": true
+  },
+  "independent_review_incoming": "independent-review-stock-tax-by-privacy-payment.json"
+}

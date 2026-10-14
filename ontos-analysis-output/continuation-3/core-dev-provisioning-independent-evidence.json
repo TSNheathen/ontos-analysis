@@ -1,0 +1,363 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "created_at": "2026-10-13T13:31:16.676057+00:00",
+  "records": [
+    {
+      "evidence_id": "DEV-NORM",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/DEVELOPMENT.md",
+      "symbol": "Fail-closed Action authorization checkpoint",
+      "lines": "66-76",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/DEVELOPMENT.md#L66-L76",
+      "quote": "### Fail-closed Action authorization checkpoint\n\nSandbox preparation creates the fixed development context and Tenant membership but does not provision Action executor relationships. For authorization changes, keep one sandbox unchanged and verify this order:\n\n1. invoke a representative Party Registry engagement mutation as `demo@test.com`;\n2. confirm a localized error Toast and `403`, one rejected invocation/audit record, and no business write or handler effect;\n3. run `mise exec -- pnpm authorization:provision-current-actions` twice to prove idempotence;\n4. retry the mutation and confirm normal success without a denial Toast;\n5. confirm a Principal outside the fixed development Tenant remains denied.\n\nThe provisioning command discovers current Actions and grants executor relations only to the fixed development Tenant membership set. It accepts no caller-supplied scope and never writes stage from a development sandbox."
+    },
+    {
+      "evidence_id": "CLI-NORM",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/package.json",
+      "symbol": "scripts.authorization:provision-current-actions",
+      "lines": "106-106",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/package.json#L106-L106",
+      "quote": "    \"authorization:provision-current-actions\": \"node ./scripts/provision-current-action-authorization.mts\","
+    },
+    {
+      "evidence_id": "ADR19",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "symbol": "Accepted Action authorization",
+      "lines": "3-26",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L3-L26",
+      "quote": "Status: Accepted.\n\nScope: Action authorization. [Issue #173](https://github.com/TechsioCZ/ontos/issues/173)\ntracks wider protected-entrypoint implementation and readiness;\n[issue #369](https://github.com/TechsioCZ/ontos/issues/369) owns the separate production-promotion\napproval gate.\n\nEvery Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation\nmust ensure each externally reachable Action is explicitly classified; an absent or indeterminate\nclassification fails closed."
+    },
+    {
+      "evidence_id": "ADR28",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0028-stage-accounts-from-operator-data.md",
+      "symbol": "Accepted Stage accounts",
+      "lines": "1-23",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0028-stage-accounts-from-operator-data.md#L1-L23",
+      "quote": "---\nstatus: accepted\n---\n\n# Stage accounts and their rights come from operator data\n\nSource control holds no stage Tenant, account, or right. It holds only the shape of an operator file outside the repository, named by `ONTOS_STAGE_ACCOUNTS_FILE`. Its schema is in `app/docs/architecture/DEPLOYMENT.md` (Stage accounts bootstrap).\n\nThe file lists every stage Tenant, its legal entity and module state, and its accounts. Each account carries its fixed identifiers, its email, its password, and its grants:\n\n- `tenantRelations` names the Principal relations it holds on its own Tenant. Each must be a `tenant` relation from the SpiceDB schema, other than `member`, which every account gets.\n- `explicitActions` lists the `explicit` Action keys it may run, or `\"all\"`.\n\nCode has no account kinds and assigns no rights by kind. SpiceDB decides every right. The tools only validate the data and write it:\n\n- `stage:bootstrap-accounts` creates or confirms the Better Auth users, Tenants, legal entities, module states, Principals, and bindings. It writes `member` plus the listed Tenant relations.\n- `authorization:provision-current-actions` writes a direct `action#executor@principal` grant for each listed explicit Action. From the same file it records an allowed assertion for each grantee and a denied assertion for every other account and the synthetic non-member.\n\n`action#executor` is global per Action, so a grantee can run an explicit Action at the Action level. Tenant isolation comes from the Tenant check: the runtime binds each Principal to its own Tenant, and provisioning fails unless every fixed Principal is denied `tenant#access` on every other fixed Tenant.\n\nThe file also lists retired Tenants and retired account emails. For each retired Tenant the bootstrap uses typed writes:\n\n- it revokes the Principal bindings;"
+    },
+    {
+      "evidence_id": "DEV-TARGET",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "selectActionAuthorizationProvisioningTarget",
+      "lines": "138-171",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L138-L171",
+      "quote": "export const selectActionAuthorizationProvisioningTarget = (\n  configuration: SpiceDbConfigValue,\n  stageAuthorization?: StageAccountsAuthorization,\n): Effect.Effect<ActionAuthorizationProvisioningTarget, ActionAuthorizationProvisioningError> => {\n  if (\n    (configuration.deploymentEnvironment === undefined || configuration.deploymentEnvironment === 'development') &&\n    isLoopbackSpiceDb(configuration)\n  ) {\n    return Effect.succeed({\n      configuration,\n      contexts: [\n        {\n          principalId: LOCAL_DEVELOPMENT_CONTEXT.principalId,\n          tenantId: LOCAL_DEVELOPMENT_CONTEXT.tenantId,\n        },\n      ],\n      environment: 'development',\n      explicitAccountGrants: [],\n    });\n  }\n  if (\n    configuration.deploymentEnvironment === 'stage' &&\n    configuration.endpoint === 'spicedb:50051' &&\n    stageAuthorization !== undefined\n  ) {\n    return Effect.succeed({ configuration, environment: 'stage', ...stageAuthorization });\n  }\n  return Effect.fail(\n    failure(\n      'action_authorization_configuration_invalid',\n      'Current Action authorization can run only against fixed development or stage SpiceDB',\n    ),\n  );\n};"
+    },
+    {
+      "evidence_id": "DISCOVERY",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "discoverCurrentActions",
+      "lines": "244-277",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L244-L277",
+      "quote": "        for (const { actionKey, entrypoint } of contract.manifest.publicSurface.actions) {\n          if (entrypoint?.authorization.kind !== 'action_execution') {\n            return yield* discoveryFailure();\n          }\n          verticalActions.push({\n            actionKey,\n            provisioning: entrypoint.authorization.provisioning,\n          });\n        }\n      }\n\n      return { verticalActions };\n    });\n    const { verticalActions } = yield* collectVerticalActions;\n    const coreActions: ActionAuthorizationProvisioningAction[] = [];\n    for (const { actionKey, entrypoint } of coreActionCatalog) {\n      if (entrypoint.authorization.kind !== 'action_execution') {\n        return yield* discoveryFailure();\n      }\n      coreActions.push({\n        actionKey,\n        provisioning: entrypoint.authorization.provisioning,\n      });\n    }\n    const actions = EffectArray.sortWith(\n      [...coreActions, ...verticalActions],\n      ({ actionKey }) => actionKey,\n      Order.String,\n    );\n    const actionKeys = actions.map(({ actionKey }) => actionKey);\n    if (actionKeys.length === 0 || new Set(actionKeys).size !== actionKeys.length) {\n      return yield* discoveryFailure();\n    }\n    return actions;"
+    },
+    {
+      "evidence_id": "DEV-CALL",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "runCurrentActionAuthorizationProvisioningWithServices",
+      "lines": "347-374",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L347-L374",
+      "quote": "  Effect.gen(function* runCurrentActionAuthorizationProvisioningEffect() {\n    if (commandArguments.length > 0) {\n      return yield* failure(\n        'action_authorization_configuration_invalid',\n        'Current Action authorization provisioning accepts no command-line arguments',\n      );\n    }\n    const configuration = yield* loadSpiceDbConfig().pipe(\n      Effect.mapError(() =>\n        failure('action_authorization_configuration_invalid', 'The SpiceDB provisioning configuration is invalid'),\n      ),\n    );\n    const stageAuthorization =\n      configuration.deploymentEnvironment === 'stage' ? yield* loadStageAccountsAuthorization() : undefined;\n    const target = yield* selectActionAuthorizationProvisioningTarget(configuration, stageAuthorization);\n    const actions = yield* discoverCurrentActions(workspaceRoot);\n    const explicitAuthorization =\n      target.environment === 'stage'\n        ? yield* deriveExplicitActionAuthorization(actions, target.contexts, target.explicitAccountGrants)\n        : {};\n    const client = yield* acquireProvisioningClient(target.configuration);\n    const result = yield* provisionActionAuthorization(client, {\n      actions,\n      contexts: target.contexts,\n      ...explicitAuthorization,\n    });\n    return { ...result, environment: target.environment };\n  }).pipe(Effect.scoped);"
+    },
+    {
+      "evidence_id": "NATIVE-CLI",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "command / NodeRuntime.runMain",
+      "lines": "410-431",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L410-L431",
+      "quote": "const command = Command.make('authorization-provision-current-actions', {}, () =>\n  Effect.gen(function* provisionCurrentActionsCommand() {\n    const path = yield* Path.Path;\n    const workspaceRoot = path.resolve(import.meta.dirname, '..');\n    const result = yield* runCurrentActionAuthorizationProvisioningWithServices(workspaceRoot).pipe(\n      Effect.tapError((cause) => Console.error(formatActionAuthorizationProvisioningFailure(cause))),\n    );\n    yield* Console.log(\n      `Provisioned ${result.grantCount} Action executor grants for ${result.actionCount} Actions across ${result.tenantCount} ${result.environment} Tenant(s).`,\n    );\n  }),\n);\n\nif (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {\n  NodeRuntime.runMain(\n    Layer.build(\n      Layer.effectDiscard(Command.run(command, { version: '0.1.0' })).pipe(Layer.provide(NodeServices.layer)),\n    ).pipe(Effect.scoped),\n    {\n      disableErrorReporting: true,\n    },\n  );"
+    },
+    {
+      "evidence_id": "ASSERT",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "symbol": "hasInvalidExplicitAssertions / assertProvisioningInput",
+      "lines": "108-127",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/install/action-authorization-provisioning.ts#L108-L127",
+      "quote": "const isInvalidExplicitAssertionSet = (\n  { actionKey, assertions }: ActionAuthorizationExplicitAssertionSet,\n  explicitActionKeys: ReadonlySet<string>,\n): boolean =>\n  !explicitActionKeys.has(actionKey) ||\n  assertions.length < 2 ||\n  new Set(assertions.map(({ principalId }) => principalId)).size !== assertions.length ||\n  assertions.some(\n    ({ expected, principalId }) => principalId.length === 0 || (expected !== 'allowed' && expected !== 'denied'),\n  ) ||\n  !assertions.some(({ expected }) => expected === 'allowed') ||\n  !assertions.some(({ expected }) => expected === 'denied');\n\nconst hasInvalidExplicitAssertions = (\n  explicitActionAssertions: readonly ActionAuthorizationExplicitAssertionSet[],\n  explicitActionKeys: ReadonlySet<string>,\n): boolean =>\n  explicitActionAssertions.length !== explicitActionKeys.size ||\n  explicitActionAssertions.some((assertionSet) => isInvalidExplicitAssertionSet(assertionSet, explicitActionKeys)) ||\n  new Set(explicitActionAssertions.map(({ actionKey }) => actionKey)).size !== explicitActionAssertions.length;"
+    },
+    {
+      "evidence_id": "EXPLICIT-REQUIREMENT",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "symbol": "assertProvisioningInput",
+      "lines": "177-201",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/install/action-authorization-provisioning.ts#L177-L201",
+      "quote": "  const explicitActionKeys = new Set<string>();\n  for (const { actionKey, provisioning } of actions) {\n    if (provisioning === 'explicit') {\n      explicitActionKeys.add(actionKey);\n    }\n  }\n  const explicitActionAssertions = (input.explicitActionAssertions ?? []).toSorted((left, right) =>\n    left.actionKey.localeCompare(right.actionKey),\n  );\n  if (hasInvalidExplicitAssertions(explicitActionAssertions, explicitActionKeys)) {\n    throw failure(\n      'action_authorization_input_invalid',\n      'Each explicit Action requires unique recorded allowed and denied verification assertions',\n    );\n  }\n  const explicitActionGrants = (input.explicitActionGrants ?? []).toSorted((left, right) =>\n    left.actionKey.localeCompare(right.actionKey),\n  );\n  if (hasInvalidExplicitGrants(explicitActionGrants, explicitActionAssertions, contexts)) {\n    throw failure(\n      'action_authorization_input_invalid',\n      'Explicit Action grants must name fixed Principals that the recorded assertions allow',\n    );\n  }\n  return { actions, contexts, deniedPrincipalId, explicitActionAssertions, explicitActionGrants };"
+    },
+    {
+      "evidence_id": "PREWRITE",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "symbol": "provisionActionAuthorization",
+      "lines": "406-430",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/install/action-authorization-provisioning.ts#L406-L430",
+      "quote": "export const provisionActionAuthorization = Effect.fn('ActionAuthorizationProvisioning.provisionActionAuthorization')(\n  function* provisionActionAuthorizationEffect(\n    client: ActionAuthorizationProvisioningClient,\n    input: ActionAuthorizationProvisioningInput,\n  ): Effect.fn.Return<ActionAuthorizationProvisioningResult, ActionAuthorizationProvisioningError> {\n    const { actions, contexts, deniedPrincipalId, explicitActionAssertions, explicitActionGrants } = yield* Effect.try({\n      catch: (error) => (Schema.is(ActionAuthorizationProvisioningError)(error) ? error : serviceFailure(error)),\n      try: () => assertProvisioningInput(input),\n    });\n\n    yield* callClient(client.writeSchema(v1.WriteSchemaRequest.create({ schema: ONTOS_SPICEDB_SCHEMA })));\n\n    yield* Effect.forEach(\n      contexts,\n      (context) =>\n        checkHasPermission(\n          client,\n          tenantAccessRequest(context),\n          failure(\n            'action_authorization_membership_missing',\n            'A fixed provisioning Principal is not an active member of its Tenant',\n          ),\n        ),\n      { concurrency: 1, discard: true },\n    );"
+    },
+    {
+      "evidence_id": "CORE-CATALOG",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/modules/actions/catalog.ts",
+      "symbol": "coreActionCatalog",
+      "lines": "18-32",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/catalog.ts#L18-L32",
+      "quote": "export const coreActionCatalog: readonly CoreActionDescriptor[] = Object.freeze([\n  // <generated-core-action-catalog-values>\n  activatePrincipalBindingAction.descriptor,\n  bindManagedApiKeyAction.descriptor,\n  bindSelfApiKeyAction.descriptor,\n  changePrincipalBindingStatusAction.descriptor,\n  changePrincipalStatusAction.descriptor,\n  changeTenantModuleStateAction.descriptor,\n  createNonHumanPrincipalAction.descriptor,\n  recordSupportImpersonationAction.descriptor,\n  reservePrincipalBindingAction.descriptor,\n  setManagedApiKeyBindingStatusAction.descriptor,\n  setSelfApiKeyBindingStatusAction.descriptor,\n  // </generated-core-action-catalog-values>\n]);"
+    },
+    {
+      "evidence_id": "EXPLICIT-ACTION",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/modules/actions/reserve-principal-binding.action.ts",
+      "symbol": "reservePrincipalBindingAction.descriptor",
+      "lines": "161-176",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/reserve-principal-binding.action.ts#L161-L176",
+      "quote": "      policyKey: 'core.identity.reserve-principal-binding.access.v1',\n    },\n    actionKey: 'core.identity.reserve-principal-binding',\n    auditEvidenceSchema: ExternalIdentityActionAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    domainErrorSchema: ExternalIdentityError,\n    domainEvents: principalBindingLifecycleDomainEvents,\n    entrypoint: defineSystemModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'core.identity.reserve-principal-binding',\n      moduleKey: 'core.identity',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'forbidden',"
+    },
+    {
+      "evidence_id": "BOOTSTRAP",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/initialize-local-development.mts",
+      "symbol": "buildLocalDevelopmentRelationships",
+      "lines": "389-452",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/initialize-local-development.mts#L389-L452",
+      "quote": "export const buildLocalDevelopmentRelationships = Effect.fn('LocalDevelopment.buildRelationships')(\n  function* buildRelationships(\n    moduleIds: readonly string[],\n  ): Effect.fn.Return<readonly LocalDevelopmentRelationship[], LocalDevelopmentInitializationError> {\n    const context = LOCAL_DEVELOPMENT_CONTEXT;\n    const legalEntityObjectId = toLegalEntityAccessObjectId(context.tenantId, context.legalEntityId);\n    if (legalEntityObjectId === undefined) {\n      return yield* failure('local_contract_invalid', 'The local Legal Entity authorization ID is invalid');\n    }\n    const shared: LocalDevelopmentRelationship[] = [\n      {\n        relation: 'member',\n        resourceId: context.tenantId,\n        resourceType: 'tenant',\n        subjectId: context.principalId,\n        subjectType: 'principal',\n      },\n      {\n        relation: 'tenant',\n        resourceId: legalEntityObjectId,\n        resourceType: 'legal_entity',\n        subjectId: context.tenantId,\n        subjectType: 'tenant',\n      },\n      {\n        relation: 'member',\n        resourceId: legalEntityObjectId,\n        resourceType: 'legal_entity',\n        subjectId: context.principalId,\n        subjectType: 'principal',\n      },\n    ];\n    if (moduleIds.includes(PARTY_REGISTRY_MODULE_ID)) {\n      shared.push({\n        relation: 'party_identity_reader',\n        resourceId: context.tenantId,\n        resourceType: 'tenant',\n        subjectId: context.principalId,\n        subjectType: 'principal',\n      });\n    }\n    for (const moduleId of moduleIds) {\n      const moduleObjectId = toModuleAccessObjectId(context.tenantId, context.legalEntityId, moduleId);\n      if (moduleObjectId === undefined) {\n        return yield* failure('local_contract_invalid', `Module ${moduleId} has an invalid authorization ID`);\n      }\n      shared.push(\n        {\n          relation: 'legal_entity',\n          resourceId: moduleObjectId,\n          resourceType: 'module_access',\n          subjectId: legalEntityObjectId,\n          subjectType: 'legal_entity',\n        },\n        {\n          relation: 'accessor',\n          resourceId: moduleObjectId,\n          resourceType: 'module_access',\n          subjectId: context.principalId,\n          subjectType: 'principal',\n        },\n      );\n    }\n    return shared;"
+    },
+    {
+      "evidence_id": "CONFIG",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/config.ts",
+      "symbol": "parseSpiceDbConfigWith / loadSpiceDbConfig",
+      "lines": "76-142",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/config.ts#L76-L142",
+      "quote": ") {\n  const { caCertificate, deploymentEnvironment, endpoint, preSharedKey } = yield* Effect.all(\n    {\n      caCertificate: Config.schema(Schema.Trim, 'SPICEDB_CA_CERT')\n        .pipe(Config.option, Config.map(Option.getOrUndefined))\n        .parse(provider)\n        .pipe(Effect.mapError((error) => configFailureWithCause('SPICEDB_CA_CERT must be a string', error))),\n      deploymentEnvironment: Config.schema(Schema.Trim, 'ULTRAMODERN_DEPLOYMENT_ENVIRONMENT')\n        .pipe(Config.option, Config.map(Option.getOrUndefined))\n        .parse(provider)\n        .pipe(\n          Effect.mapError((error) =>\n            configFailureWithCause('ULTRAMODERN_DEPLOYMENT_ENVIRONMENT must be a string', error),\n          ),\n        ),\n      endpoint: Config.schema(Schema.Trim, 'SPICEDB_ENDPOINT')\n        .parse(provider)\n        .pipe(Effect.mapError((error) => configFailureWithCause('SPICEDB_ENDPOINT is required', error))),\n      preSharedKey: Config.Redacted('SPICEDB_PRESHARED_KEY')\n        .pipe(Config.map((value) => Redacted.make(Redacted.value(value).trim())))\n        .parse(provider)\n        .pipe(Effect.mapError((error) => configFailureWithCause('SPICEDB_PRESHARED_KEY is required', error))),\n    },\n    { concurrency: 4 },\n  );\n\n  if (endpoint.length === 0) {\n    return yield* configFailure('SPICEDB_ENDPOINT is required');\n  }\n  if (!isValidEndpoint(endpoint)) {\n    return yield* configFailure('SPICEDB_ENDPOINT must be a valid host and optional port');\n  }\n  if (Redacted.value(preSharedKey).length === 0) {\n    return yield* configFailure('SPICEDB_PRESHARED_KEY is required');\n  }\n  if (caCertificate !== undefined && caCertificate.length > 0 && !PEM_CERTIFICATE.test(caCertificate)) {\n    return yield* configFailure('SPICEDB_CA_CERT must be a PEM certificate');\n  }\n  return makeSpiceDbConfigValue({\n    caCertificate: caCertificate === undefined || caCertificate.length === 0 ? undefined : caCertificate,\n    deploymentEnvironment,\n    endpoint,\n    preSharedKey,\n  });\n});\n\nexport const parseSpiceDbConfig = (\n  environment: SpiceDbEnvironment,\n): Effect.Effect<SpiceDbConfigValue, SpiceDbConfigError> =>\n  parseSpiceDbConfigWith(ConfigProvider.fromUnknown(environment, { preserveEmptyStrings: true }));\n\nexport const loadSpiceDbConfig = (\n  options: LoadSpiceDbConfigOptions = {},\n): Effect.Effect<SpiceDbConfigValue, SpiceDbConfigError> => {\n  const environmentProvider =\n    options.environment === undefined\n      ? ConfigProvider.fromEnv({ preserveEmptyStrings: true })\n      : ConfigProvider.fromUnknown(options.environment, {\n          preserveEmptyStrings: true,\n        });\n  const envPath = options.envPath ?? SPICEDB_ROOT_ENV_PATH;\n\n  return loadDotEnvProvider(envPath, configFailureWithCause).pipe(\n    Effect.withSpan('Config.loadFileConfigProvider'),\n    Effect.flatMap((fileProvider) => parseSpiceDbConfigWith(ConfigProvider.orElse(environmentProvider, fileProvider))),\n  );\n};"
+    },
+    {
+      "evidence_id": "TEST-TARGET",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/tests/provision-current-action-authorization.test.mts",
+      "symbol": "selects only exact source-controlled development and stage targets",
+      "lines": "454-477",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/tests/provision-current-action-authorization.test.mts#L454-L477",
+      "quote": "it.effect(\n  'selects only exact source-controlled development and stage targets',\n  Effect.fn(function* testEffect2() {\n    const development = yield* selectActionAuthorizationProvisioningTarget(developmentConfiguration);\n    expect(development.environment).toBe('development');\n    expect(development.contexts).toEqual([\n      {\n        principalId: LOCAL_DEVELOPMENT_CONTEXT.principalId,\n        tenantId: LOCAL_DEVELOPMENT_CONTEXT.tenantId,\n      },\n    ]);\n\n    const stage = yield* selectActionAuthorizationProvisioningTarget(stageConfiguration, stageAuthorization);\n    expect(stage.environment).toBe('stage');\n    expect(stage.contexts.length).toBe(4);\n    expect(stage.explicitAccountGrants).toHaveLength(4);\n    expect(new Set(stage.contexts.map(({ tenantId }) => tenantId)).size).toBe(2);\n    expect(JSON.stringify(stage)).not.toMatch(/password|example\\.invalid/u);\n    expect(development.explicitAccountGrants).toEqual([]);\n\n    const { deploymentEnvironment: _environment, ...withoutEnvironment } = developmentConfiguration;\n    const implicitDevelopment = yield* selectActionAuthorizationProvisioningTarget(withoutEnvironment);\n    expect(implicitDevelopment.contexts).toEqual(development.contexts);\n    expect(implicitDevelopment.environment).toBe('development');"
+    },
+    {
+      "evidence_id": "TEST-REJECT",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/tests/provision-current-action-authorization.test.mts",
+      "symbol": "rejects missing or mismatched explicit Action verification assertions",
+      "lines": "724-778",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/tests/provision-current-action-authorization.test.mts#L724-L778",
+      "quote": "it.effect(\n  'rejects missing or mismatched explicit Action verification assertions',\n  Effect.fn(function* testEffect11() {\n    const target = yield* selectActionAuthorizationProvisioningTarget(developmentConfiguration);\n    yield* Effect.all(\n      [\n        undefined,\n        [],\n        [\n          {\n            actionKey: restrictedAction,\n            assertions: [\n              {\n                expected: 'allowed' as const,\n                principalId: target.contexts[0]?.principalId ?? '',\n              },\n            ],\n          },\n        ],\n        [\n          {\n            actionKey: 'core.identity.unknown',\n            assertions: [\n              {\n                expected: 'allowed' as const,\n                principalId: target.contexts[0]?.principalId ?? '',\n              },\n              {\n                expected: 'denied' as const,\n                principalId: ACTION_AUTHORIZATION_DENIED_PRINCIPAL_ID,\n              },\n            ],\n          },\n        ],\n      ].map((explicitActionAssertions) =>\n        Effect.gen(function* testEffect12() {\n          const { client, state } = makeProvisioningClient(target.contexts);\n          const error = yield* failureOf(\n            provisionActionAuthorization(client, {\n              actions: [{ actionKey: restrictedAction, provisioning: 'explicit' }],\n              contexts: target.contexts,\n              explicitActionAssertions,\n            }),\n          );\n          expect(error.code).toBe('action_authorization_input_invalid');\n          expect(state.schemaWriteCount).toBe(0);\n          expect(state.relationshipWriteCount).toBe(0);\n        }),\n      ),\n      { concurrency: 'unbounded' },\n    );\n  }),\n);\n\nit.effect("
+    },
+    {
+      "evidence_id": "TEST-MANUAL",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/tests/provision-current-action-authorization.test.mts",
+      "symbol": "never grants explicit Actions through Tenant membership",
+      "lines": "682-721",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/tests/provision-current-action-authorization.test.mts#L682-L721",
+      "quote": "it.effect(\n  'never grants explicit Actions through Tenant membership and verifies recorded policy outcomes',\n  Effect.fn(function* testEffect10() {\n    const target = yield* selectActionAuthorizationProvisioningTarget(developmentConfiguration);\n    const [context] = target.contexts;\n    expect(context !== undefined).toBe(true);\n    const deniedContext = {\n      principalId: '00000000-0000-4000-8000-000000000020',\n      tenantId: '00000000-0000-4000-8000-000000000021',\n    };\n    const contexts = [...target.contexts, deniedContext];\n    const { client, state } = makeProvisioningClient(contexts);\n    state.grants.add(`${toSpiceDbActionObjectId(restrictedAction)}:${context.principalId}`);\n\n    const result = yield* provisionActionAuthorization(client, {\n      actions: [\n        {\n          actionKey: attachPersonEngagementAction,\n          provisioning: 'tenant_membership_default',\n        },\n        { actionKey: restrictedAction, provisioning: 'explicit' },\n      ],\n      contexts,\n      explicitActionAssertions: [\n        {\n          actionKey: restrictedAction,\n          assertions: [\n            { expected: 'allowed', principalId: context.principalId },\n            { expected: 'denied', principalId: deniedContext.principalId },\n          ],\n        },\n      ],\n    });\n\n    expect(result).toEqual({ actionCount: 2, grantCount: 2, tenantCount: 2 });\n    expect(state.updates.length).toBe(2);\n    expect(state.updates[0]?.relationship?.resource?.objectId).toBe(\n      toSpiceDbActionObjectId(attachPersonEngagementAction),\n    );\n  }),"
+    },
+    {
+      "evidence_id": "TEST-NO-ARGS",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/scripts/tests/provision-current-action-authorization.test.mts",
+      "symbol": "operator rejects command-line arguments",
+      "lines": "1026-1035",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/tests/provision-current-action-authorization.test.mts#L1026-L1035",
+      "quote": "it.effect(\n  'the operator entrypoint rejects every command-line argument before loading configuration',\n  Effect.fn(function* testEffect20() {\n    const error = yield* failureOf(\n      runCurrentActionAuthorizationProvisioning(path.resolve(import.meta.dirname, '../..'), ['--tenant', 'arbitrary']),\n    );\n    expect(error.code).toBe('action_authorization_configuration_invalid');\n    expect(error.reason).toMatch(/no command-line arguments/u);\n  }),\n);"
+    }
+  ],
+  "search_hits": [
+    {
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "hits": [
+        {
+          "line": 73,
+          "text": "  readonly explicitAccountGrants: readonly ActionAuthorizationExplicitAccountGrant[];"
+        },
+        {
+          "line": 79,
+          "text": "  readonly explicitAccountGrants: readonly ActionAuthorizationExplicitAccountGrant[];"
+        },
+        {
+          "line": 115,
+          "text": "    explicitAccountGrants: accounts.map(({ explicitActions, principalId }) => ({ explicitActions, principalId })),"
+        },
+        {
+          "line": 155,
+          "text": "      explicitAccountGrants: [],"
+        },
+        {
+          "line": 365,
+          "text": "        ? yield* deriveExplicitActionAuthorization(actions, target.contexts, target.explicitAccountGrants)"
+        }
+      ]
+    },
+    {
+      "path": "app/scripts/tests/provision-current-action-authorization.test.mts",
+      "hits": [
+        {
+          "line": 419,
+          "text": "  explicitAccountGrants: ['a', 'b'].flatMap((tenant) => ["
+        },
+        {
+          "line": 427,
+          "text": "    stageAuthorization.explicitAccountGrants.some("
+        },
+        {
+          "line": 469,
+          "text": "    expect(stage.explicitAccountGrants).toHaveLength(4);"
+        },
+        {
+          "line": 472,
+          "text": "    expect(development.explicitAccountGrants).toEqual([]);"
+        },
+        {
+          "line": 705,
+          "text": "      explicitActionAssertions: ["
+        },
+        {
+          "line": 758,
+          "text": "      ].map((explicitActionAssertions) =>"
+        },
+        {
+          "line": 765,
+          "text": "              explicitActionAssertions,"
+        },
+        {
+          "line": 801,
+          "text": "              explicitActionAssertions: [{ actionKey: restrictedAction, assertions }],"
+        },
+        {
+          "line": 1052,
+          "text": "      stage.explicitAccountGrants,"
+        },
+        {
+          "line": 1058,
+          "text": "    for (const { assertions } of derived.explicitActionAssertions) {"
+        },
+        {
+          "line": 1089,
+          "text": "      stage.explicitAccountGrants.map(({ principalId }) => ({ explicitActions: [], principalId })),"
+        },
+        {
+          "line": 1107,
+          "text": "      stage.explicitAccountGrants,"
+        },
+        {
+          "line": 1137,
+          "text": "      stage.explicitAccountGrants,"
+        },
+        {
+          "line": 1153,
+          "text": "              explicitActionAssertions: derived.explicitActionAssertions,"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "hits": [
+        {
+          "line": 19,
+          "text": "  readonly explicitActionAssertions?: readonly ActionAuthorizationExplicitAssertionSet[];"
+        },
+        {
+          "line": 40,
+          "text": "  readonly explicitActionAssertions: readonly ActionAuthorizationExplicitAssertionSet[];"
+        },
+        {
+          "line": 122,
+          "text": "  explicitActionAssertions: readonly ActionAuthorizationExplicitAssertionSet[],"
+        },
+        {
+          "line": 125,
+          "text": "  explicitActionAssertions.length !== explicitActionKeys.size ||"
+        },
+        {
+          "line": 126,
+          "text": "  explicitActionAssertions.some((assertionSet) => isInvalidExplicitAssertionSet(assertionSet, explicitActionKeys)) ||"
+        },
+        {
+          "line": 127,
+          "text": "  new Set(explicitActionAssertions.map(({ actionKey }) => actionKey)).size !== explicitActionAssertions.length;"
+        },
+        {
+          "line": 131,
+          "text": "  explicitActionAssertions: readonly ActionAuthorizationExplicitAssertionSet[],"
+        },
+        {
+          "line": 136,
+          "text": "    explicitActionAssertions.map(({ actionKey, assertions }) => [actionKey, assertions] as const),"
+        },
+        {
+          "line": 183,
+          "text": "  const explicitActionAssertions = (input.explicitActionAssertions ?? []).toSorted((left, right) =>"
+        },
+        {
+          "line": 186,
+          "text": "  if (hasInvalidExplicitAssertions(explicitActionAssertions, explicitActionKeys)) {"
+        },
+        {
+          "line": 195,
+          "text": "  if (hasInvalidExplicitGrants(explicitActionGrants, explicitActionAssertions, contexts)) {"
+        },
+        {
+          "line": 201,
+          "text": "  return { actions, contexts, deniedPrincipalId, explicitActionAssertions, explicitActionGrants };"
+        },
+        {
+          "line": 253,
+          "text": "    explicitActionAssertions: derivation.map(({ actionKey, allowed, denied }) => ({"
+        },
+        {
+          "line": 411,
+          "text": "    const { actions, contexts, deniedPrincipalId, explicitActionAssertions, explicitActionGrants } = yield* Effect.try({"
+        },
+        {
+          "line": 489,
+          "text": "      explicitActionAssertions,"
+        }
+      ]
+    },
+    {
+      "path": "app/docs/architecture/DEPLOYMENT.md",
+      "hits": [
+        {
+          "line": 142,
+          "text": "3. run `mise exec -- pnpm authorization:provision-current-actions` in the stage-gated artifact. It publishes the compatible schema and membership-set executor grants for every `tenant_membership_default` Action across the fixed stage Tenants. For every `explicit` Action it writes direct executor grants for the accounts whose `grants.explicitActions` in the operator stage accounts file name it ([ADR-0028](../../../docs/adr/0028-stage-accounts-from-operator-data.md)); set `ONTOS_STAGE_ACCOUNTS_FILE` for the run;"
+        },
+        {
+          "line": 201,
+          "text": "- `tenantRelations` may name any Principal relation on `tenant` in the SpiceDB schema except `member`, which every account gets. `explicitActions` is a list of `explicit` Action keys or `\"all\"`. `authorization:provision-current-actions` reads the same file, so grants and their assertions cannot drift apart."
+        }
+      ]
+    },
+    {
+      "path": "app/docs/architecture/ACTIONS.md",
+      "hits": [
+        {
+          "line": 24,
+          "text": "Action execution and tenant role authorization are independent grants. The default environment rule is an explicit `action:<encoded-key>#executor@tenant:<fixed-tenant>#member` relationship, so it allows every authenticated active Principal in that trusted Tenant and nobody outside it. Direct `principal` executor relationships remain supported for narrower grants and rollout compatibility. The self-key Actions require their explicit Action executor. Principal creation/status and managed-key mutations require both their Action executor and tenant `manage_identity`; support start requires the support checkpoint executor and tenant `impersonate`. Provision Action relations with the lossless object ID from `toSpiceDbActionObjectId`, never a hand-maintained alternate encoding, and remove them when the role, membership, or workload authorization is revoked. The parameterless operator command `mise exec -- pnpm authorization:provision-current-actions` discovers the complete current Action catalog and provisions only the fixed development or stage Tenant sets. It is idempotent, accepts no caller-supplied Tenant or Action identifiers, and must never run during startup, migration, sandbox preparation, or automatic deployment. Bootstrap `allowed-principal` tuples are test-only. The generated Action descriptor declares the additional tenant permission, and Core evaluates it inside the canonical Action authorization boundary after the executor check. A definite tenant-role denial produces the same durable permission-denial outcome; an indeterminate check fails retryably. Only a decoded support `stopped` checkpoint omits the continuing `impersonate` requirement so secure termination remains possible, while its Action executor check is still mandatory."
+        }
+      ]
+    },
+    {
+      "path": "docs/adr/0028-stage-accounts-from-operator-data.md",
+      "hits": [
+        {
+          "line": 17,
+          "text": "- `authorization:provision-current-actions` writes a direct `action#executor@principal` grant for each listed explicit Action. From the same file it records an allowed assertion for each grantee and a denied assertion for every other account and the synthetic non-member."
+        }
+      ]
+    }
+  ],
+  "git_history": "e2f971a0058ae2e7416d059851d8de2cad3b3eb9 fix(ci): complete Availability delivery inventory and tooling contracts\naf9f652ab6cc6099c558a031f559356d026b5461 refactor(stage): take stage Tenants, accounts and grants from operator data\n6290ad5ec5467c84de702fddc16540ba384934c4 refactor(authz): keep provisioning-internal types unexported\nc5e666748328b5a3b32820a96201eb676e5c2164 feat(authz): stage demo and admin accounts with explicit Action grants\n1be27fefc8219af9c5f8cbe690b4339f4752cb81 feat(spicedb): reach SpiceDB only over TLS\nc0da700b07c027d0670810f9d96a69f5a9b1117f refactor(core-runtime): bound SpiceDB RPCs behind a transport-neutral port\n8b2fbc6342f83478ff0179567ba42dc4c12766aa Port repository scripts to rc.117\n31a5d87c66200ec7f7f5e0b63c3a2733279e7569 style: restore trailing commas and use 120-column formatting\n36aaa83c981b78b6fcbfbb8897e4e602e636a2a8 merge: retain latest main and native Rstest\n4519c6051635df00b7cb7c7377e4e7a2caad3d5b style: apply the configured formatter preset\n9f960e3e81b948c6a5129412db79d4abdfe763e2 merge: reconcile native Effect Rstest with cleanup guardrails\n72f7f3fdd42d47a6694a6c7ff3338a09ff5401a3 test(effect): compose native programs and reject Promise round trips\n",
+  "development_history": "af9f652ab6cc6099c558a031f559356d026b5461 refactor(stage): take stage Tenants, accounts and grants from operator data\n4519c6051635df00b7cb7c7377e4e7a2caad3d5b style: apply the configured formatter preset\n5b97e6ff324dc1685611739d4c0bdbed14ea9d82 [codex] merge Contacts into Party Registry (#395)\n862a067c27a971269951dda9e7f119aa07ccc887 Merge origin/main into codex/issue-179-party-registry\n9eca23cf84fca4383b806d18c8852429ff130624 feat(party-registry): implement issue 179 and all subissues\n"
+}

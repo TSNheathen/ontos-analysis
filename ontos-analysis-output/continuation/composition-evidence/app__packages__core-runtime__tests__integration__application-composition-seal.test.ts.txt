@@ -1,0 +1,180 @@
+# app/packages/core-runtime/tests/integration/application-composition-seal.test.ts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L107-L155
+107: it.live('waits for the last old worker transaction before sealing and rejects every later old operation', () =>
+108:   Effect.gen(function* sealsAfterOldWorkerCommit() {
+109:     const { adminDatabase, composition, database, tenantId } = yield* fixture();
+110:     const startSeal = yield* Deferred.make<null>();
+111:     const sealing = yield* Deferred.await(startSeal).pipe(
+112:       Effect.flatMap(() =>
+113:         adminDatabase.transaction((transaction) =>
+114:           sealApplicationCompositionAuthority(transaction, composition.revision),
+115:         ),
+116:       ),
+117:       Effect.forkScoped,
+118:     );
+119:     yield* database.transaction(
+120:       Effect.fn(function* completeOldWorker(transaction: CoreTransaction) {
+121:         yield* lockApplicationCompositionAuthority(transaction, composition.revision, 'worker');
+122:         yield* transaction.update(tenants).set({ name: 'Old worker committed' }).where(eq(tenants.tenantId, tenantId));
+123:         const [worker] = yield* transaction.execute<{ readonly pid: number }>(
+124:           sql`select pg_backend_pid() as pid`,
+125:           'objects',
+126:         );
+127:         const workerPid = Option.getOrThrow(Option.fromNullishOr(worker)).pid;
+128:         yield* Deferred.succeed(startSeal, null);
+129:         yield* expectPublicationWaiting(transaction, workerPid);
+130:       }),
+131:     );
+132:     yield* Fiber.join(sealing);
+133:     const [owner] = yield* database.select({ name: tenants.name }).from(tenants).where(eq(tenants.tenantId, tenantId));
+134:     expect(owner?.name).toBe('Old worker committed');
+135:     for (const phase of ['sealed', 'migrated'] as const) {
+136:       if (phase === 'migrated') {
+137:         yield* adminDatabase.transaction((transaction) =>
+138:           markApplicationCompositionMigrationComplete(transaction, composition.revision),
+139:         );
+140:       }
+141:       for (const operation of ['read', 'write', 'match', 'worker'] as const) {
+142:         const failure = yield* database
+143:           .transaction((transaction) =>
+144:             lockApplicationCompositionAuthority(transaction, composition.revision, operation),
+145:           )
+146:           .pipe(Effect.flip);
+147:         expect(Schema.is(ApplicationCompositionAuthorityError)(failure)).toBe(true);
+148:         expect(failure).toMatchObject({ reason: expect.stringMatching(/sealed/u) });
+149:       }
+150:     }
+151:     expect(
+152:       Exit.isFailure(
+153:         yield* database.update(applicationCompositionAuthority).set({ phase: 'active' }).pipe(Effect.exit),
+154:       ),
+155:     ).toBe(true);
+
+## L187-L265
+187:     expect(
+188:       yield* adminDatabase.transaction((transaction) =>
+189:         isApplicationCompositionDurableWorkDrained(transaction, composition.revision),
+190:       ),
+191:     ).toBe(false);
+192:     expect(
+193:       Exit.isFailure(
+194:         yield* adminDatabase
+195:           .execute(
+196:             sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, true)`,
+197:             'objects',
+198:           )
+199:           .pipe(Effect.exit),
+200:       ),
+201:     ).toBe(true);
+202:     yield* adminDatabase.execute(
+203:       sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${workId}, true)`,
+204:       'objects',
+205:     );
+206:     yield* database.transaction((transaction) =>
+207:       lockApplicationCompositionAuthority(transaction, composition.revision, 'write'),
+208:     );
+209:     yield* adminDatabase.transaction((transaction) =>
+210:       publishApplicationCompositionAuthority(transaction, {
+211:         ...snapshot,
+212:         validUntil: DateTime.add(snapshot.validUntil, { minutes: 1 }),
+213:       }),
+214:     );
+215:     const [closedAuthority] = yield* database
+216:       .select({
+217:         durableWorkAdmission: applicationCompositionAuthority.durableWorkAdmission,
+218:         phase: applicationCompositionAuthority.phase,
+219:       })
+220:       .from(applicationCompositionAuthority);
+221:     expect(closedAuthority).toEqual({ durableWorkAdmission: 'closed', phase: 'active' });
+222:     const retainedWork = yield* database.select().from(applicationCompositionDurableWork);
+223:     expect(retainedWork.map((work) => work.workId)).toEqual([workId]);
+224:     yield* adminDatabase.execute(
+225:       sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${workId}, false)`,
+226:       'objects',
+227:     );
+228:     expect(
+229:       yield* adminDatabase.transaction((transaction) =>
+230:         isApplicationCompositionDurableWorkDrained(transaction, composition.revision),
+231:       ),
+232:     ).toBe(true);
+233:     yield* adminDatabase.update(applicationCompositionAuthority).set({
+234:       validUntil: sql`clock_timestamp() - interval '1 second'`,
+235:     });
+236:     expect(
+237:       Schema.is(ApplicationCompositionAuthorityError)(
+238:         yield* adminDatabase
+239:           .transaction((transaction) => resumeApplicationCompositionDurableAdmission(transaction, composition.revision))
+240:           .pipe(Effect.flip),
+241:       ),
+242:     ).toBe(true);
+243:     yield* adminDatabase.transaction((transaction) => publishApplicationCompositionAuthority(transaction, snapshot));
+244:     yield* adminDatabase.transaction((transaction) =>
+245:       resumeApplicationCompositionDurableAdmission(transaction, composition.revision),
+246:     );
+247:     yield* adminDatabase.execute(
+248:       sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, true)`,
+249:       'objects',
+250:     );
+251:     yield* adminDatabase.execute(
+252:       sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, false)`,
+253:       'objects',
+254:     );
+255:     yield* adminDatabase.transaction((transaction) =>
+256:       drainApplicationCompositionAuthority(transaction, composition.revision),
+257:     );
+258:     expect(
+259:       Schema.is(ApplicationCompositionAuthorityError)(
+260:         yield* adminDatabase
+261:           .transaction((transaction) => resumeApplicationCompositionDurableAdmission(transaction, composition.revision))
+262:           .pipe(Effect.flip),
+263:       ),
+264:     ).toBe(true);
+265:   }),
+
+## L365-L409
+365:     expect(
+366:       Schema.is(ApplicationCompositionAuthorityError)(
+367:         yield* adminDatabase
+368:           .transaction((transaction) => publishApplicationCompositionAuthority(transaction, replacementSnapshot))
+369:           .pipe(Effect.flip),
+370:       ),
+371:     ).toBe(true);
+372:     const [afterFailedReplacement] = yield* database
+373:       .select({ phase: applicationCompositionAuthority.phase, revision: applicationCompositionAuthority.revision })
+374:       .from(applicationCompositionAuthority);
+375:     expect(afterFailedReplacement).toEqual({ phase: 'sealed', revision: composition.revision });
+376:     yield* adminDatabase.transaction((transaction) =>
+377:       markApplicationCompositionMigrationComplete(transaction, composition.revision),
+378:     );
+379:     yield* adminDatabase.transaction((transaction) => publishApplicationCompositionAuthority(transaction, renewed));
+380:     const [renewedMigrated] = yield* database
+381:       .select({ phase: applicationCompositionAuthority.phase })
+382:       .from(applicationCompositionAuthority);
+383:     expect(renewedMigrated?.phase).toBe('migrated');
+384:     yield* adminDatabase.transaction((transaction) =>
+385:       publishApplicationCompositionAuthority(transaction, replacementSnapshot),
+386:     );
+387:     const [replacementAuthority] = yield* database
+388:       .select({
+389:         durableWorkAdmission: applicationCompositionAuthority.durableWorkAdmission,
+390:         phase: applicationCompositionAuthority.phase,
+391:         revision: applicationCompositionAuthority.revision,
+392:       })
+393:       .from(applicationCompositionAuthority);
+394:     expect(replacementAuthority).toEqual({
+395:       durableWorkAdmission: 'open',
+396:       phase: 'active',
+397:       revision: replacement.revision,
+398:     });
+399:     yield* database.transaction((transaction) =>
+400:       lockApplicationCompositionAuthority(transaction, replacement.revision, 'read'),
+401:     );
+402:     expect(
+403:       Schema.is(ApplicationCompositionAuthorityError)(
+404:         yield* database
+405:           .transaction((transaction) =>
+406:             lockApplicationCompositionAuthority(transaction, composition.revision, 'worker'),
+407:           )
+408:           .pipe(Effect.flip),
+409:       ),

@@ -1,0 +1,2164 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/contact-point.ts",
+      "symbol": "ContactPointProvenanceSchema/ContactPointVerificationSchema",
+      "lines": "31-58",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/contact-point.ts#L31-L58",
+      "quote": "const ContactPointVerificationStateSchema = Schema.Literals(['UNVERIFIED', 'VERIFIED', 'REJECTED']);\n\nexport const ContactPointProvenanceSchema = Schema.Struct({\n  authoritative: Schema.Boolean,\n  evidenceReference: Schema.optionalKey(TrimmedTextSchema),\n  externalEvidence: Schema.optionalKey(AresAppliedEvidenceSchema),\n  method: Schema.Literals([\n    'MANUAL_CONFIRMATION',\n    'DECLARED_BY_PARTY',\n    'DOCUMENT_REVIEW',\n    'PROVIDER_OBSERVATION',\n    'MIGRATION',\n  ]),\n  source: Schema.Literals(['USER_ASSERTION', 'PARTY_DECLARATION', 'EXTERNAL_EVIDENCE', 'MIGRATION_DATASET']),\n});\nexport type ContactPointProvenance = typeof ContactPointProvenanceSchema.Type;\nconst ContactPointProvenanceHistorySchema = Schema.Struct({\n  ...ContactPointProvenanceSchema.fields,\n  evidenceReferences: Schema.optionalKey(Schema.Array(TrimmedTextSchema).check(Schema.isMaxLength(33))),\n});\n\nexport const ContactPointVerificationSchema = Schema.Struct({\n  method: Schema.optionalKey(TrimmedTextSchema),\n  state: ContactPointVerificationStateSchema,\n  verifiedAt: Schema.optionalKey(ContactPointTimestampSchema),\n  verifierReference: Schema.optionalKey(TrimmedTextSchema),\n});\nexport type ContactPointVerification = typeof ContactPointVerificationSchema.Type;"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/contact-point.ts",
+      "symbol": "assertVerificationRules",
+      "lines": "358-367",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/contact-point.ts#L358-L367",
+      "quote": "export const assertVerificationRules = (verification: ContactPointVerification): void => {\n  if (\n    verification.state === 'VERIFIED' &&\n    (verification.method === undefined ||\n      verification.verifiedAt === undefined ||\n      verification.verifierReference === undefined)\n  ) {\n    return invalidContactPoint('VERIFIED contact channel requires method, time, and verifier provenance');\n  }\n};"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+      "symbol": "validateAndNormalize/handleAddContactPoint",
+      "lines": "74-109",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-contact-point.action.ts#L74-L109",
+      "quote": "const validateAndNormalize = (payload: AddContactPointPayload) =>\n  Effect.try({\n    catch: (cause) =>\n      Object.assign(\n        new PartyContactPointInvalid({\n          code: 'party_contact_point_invalid',\n          reason: 'The Contact Point does not satisfy its type, purpose, or evidence rules',\n        }),\n        { cause },\n      ),\n    try: () => {\n      assertVerificationRules(payload.verification);\n      if (payload.contactPoint.type === 'ADDRESS') {\n        assertAddressPurposeRules(payload.contactPoint.purposes, payload.provenance);\n      }\n      normalizeContactPointInput(payload.contactPoint);\n      return payload;\n    },\n  });\n\nconst handleAddContactPoint = Effect.fn('AddContactPointAction.handleAddContactPoint')(function* addContactPoint(\n  payload: AddContactPointPayload,\n  context: ActionHandlerContext<\n    Readonly<{\n      'party.registry.contact-point-added.v1': typeof ContactPointAddedEventSchema;\n    }>,\n    Services\n  >,\n) {\n  const command = yield* validateAndNormalize(payload);\n  const contactPoint = yield* context.services.add({\n    ...command,\n    acceptedByActionInvocationId: context.actionInvocationId,\n    acceptedByPrincipalId: context.scope.principalId,\n    validFrom: DateTime.formatIso(command.validFrom),\n  });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+      "symbol": "addContactPointAction",
+      "lines": "141-177",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-contact-point.action.ts#L141-L177",
+      "quote": "export const addContactPointAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.add-contact-point.access.v1',\n    },\n    actionKey: 'party.registry.add-contact-point',\n    auditProfile: 'sensitive',\n    domainErrorSchema: AddContactPointErrorSchema,\n    domainEvents: {\n      'party.registry.contact-point-added.v1': ContactPointAddedEventSchema,\n    },\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.add-contact-point',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: AddContactPointPayloadSchema,\n    policies: [],\n    resultSchema: AddContactPointResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handleAddContactPoint,\n  (transaction, scope) =>\n    Effect.succeed({\n      add: (command: AddContactPointCommand) => addContactPointRecord(transaction, scope, command),\n    }),\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+      "symbol": "acceptedVerificationColumns",
+      "lines": "516-523",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L516-L523",
+      "quote": "const acceptedVerificationColumns = (command: AddContactPointCommand) => ({\n  verificationMethod: command.verification.method ?? null,\n  verificationState: command.verification.state,\n  verifiedAt:\n    command.verification.verifiedAt === undefined ? null : DateTime.toDateUtc(command.verification.verifiedAt),\n  verifiedByPrincipalId: command.verification.state === 'VERIFIED' ? command.acceptedByPrincipalId : null,\n  verifierReference: command.verification.verifierReference ?? null,\n});"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+      "symbol": "addContactPointRecord validation",
+      "lines": "525-580",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L525-L580",
+      "quote": "export const addContactPointRecord = Effect.fn('PartyContactPointPersistenceService.addContactPointRecord')(\n  function* addContactPoint(\n    transaction: PartyScopedTransaction,\n    scope: OperationalScope,\n    command: AddContactPointCommand,\n    aliases: AliasOperations = transactionAliasService(transaction),\n  ) {\n    const contactPoint = yield* Schema.decodeEffect(ContactPointInputSchema, {\n      onExcessProperty: 'error',\n    })(command.contactPoint).pipe(\n      Effect.mapError((cause) =>\n        Object.assign(\n          new PartyContactPointInvalid({\n            code: 'party_contact_point_invalid',\n            reason: 'Contact Point value does not satisfy the closed type rules',\n          }),\n          { cause },\n        ),\n      ),\n    );\n    const normalized = yield* Effect.try({\n      catch: (cause) =>\n        Object.assign(\n          new PartyContactPointInvalid({\n            code: 'party_contact_point_invalid',\n            reason: 'Contact Point value or evidence does not satisfy the closed type rules',\n          }),\n          { cause },\n        ),\n      try: () => {\n        assertVerificationRules(command.verification);\n        if (contactPoint.type === 'ADDRESS') {\n          assertAddressPurposeRules(contactPoint.purposes, command.provenance);\n        }\n        return normalizeContactPointInput(contactPoint);\n      },\n    });\n    const externalEvidence = yield* encodeExternalEvidence(command.provenance);\n    const [party] = yield* lockParty(transaction, scope.tenantId, command.partyRef.resourceId);\n    if (party === undefined) {\n      return yield* new PartyContactPointPartyNotFound({\n        code: 'party_contact_point_party_not_found',\n        partyRef: command.partyRef,\n        reason: 'The target Party does not exist in this Tenant',\n      });\n    }\n    yield* aliases\n      .requireCanonicalWriteTarget(scope.tenantId, command.partyRef.resourceId)\n      .pipe(Effect.mapError((error) => (Schema.is(PartyAliasWriteRejected)(error) ? error : unavailable(error))));\n    const selected = yield* currentContactRows(\n      transaction,\n      scope.tenantId,\n      command.partyRef.resourceId,\n      command.contactPoint.type,\n    );\n    const now = yield* DateTime.nowAsDate;"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+      "symbol": "addContactPointRecord insert",
+      "lines": "643-664",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L643-L664",
+      "quote": "    const [created] = yield* transaction\n      .insert(partyContactPoints)\n      .values({\n        ...contactValueColumns(normalized),\n        acceptedByActionInvocationId: command.acceptedByActionInvocationId,\n        acceptedByPrincipalId: command.acceptedByPrincipalId,\n        contactPointType: normalized.type,\n        evidenceReference: command.provenance.evidenceReference ?? null,\n        externalEvidence,\n        isCurrent: true,\n        partyId: command.partyRef.resourceId,\n        policyVersion: 'party-contact-point.v1',\n        privacyClassification: command.privacyClassification,\n        provenanceAuthoritative: command.provenance.authoritative,\n        provenanceMethod: command.provenance.method,\n        provenanceSource: command.provenance.source,\n        tenantId: scope.tenantId,\n        validFrom: instantAsDate(command.validFrom),\n        ...acceptedVerificationColumns(command),\n      })\n      .returning()\n      .pipe(Effect.mapError(unavailable));"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/db/schema.ts",
+      "symbol": "contactEvidenceConstraints",
+      "lines": "105-119",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/db/schema.ts#L105-L119",
+      "quote": "const contactEvidenceConstraints = (\n  prefix: string,\n  table: Readonly<\n    Record<keyof ReturnType<typeof endedPeriodColumns> | keyof ReturnType<typeof verificationColumns>, AnyPgColumn>\n  >,\n) => [\n  check(\n    `${prefix}_end_evidence_ck`,\n    sql`(${table.validTo} is null and ${table.endReason} is null and ${table.endProvenanceSource} is null and ${table.endProvenanceMethod} is null and ${table.endEvidenceRefs} is null and ${table.endedByActionInvocationId} is null and ${table.endedByPrincipalId} is null and ${table.endedRecordedAt} is null) or (${table.validTo} is not null and ${table.endReason} = btrim(${table.endReason}) and length(${table.endReason}) > 0 and ${table.endProvenanceSource} = btrim(${table.endProvenanceSource}) and length(${table.endProvenanceSource}) > 0 and ${table.endProvenanceMethod} = btrim(${table.endProvenanceMethod}) and length(${table.endProvenanceMethod}) > 0 and jsonb_typeof(${table.endEvidenceRefs}) = 'array' and jsonb_array_length(${table.endEvidenceRefs}) <= 32 and ${table.endedByActionInvocationId} is not null and ${table.endedByPrincipalId} is not null and ${table.endedRecordedAt} is not null and ${table.endedRecordedAt} >= ${table.recordedAt})`,\n  ),\n  check(\n    `${prefix}_verification_ck`,\n    sql`${table.verificationState} in ('UNVERIFIED', 'VERIFIED', 'REJECTED') and (${table.verificationState} <> 'VERIFIED' or (${table.verifiedAt} is not null and length(btrim(${table.verificationMethod})) > 0 and length(btrim(${table.verifierReference})) > 0))`,\n  ),\n];"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/party-command-server.ts",
+      "symbol": "partyRegistryCommandsLive/addContactPoint",
+      "lines": "109-128",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-server.ts#L109-L128",
+      "quote": "    const decodedPayload = yield* Schema.decodeUnknownEffect(registration.descriptor.payloadSchema)(payload).pipe(\n      Effect.mapError(partyCommandProblem.invalid),\n    );\n    return yield* runPartyCommand<\n      PayloadSchema,\n      ResultSchema,\n      DomainErrorSchema,\n      DomainEvents,\n      Owner,\n      Services,\n      Requirements\n    >(registration, decodedPayload, request);\n  },\n);\n\nexport const partyRegistryCommandsLive = HttpApiBuilder.group(partyRegistryApi, 'partyCommands', (handlers) =>\n  handlers\n    .handle('addContactPoint', ({ payload, request }) =>\n      runWirePayloadPartyCommand(partyCommandRegistrations.addContactPoint, payload, request),\n    )"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+      "symbol": "classifyGuestPartyResolution",
+      "lines": "57-100",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/guest-party-resolution.service.ts#L57-L100",
+      "quote": "export const classifyGuestPartyResolution = (\n  observations: GuestPartyResolutionObservations,\n): GuestPartyResolutionResponse => {\n  const openCases = observations.cases.filter(\n    ({ lifecycleState }) => lifecycleState === 'OPEN' || lifecycleState === 'NEEDS_EVIDENCE',\n  );\n  if (openCases.length > 1) {\n    return indeterminate;\n  }\n  if (openCases.length === 1) {\n    const [openCase] = openCases;\n    return openCase === undefined\n      ? indeterminate\n      : {\n          caseRef: makeDuplicateCandidateCaseRef(observations.tenantId, openCase.caseId),\n          outcome: 'AMBIGUOUS_MATCH',\n        };\n  }\n\n  const partyIds = [...new Set(observations.partyIds)].toSorted();\n  if (partyIds.length > 1) {\n    return indeterminate;\n  }\n  const [partyId] = partyIds;\n  if (partyId === undefined) {\n    return invalid('Guest evidence does not establish a Party identity');\n  }\n\n  const party = observations.parties.find((candidate) => candidate.partyId === partyId);\n  if (party === undefined) {\n    return indeterminate;\n  }\n  if (party.archived) {\n    return invalid('Guest evidence identifies an archived Party');\n  }\n  return party.partyType === 'UNRESOLVED'\n    ? {\n        outcome: 'UNRESOLVED_PARTY_CREATED',\n        partyRef: makePartyRef(observations.tenantId, partyId),\n      }\n    : {\n        outcome: 'EXISTING_PARTY_RESOLVED',\n        partyRef: makePartyRef(observations.tenantId, partyId),\n      };"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+      "symbol": "activeAt",
+      "lines": "117-131",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/guest-party-resolution.service.ts#L117-L131",
+      "quote": "const activeAt = (\n  column: {\n    readonly state: Parameters<typeof eq>[0];\n    readonly isCurrent: Parameters<typeof eq>[0];\n    readonly validFrom: Parameters<typeof lte>[0];\n    readonly validTo: Parameters<typeof gt>[0];\n  },\n  at: Date,\n) =>\n  and(\n    eq(column.state, 'ACTIVE'),\n    eq(column.isCurrent, true),\n    lte(column.validFrom, at),\n    or(isNull(column.validTo), gt(column.validTo, at)),\n  );"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+      "symbol": "resolveGuestPartyEvidence acceptedContactEvidence",
+      "lines": "143-161",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/guest-party-resolution.service.ts#L143-L161",
+      "quote": "export const resolveGuestPartyEvidence = Effect.fn('GuestPartyResolutionService.resolveGuestPartyEvidence')(\n  function* resolveGuestPartyEvidence(\n    transaction: Pick<PartyTransaction, 'select'>,\n    input: GuestPartyResolutionRequest,\n  ) {\n    const at = requestedAtDate(input.requestedAt);\n    const evidenceRef = input.guestEvidenceRef;\n    const acceptedEvidence = or(\n      eq(partyFactAssertions.evidenceReference, evidenceRef),\n      sql`${partyFactAssertions.externalEvidence}->>'evidenceRef' = ${evidenceRef}`,\n    );\n    const acceptedIdentifierEvidence = or(\n      sql`${partyOfficialIdentifiers.externalEvidence}->>'evidenceRef' = ${evidenceRef}`,\n    );\n    const acceptedContactEvidence = or(\n      eq(partyContactPoints.evidenceReference, evidenceRef),\n      sql`${partyContactPoints.externalEvidence}->>'evidenceRef' = ${evidenceRef}`,\n      sql`jsonb_path_exists(${partyContactPoints.additionalEvidenceRefs}, '$[*] ? (@ == $ref)', jsonb_build_object('ref', ${evidenceRef}))`,\n    );"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+      "symbol": "resolveGuestPartyEvidence contact select",
+      "lines": "187-197",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/guest-party-resolution.service.ts#L187-L197",
+      "quote": "        transaction\n          .select({ partyId: partyContactPoints.partyId })\n          .from(partyContactPoints)\n          .where(\n            and(\n              eq(partyContactPoints.tenantId, input.legalEntityRef.tenantId),\n              acceptedContactEvidence,\n              activeAt(partyContactPoints, at),\n            ),\n          )\n          .pipe(Effect.mapError(unavailable)),"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+      "symbol": "resolveGuestPartyEvidence partyIds",
+      "lines": "231-268",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/guest-party-resolution.service.ts#L231-L268",
+      "quote": "    const partyIds = [\n      ...factRows.map(({ partyId }) => partyId),\n      ...identifierRows.map(({ partyId }) => partyId),\n      ...contactRows.map(({ partyId }) => partyId),\n      ...decisionRows.flatMap(({ partyId }) => (partyId === null ? [] : [partyId])),\n      ...caseRows.flatMap(({ selectedPartyId }) => (selectedPartyId === null ? [] : [selectedPartyId])),\n    ];\n    const uniquePartyIds = [...new Set(partyIds)].toSorted();\n    const partyRows =\n      uniquePartyIds.length === 0\n        ? []\n        : yield* transaction\n            .select({\n              archivedAt: parties.archivedAt,\n              partyId: parties.partyId,\n              partyType: parties.currentType,\n            })\n            .from(parties)\n            .where(and(eq(parties.tenantId, input.legalEntityRef.tenantId), inArray(parties.partyId, uniquePartyIds)))\n            .pipe(Effect.mapError(unavailable));\n\n    return classifyGuestPartyResolution({\n      cases: caseRows.map((row) => ({\n        caseId: row.candidateCaseId,\n        // SAFETY: the duplicate-candidate lifecycle CHECK constrains this value to the closed set.\n        lifecycleState: row.lifecycleState as GuestPartyResolutionCaseObservation['lifecycleState'],\n        resolutionOutcome: row.resolutionOutcome,\n        selectedPartyId: row.selectedPartyId,\n      })),\n      partyIds: uniquePartyIds,\n      parties: partyRows.map((row) => ({\n        archived: row.archivedAt !== null,\n        partyId: row.partyId,\n        // SAFETY: the Party current-type CHECK constrains this value to PartyType.\n        partyType: row.partyType as PartyType,\n      })),\n      tenantId: input.legalEntityRef.tenantId,\n    });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/guest-party-resolution.read.ts",
+      "symbol": "readGuestPartyResolution/guestPartyResolutionRead",
+      "lines": "41-98",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/guest-party-resolution.read.ts#L41-L98",
+      "quote": "const readGuestPartyResolution = (\n  input: Parameters<typeof resolveGuestPartyEvidence>[1],\n  context: ReadHandlerContext<GuestPartyResolutionReadServices>,\n): Effect.Effect<\n  {\n    readonly evidence: { readonly resultCount: number };\n    readonly result: GuestPartyResolutionResponse;\n  },\n  ReadHandlerNotFound | ReadHandlerUnavailable\n> => {\n  if (\n    input.legalEntityRef.tenantId !== context.scope.tenantId ||\n    context.scope.legalEntityId === undefined ||\n    input.legalEntityRef.resourceId !== context.scope.legalEntityId ||\n    input.guestEvidenceRef !== input.guestEvidenceRef.trim() ||\n    input.correlationRoot !== input.correlationRoot.trim()\n  ) {\n    return Effect.fail(\n      new ReadHandlerNotFound({\n        code: 'read_handler_not_found',\n        reason: 'The requested guest evidence does not exist in the trusted scope',\n      }),\n    );\n  }\n  return context.services.resolve(input).pipe(\n    Effect.mapError(unavailable),\n    Effect.map((result: GuestPartyResolutionResponse) => ({\n      evidence: { resultCount: 1 },\n      result,\n    })),\n  );\n};\n\nexport const guestPartyResolutionRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: guestPartyResolutionEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.api.guest-party-resolution.evidence.v1',\n    },\n    inputSchema: GuestPartyResolutionRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: 'party.registry',\n    permissionTarget: 'tenant',\n    policies: [],\n    readKey: 'party.registry.api.guest-party-resolution',\n    resultSchema: GuestPartyResolutionResponseSchema,\n    schemaVersion: '1',\n  },\n  readGuestPartyResolution,\n  (transaction, _scope) =>\n    Effect.succeed({\n      resolve: (input: Parameters<typeof resolveGuestPartyEvidence>[1]) =>\n        resolveGuestPartyEvidence(transaction, input),\n    }),\n  () => ({ kind: 'tenant', permission: 'read_party_identity' }),\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/guest-party-resolution-read-server.ts",
+      "symbol": "guestPartyResolutionReadApiLive",
+      "lines": "31-43",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/guest-party-resolution-read-server.ts#L31-L43",
+      "quote": "export const guestPartyResolutionReadApiLive = HttpApiBuilder.group(\n  partyRegistryApi,\n  'guestPartyResolution',\n  (handlers) =>\n    handlers.handle(\n      'execute',\n      makeGovernedReadHttpHandler({\n        authenticatePrincipal: authenticateOperationPrincipal,\n        problems,\n        registration: guestPartyResolutionRead,\n      }),\n    ),\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/auth/action-principal.ts",
+      "symbol": "verifyOperationPrincipal",
+      "lines": "43-51",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/auth/action-principal.ts#L43-L51",
+      "quote": "const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n\nconst verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n  GatewayAssertionRedemptionService.pipe(\n    Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n  );\n\n/** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\nexport const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/integrations/party-registry-guest-resolver.ts",
+      "symbol": "mapGuestPartyResolution",
+      "lines": "50-70",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-registry-guest-resolver.ts#L50-L70",
+      "quote": "const mapGuestPartyResolution = (\n  response: Schema.Schema.Type<typeof GuestPartyResolutionResponseSchema>,\n  scope: PartyRegistryGuestResolverFactoryInput,\n): Effect.Effect<GuestPartyResolutionOutcome, ProfilePersistenceDependencyFailure> => {\n  if (!Schema.is(GuestPartyResolutionResponseSchema)(response)) {\n    return Effect.fail(dependencyFailure('The Party Registry returned an invalid guest-evidence outcome'));\n  }\n  if (response.outcome === 'EXISTING_PARTY_RESOLVED' || response.outcome === 'UNRESOLVED_PARTY_CREATED') {\n    return isTrustedPartyRef(response.partyRef, scope)\n      ? Effect.succeed(response)\n      : Effect.fail(dependencyFailure('The Party Registry returned a Party outside the trusted Tenant'));\n  }\n  if (response.outcome === 'AMBIGUOUS_MATCH') {\n    return response.caseRef.tenantId === scope.tenantId && response.caseRef.resourceId.trim().length > 0\n      ? Effect.succeed({\n          caseRef: response.caseRef.resourceId,\n          outcome: response.outcome,\n        })\n      : Effect.fail(dependencyFailure('The Party Registry returned a review case outside the trusted Tenant'));\n  }\n  return Effect.succeed(response);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/profile-service-factory.ts",
+      "symbol": "profileServicesForVerifiedScope resolver wiring",
+      "lines": "73-103",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/profile-service-factory.ts#L73-L103",
+      "quote": "    const resolveGuestParty = guestResolverFactory.make({\n      legalEntityId: verifiedScope.legalEntityId,\n      requestCorrelation: scope.correlationId,\n      tenantId: verifiedScope.tenantId,\n    });\n    const resolveRetailParty = retailPartyResolverFactory.make({\n      requestCorrelation: scope.correlationId,\n      tenantId: verifiedScope.tenantId,\n    });\n    const profileOwnerVerifier = profileReconciliationOwnerVerifierForTransaction(transaction, verifiedScope);\n    const paymentTermsOwnerVerifier = paymentTermsReconciliationOwnerEvidenceVerifierForTransaction(transaction);\n    const addressBookOwnerVerifier = addressBookReconciliationOwnerVerifierForTransaction(transaction, scope);\n    const reconciliationOwnerVerifier: ProfileReconciliationOwnerVerifierService = {\n      verify: (request, context) => {\n        if (request.desiredOutcome.owner === 'PAYMENT_TERMS') {\n          return paymentTermsOwnerVerifier.verify(request, context);\n        }\n        if (request.desiredOutcome.owner === 'ADDRESS_BOOK') {\n          return addressBookOwnerVerifier.verify(request, context);\n        }\n        return profileOwnerVerifier.verify(request, context);\n      },\n    };\n    return profilePersistenceServicesForTransaction(transaction, verifiedScope, {\n      evaluateReactivation,\n      readRetailPermissions,\n      reconciliationOwnerVerifier,\n      resolveCounterpartyRole,\n      resolveGuestParty,\n      resolveRetailParty,\n    });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "symbol": "guestServices resolver",
+      "lines": "1955-1961",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts#L1955-L1961",
+      "quote": "    return resolver({\n      correlationRoot: payload.correlationRoot,\n      guestEvidenceRef: payload.guestEvidenceRef,\n      legalEntityId: scope.legalEntityId,\n      requestedAt: payload.requestedAt,\n      tenantId: scope.tenantId,\n    }).pipe("
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "symbol": "guestServices ensure profile",
+      "lines": "1993-2064",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts#L1993-L2064",
+      "quote": "        if (\n          partyResolution.outcome === 'EXISTING_PARTY_RESOLVED' ||\n          partyResolution.outcome === 'UNRESOLVED_PARTY_CREATED'\n        ) {\n          if (partyResolution.partyRef.tenantId !== scope.tenantId) {\n            return Effect.fail(\n              new AttributeGuestRetailCustomerRejected({\n                code: 'CURRENT_STATE_CONFLICT',\n                reason: 'The Party attribution owner returned a Party outside the trusted Tenant',\n                retryable: false,\n              }),\n            );\n          }\n          return transaction\n            .invoke(ensureRetailProfileRoutine, [\n              partyResolution.partyRef.resourceId,\n              null,\n              'GUEST_ACCEPTANCE',\n              payload.requestedAt,\n              'GUEST_RETAIL_ATTRIBUTION',\n              context.actionInvocationId,\n              scope.principalId,\n            ])\n            .pipe(\n              Effect.mapError(\n                (failure) =>\n                  new AttributeGuestRetailCustomerRejected({\n                    code: 'PERSISTENCE_UNAVAILABLE',\n                    reason: routineFailureReason(failure),\n                    retryable: true,\n                  }),\n              ),\n              Effect.flatMap(([profileRow]) => {\n                if (\n                  profileRow?.payload === null ||\n                  profileRow?.payload === undefined ||\n                  !Schema.is(EnsureRetailCustomerProfileResultSchema)(profileRow.payload)\n                ) {\n                  return Effect.fail(\n                    new AttributeGuestRetailCustomerRejected({\n                      code:\n                        profileRow?.outcome === 'PROFILE_RECONCILIATION_REQUIRED'\n                          ? 'PROFILE_RECONCILIATION_REQUIRED'\n                          : 'OUTCOME_INDETERMINATE',\n                      reason: 'Guest Retail profile creation did not reach a determinate state',\n                      retryable: profileRow === undefined,\n                    }),\n                  );\n                }\n                if (\n                  profileRow.payload.outcome === 'PROFILE_ALREADY_EXISTS_ARCHIVED' ||\n                  profileRow.payload.outcome === 'PROFILE_ALREADY_EXISTS_SUSPENDED'\n                ) {\n                  // oxlint-disable-next-line eslint/no-use-before-define -- The transaction helper is intentionally hoisted below the guest service definition.\n                  return recordGuestResult(\n                    transaction,\n                    scope,\n                    payload,\n                    { outcome: 'PROFILE_NOT_ACTIVE' },\n                    context.actionInvocationId,\n                  );\n                }\n                const attributed: AttributeGuestRetailCustomerResult = {\n                  outcome: 'ATTRIBUTED',\n                  partyRef: partyResolution.partyRef,\n                  profileRef: profileRow.payload.profileRef,\n                };\n                return recordGuestResult(transaction, scope, payload, attributed, context.actionInvocationId); // oxlint-disable-line eslint/no-use-before-define -- The transaction helper is intentionally hoisted below the guest service definition.\n              }),\n            );\n        }\n        return recordGuestResult(transaction, scope, payload, actionResult, context.actionInvocationId); // oxlint-disable-line eslint/no-use-before-define -- The transaction helper is intentionally hoisted below the guest service definition."
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/actions/attribute-guest-retail-customer.action.ts",
+      "symbol": "attributeGuestRetailCustomerAction",
+      "lines": "91-125",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/attribute-guest-retail-customer.action.ts#L91-L125",
+      "quote": "export const attributeGuestRetailCustomerAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.customer-context.attribute-guest-retail-customer.access.v1',\n    },\n    actionKey: 'commerce.customer-context.attribute-guest-retail-customer',\n    auditProfile: 'sensitive',\n    domainErrorSchema: AttributeGuestRetailCustomerRejected,\n    domainEvents: {\n      'commerce.customer-context.guest-retail-customer-attributed.v1': AttributeGuestRetailCustomerResultSchema,\n    },\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.customer-context.attribute-guest-retail-customer',\n      moduleKey: MODULE_KEY,\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    payloadSchema: AttributeGuestRetailCustomerPayloadSchema,\n    policies: [],\n    resultSchema: AttributeGuestRetailCustomerResultSchema,\n    schemaVersion: '1',\n  },\n  handle,\n  (transaction, scope) =>\n    profileServicesForVerifiedScope(transaction, scope).pipe(\n      Effect.map(\n        ({ attributeGuestRetailCustomer }): AttributeGuestRetailCustomerServices => attributeGuestRetailCustomer,\n      ),\n    ),\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/api/attribute-guest-retail-customer-action-server.ts",
+      "symbol": "execute",
+      "lines": "31-48",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/attribute-guest-retail-customer-action-server.ts#L31-L48",
+      "quote": "    const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n      Effect.mapError(attributeGuestRetailCustomerActionProblem.invalid),\n    );\n    const decoded = yield* Schema.decodeEffect(attributeGuestRetailCustomerAction.descriptor.payloadSchema)(\n      payload,\n    ).pipe(Effect.mapError(attributeGuestRetailCustomerActionProblem.invalid));\n    return yield* runActionHttp({\n      endpointHeaders,\n      internalProblem: attributeGuestRetailCustomerActionProblem.internal,\n      invalidCorrelationProblem: attributeGuestRetailCustomerActionProblem.invalid,\n      mapError: mapAttributeGuestRetailCustomerActionProblem,\n      payload: decoded,\n      registration: attributeGuestRetailCustomerAction,\n      requestHeaders: {\n        authorization: Redacted.make(request.headers['authorization']),\n        'x-correlation-id': correlationId,\n      },\n    });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/api/action-http-runner.ts",
+      "symbol": "bindActionHttpRunner",
+      "lines": "11-16",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/action-http-runner.ts#L11-L16",
+      "quote": "export const bindActionHttpRunner = <AuthenticationProblem, UnavailableProblem>(\n  problems: PrincipalAuthenticationProblems<AuthenticationProblem, UnavailableProblem>,\n) =>\n  bindGovernedActionHttp({\n    authenticate: (authorization) => authenticateOperationPrincipal(authorization, problems),\n  });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+      "symbol": "gatewayAssertionRedemption",
+      "lines": "10-26",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts#L10-L26",
+      "quote": "/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/tests/unit/guest-party-resolution.test.ts",
+      "symbol": "single-active-Party classifier fixture",
+      "lines": "14-31",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/guest-party-resolution.test.ts#L14-L31",
+      "quote": "const base = {\n  cases: [],\n  partyIds: [partyId],\n  parties: [party()],\n  tenantId,\n} as const;\n\nit('returns an existing owner only for a single active Party identity', () => {\n  expect(classifyGuestPartyResolution(base)).toEqual({\n    outcome: 'EXISTING_PARTY_RESOLVED',\n    partyRef: {\n      moduleId: 'party.registry',\n      resourceId: partyId,\n      resourceType: 'party.registry.party',\n      tenantId,\n    },\n  });\n});"
+    }
+  ],
+  "authority": [
+    {
+      "kind": "code",
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "symbol": "authoritative prose",
+      "lines": "357-363",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L357-L363",
+      "quote": "5. no qualifying evidence -> NO_MATCH.\n\nWeak signals include names, unverified email/phone, address similarity, and provider classification. No numeric score may override an authoritative conflict. An ML model may rank review candidates but cannot produce canonical identity authority.\n\n## Duplicate Candidate cases\n\nA case is opened or reused when matching cannot safely decide. It contains:"
+    },
+    {
+      "kind": "code",
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "symbol": "authoritative prose",
+      "lines": "287-293",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L287-L293",
+      "quote": "Initial Contact Point Types are `EMAIL`, `PHONE`, and structured `ADDRESS`.\n\nContact Points are contactability facts, not credentials or identity keys. The same normalized email or phone may belong to several Parties. Matching may use them only under explicit Match Rules.\n\nADDRESS may carry compatible purposes:\n\n```text"
+    },
+    {
+      "kind": "code",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "symbol": "authoritative prose",
+      "lines": "241-247",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md#L241-L247",
+      "quote": "grant authorization.\n\n**Contact Point** — Email address, telephone number, or postal address through which a Party may be\ncontacted. It does not by itself prove identity or authority.\n\n**Counterparty** — Durable commercial or contractual context between one Party and one managed\nLegal Entity. The Party and Legal Entity remain distinct Resources."
+    },
+    {
+      "kind": "code",
+      "path": "docs/adr/0015-party-registry-owns-shared-identity.md",
+      "symbol": "authoritative prose",
+      "lines": "35-41",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0015-party-registry-owns-shared-identity.md#L35-L41",
+      "quote": "\nCommerce also owns its separate Portal Account lifecycle and links each account/profile to stable\nParty/Counterparty references through owner-local bindings. Registration, matching Contact Points,\nParty correction or merge, authentication, or account ownership do not move Party identity into\nBetterAuth or Commerce and must never silently grant profile access, Counterparty permission, or\nguest Order visibility.\n"
+    },
+    {
+      "kind": "code",
+      "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+      "symbol": "authoritative prose",
+      "lines": "133-139",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L133-L139",
+      "quote": "- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context"
+    }
+  ],
+  "search_hits": {
+    "guestEvidenceRef": [
+      [
+        "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+        [
+          [
+            149,
+            "    const evidenceRef = input.guestEvidenceRef;"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/guest-party-resolution.read.ts",
+        [
+          [
+            55,
+            "    input.guestEvidenceRef !== input.guestEvidenceRef.trim() ||"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/apis/guest-party-resolution.ts",
+        [
+          [
+            16,
+            "  guestEvidenceRef: GuestEvidenceRefSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/profile-actions-contract.test.ts",
+        [
+          [
+            128,
+            "        guestEvidenceRef: 'guest-evidence-1',"
+          ],
+          [
+            179,
+            "        guestEvidenceRef: 'guest-evidence-2',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/pricing-purchase-context-owner-authority.test.ts",
+        [
+          [
+            135,
+            "        guestEvidenceRef: 'guest-evidence:attacker',"
+          ],
+          [
+            184,
+            "      guestEvidenceRef: 'guest-evidence:790',"
+          ],
+          [
+            236,
+            "          guestEvidenceRef: 'guest-evidence:790',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/party-registry-guest-resolver.test.ts",
+        [
+          [
+            19,
+            "  guestEvidenceRef: 'opaque-guest-evidence',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/issue-333-composed-acceptance.test.ts",
+        [
+          [
+            128,
+            "          guestEvidenceRef: 'commerce.customer-context.guest-evidence:czech-launch',"
+          ],
+          [
+            241,
+            "        guestEvidenceRef: 'commerce.customer-context.guest-evidence:czech-launch',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/currency.test.ts",
+        [
+          [
+            82,
+            "  guestEvidenceRef: 'guest-evidence-1',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/address-domain.test.ts",
+        [
+          [
+            139,
+            "  guestEvidenceRef: 'checkout-guest-evidence-1',"
+          ],
+          [
+            146,
+            "    guestEvidenceRef: guestSubject.guestEvidenceRef,"
+          ],
+          [
+            155,
+            "      guestEvidenceRef: guestSubject.guestEvidenceRef,"
+          ],
+          [
+            477,
+            "          identity: { guestEvidenceRef: guestSubject.guestEvidenceRef, kind: 'GUEST_SNAPSHOT' },"
+          ],
+          [
+            497,
+            "        subject: { ...guestSubject, guestEvidenceRef: 'forged-guest-evidence' },"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+        [
+          [
+            1252,
+            "    readonly guestEvidenceRef: string;"
+          ],
+          [
+            1957,
+            "      guestEvidenceRef: payload.guestEvidenceRef,"
+          ],
+          [
+            2081,
+            "      payload.guestEvidenceRef,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/integrations/party-registry-guest-resolver.ts",
+        [
+          [
+            88,
+            "      request.guestEvidenceRef.trim().length === 0 ||"
+          ],
+          [
+            89,
+            "      request.guestEvidenceRef !== request.guestEvidenceRef.trim() ||"
+          ],
+          [
+            99,
+            "        guestEvidenceRef: request.guestEvidenceRef,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/database/schema.ts",
+        [
+          [
+            1107,
+            "    guestEvidenceRef: text('guest_evidence_ref').notNull(),"
+          ],
+          [
+            1128,
+            "    trimmed('ccc_guest_attributions_evidence_ck', table.guestEvidenceRef),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/api/purchase-currency-resolution.read.ts",
+        [
+          [
+            137,
+            "): boolean => left.guestEvidenceRef === right.guestEvidenceRef && left.guestSessionRef === right.guestSessionRef;"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/shared/domain/purchase-currency-resolution.ts",
+        [
+          [
+            54,
+            "    guestEvidenceRef: GuestEvidenceRefSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/shared/domain/destination-resolution.ts",
+        [
+          [
+            347,
+            "        current.purchasingContext.actor.guestEvidenceRef === requestedSubject.guestEvidenceRef &&"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/shared/domain/address-resolution.ts",
+        [
+          [
+            86,
+            "    guestEvidenceRef: StableTextSchema,"
+          ],
+          [
+            162,
+            "    guestEvidenceRef: StableTextSchema,"
+          ],
+          [
+            180,
+            "    guestEvidenceRef: StableTextSchema,"
+          ],
+          [
+            260,
+            "    return identity.kind === 'GUEST_SNAPSHOT' && identity.guestEvidenceRef === subject.guestEvidenceRef;"
+          ],
+          [
+            508,
+            "      requested.guestEvidenceRef === current.guestEvidenceRef &&"
+          ],
+          [
+            531,
+            "      current.purchasingContext.actor.guestEvidenceRef === request.subject.guestEvidenceRef &&"
+          ],
+          [
+            534,
+            "      current.identity.guestEvidenceRef === request.subject.guestEvidenceRef"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/shared/actions/attribute-guest-retail-customer.ts",
+        [
+          [
+            12,
+            "  guestEvidenceRef: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(300)),"
+          ]
+        ]
+      ]
+    ],
+    "evidenceReference": [
+      [
+        "app/verticals/party-registry/tests/unit/counterparty-persistence.service.test.ts",
+        [
+          [
+            142,
+            "    evidenceReference: 'contract:end',"
+          ],
+          [
+            154,
+            "    evidenceReference: 'contract:context',"
+          ],
+          [
+            160,
+            "    evidenceReference: 'contract:customer',"
+          ],
+          [
+            170,
+            "    evidenceReference: 'contract:customer',"
+          ],
+          [
+            303,
+            "      evidenceReference: 'contract:end',"
+          ],
+          [
+            344,
+            "        evidenceReference: 'contract:create',"
+          ],
+          [
+            411,
+            "        evidenceReference: 'contract:create',"
+          ],
+          [
+            449,
+            "        evidenceReference: 'contract:add',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/counterparty-customer-onboard-runtime.test.ts",
+        [
+          [
+            48,
+            "    evidenceReference: 'contract:context',"
+          ],
+          [
+            54,
+            "    evidenceReference: 'contract:customer',"
+          ],
+          [
+            65,
+            "    evidenceReference: 'contract:customer',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/counterparty-customer-onboard-contract.test.ts",
+        [
+          [
+            26,
+            "    evidenceReference: 'contract:customer-1',"
+          ],
+          [
+            32,
+            "    evidenceReference: 'order:customer-1',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/counterparty-contract.test.ts",
+        [
+          [
+            71,
+            "  evidenceReference: 'contract:2026-42',"
+          ],
+          [
+            221,
+            "          evidenceReference: null,"
+          ],
+          [
+            228,
+            "      evidenceReference: null,"
+          ],
+          [
+            308,
+            "          evidenceReference: provenance.evidenceReference,"
+          ],
+          [
+            346,
+            "          evidenceReference: provenance.evidenceReference,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts",
+        [
+          [
+            68,
+            "  evidenceReference: null,"
+          ],
+          [
+            111,
+            "  evidenceReference: null,"
+          ],
+          [
+            213,
+            "    evidenceReference: 'evidence:contact-end:1',"
+          ],
+          [
+            241,
+            "    expect(result.contactPoint.end?.provenance.evidenceReferences).toEqual(['evidence:contact-end:1']);"
+          ],
+          [
+            362,
+            "        evidenceReferences: ['evidence:wrong-mailbox:1'],"
+          ],
+          [
+            401,
+            "    evidenceReference: 'evidence:registry:1',"
+          ],
+          [
+            520,
+            "          evidenceReference: 'evidence:registry:2',"
+          ],
+          [
+            576,
+            "      evidenceReference: 'evidence:first',"
+          ],
+          [
+            580,
+            "      evidenceReference: 'evidence:first',"
+          ],
+          [
+            590,
+            "          evidenceReference: 'evidence:third',"
+          ],
+          [
+            597,
+            "    expect(harness.updateSets[0]?.['evidenceReference']).toBe(undefined);"
+          ],
+          [
+            599,
+            "    expect(result.provenance.evidenceReferences).toEqual(['evidence:first', 'evidence:second', 'evidence:third']);"
+          ],
+          [
+            828,
+            "          evidenceReference: externalEvidence.evidenceRef,"
+          ],
+          [
+            955,
+            "      expect(preserved?.end?.provenance.evidenceReferences).toEqual(['evidence:delivery-contract-ended']);"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/contact-point-correction-action.test.ts",
+        [
+          [
+            38,
+            "    evidenceReference: 'evidence:party-confirmation:42',"
+          ],
+          [
+            67,
+            "          evidenceReferences: ['evidence:party-confirmation:42'],"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+        [
+          [
+            156,
+            "        evidenceReference: 'evidence:ares:subject:1',"
+          ],
+          [
+            295,
+            "        evidenceReferences: ['evidence:customer-confirmation:42'],"
+          ],
+          [
+            306,
+            "            evidenceReference: 'evidence:customer-confirmation:42',"
+          ],
+          [
+            317,
+            "        evidenceReference: 'evidence:customer-confirmation:42',"
+          ],
+          [
+            324,
+            "        evidenceReferences: [],"
+          ],
+          [
+            340,
+            "      evidenceReferences: [],"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/api-integration-runtime.test.ts",
+        [
+          [
+            327,
+            "        evidenceReference: 'runtime-assembly-proof',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+        [
+          [
+            451,
+            "                evidenceReference: 'ares:12345678',"
+          ],
+          [
+            826,
+            "            evidenceReference: 'ares:12345678',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/integration/governed-identity.test.ts",
+        [
+          [
+            434,
+            "          evidenceReference: 'review/42',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/integration/database-boundary.test.ts",
+        [
+          [
+            259,
+            "      evidenceReference: 'evidence:original-contact:1',"
+          ],
+          [
+            409,
+            "    expect(scheduledContactEnd.evidenceReference).toBe('evidence:original-contact:1');"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/integration/counterparty-customer-onboard-concurrency.test.ts",
+        [
+          [
+            70,
+            "        evidenceReference: 'concurrency:context',"
+          ],
+          [
+            76,
+            "        evidenceReference: 'concurrency:customer',"
+          ],
+          [
+            86,
+            "        evidenceReference: 'concurrency:customer',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/integration/ares-governed.test.ts",
+        [
+          [
+            397,
+            "                evidenceReference: 'live-review/ares',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        [
+          [
+            73,
+            "  'evidenceReference' | 'externalEvidence' | 'provenanceAuthoritative' | 'provenanceMethod' | 'provenanceSource'"
+          ],
+          [
+            101,
+            "    evidenceReferences: ["
+          ],
+          [
+            102,
+            "      ...new Set([...(row.evidenceReference === null ? [] : [row.evidenceReference]), ...additionalEvidenceRefs]),"
+          ],
+          [
+            104,
+            "    ...(row.evidenceReference === null ? {} : { evidenceReference: row.evidenceReference }),"
+          ],
+          [
+            150,
+            "      evidenceReferences: row.endEvidenceRefs,"
+          ],
+          [
+            170,
+            "    command.provenance.evidenceReference === undefined ? [] : [command.provenance.evidenceReference];"
+          ],
+          [
+            340,
+            "      ...(provenance.evidenceReference === undefined || provenance.evidenceReference === row.evidenceReference"
+          ],
+          [
+            342,
+            "        : [provenance.evidenceReference]),"
+          ],
+          [
+            650,
+            "        evidenceReference: command.provenance.evidenceReference ?? null,"
+          ],
+          [
+            684,
+            "            evidenceReference: command.provenance.evidenceReference ?? null,"
+          ],
+          [
+            854,
+            "          endEvidenceRefs: change.evidenceReferences,"
+          ],
+          [
+            920,
+            "            evidenceRefs: change.evidenceReferences,"
+          ],
+          [
+            1114,
+            "            evidenceReference: command.provenance.evidenceReference ?? null,"
+          ],
+          [
+            1211,
+            "      endEvidenceRefs: command.provenance.evidenceReference === undefined ? [] : [command.provenance.evidenceReference],"
+          ],
+          [
+            1219,
+            "    if (effectiveEndMillis < nowMillis - 60_000 && command.provenance.evidenceReference === undefined) {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+        [
+          [
+            151,
+            "      eq(partyFactAssertions.evidenceReference, evidenceRef),"
+          ],
+          [
+            158,
+            "      eq(partyContactPoints.evidenceReference, evidenceRef),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/services/counterparty-persistence.service.ts",
+        [
+          [
+            214,
+            "  const [evidenceReference] = row.addEvidenceRefs;"
+          ],
+          [
+            215,
+            "  if (evidenceReference === undefined) {"
+          ],
+          [
+            219,
+            "    evidenceReference,"
+          ],
+          [
+            227,
+            "  const evidenceReference = row.endEvidenceRefs?.[0];"
+          ],
+          [
+            235,
+            "    evidenceReference === undefined"
+          ],
+          [
+            240,
+            "    evidenceReference,"
+          ],
+          [
+            483,
+            "        evidenceRefs: [input.provenance.evidenceReference],"
+          ],
+          [
+            540,
+            "    endEvidenceRefs: [input.provenance.evidenceReference],"
+          ],
+          [
+            611,
+            "        addEvidenceRefs: [input.provenance.evidenceReference],"
+          ],
+          [
+            695,
+            "      addEvidenceRefs: [input.customerEvidence.evidenceReference],"
+          ],
+          [
+            799,
+            "  current.endEvidenceRefs?.[0] === input.provenance.evidenceReference &&"
+          ],
+          [
+            867,
+            "        endEvidenceRefs: [input.provenance.evidenceReference],"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/db/schema.ts",
+        [
+          [
+            61,
+            "  evidenceReference: text('evidence_reference'),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/update-contact-point.action.ts",
+        [
+          [
+            90,
+            "        readonly evidenceReferences: readonly string[];"
+          ],
+          [
+            145,
+            "      CORRECT_CONTACT_POINT: ({ evidenceReferences, reason, replacement, type }) =>"
+          ],
+          [
+            147,
+            "          ? { evidenceReferences, reason, type }"
+          ],
+          [
+            149,
+            "              evidenceReferences,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/counterparty-role-end.action.ts",
+        [
+          [
+            117,
+            "      evidenceReference: payload.provenance.evidenceReference ?? null,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/counterparty-role-add.action.ts",
+        [
+          [
+            105,
+            "      evidenceReference: payload.provenance.evidenceReference ?? null,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/counterparty-customer-onboard.action.ts",
+        [
+          [
+            131,
+            "    counterpartyEvidenceReference: payload.counterpartyProvenance.evidenceReference,"
+          ],
+          [
+            135,
+            "    customerEvidenceReference: payload.customerEvidence.evidenceReference,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/counterparty-create.action.ts",
+        [
+          [
+            106,
+            "      evidenceReference: payload.provenance.evidenceReference ?? null,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/domain/counterparty-contract.ts",
+        [
+          [
+            38,
+            "  evidenceReference: CounterpartyTextSchema,"
+          ],
+          [
+            46,
+            "  evidenceReference: CounterpartyTextSchema,"
+          ],
+          [
+            54,
+            "  evidenceReference: Schema.toEncoded(Schema.OptionFromNullOr(CounterpartyTextSchema)),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/domain/contact-point.ts",
+        [
+          [
+            35,
+            "  evidenceReference: Schema.optionalKey(TrimmedTextSchema),"
+          ],
+          [
+            49,
+            "  evidenceReferences: Schema.optionalKey(Schema.Array(TrimmedTextSchema).check(Schema.isMaxLength(33))),"
+          ],
+          [
+            153,
+            "    evidenceReferences: Schema.Array(TrimmedTextSchema).check(Schema.isMaxLength(32)),"
+          ],
+          [
+            394,
+            "      provenance.evidenceReference === undefined"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/update-contact-point.ts",
+        [
+          [
+            39,
+            "    evidenceReferences: Schema.Array(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500))).check("
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/profile-counterparty-role-eligibility.test.ts",
+        [
+          [
+            38,
+            "        evidenceReference: 'party-evidence:customer-onboarding',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/payment-term-persistence.test.ts",
+        [
+          [
+            270,
+            "      evidenceReference: 'commerce.customer-context:payment-term-entitlement-use-set:fingerprint:1:2:1',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/payment-term-affected-use-assessment.test.ts",
+        [
+          [
+            29,
+            "    evidenceReference: 'caller:evidence:untrusted',"
+          ],
+          [
+            115,
+            "        evidenceReference: 'customer-context:assessment:2026-09-09',"
+          ],
+          [
+            178,
+            "            evidenceReference: 'customer-context:payment-term-use:0',"
+          ],
+          [
+            208,
+            "            evidenceReference: 'customer-context:payment-term-use:0',"
+          ],
+          [
+            217,
+            "            evidenceReference: 'accepted-order:payment-term-use:0',"
+          ],
+          [
+            256,
+            "      claimedAssessment: { ...request.claimedAssessment, evidenceReference: ' padded ' },"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/support/counterparty-invitation-core-realm.ts",
+        [
+          [
+            11,
+            "  evidenceReferences,"
+          ],
+          [
+            52,
+            "      evidenceReferences,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts",
+        [
+          [
+            32,
+            "  evidenceReferences,"
+          ],
+          [
+            1880,
+            "      evidenceReferences,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/persistence/payment-term-persistence.ts",
+        [
+          [
+            701,
+            "  evidenceReference: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000)),"
+          ],
+          [
+            783,
+            "              evidenceReference: row.evidence_reference,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-composition.ts",
+        [
+          [
+            95,
+            "const evidenceReferenceOf = ("
+          ],
+          [
+            173,
+            "    const evidenceRef = yield* evidenceReferenceOf(attempt).pipe("
+          ],
+          [
+            221,
+            "  const evidenceRef = yield* evidenceReferenceOf(attempt).pipe("
+          ],
+          [
+            298,
+            "    const evidenceRef = yield* evidenceReferenceOf(attempt);"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/api/payment-term-affected-use-assessment.read.ts",
+        [
+          [
+            40,
+            "    Pick<PaymentTermAffectedUseAssessment, 'evidenceReference' | 'observedAt' | 'openPurchaseCount'>,"
+          ],
+          [
+            66,
+            "    Pick<PaymentTermAffectedUseAssessment, 'currentCustomerEntitlementCount' | 'evidenceReference' | 'observedAt'>,"
+          ],
+          [
+            108,
+            "      evidenceReference: `affected-use:${createHash('sha256')"
+          ],
+          [
+            109,
+            "        .update(customerUse.evidenceReference)"
+          ],
+          [
+            111,
+            "        .update(purchaseUse.evidenceReference)"
+          ]
+        ]
+      ]
+    ],
+    "ContactPointProvenanceSchema": [
+      [
+        "app/verticals/party-registry/shared/domain/contact-point.ts",
+        [
+          [
+            33,
+            "export const ContactPointProvenanceSchema = Schema.Struct({"
+          ],
+          [
+            46,
+            "export type ContactPointProvenance = typeof ContactPointProvenanceSchema.Type;"
+          ],
+          [
+            48,
+            "  ...ContactPointProvenanceSchema.fields,"
+          ],
+          [
+            154,
+            "    method: ContactPointProvenanceSchema.fields.method,"
+          ],
+          [
+            155,
+            "    source: ContactPointProvenanceSchema.fields.source,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/update-contact-point.ts",
+        [
+          [
+            9,
+            "  ContactPointProvenanceSchema,"
+          ],
+          [
+            35,
+            "    provenance: ContactPointProvenanceSchema,"
+          ],
+          [
+            48,
+            "        provenance: ContactPointProvenanceSchema,"
+          ],
+          [
+            61,
+            "  provenance: ContactPointProvenanceSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/end-contact-point.ts",
+        [
+          [
+            6,
+            "  ContactPointProvenanceSchema,"
+          ],
+          [
+            22,
+            "  provenance: ContactPointProvenanceSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/add-contact-point.ts",
+        [
+          [
+            7,
+            "  ContactPointProvenanceSchema,"
+          ],
+          [
+            18,
+            "  provenance: ContactPointProvenanceSchema,"
+          ]
+        ]
+      ]
+    ],
+    "ContactPointVerificationSchema": [
+      [
+        "app/verticals/party-registry/shared/domain/contact-point.ts",
+        [
+          [
+            52,
+            "export const ContactPointVerificationSchema = Schema.Struct({"
+          ],
+          [
+            58,
+            "export type ContactPointVerification = typeof ContactPointVerificationSchema.Type;"
+          ],
+          [
+            195,
+            "      verification: ContactPointVerificationSchema,"
+          ],
+          [
+            220,
+            "  verification: ContactPointVerificationSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/update-contact-point.ts",
+        [
+          [
+            11,
+            "  ContactPointVerificationSchema,"
+          ],
+          [
+            32,
+            "    verification: ContactPointVerificationSchema,"
+          ],
+          [
+            50,
+            "        verification: ContactPointVerificationSchema,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/actions/add-contact-point.ts",
+        [
+          [
+            9,
+            "  ContactPointVerificationSchema,"
+          ],
+          [
+            20,
+            "  verification: ContactPointVerificationSchema,"
+          ]
+        ]
+      ]
+    ],
+    "addContactPoint": [
+      [
+        "app/verticals/party-registry/vertical.registration.ts",
+        [
+          [
+            8,
+            "import { addContactPointAction } from './src/actions/add-contact-point.action.ts';"
+          ],
+          [
+            61,
+            "    addContactPointAction,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/vertical.manifest.ts",
+        [
+          [
+            43,
+            "import { addContactPointAction } from './src/actions/add-contact-point.action.ts';"
+          ],
+          [
+            107,
+            "      addContactPointAction,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts",
+        [
+          [
+            16,
+            "  addContactPointRecord as addRecord,"
+          ],
+          [
+            32,
+            "const addContactPointRecord = ("
+          ],
+          [
+            493,
+            "      addContactPointRecord(addHarness.transaction, scope, {"
+          ],
+          [
+            617,
+            "          addContactPointRecord(harness.transaction, scope, {"
+          ],
+          [
+            672,
+            "        addContactPointRecord("
+          ],
+          [
+            801,
+            "      const result = yield* addContactPointRecord(harness.transaction, scope, {"
+          ],
+          [
+            891,
+            "    const result = yield* addContactPointRecord(newHarness.transaction, scope, command('102'));"
+          ],
+          [
+            895,
+            "    const duplicate = yield* Effect.flip(addContactPointRecord(duplicateHarness.transaction, scope, command('101')));"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+        [
+          [
+            17,
+            "import { AddContactPointPayloadSchema, addContactPointAction } from '../../src/actions/add-contact-point.action.ts';"
+          ],
+          [
+            176,
+            "  for (const action of [addContactPointAction, updateContactPointAction, endContactPointAction]) {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/api-integration-runtime.test.ts",
+        [
+          [
+            350,
+            "      const addContactPointPayload = {"
+          ],
+          [
+            364,
+            "          ...addContactPointPayload,"
+          ],
+          [
+            366,
+            "            ...addContactPointPayload.contactPoint,"
+          ],
+          [
+            407,
+            "        '/party-registry/actions/add-contact-point': addContactPointPayload,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/api-integration-command-runtime.test.ts",
+        [
+          [
+            211,
+            "  'addContactPoint',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+        [
+          [
+            143,
+            "    addContactPoint: () => Effect.never,"
+          ],
+          [
+            840,
+            "          addContactPoint: () => {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/integration/ares-governed.test.ts",
+        [
+          [
+            40,
+            "import { addContactPointAction } from '../../src/actions/add-contact-point.action.ts';"
+          ],
+          [
+            105,
+            "            addContactPointAction,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        [
+          [
+            525,
+            "export const addContactPointRecord = Effect.fn('PartyContactPointPersistenceService.addContactPointRecord')("
+          ],
+          [
+            526,
+            "  function* addContactPoint("
+          ],
+          [
+            903,
+            "            : yield* addContactPointRecord("
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/party-command-client.ts",
+        [
+          [
+            205,
+            "export const { authorized: addContactPointWithAuthorization, execute: addContactPoint } = defineCommand("
+          ],
+          [
+            208,
+            "      Effect.flatMap((endpointPayload) => client.partyCommands.addContactPoint({ payload: endpointPayload })),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/action-gateway.ts",
+        [
+          [
+            33,
+            "  addContactPointWithAuthorization,"
+          ],
+          [
+            99,
+            "  readonly addContactPoint: ("
+          ],
+          [
+            140,
+            "  | FailureOf<ReturnType<typeof addContactPointWithAuthorization>>"
+          ],
+          [
+            444,
+            "            invoker.addContactPoint(payload, authorization, {"
+          ],
+          [
+            908,
+            "          addContactPoint: commands.addContactPointWithAuthorization,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+        [
+          [
+            30,
+            "import { addContactPointRecord } from '../services/party-contact-point-persistence.service.ts';"
+          ],
+          [
+            94,
+            "const handleAddContactPoint = Effect.fn('AddContactPointAction.handleAddContactPoint')(function* addContactPoint("
+          ],
+          [
+            141,
+            "export const addContactPointAction = defineAction("
+          ],
+          [
+            175,
+            "      add: (command: AddContactPointCommand) => addContactPointRecord(transaction, scope, command),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/command-api.ts",
+        [
+          [
+            325,
+            "      HttpApiEndpoint.post('addContactPoint', '/party-registry/actions/add-contact-point', {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/party-command-server.ts",
+        [
+          [
+            126,
+            "    .handle('addContactPoint', ({ payload, request }) =>"
+          ],
+          [
+            127,
+            "      runWirePayloadPartyCommand(partyCommandRegistrations.addContactPoint, payload, request),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/party-command-registrations.ts",
+        [
+          [
+            1,
+            "import { addContactPointAction } from '../src/actions/add-contact-point.action.ts';"
+          ],
+          [
+            30,
+            "  addContactPoint: addContactPointAction,"
+          ]
+        ]
+      ]
+    ],
+    "guest-party-resolution": [
+      [
+        "app/verticals/party-registry/vertical.registration.ts",
+        [
+          [
+            102,
+            "      'guest-party-resolution': () => import('./src/api/guest-party-resolution-client.ts'),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/vertical.manifest.ts",
+        [
+          [
+            63,
+            "import { GuestPartyResolutionApi } from './shared/apis/guest-party-resolution.ts';"
+          ],
+          [
+            147,
+            "      'guest-party-resolution': GuestPartyResolutionApi,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/tests/unit/guest-party-resolution.test.ts",
+        [
+          [
+            3,
+            "import { classifyGuestPartyResolution } from '../../src/services/guest-party-resolution.service.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/services/guest-party-resolution.service.ts",
+        [
+          [
+            9,
+            "} from '../../shared/apis/guest-party-resolution.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/party-registry-client.ts",
+        [
+          [
+            13,
+            "import { executeGuestPartyResolution } from './guest-party-resolution-client.ts';"
+          ],
+          [
+            61,
+            "export * from './guest-party-resolution-client.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/guest-party-resolution.read.ts",
+        [
+          [
+            14,
+            "} from '../../shared/apis/guest-party-resolution.ts';"
+          ],
+          [
+            15,
+            "import type { GuestPartyResolutionResponse } from '../../shared/apis/guest-party-resolution.ts';"
+          ],
+          [
+            16,
+            "import { resolveGuestPartyEvidence } from '../services/guest-party-resolution.service.ts';"
+          ],
+          [
+            21,
+            "  entrypointKey: 'party.registry.api.guest-party-resolution',"
+          ],
+          [
+            80,
+            "      policyKey: 'party.registry.api.guest-party-resolution.evidence.v1',"
+          ],
+          [
+            87,
+            "    readKey: 'party.registry.api.guest-party-resolution',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/guest-party-resolution-client.ts",
+        [
+          [
+            5,
+            "import { GuestPartyResolutionApi } from '../../shared/apis/guest-party-resolution.ts';"
+          ],
+          [
+            6,
+            "import type { GuestPartyResolutionRequest } from '../../shared/apis/guest-party-resolution.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/api.ts",
+        [
+          [
+            18,
+            "import { GuestPartyResolutionApi } from './apis/guest-party-resolution.ts';"
+          ],
+          [
+            45,
+            "export * from './apis/guest-party-resolution.ts';"
+          ],
+          [
+            156,
+            "    operationId: 'PartyRegistryApi:/reads/guest-party-resolution',"
+          ],
+          [
+            157,
+            "    routePath: '/reads/guest-party-resolution',"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/shared/apis/guest-party-resolution.ts",
+        [
+          [
+            80,
+            "    HttpApiEndpoint.post('execute', '/reads/guest-party-resolution', {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/index.ts",
+        [
+          [
+            26,
+            "import { guestPartyResolutionReadApiLive } from './guest-party-resolution-read-server.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/guest-party-resolution-read-server.ts",
+        [
+          [
+            16,
+            "} from '../shared/apis/guest-party-resolution.ts';"
+          ],
+          [
+            17,
+            "import { guestPartyResolutionRead } from '../src/api/guest-party-resolution.read.ts';"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/actions/attribute-guest-retail-customer.action.ts",
+        [
+          [
+            60,
+            "        `guest-party-resolution:${payload.correlationRoot}:ATTRIBUTED`,"
+          ],
+          [
+            86,
+            "      yield* recordProfileLookup(context, `guest-party-resolution:${payload.correlationRoot}:${result.outcome}`, 0);"
+          ]
+        ]
+      ]
+    ]
+  },
+  "global_consumer_hits": {
+    "executeGuestPartyResolution": [
+      [
+        "app/verticals/party-registry/src/api/party-registry-client.ts",
+        [
+          [
+            13,
+            "import { executeGuestPartyResolution } from './guest-party-resolution-client.ts';"
+          ],
+          [
+            104,
+            "  readonly executeGuestPartyResolution: typeof executeGuestPartyResolution;"
+          ],
+          [
+            138,
+            "  executeGuestPartyResolution,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/src/api/guest-party-resolution-client.ts",
+        [
+          [
+            40,
+            "export const executeGuestPartyResolutionWithAuthorization = ("
+          ],
+          [
+            48,
+            "export const executeGuestPartyResolution = ("
+          ],
+          [
+            53,
+            "    executeGuestPartyResolutionWithAuthorization(payload, credential, requestCorrelation, {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/integrations/party-registry-guest-resolver.ts",
+        [
+          [
+            1,
+            "import { GuestPartyResolutionResponseSchema, executeGuestPartyResolution } from '@app/party-registry/api/client';"
+          ],
+          [
+            9,
+            "type GuestPartyResolutionExecutor = typeof executeGuestPartyResolution;"
+          ],
+          [
+            81,
+            "    execute: GuestPartyResolutionExecutor = executeGuestPartyResolution,"
+          ]
+        ]
+      ]
+    ],
+    "guestPartyResolutionRead": [
+      [
+        "app/verticals/party-registry/src/api/guest-party-resolution.read.ts",
+        [
+          [
+            74,
+            "export const guestPartyResolutionRead = defineRead("
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/index.ts",
+        [
+          [
+            26,
+            "import { guestPartyResolutionReadApiLive } from './guest-party-resolution-read-server.ts';"
+          ],
+          [
+            132,
+            "    guestPartyResolutionReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/party-registry/api/guest-party-resolution-read-server.ts",
+        [
+          [
+            17,
+            "import { guestPartyResolutionRead } from '../src/api/guest-party-resolution.read.ts';"
+          ],
+          [
+            31,
+            "export const guestPartyResolutionReadApiLive = HttpApiBuilder.group("
+          ],
+          [
+            40,
+            "        registration: guestPartyResolutionRead,"
+          ]
+        ]
+      ]
+    ],
+    "attributeGuestRetailCustomerAction": [
+      [
+        "app/verticals/commerce-customer-context/vertical.registration.ts",
+        [
+          [
+            19,
+            "import { attributeGuestRetailCustomerAction } from './src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            99,
+            "    attributeGuestRetailCustomerAction,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/vertical.manifest.ts",
+        [
+          [
+            22,
+            "import { attributeGuestRetailCustomerAction } from './src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            202,
+            "      attributeGuestRetailCustomerAction,"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/profile-production-wiring.test.ts",
+        [
+          [
+            7,
+            "import { attributeGuestRetailCustomerAction } from '../../src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            27,
+            "  expect(getActionServiceFactory(attributeGuestRetailCustomerAction).toString()).toContain("
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/tests/unit/profile-actions-contract.test.ts",
+        [
+          [
+            6,
+            "import { attributeGuestRetailCustomerAction } from '../../src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            37,
+            "  attributeGuestRetailCustomerAction,"
+          ],
+          [
+            126,
+            "      const payload = Schema.decodeUnknownSync(attributeGuestRetailCustomerAction.descriptor.payloadSchema)({"
+          ],
+          [
+            138,
+            "        attributeGuestRetailCustomerAction.descriptor.domainEvents,"
+          ],
+          [
+            140,
+            "        attributeGuestRetailCustomerAction.descriptor.accessEvidencePolicy,"
+          ],
+          [
+            141,
+            "        attributeGuestRetailCustomerAction.descriptor.auditEvidenceSchema,"
+          ],
+          [
+            144,
+            "      const failure = yield* getActionHandler(attributeGuestRetailCustomerAction)(payload, {"
+          ],
+          [
+            177,
+            "      const payload = Schema.decodeUnknownSync(attributeGuestRetailCustomerAction.descriptor.payloadSchema)({"
+          ],
+          [
+            189,
+            "        attributeGuestRetailCustomerAction.descriptor.domainEvents,"
+          ],
+          [
+            191,
+            "        attributeGuestRetailCustomerAction.descriptor.accessEvidencePolicy,"
+          ],
+          [
+            192,
+            "        attributeGuestRetailCustomerAction.descriptor.auditEvidenceSchema,"
+          ],
+          [
+            194,
+            "      yield* getActionHandler(attributeGuestRetailCustomerAction)(payload, {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/api/attribute-guest-retail-customer-action-client.ts",
+        [
+          [
+            58,
+            "        Effect.flatMap((client) => client.attributeGuestRetailCustomerAction.execute({ payload: encoded })),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/src/actions/attribute-guest-retail-customer.action.ts",
+        [
+          [
+            91,
+            "export const attributeGuestRetailCustomerAction = defineAction("
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/shared/apis/attribute-guest-retail-customer-action.ts",
+        [
+          [
+            145,
+            "export const attributeGuestRetailCustomerActionGroupDefinition = HttpApiGroup.make('attributeGuestRetailCustomerAction')"
+          ],
+          [
+            156,
+            "  'attributeGuestRetailCustomerAction',"
+          ],
+          [
+            157,
+            "  HttpApiGroup.Endpoints<typeof attributeGuestRetailCustomerActionGroupDefinition>"
+          ],
+          [
+            161,
+            "  attributeGuestRetailCustomerActionGroupDefinition;"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/api/index.ts",
+        [
+          [
+            140,
+            "import { attributeGuestRetailCustomerActionApiLive } from './attribute-guest-retail-customer-action-server.ts';"
+          ],
+          [
+            834,
+            "    attributeGuestRetailCustomerActionApiLive.pipe(GovernedReadLayer.provide(governedActionRuntimeLive)),"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/api/attribute-guest-retail-customer-action-server.ts",
+        [
+          [
+            9,
+            "import { attributeGuestRetailCustomerAction } from '../src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            12,
+            "  attributeGuestRetailCustomerActionProblem,"
+          ],
+          [
+            13,
+            "  attributeGuestRetailCustomerActionSchemaErrorLive,"
+          ],
+          [
+            18,
+            "  authentication: attributeGuestRetailCustomerActionProblem.authentication,"
+          ],
+          [
+            19,
+            "  unavailable: () => attributeGuestRetailCustomerActionProblem.unavailable('operation_context_unavailable'),"
+          ],
+          [
+            24,
+            "    payload: typeof attributeGuestRetailCustomerAction.descriptor.payloadSchema.Encoded,"
+          ],
+          [
+            29,
+            "      return yield* Effect.fail(attributeGuestRetailCustomerActionProblem.invalid());"
+          ],
+          [
+            32,
+            "      Effect.mapError(attributeGuestRetailCustomerActionProblem.invalid),"
+          ],
+          [
+            34,
+            "    const decoded = yield* Schema.decodeEffect(attributeGuestRetailCustomerAction.descriptor.payloadSchema)("
+          ],
+          [
+            36,
+            "    ).pipe(Effect.mapError(attributeGuestRetailCustomerActionProblem.invalid));"
+          ],
+          [
+            39,
+            "      internalProblem: attributeGuestRetailCustomerActionProblem.internal,"
+          ],
+          [
+            40,
+            "      invalidCorrelationProblem: attributeGuestRetailCustomerActionProblem.invalid,"
+          ],
+          [
+            43,
+            "      registration: attributeGuestRetailCustomerAction,"
+          ],
+          [
+            52,
+            "export const attributeGuestRetailCustomerActionApiLive = HttpApiBuilder.group("
+          ],
+          [
+            54,
+            "  'attributeGuestRetailCustomerAction',"
+          ],
+          [
+            56,
+            ").pipe(Layer.provide(attributeGuestRetailCustomerActionSchemaErrorLive));"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/api/attribute-guest-retail-customer-action-problems.ts",
+        [
+          [
+            22,
+            "import { attributeGuestRetailCustomerAction } from '../src/actions/attribute-guest-retail-customer.action.ts';"
+          ],
+          [
+            24,
+            "type DomainError = typeof attributeGuestRetailCustomerAction.descriptor.domainErrorSchema.Type;"
+          ],
+          [
+            62,
+            "export const attributeGuestRetailCustomerActionProblem = {"
+          ],
+          [
+            147,
+            "      attributeGuestRetailCustomerActionProblem.conflict(matched.code),"
+          ],
+          [
+            150,
+            "      attributeGuestRetailCustomerActionProblem.ineligible(matched.code),"
+          ],
+          [
+            153,
+            "      attributeGuestRetailCustomerActionProblem.unavailable(matched.code),"
+          ],
+          [
+            181,
+            "      ActionCollectorError: attributeGuestRetailCustomerActionProblem.internal,"
+          ],
+          [
+            192,
+            "      ActionHandlerExecutionError: attributeGuestRetailCustomerActionProblem.internal,"
+          ],
+          [
+            193,
+            "      ActionIdempotencyKeyRequired: attributeGuestRetailCustomerActionProblem.precondition,"
+          ],
+          [
+            194,
+            "      ActionInvocationNotFound: (failure) => attributeGuestRetailCustomerActionProblem.notFound(failure.code),"
+          ],
+          [
+            196,
+            "        attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            197,
+            "      ActionInvocationStateError: (failure) => attributeGuestRetailCustomerActionProblem.conflict(failure.code),"
+          ],
+          [
+            198,
+            "      ActionPayloadValidationError: attributeGuestRetailCustomerActionProblem.invalid,"
+          ],
+          [
+            199,
+            "      ActionPermissionCheckError: (failure) => attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            200,
+            "      ActionPermissionDenied: (failure) => attributeGuestRetailCustomerActionProblem.forbidden(failure.code),"
+          ],
+          [
+            201,
+            "      ActionPolicyDenied: (failure) => attributeGuestRetailCustomerActionProblem.ineligible(failure.code),"
+          ],
+          [
+            202,
+            "      ActionPolicyEvaluationError: (failure) => attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            203,
+            "      ActionRequestHashConflict: (failure) => attributeGuestRetailCustomerActionProblem.conflict(failure.code),"
+          ],
+          [
+            204,
+            "      ActionResultValidationError: attributeGuestRetailCustomerActionProblem.internal,"
+          ],
+          [
+            205,
+            "      ActionTransactionError: (failure) => attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            206,
+            "      ActionTrustedContextValidationError: attributeGuestRetailCustomerActionProblem.authentication,"
+          ],
+          [
+            208,
+            "        attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            209,
+            "      ModuleStateDeniedError: (failure) => attributeGuestRetailCustomerActionProblem.forbidden(failure.code),"
+          ],
+          [
+            210,
+            "      OperationAuthenticationRequired: attributeGuestRetailCustomerActionProblem.authentication,"
+          ],
+          [
+            211,
+            "      OperationContextDenied: (failure) => attributeGuestRetailCustomerActionProblem.forbidden(failure.code),"
+          ],
+          [
+            212,
+            "      OperationContextInvalid: (failure) => attributeGuestRetailCustomerActionProblem.forbidden(failure.code),"
+          ],
+          [
+            213,
+            "      OperationContextUnavailable: (failure) => attributeGuestRetailCustomerActionProblem.unavailable(failure.code),"
+          ],
+          [
+            218,
+            "const isDomainError = Schema.is(attributeGuestRetailCustomerAction.descriptor.domainErrorSchema);"
+          ],
+          [
+            224,
+            "export const attributeGuestRetailCustomerActionSchemaErrorLive = HttpApiMiddleware.layerSchemaErrorTransform("
+          ],
+          [
+            226,
+            "  () => Effect.fail(attributeGuestRetailCustomerActionProblem.invalid()),"
+          ]
+        ]
+      ]
+    ],
+    "executeAttributeGuestRetailCustomer": [
+      [
+        "app/verticals/commerce-customer-context/src/api/attribute-guest-retail-customer-action-client.ts",
+        [
+          [
+            51,
+            "export const executeAttributeGuestRetailCustomerWithAuthorization = ("
+          ],
+          [
+            63,
+            "export const executeAttributeGuestRetailCustomer = ("
+          ],
+          [
+            69,
+            "      executeAttributeGuestRetailCustomerWithAuthorization(payload, credential, requestCorrelation, {"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/commerce-customer-context/api/attribute-guest-retail-customer-action-server.ts",
+        [
+          [
+            23,
+            "  function* executeAttributeGuestRetailCustomer("
+          ]
+        ]
+      ]
+    ]
+  }
+}

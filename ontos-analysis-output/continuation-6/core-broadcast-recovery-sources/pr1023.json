@@ -1,0 +1,21 @@
+{
+  "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1023",
+  "fetched_at": "2026-10-13T16:52:25.721949+00:00",
+  "epoch": "fresh_read_only",
+  "items": {
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1023",
+    "id": 4681770261,
+    "node_id": "PR_kwDOSr1gJ88AAAABFw4lFQ",
+    "html_url": "https://github.com/TechsioCZ/ontos/pull/1023",
+    "number": 1023,
+    "state": "closed",
+    "title": "feat(ops): choose the Outbox Worker mode per environment independently of the deploy target",
+    "body": "[Outbox Workers](app/docs/architecture/OUTBOX_WORKERS.md) | [Deployment](app/docs/architecture/DEPLOYMENT.md)\n\n## Why the change\n\nWhich Outbox Worker services an environment runs was tied to `DEPLOY_TARGET`, so production couldn't run one worker per owner while stage and previews share one host process.\n\n## Special things to note\n\n- Stage is set to `OUTBOX_WORKER_MODE=dedicated` today. It still deploys to Zerops with per-owner workers and has no `outbox-worker-host` service, so `host` would break its deploy. The cutover kit's `activate` now sets `host` together with `DEPLOY_TARGET=cloudflare`.\n- Production runs `dedicated`: `production-environment.mts provision` now records `OUTBOX_WORKER_MODE=dedicated`. The gates workflow fails a configured environment with no mode, and the refresh publisher has no default. The production refresh now skips while a mode switch is pending, like stage.\n- `worker-target-drift` is renamed to `worker-mode-drift`, and the planner flag `--deploy-target` is now `--outbox-worker-mode`.\n\n## Change outline\n\nThe mode is its own per-environment variable:\n\n```text\nOUTBOX_WORKER_MODE = host       -> one outbox-worker-host process (stage, previews, demos)\nOUTBOX_WORKER_MODE = dedicated  -> one <owner>-worker per owner   (production)\nDEPLOY_TARGET      = zerops | cloudflare   (runtime only)\n```\n\nEverything that picked workers by target now picks them by mode:\n\n```diff\n deploy-target job\n+  outputs outbox-worker-mode (validated: dedicated | host, required once configured)\n deploy-zerops\n-  worker-target-drift            (keyed on DEPLOY_TARGET)\n+  worker-mode-drift              (keyed on OUTBOX_WORKER_MODE)\n-  plan-deployment-impact --deploy-target \"$DEPLOY_TARGET\"\n+  plan-deployment-impact --outbox-worker-mode \"$OUTBOX_WORKER_MODE\"\n     planWorkerPhases / planStoppedWorkers -> by mode\n-  stop the other target's workers\n+  stop the other mode's workers\n deploy-cloudflare\n+  needs deploy-target; plan-deployment-impact --outbox-worker-mode \"$OUTBOX_WORKER_MODE\"\n publish-edge-composition / composition refresh (stage and production)\n+  env OUTBOX_WORKER_MODE\n+  worker-mode-drift -> skip publish and consumer restarts until the deploy finishes the switch\n```\n\nSwitching mode is one variable change plus a deploy:\n\n```diff\n cutover activate\n-  set DEPLOY_TARGET=cloudflare\n+  for (OUTBOX_WORKER_MODE=host, DEPLOY_TARGET=cloudflare): set if different\n```\n",
+    "created_at": "2026-09-29T19:44:38Z",
+    "updated_at": "2026-09-29T20:42:21Z",
+    "closed_at": "2026-09-29T20:42:21Z",
+    "merged_at": "2026-09-29T20:42:21Z",
+    "merge_commit_sha": "d512d3b31a7605f7789d73a845e28bd312f78f72",
+    "labels": []
+  }
+}

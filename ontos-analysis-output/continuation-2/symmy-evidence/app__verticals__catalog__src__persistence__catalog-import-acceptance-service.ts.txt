@@ -1,0 +1,403 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/src/persistence/catalog-import-acceptance-service.ts
+
+00001 import { Context, Effect, Layer, Option, Schema } from 'effect';
+00002 
+00003 import type { CatalogExternalSourceRecordRef } from '../../shared/domain/external-identifier-boundary.ts';
+00004 import type {
+00005   CosmeticProductCorrection,
+00006   ProductChangeClassification,
+00007 } from '../../shared/domain/product-change-classification.ts';
+00008 import { requireExistingCatalogFactChangeClassification } from '../../shared/domain/product-change-classification.ts';
+00009 import type {
+00010   CatalogExternalTargetKind,
+00011   CatalogExternalTargetRequest,
+00012   CatalogResolvedExternalTarget,
+00013 } from '../../shared/domain/external-target-resolution.ts';
+00014 import type {
+00015   CatalogAssertionDecision,
+00016   CatalogFactScope,
+00017   CatalogLocalOverride,
+00018   CatalogSourceAssertion,
+00019 } from '../domain/catalog-source-resolution.ts';
+00020 import { assessCatalogSourceAssertion, resolveCatalogSourceFact } from '../domain/catalog-source-resolution.ts';
+00021 import { decideCatalogResolvedCurrentChange } from './catalog-resolved-current-event-seam.ts';
+00022 import type { ExternalCorrelationResolutionFailure } from './external-correlation-resolver.ts';
+00023 import { ExternalCorrelationAmbiguous } from './external-correlation-ambiguous.ts';
+00024 import { ExternalCorrelationInvalid } from './external-correlation-invalid.ts';
+00025 import { ExternalCorrelationMissingLink } from './external-correlation-missing-link.ts';
+00026 import { ExternalCorrelationTargetTypeMismatch } from './external-correlation-target-type-mismatch.ts';
+00027 import { ExternalCorrelationUnverifiable } from './external-correlation-unverifiable.ts';
+00028 import type {
+00029   CatalogFactAdmissionPorts,
+00030   CatalogResolvedCurrentEventPorts,
+00031   CatalogSourceAuthorityPorts,
+00032   CatalogSourceResolutionPorts,
+00033   CatalogSourceResolutionUnavailable,
+00034 } from './catalog-source-resolution-ports.ts';
+00035 
+00036 /** One delivered assertion plus the owner-verified facts #422 and #481 need before acceptance. */
+00037 export interface CatalogImportDeliveredItem<Value> {
+00038   readonly assertion: CatalogSourceAssertion<Value>;
+00039   readonly captureConfirmed: boolean;
+00040   readonly classification?: ProductChangeClassification;
+00041   readonly recordMeaning: CatalogExternalTargetKind;
+00042   readonly sourceRecord: CatalogExternalSourceRecordRef;
+00043 }
+00044 
+00045 export interface CatalogImportBatchInput<Value> {
+00046   readonly at: Date;
+00047   readonly items: readonly CatalogImportDeliveredItem<Value>[];
+00048 }
+00049 
+00050 export type CatalogImportItemResult<Value> =
+00051   | {
+00052       readonly base: CatalogSourceAssertion<Value>;
+00053       readonly classification?: CosmeticProductCorrection;
+00054       readonly resolvedCurrentChanged: boolean;
+00055       readonly scope: CatalogFactScope;
+00056       readonly status: 'ACCEPTED_BASE';
+00057     }
+00058   | {
+00059       readonly reason: string;
+00060       readonly status:
+00061         | 'DUPLICATE'
+00062         | 'STALE'
+00063         | 'NO_AUTHORITY'
+00064         | 'INVALID_TARGET'
+00065         | 'INVALID_VALUE'
+00066         | 'HELD'
+00067         | 'RECONCILIATION_REQUIRED'
+00068         | 'UNVERIFIABLE';
+00069     };
+00070 
+00071 export interface CatalogImportBatchSummary {
+00072   readonly acceptedBases: number;
+00073   readonly allItemsResolved: boolean;
+00074   readonly duplicates: number;
+00075   readonly held: number;
+00076   readonly reconciliationRequired: number;
+00077   readonly rejected: number;
+00078   readonly resolvedCurrentChanged: number;
+00079   readonly stale: number;
+00080   readonly unverifiable: number;
+00081 }
+00082 
+00083 export interface CatalogImportBatchResult<Value> {
+00084   readonly items: readonly CatalogImportItemResult<Value>[];
+00085   readonly summary: CatalogImportBatchSummary;
+00086 }
+00087 
+00088 export interface CatalogImportAcceptanceWiring<Value> {
+00089   readonly admission: CatalogFactAdmissionPorts<Value>;
+00090   readonly authority: CatalogSourceAuthorityPorts;
+00091   readonly events: CatalogResolvedCurrentEventPorts<Value>;
+00092   readonly resolveTarget: (
+00093     request: CatalogExternalTargetRequest,
+00094   ) => Effect.Effect<CatalogResolvedExternalTarget, ExternalCorrelationResolutionFailure>;
+00095   readonly store: CatalogSourceResolutionPorts<Value>;
+00096   readonly valuesEqual: (left: Value, right: Value) => boolean;
+00097 }
+00098 
+00099 const selectCurrentBase = <Value>(
+00100   bases: readonly CatalogSourceAssertion<Value>[],
+00101   assertion: CatalogSourceAssertion<Value>,
+00102 ): CatalogSourceAssertion<Value> | null => {
+00103   const comparable = bases.filter(
+00104     (base) => base.issuerSystemId === assertion.issuerSystemId && base.sourceRecordId === assertion.sourceRecordId,
+00105   );
+00106   let newest: CatalogSourceAssertion<Value> | null = null;
+00107   for (const base of comparable) {
+00108     if (
+00109       newest === null ||
+00110       base.sourceRevision > newest.sourceRevision ||
+00111       (base.sourceRevision === newest.sourceRevision && base.evidencedAt.getTime() > newest.evidencedAt.getTime())
+00112     ) {
+00113       newest = base;
+00114     }
+00115   }
+00116   return newest;
+00117 };
+00118 
+00119 const selectActiveOverride = <Value>(
+00120   overrides: readonly CatalogLocalOverride<Value>[],
+00121   scope: CatalogFactScope,
+00122 ): CatalogLocalOverride<Value> | null => {
+00123   const scoped = overrides.filter(
+00124     (override) =>
+00125       override.scope.tenantId === scope.tenantId &&
+00126       override.scope.targetKind === scope.targetKind &&
+00127       override.scope.targetId === scope.targetId &&
+00128       override.scope.factKey === scope.factKey,
+00129   );
+00130   let latest: CatalogLocalOverride<Value> | null = null;
+00131   for (const override of scoped) {
+00132     if (latest === null || override.revision > latest.revision) {
+00133       latest = override;
+00134     }
+00135   }
+00136   return latest !== null && latest.lifecycle === 'ACTIVE' ? latest : null;
+00137 };
+00138 
+00139 const failedTargetResult = <Value>(failure: ExternalCorrelationResolutionFailure): CatalogImportItemResult<Value> => {
+00140   if (Schema.is(ExternalCorrelationMissingLink)(failure)) {
+00141     return { reason: 'Unknown external record has no confirmed Catalog target', status: 'HELD' };
+00142   }
+00143   if (Schema.is(ExternalCorrelationAmbiguous)(failure)) {
+00144     return { reason: failure.reason, status: 'RECONCILIATION_REQUIRED' };
+00145   }
+00146   if (Schema.is(ExternalCorrelationTargetTypeMismatch)(failure)) {
+00147     return { reason: failure.reason, status: 'HELD' };
+00148   }
+00149   if (Schema.is(ExternalCorrelationUnverifiable)(failure)) {
+00150     return { reason: failure.reason, status: 'UNVERIFIABLE' };
+00151   }
+00152   if (Schema.is(ExternalCorrelationInvalid)(failure)) {
+00153     return { reason: failure.reason, status: 'INVALID_TARGET' };
+00154   }
+00155   return { reason: 'The external target could not be resolved', status: 'HELD' };
+00156 };
+00157 
+00158 const decisionResult = <Value>(decision: CatalogAssertionDecision<Value>): CatalogImportItemResult<Value> => {
+00159   if (decision.status === 'ACCEPTED') {
+00160     return {
+00161       base: decision.base,
+00162       resolvedCurrentChanged: decision.currentChanged,
+00163       scope: decision.base.scope,
+00164       status: 'ACCEPTED_BASE',
+00165     };
+00166   }
+00167   if (decision.status === 'DUPLICATE') {
+00168     return { reason: decision.reason, status: 'DUPLICATE' };
+00169   }
+00170   if (decision.status === 'STALE') {
+00171     return { reason: decision.reason, status: 'STALE' };
+00172   }
+00173   if (decision.status === 'NO_AUTHORITY') {
+00174     return { reason: decision.reason, status: 'NO_AUTHORITY' };
+00175   }
+00176   if (decision.status === 'INVALID') {
+00177     return { reason: decision.reason, status: 'INVALID_VALUE' };
+00178   }
+00179   return { reason: decision.reason, status: 'RECONCILIATION_REQUIRED' };
+00180 };
+00181 
+00182 /** Batch counts make partial rejection and uncertain writes visible instead of hiding them. */
+00183 export const summarizeCatalogImportItems = <Value>(
+00184   items: readonly CatalogImportItemResult<Value>[],
+00185 ): CatalogImportBatchSummary => {
+00186   const counts = {
+00187     ACCEPTED_BASE: 0,
+00188     DUPLICATE: 0,
+00189     HELD: 0,
+00190     INVALID_TARGET: 0,
+00191     INVALID_VALUE: 0,
+00192     NO_AUTHORITY: 0,
+00193     RECONCILIATION_REQUIRED: 0,
+00194     STALE: 0,
+00195     UNVERIFIABLE: 0,
+00196   };
+00197   let resolvedCurrentChanged = 0;
+00198   for (const item of items) {
+00199     counts[item.status] += 1;
+00200     if (item.status === 'ACCEPTED_BASE' && item.resolvedCurrentChanged) {
+00201       resolvedCurrentChanged += 1;
+00202     }
+00203   }
+00204   const rejected = counts.NO_AUTHORITY + counts.INVALID_TARGET + counts.INVALID_VALUE;
+00205   return {
+00206     acceptedBases: counts.ACCEPTED_BASE,
+00207     allItemsResolved: counts.HELD === 0 && counts.RECONCILIATION_REQUIRED === 0 && counts.UNVERIFIABLE === 0,
+00208     duplicates: counts.DUPLICATE,
+00209     held: counts.HELD,
+00210     reconciliationRequired: counts.RECONCILIATION_REQUIRED,
+00211     rejected,
+00212     resolvedCurrentChanged,
+00213     stale: counts.STALE,
+00214     unverifiable: counts.UNVERIFIABLE,
+00215   };
+00216 };
+00217 
+00218 /**
+00219  * Accept one delivered assertion. The batch result is always per-item: an unknown external ID is
+00220  * held and never creates a Product, duplicate delivery is a no-op, newer usable accepted evidence is
+00221  * decided by source rules rather than arrival time, and omission simply produces no item.
+00222  */
+00223 export const makeCatalogImportAcceptanceService = <Value>(wiring: CatalogImportAcceptanceWiring<Value>) => {
+00224   const acceptItem = Effect.fn('CatalogImportAcceptance.acceptItem')(function* acceptItem(input: {
+00225     readonly at: Date;
+00226     readonly item: CatalogImportDeliveredItem<Value>;
+00227   }): Effect.fn.Return<CatalogImportItemResult<Value>, CatalogSourceResolutionUnavailable> {
+00228     const {
+00229       assertion,
+00230       captureConfirmed,
+00231       classification: suppliedClassification,
+00232       recordMeaning,
+00233       sourceRecord,
+00234     } = input.item;
+00235     if (
+00236       assertion.scope.tenantId !== sourceRecord.tenantId ||
+00237       assertion.issuerSystemId !== sourceRecord.issuerId ||
+00238       assertion.sourceRecordId !== sourceRecord.recordId
+00239     ) {
+00240       return { reason: 'Assertion provenance does not match the exact source identity', status: 'INVALID_TARGET' };
+00241     }
+00242     const resolvedTarget = yield* wiring.resolveTarget({ recordMeaning, sourceRecord }).pipe(
+00243       Effect.match({
+00244         onFailure: (failure) => ({ failure, kind: 'UNRESOLVED' as const }),
+00245         onSuccess: (resolution) => ({ kind: 'RESOLVED' as const, resolution }),
+00246       }),
+00247     );
+00248     if (resolvedTarget.kind === 'UNRESOLVED') {
+00249       return failedTargetResult<Value>(resolvedTarget.failure);
+00250     }
+00251     const { resolution } = resolvedTarget;
+00252     if (resolution.capture === 'REQUIRED_BEFORE_ACCEPTANCE' && !captureConfirmed) {
+00253       return { reason: 'CORRELATION_NOT_CAPTURED', status: 'HELD' };
+00254     }
+00255     if (
+00256       assertion.scope.targetKind !== resolution.targetKind ||
+00257       assertion.scope.targetId !== resolution.target.resourceId
+00258     ) {
+00259       return { reason: 'The assertion scope does not match the confirmed Catalog target', status: 'INVALID_TARGET' };
+00260     }
+00261     const scope: CatalogFactScope = {
+00262       factKey: assertion.scope.factKey,
+00263       targetId: resolution.target.resourceId,
+00264       targetKind: resolution.targetKind,
+00265       tenantId: resolution.target.tenantId,
+00266     };
+00267     const [authorityOption, admissionOption, bases, overrides] = yield* Effect.all(
+00268       [
+00269         wiring.authority.resolveAuthority({ issuerSystemId: assertion.issuerSystemId, scope }),
+00270         wiring.admission.readAdmission(scope),
+00271         wiring.store.readAcceptedBases(scope),
+00272         wiring.store.readOverrides(scope),
+00273       ] as const,
+00274       { concurrency: 4 },
+00275     );
+00276     const valueValid = yield* wiring.admission.isAssertionValueValid({ assertion, scope });
+00277     const currentBase = selectCurrentBase(bases, assertion);
+00278     const decision = assessCatalogSourceAssertion({
+00279       activeOverride: selectActiveOverride(overrides, scope),
+00280       admission: Option.getOrNull(admissionOption),
+00281       assertion,
+00282       at: input.at,
+00283       authority: Option.getOrNull(authorityOption),
+00284       currentBase,
+00285       targetVerified: true,
+00286       valuesEqual: wiring.valuesEqual,
+00287       valueValid,
+00288     });
+00289     if (decision.status !== 'ACCEPTED') {
+00290       return decisionResult<Value>(decision);
+00291     }
+00292     let classification: CosmeticProductCorrection | undefined;
+00293     if (
+00294       currentBase !== null &&
+00295       !wiring.valuesEqual(currentBase.value, assertion.value) &&
+00296       (scope.targetKind === 'PRODUCT' || scope.targetKind === 'VARIANT')
+00297     ) {
+00298       const checked = yield* requireExistingCatalogFactChangeClassification({
+00299         classification: suppliedClassification,
+00300         evidenceRef: assertion.assertionId,
+00301         target: {
+00302           resourceId: scope.targetId,
+00303           targetKind: scope.targetKind,
+00304           tenantId: scope.tenantId,
+00305         },
+00306       }).pipe(
+00307         Effect.match({
+00308           onFailure: (error) => ({ error, status: 'REJECTED' as const }),
+00309           onSuccess: (value) => ({ status: 'ACCEPTED' as const, value }),
+00310         }),
+00311       );
+00312       if (checked.status === 'REJECTED') {
+00313         return { reason: checked.error.reason, status: 'RECONCILIATION_REQUIRED' };
+00314       }
+00315       classification = checked.value;
+00316     }
+00317     const verifiedAuthority = Option.getOrNull(authorityOption);
+00318     if (verifiedAuthority === null) {
+00319       return { reason: 'Verified source authority disappeared before persistence', status: 'UNVERIFIABLE' };
+00320     }
+00321     const append = yield* wiring.store.appendAcceptedBase({
+00322       assertion: decision.base,
+00323       authority: verifiedAuthority,
+00324       captureConfirmed,
+00325       sourceRecord,
+00326       targetResolution: resolution,
+00327     });
+00328     if (append.status === 'ALREADY_PRESENT') {
+00329       return { reason: 'The same source assertion was already accepted', status: 'DUPLICATE' };
+00330     }
+00331     if (append.status === 'CONFLICT') {
+00332       return { reason: append.reason, status: 'RECONCILIATION_REQUIRED' };
+00333     }
+00334     const admission = Option.getOrNull(admissionOption);
+00335     const previous = resolveCatalogSourceFact({
+00336       acceptedBases: bases,
+00337       admission,
+00338       at: input.at,
+00339       overrides,
+00340       scope,
+00341       valuesEqual: wiring.valuesEqual,
+00342     });
+00343     const next = resolveCatalogSourceFact({
+00344       acceptedBases: [...bases, decision.base],
+00345       admission,
+00346       at: input.at,
+00347       overrides,
+00348       scope,
+00349       valuesEqual: wiring.valuesEqual,
+00350     });
+00351     const change = decideCatalogResolvedCurrentChange({ next, previous, valuesEqual: wiring.valuesEqual });
+00352     if (change.kind === 'CHANGED') {
+00353       yield* wiring.events.emitResolvedCurrentChanged({
+00354         cause: 'IMPORT_ACCEPTED',
+00355         next: change.next,
+00356         previous: change.previous,
+00357         scope,
+00358         sourceRevision: {
+00359           assertionId: decision.base.assertionId,
+00360           issuerSystemId: decision.base.issuerSystemId,
+00361           kind: 'ACCEPTED_BASE',
+00362           sourceRecordId: decision.base.sourceRecordId,
+00363           sourceRevision: decision.base.sourceRevision,
+00364         },
+00365       });
+00366     }
+00367     const accepted = {
+00368       base: decision.base,
+00369       resolvedCurrentChanged: change.kind === 'CHANGED',
+00370       scope,
+00371       status: 'ACCEPTED_BASE' as const,
+00372     };
+00373     return classification === undefined ? accepted : { ...accepted, classification };
+00374   });
+00375 
+00376   const acceptBatch = Effect.fn('CatalogImportAcceptance.acceptBatch')(function* acceptBatch(
+00377     input: CatalogImportBatchInput<Value>,
+00378   ): Effect.fn.Return<CatalogImportBatchResult<Value>, CatalogSourceResolutionUnavailable> {
+00379     const items = yield* Effect.forEach(input.items, (item) => acceptItem({ at: input.at, item }), { concurrency: 1 });
+00380     return { items, summary: summarizeCatalogImportItems(items) };
+00381   });
+00382 
+00383   return { acceptBatch };
+00384 };
+00385 
+00386 export type CatalogImportAcceptanceOperations<Value> = ReturnType<typeof makeCatalogImportAcceptanceService<Value>>;
+00387 
+00388 export interface CatalogImportAcceptanceServiceFactoryService {
+00389   readonly make: <Value>(wiring: CatalogImportAcceptanceWiring<Value>) => CatalogImportAcceptanceOperations<Value>;
+00390 }
+00391 
+00392 export class CatalogImportAcceptanceServiceFactory extends Context.Service<
+00393   CatalogImportAcceptanceServiceFactory,
+00394   CatalogImportAcceptanceServiceFactoryService
+00395 >()('@app/catalog/persistence/catalog-import-acceptance-service/CatalogImportAcceptanceServiceFactory') {}
+00396 
+00397 export const catalogImportAcceptanceServiceFactoryLive = Layer.succeed(
+00398   CatalogImportAcceptanceServiceFactory,
+00399   Object.freeze({ make: makeCatalogImportAcceptanceService }),
+00400 );

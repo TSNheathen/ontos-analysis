@@ -1,0 +1,141 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "language": "cs",
+  "findings": [],
+  "unresolved": [
+    {
+      "candidate_id": "CAT-C6-PACKAGE-TIME-01",
+      "admitted": false,
+      "status": "NEPŘIJATO; konkrétní latentní mechanismus, chybí doložený durable ACTIVE Option precursor",
+      "title": "Naplánovaný nástupník Package Content blokuje quantity preparation nynější revize",
+      "type": "latentní provider→consumer count mismatch",
+      "scope": {
+        "issues": [
+          398,
+          406,
+          453,
+          455,
+          479
+        ],
+        "flow": "RevisePackageDefinition future → immutable R+1/head R → Catalog quantity-preparation → UNVERIFIABLE; Selection read správně zachová R"
+      },
+      "history": "Vlastní #453/8 a #479/6 temporal norm, nikoli Set #465. PR873 je implementation provenance; scoped PR985/992 tuto větev neopravují. Withdrawn #452 GOLD5587404202 není autorita; #398/#479 GOLD výslovně dávají autoritu současným bodies. Canonical0048 je jiný writer/consumer a není nový Package důkaz.",
+      "conflicting_assertions": [
+        "#453/8: Budoucí revize není aktuální před účinností.",
+        "Package revise při future appenduje R+1 a stabilizuje head R; selection reader přijímá délku head+1.",
+        "Quantity preparation vyžaduje length===head před effective resolverem."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/persistence/package-persistence.ts",
+          "symbol": "revise / future scheduling",
+          "lines": [
+            314,
+            386
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/package-persistence.ts#L314-L386",
+          "quote": "  const revise: PackagePersistence['revise'] = Effect.fn('PackagePersistence.revise')(function* revise(input) {\n    const { content, expectedCurrent } = input.payload;\n    const id = expectedCurrent.resourceRef.resourceId;\n    if (\n      !validRevisionIntent(input.payload) ||\n      !sameRef(expectedCurrent.resourceRef, tenantId, packageType) ||\n      expectedCurrent.revisionId !== undefined ||\n      !validContent(content, tenantId, id) ||\n      !validEvidence(input)\n    ) {\n      return { _tag: 'invalid', reason: invalidReferencesReason };\n    }\n    const [row] = yield* getDefinition(id);\n    if (row === undefined) {\n      return { _tag: 'not_found' };\n    }\n    if (row.currentRevision !== expectedCurrent.revision) {\n      return { _tag: 'stale', actualRevision: row.currentRevision };\n    }\n    if (row.lifecycleState === 'RETIRED') {\n      return { _tag: 'invalid', reason: 'Retired Package Definition cannot be revised' };\n    }\n    if (row.productId !== content.form.productRef.resourceId || row.variantId !== content.form.variantRef.resourceId) {\n      return { _tag: 'invalid', reason: 'Package Definition cannot change Variant' };\n    }\n    const [prior] = yield* getContent(id, row.currentRevision);\n    if (prior === undefined) {\n      return yield* unavailable();\n    }\n    if (DateTime.toEpochMillis(DateTime.makeUnsafe(content.effectiveAt)) <= prior.effectiveAt.getTime()) {\n      return { _tag: 'invalid', reason: 'Successor effectiveness must follow the prior content revision' };\n    }\n    const [pending] = yield* getContent(id, row.currentRevision + 1);\n    if (pending !== undefined) {\n      return { _tag: 'invalid', reason: 'A successor content revision is already scheduled' };\n    }\n    if (!(yield* verify(content, id))) {\n      return { _tag: 'invalid', reason: 'Package content basis is invalid' };\n    }\n    const now = yield* DateTime.now;\n    if (DateTime.toEpochMillis(DateTime.makeUnsafe(content.effectiveAt)) > DateTime.toEpochMillis(now)) {\n      // Definition row is locked above. Keep its effective Current pointer stable; a second\n      // schedule sees the immutable next revision and fails instead of overwriting it.\n      yield* append(row, content, input, row.currentRevision + 1, input.payload);\n      const ref = yield* Schema.decodeEffect(PackageDefinitionRefSchema)({\n        moduleId,\n        resourceId: id,\n        resourceType: packageType,\n        tenantId,\n      }).pipe(Effect.mapError(unavailable));\n      const contentRevision = yield* Schema.decodeEffect(PackageDefinitionSelectionRevisionSchema)({\n        resourceRef: ref,\n        revision: row.currentRevision + 1,\n      }).pipe(Effect.mapError(unavailable));\n      return { _tag: 'revised', contentRevision, definitionRef: ref };\n    }\n    const [updated] = yield* transaction\n      .update(packageDefinitions)\n      .set({ currentRevision: row.currentRevision + 1, updatedAt: DateTime.toDateUtc(yield* DateTime.now) })\n      .where(\n        and(\n          eq(packageDefinitions.tenantId, tenantId),\n          eq(packageDefinitions.packageDefinitionId, id),\n          eq(packageDefinitions.currentRevision, row.currentRevision),\n        ),\n      )\n      .returning()\n      .pipe(Effect.mapError(unavailable));\n    if (updated === undefined) {\n      return { _tag: 'stale', actualRevision: row.currentRevision };\n    }\n    yield* append(updated, content, input, updated.currentRevision, input.payload);\n    return yield* result('revised', updated);"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/persistence/catalog-quantity-preparation.ts",
+          "symbol": "readSelectionBasis / complete history count",
+          "lines": [
+            147,
+            190
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-quantity-preparation.ts#L147-L190",
+          "quote": "    const packageId = selection.packageOption?.optionRef.resourceId;\n    if (packageId === undefined) {\n      return { pack: null, product, variant };\n    }\n    const [pack] = yield* transaction\n      .select()\n      .from(packageDefinitions)\n      .where(and(eq(packageDefinitions.tenantId, tenantId), eq(packageDefinitions.packageDefinitionId, packageId)))\n      .limit(1);\n    if (pack === undefined) {\n      return failure('INDETERMINATE', 'Package Definition basis is missing');\n    }\n    if (pack.productId !== product.productId || pack.variantId !== variant.variantId) {\n      return failure('INVALID', 'Package Definition belongs to another Product or Variant');\n    }\n    if (pack.lifecycleState !== 'ACTIVE' || pack.optionState !== 'ACTIVE') {\n      return failure('INVALID', 'Package Option is not selectable');\n    }\n    if (!validRevision(pack.currentRevision)) {\n      return failure('INDETERMINATE', 'Package Definition revision is unusable');\n    }\n    const revisions = yield* transaction\n      .select()\n      .from(packageContentRevisions)\n      .where(\n        and(eq(packageContentRevisions.tenantId, tenantId), eq(packageContentRevisions.packageDefinitionId, packageId)),\n      );\n    if (revisions.length !== pack.currentRevision) {\n      return failure('INDETERMINATE', 'Package Content revision history is incomplete');\n    }\n    const effectiveRevision = Match.value(\n      resolveEffectiveRevision(revisions, DateTime.toDateUtc(yield* DateTime.now)),\n    ).pipe(\n      Match.tag('resolved', ({ revision }) => revision),\n      Match.tag('invalid', () => null),\n      Match.exhaustive,\n    );\n    if (effectiveRevision === null) {\n      return failure('INDETERMINATE', 'Package Content has no unambiguous effective revision');\n    }\n    if (selection.packageOption?.contentRevision.revision !== effectiveRevision) {\n      return failure('STALE', 'Selected Package Content is not Current');\n    }\n    return { pack, product, variant };"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/persistence/catalog-selection-package-unit-basis.ts",
+          "symbol": "completeContentHistory / effectiveContentRevision",
+          "lines": [
+            109,
+            129
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-package-unit-basis.ts#L109-L129",
+          "quote": "const revisionValid = (revision: number): boolean => Number.isSafeInteger(revision) && revision > 0;\nconst completeContentHistory = (definition: Definition, revisions: readonly Content[], id: string): boolean => {\n  if (!revisionValid(definition.currentRevision) || revisions.length === 0) {\n    return false;\n  }\n  const latest = revisions.length;\n  if (latest !== definition.currentRevision && latest !== definition.currentRevision + 1) {\n    return false;\n  }\n  // The definition pointer can lag exactly one immutable scheduled successor.\n  // Effectivity is checked separately, so conflicting times remain INVALID.\n  return revisions.every((revision) => revision.packageDefinitionId === id);\n};\nconst contentAtRevision = (revisions: readonly Content[], revision: number): Content | undefined =>\n  revisions.find((row) => row.revision === revision);\nconst effectiveContentRevision = (revisions: readonly Content[], at: Date): number | null =>\n  Match.value(resolveEffectiveRevision(revisions, at)).pipe(\n    Match.tag('invalid', () => null),\n    Match.tag('resolved', ({ revision }) => revision),\n    Match.exhaustive,\n  );"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/actions/package-option-action-support.ts",
+          "symbol": "native packageOptionActionPersistenceServiceFactory / unproven authority",
+          "lines": [
+            28,
+            41
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/package-option-action-support.ts#L28-L41",
+          "quote": "const unproven = () =>\n  new PackageOptionPersistenceUnavailable({\n    code: 'package_option_persistence_unavailable',\n    reason: 'Trusted Package Option proof is unavailable',\n  });\n\n/** Required proof ports are deliberately unavailable until their owners wire real authorities. */\nconst roleBasis: PackageOptionRoleBasis = { verify: () => Effect.fail(unproven()) };\nconst selectionImpact: PackageOptionSelectionImpact = { verify: () => Effect.fail(unproven()) };\n\nexport const packageOptionActionPersistenceServiceFactory = (\n  transaction: Parameters<typeof packageOptionPersistenceForScope>[0],\n  scope: Parameters<typeof packageOptionPersistenceForScope>[1],\n) => Effect.succeed(packageOptionPersistenceForScope(transaction, scope, roleBasis, selectionImpact));"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/api/quantity-preparation.read.ts",
+          "symbol": "quantityPreparationRead resource declaration / final primary target",
+          "lines": [
+            55,
+            85
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/api/quantity-preparation.read.ts#L55-L85",
+          "quote": "export const quantityPreparationRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: quantityPreparationEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: `${readKey}.evidence.v1`,\n    },\n    inputSchema: QuantityPreparationRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: moduleKey,\n    permissionTarget: 'resource',\n    policies: [],\n    readKey: 'commerce.catalog.api.quantity-preparation',\n    resourcePermission: defineReadResourcePermission<QuantityPreparationRequest>(({ selection }) => ({\n      permission: 'read',\n      resource: selection.productRef,\n    })),\n    resultSchema: QuantityPreparationResponseSchema,\n    schemaVersion: '1',\n  },\n  Effect.fn('QuantityPreparationRead.handler')(function* handler(\n    input: QuantityPreparationRequest,\n    context: ReadHandlerContext<ReturnType<typeof catalogQuantityHandoffForScope>>,\n  ) {\n    const result = yield* readQuantityPreparation(input, context.scope.tenantId, context.services);\n    return { evidence: { resultCount: result.status === 'READY' ? 1 : 0 }, result };\n  }),\n  (transaction, scope) => Effect.succeed(catalogQuantityHandoffForScope(transaction, scope)),\n  () => ({ kind: 'module', moduleId: moduleKey }),\n);"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/persistence/catalog-quantity-handoff.ts",
+          "symbol": "catalogQuantityHandoffWith / production factory",
+          "lines": [
+            88,
+            132
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-quantity-handoff.ts#L88-L132",
+          "quote": "export const catalogQuantityHandoffWith = (readers: CatalogQuantityHandoffReaders) => ({\n  prepare: Effect.fn('CatalogQuantityHandoff.prepare')(function* prepare(\n    input: CatalogQuantityHandoffRequest,\n  ): Effect.fn.Return<CatalogQuantityHandoff, CatalogPersistenceUnavailable> {\n    const current = yield* readers.readCurrent({ purpose: input.purpose, selection: input.selection });\n    const evidence = assessCatalogSelection({\n      assessedAt: current.assessedAt,\n      current,\n      purpose: input.purpose,\n      selection: input.selection,\n    });\n    if (evidence.status !== 'VALID') {\n      return evidence.status === 'INVALID'\n        ? { reason: evidence.reason, status: 'INVALID' }\n        : { reason: evidence.reason, status: 'UNVERIFIABLE' };\n    }\n    const at = DateTime.toDateUtc(DateTime.makeUnsafe(current.assessedAt));\n    const basis = yield* readers.readPackageUnitBasis(input.selection, at);\n    if (basis.status !== 'CURRENT') {\n      return basis.status === 'INVALID'\n        ? { reason: basis.reason, status: 'INVALID' }\n        : { reason: basis.reason, status: 'UNVERIFIABLE' };\n    }\n    const preparation = yield* readers.prepareQuantity({ amount: input.amount, selection: input.selection });\n    if (preparation.status === 'PREPARED' && !matchesPreparedSources(basis, preparation)) {\n      return { reason: 'Prepared Quantity sources do not match the exact Current basis', status: 'STALE' };\n    }\n    return assembleCatalogQuantityHandoff({\n      basis,\n      current,\n      quantity: normalizeForHandoff(preparation),\n      selection: input.selection,\n    });\n  }),\n});\n\n/** Core supplies one tenant-scoped transaction; this never resolves a commercial verdict. */\nexport const catalogQuantityHandoffForScope = (transaction: ScopedTransaction, scope: OperationalScope) =>\n  catalogQuantityHandoffWith({\n    prepareQuantity: (input) =>\n      catalogQuantityPreparationForScope(transaction, scope).prepare({ ...input, phase: 'PREPARE' }),\n    readCurrent: (input) => catalogSelectionCurrentBasisForScope(transaction, scope).read(input),\n    readPackageUnitBasis: (selection, at) =>\n      catalogSelectionPackageUnitBasisForScope(transaction, scope).read(selection, at),\n  });"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/catalog/src/actions/package-definition-action-support.ts",
+          "symbol": "native packageDefinitionPersistenceServiceFactory",
+          "lines": [
+            14,
+            18
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/package-definition-action-support.ts#L14-L18",
+          "quote": "export const packageDefinitionPersistenceServiceFactory = (\n  transaction: ScopedTransaction,\n  scope: Parameters<typeof packagePersistenceForScope>[1],\n) =>\n  Effect.succeed(packagePersistenceForScope(transaction, scope, packageContentBasisForTransaction(transaction, scope)));"
+        }
+      ],
+      "expected_behavior": "Kvalifikovaný stále-current R selection nesmí selhat jen kvůli uloženému budoucímu R+1; žádná tichá konverze na nový obsah.",
+      "scenario": [
+        "Pouze latentní podmínka: durable ACTIVE Package Definition+Option a owner-confirmed ACTIVE role R existují z doloženého normálního produceru. Tento precursor se v native public factory neprokázal.",
+        "Supported public RevisePackageDefinition má physical_change, effectivity future, stejný Product/Variant, kladný obsah, explicit Unit a bez Configuration/Set/lower.",
+        "Před účinností R+1 žádá public quantity-preparation exact R; complete owner Type/values/unit/divisibility a trusted auth/LE jsou další premisy."
+      ],
+      "actual_static": "length(R+1)!==head(R) vrátí INDETERMINATE před resolverem; normalizeForHandoff mapuje na UNVERIFIABLE. Native public Read je zároveň maskován canonical0040 primary resource/module target nesouladem. Ztráta role/currentness po účinnosti není touto hypotézou dokazována.",
+      "impact": "PODMÍNĚNÁ PREDIKCE: po doložení precursoru a odstranění nezávislého0040 by PRICING/CCC dostaly UNVERIFIABLE místo validní quantity přípravy; runtime nebyl spuštěn.",
+      "interstage": "Catalog quantity facts pro Pricing a CCC Commerce Quantity Resolution; žádné vyžadování budoucího Cart/Order commit.",
+      "severity_rationale_and_confidence": {
+        "severity": "nepřidělena — neadmitovaný kandidát",
+        "confidence": "HIGH static mismatch; LOW reachable production scenario"
+      },
+      "scoped_remediation": "Před opravou doložit owner activation/role producer; pak v konkrétních count consumers použít stejný complete-history/effectivity kontrakt, ne změnit canonical selection nebo zavést fake Option authority.",
+      "counterevidence_and_limits": [
+        "Native ActivatePackageOption vždy používá unproven roleBasis/selectionImpact. Žádná alternativní authority/migration ACTIVE producer nebyla v bounded catalog source hledání nalezena.",
+        "QuantityPreparationRequest nemá samostatný PackageDefinition conversion input; package branch jen selection.packageOption. Bez optionRef readSelectionBasis vrátí pack:null a tento problém nenastane.",
+        "Native Current Selection reader length=head+1 přijímá; Set0048 tedy není Package nález.",
+        "Schema/test fixtures nejsou skutečný producer; durable ACTIVE Option se nevymýšlí.",
+        "Core0040 současný Read blokuje před handlerem; latentní mechanismus není druhý stejný Core finding."
+      ]
+    }
+  ],
+  "tests": {
+    "executed": 0
+  },
+  "status": "staging; bounded evidence; canonical files untouched"
+}

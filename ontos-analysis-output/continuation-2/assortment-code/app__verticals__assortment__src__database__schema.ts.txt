@@ -1,0 +1,582 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/src/database/schema.ts
+1: import { tenantLegalEntityRlsPolicies, tenantRlsPolicies } from '@app/core-runtime';
+2: import { defineRelations, sql } from 'drizzle-orm';
+3: import type { Schema } from 'effect';
+4: import {
+5:   check,
+6:   foreignKey,
+7:   index,
+8:   integer,
+9:   jsonb,
+10:   pgPolicy,
+11:   pgSchema,
+12:   text,
+13:   timestamp,
+14:   unique,
+15:   uuid,
+16: } from 'drizzle-orm/pg-core';
+17: import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+18: 
+19: /** Private persistence schema. Other owners use generated Assortment contracts. */
+20: export const ASSORTMENT_SCHEMA_NAME = 'assortment';
+21: 
+22: export const ASSORTMENT_TABLE_INVENTORY = [
+23:   'assortment_stable_rules',
+24:   'assortment_rule_revisions',
+25:   'assortment_rule_retirement_facts',
+26:   'assortment_applicability_bindings',
+27:   'assortment_applicability_binding_end_facts',
+28:   'assortment_closed_boundaries',
+29:   'assortment_closed_boundary_end_facts',
+30:   'assortment_admission_sets',
+31:   'assortment_admission_set_entries',
+32:   'assortment_collection_revisions',
+33:   'assortment_decision_set_fences',
+34:   'assortment_decision_evidence',
+35:   'assortment_commitment_confirmations',
+36: ] as const;
+37: 
+38: export const DECISION_SET_FENCE_SOURCE_TABLES = [
+39:   'assortment_stable_rules',
+40:   'assortment_rule_revisions',
+41:   'assortment_rule_retirement_facts',
+42:   'assortment_applicability_bindings',
+43:   'assortment_applicability_binding_end_facts',
+44:   'assortment_closed_boundaries',
+45:   'assortment_closed_boundary_end_facts',
+46:   'assortment_admission_sets',
+47:   'assortment_admission_set_entries',
+48:   'assortment_collection_revisions',
+49: ] as const;
+50: 
+51: export const assortmentSchema = pgSchema(ASSORTMENT_SCHEMA_NAME);
+52: 
+53: const scopeColumns = () => ({
+54:   tenantId: uuid('tenant_id').notNull(),
+55:   legalEntityId: uuid('legal_entity_id').notNull(),
+56: });
+57: 
+58: const scopeIdentity = (
+59:   name: string,
+60:   table: Readonly<Record<'tenantId' | 'legalEntityId', AnyPgColumn>>,
+61:   id: AnyPgColumn,
+62: ) => unique(name).on(table.tenantId, table.legalEntityId, id);
+63: 
+64: const tenantIdentity = (name: string, table: Readonly<Record<'tenantId', AnyPgColumn>>, id: AnyPgColumn) =>
+65:   unique(name).on(table.tenantId, id);
+66: 
+67: const attribution = () => ({
+68:   actionInvocationId: uuid('action_invocation_id').notNull(),
+69:   actorPrincipalId: uuid('actor_principal_id').notNull(),
+70:   idempotencyKey: text('idempotency_key').notNull(),
+71:   provenanceRef: text('provenance_ref').notNull(),
+72:   reason: text('reason').notNull(),
+73:   recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+74: });
+75: 
+76: const scopedPolicies = (prefix: string, table: Readonly<Record<'tenantId' | 'legalEntityId', AnyPgColumn>>) =>
+77:   tenantLegalEntityRlsPolicies(prefix, table.tenantId, table.legalEntityId);
+78: 
+79: const tenantPolicies = (prefix: string, table: Readonly<Record<'tenantId', AnyPgColumn>>) =>
+80:   tenantRlsPolicies(prefix, table.tenantId);
+81: 
+82: const trimmed = (name: string, column: AnyPgColumn) =>
+83:   check(name, sql`${column} = btrim(${column}) and length(${column}) between 1 and 1000`);
+84: 
+85: const positive = (name: string, column: AnyPgColumn) => check(name, sql`${column} > 0`);
+86: 
+87: /** Immutable governance shell. Retirement is represented by an append-only fact. */
+88: export const stableRules = assortmentSchema.table.withRLS(
+89:   'assortment_stable_rules',
+90:   {
+91:     stableRuleId: uuid('stable_rule_id').defaultRandom().primaryKey(),
+92:     tenantId: uuid('tenant_id').notNull(),
+93:     stableCode: text('stable_code').notNull(),
+94:     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+95:     ...attribution(),
+96:   },
+97:   (table) => [
+98:     tenantIdentity('assortment_stable_rules_scope_id_uk', table, table.stableRuleId),
+99:     unique('assortment_stable_rules_code_uk').on(table.tenantId, table.stableCode),
+100:     unique('assortment_stable_rules_idempotency_uk').on(table.tenantId, table.idempotencyKey),
+101:     check('assortment_stable_rules_code_ck', sql`${table.stableCode} ~ '^[a-z][a-z0-9._-]{0,127}$'`),
+102:     trimmed('assortment_stable_rules_provenance_ck', table.provenanceRef),
+103:     ...tenantPolicies('assortment_stable_rules_scope', table),
+104:   ],
+105: );
+106: 
+107: /** Immutable ordinary policy meaning; it owns no scope or effective lifecycle. */
+108: export const ruleRevisions = assortmentSchema.table.withRLS(
+109:   'assortment_rule_revisions',
+110:   {
+111:     ruleRevisionId: uuid('rule_revision_id').defaultRandom().primaryKey(),
+112:     tenantId: uuid('tenant_id').notNull(),
+113:     stableRuleId: uuid('stable_rule_id').notNull(),
+114:     revisionNumber: integer('revision_number').notNull(),
+115:     purpose: text('purpose').notNull(),
+116:     effect: text('effect').notNull(),
+117:     selectorKind: text('selector_kind').notNull(),
+118:     selectorTargetOwnerModuleId: text('selector_target_owner_module_id'),
+119:     selectorTargetResourceId: text('selector_target_resource_id'),
+120:     selectorTargetResourceType: text('selector_target_resource_type'),
+121:     semanticFingerprint: text('semantic_fingerprint').notNull(),
+122:     ...attribution(),
+123:   },
+124:   (table) => [
+125:     tenantIdentity('assortment_rule_revisions_scope_id_uk', table, table.ruleRevisionId),
+126:     unique('assortment_rule_revisions_stable_number_uk').on(table.tenantId, table.stableRuleId, table.revisionNumber),
+127:     unique('assortment_rule_revisions_idempotency_uk').on(table.tenantId, table.idempotencyKey),
+128:     foreignKey({
+129:       columns: [table.tenantId, table.stableRuleId],
+130:       foreignColumns: [stableRules.tenantId, stableRules.stableRuleId],
+131:       name: 'assortment_rule_revisions_stable_rule_fk',
+132:     }).onDelete('restrict'),
+133:     index('assortment_rule_revisions_current_idx').on(table.tenantId, table.stableRuleId),
+134:     positive('assortment_rule_revisions_number_ck', table.revisionNumber),
+135:     check('assortment_rule_revisions_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),
+136:     check('assortment_rule_revisions_effect_ck', sql`${table.effect} in ('ALLOW', 'DENY')`),
+137:     check(
+138:       'assortment_rule_revisions_selector_ck',
+139:       sql`${table.selectorKind} in ('ALL', 'CATEGORY', 'PRODUCT', 'VARIANT', 'PACKAGE_OPTION') and ((${table.selectorKind} = 'ALL' and ${table.selectorTargetOwnerModuleId} is null and ${table.selectorTargetResourceId} is null and ${table.selectorTargetResourceType} is null) or (${table.selectorKind} <> 'ALL' and ${table.selectorTargetResourceId} is not null and ${table.selectorTargetResourceType} is not null and (${table.selectorTargetOwnerModuleId} is null or ${table.selectorTargetOwnerModuleId} ~ '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$')))`,
+140:     ),
+141:     check(
+142:       'assortment_rule_revisions_purpose_selector_ck',
+143:       sql`${table.purpose} = 'PURCHASE' or ${table.selectorKind} in ('ALL', 'CATEGORY', 'PRODUCT')`,
+144:     ),
+145:     check('assortment_rule_revisions_fingerprint_ck', sql`${table.semanticFingerprint} ~ '^[0-9a-f]{64}$'`),
+146:     trimmed('assortment_rule_revisions_provenance_ck', table.provenanceRef),
+147:     ...tenantPolicies('assortment_rule_revisions_scope', table),
+148:   ],
+149: );
+150: 
+151: export const ruleRetirementFacts = assortmentSchema.table.withRLS(
+152:   'assortment_rule_retirement_facts',
+153:   {
+154:     ruleRetirementFactId: uuid('rule_retirement_fact_id').defaultRandom().primaryKey(),
+155:     tenantId: uuid('tenant_id').notNull(),
+156:     stableRuleId: uuid('stable_rule_id').notNull(),
+157:     effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+158:     ...attribution(),
+159:   },
+160:   (table) => [
+161:     tenantIdentity('assortment_rule_retirement_facts_scope_id_uk', table, table.ruleRetirementFactId),
+162:     unique('assortment_rule_retirement_facts_rule_uk').on(table.tenantId, table.stableRuleId),
+163:     unique('assortment_rule_retirement_facts_idempotency_uk').on(table.tenantId, table.idempotencyKey),
+164:     foreignKey({
+165:       columns: [table.tenantId, table.stableRuleId],
+166:       foreignColumns: [stableRules.tenantId, stableRules.stableRuleId],
+167:       name: 'assortment_rule_retirement_facts_rule_fk',
+168:     }).onDelete('restrict'),
+169:     trimmed('assortment_rule_retirement_facts_provenance_ck', table.provenanceRef),
+170:     ...tenantPolicies('assortment_rule_retirement_facts_scope', table),
+171:   ],
+172: );
+173: 
+174: /** Immutable ordinary applicability fact. Its period ends only through an End fact. */
+175: export const applicabilityBindings = assortmentSchema.table.withRLS(
+176:   'assortment_applicability_bindings',
+177:   {
+178:     applicabilityBindingId: uuid('applicability_binding_id').defaultRandom().primaryKey(),
+179:     ...scopeColumns(),
+180:     ruleRevisionId: uuid('rule_revision_id').notNull(),
+181:     bindingKind: text('binding_kind').notNull(),
+182:     customerGroupResourceId: text('customer_group_resource_id'),
+183:     subjectKind: text('subject_kind'),
+184:     subjectResourceId: text('subject_resource_id'),
+185:     channelResourceId: text('channel_resource_id').notNull(),
+186:     marketResourceId: text('market_resource_id'),
+187:     storefrontResourceId: text('storefront_resource_id'),
+188:     effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),
+189:     ...attribution(),
+190:   },
+191:   (table) => [
+192:     scopeIdentity('assortment_bindings_scope_id_uk', table, table.applicabilityBindingId),
+193:     unique('assortment_bindings_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),
+194:     foreignKey({
+195:       columns: [table.tenantId, table.ruleRevisionId],
+196:       foreignColumns: [ruleRevisions.tenantId, ruleRevisions.ruleRevisionId],
+197:       name: 'assortment_bindings_rule_revision_fk',
+198:     }).onDelete('restrict'),
+199:     index('assortment_bindings_current_idx').on(
+200:       table.tenantId,
+201:       table.legalEntityId,
+202:       table.bindingKind,
+203:       table.channelResourceId,
+204:       table.marketResourceId,
+205:       table.storefrontResourceId,
+206:       table.effectiveFrom,
+207:     ),
+208:     check('assortment_bindings_kind_ck', sql`${table.bindingKind} in ('SHARED', 'COMMERCE_CUSTOMER_GROUP', 'SUBJECT')`),
+209:     check(
+210:       'assortment_bindings_audience_ck',
+211:       sql`(${table.bindingKind} = 'SHARED' and ${table.customerGroupResourceId} is null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'COMMERCE_CUSTOMER_GROUP' and ${table.customerGroupResourceId} is not null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'SUBJECT' and ${table.customerGroupResourceId} is null and ${table.subjectKind} in ('RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY') and ${table.subjectResourceId} is not null)`,
+212:     ),
+213:     trimmed('assortment_bindings_channel_ck', table.channelResourceId),
+214:     ...scopedPolicies('assortment_bindings_scope', table),
+215:   ],
+216: );
+217: 
+218: export const applicabilityBindingEndFacts = assortmentSchema.table.withRLS(
+219:   'assortment_applicability_binding_end_facts',
+220:   {
+221:     applicabilityBindingEndFactId: uuid('applicability_binding_end_fact_id').defaultRandom().primaryKey(),
+222:     ...scopeColumns(),
+223:     applicabilityBindingId: uuid('applicability_binding_id').notNull(),
+224:     effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+225:     ...attribution(),
+226:   },
+227:   (table) => [
+228:     scopeIdentity('assortment_binding_end_facts_scope_id_uk', table, table.applicabilityBindingEndFactId),
+229:     unique('assortment_binding_end_facts_binding_uk').on(
+230:       table.tenantId,
+231:       table.legalEntityId,
+232:       table.applicabilityBindingId,
+233:     ),
+234:     unique('assortment_binding_end_facts_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),
+235:     foreignKey({
+236:       columns: [table.tenantId, table.legalEntityId, table.applicabilityBindingId],
+237:       foreignColumns: [
+238:         applicabilityBindings.tenantId,
+239:         applicabilityBindings.legalEntityId,
+240:         applicabilityBindings.applicabilityBindingId,
+241:       ],
+242:       name: 'assortment_binding_end_facts_binding_fk',
+243:     }).onDelete('restrict'),
+244:     ...scopedPolicies('assortment_binding_end_facts_scope', table),
+245:   ],
+246: );
+247: 
+248: export const closedBoundaries = assortmentSchema.table.withRLS(
+249:   'assortment_closed_boundaries',
+250:   {
+251:     closedBoundaryId: uuid('closed_boundary_id').defaultRandom().primaryKey(),
+252:     ...scopeColumns(),
+253:     subjectKind: text('subject_kind').notNull(),
+254:     subjectResourceId: text('subject_resource_id').notNull(),
+255:     purpose: text('purpose').notNull(),
+256:     channelResourceId: text('channel_resource_id').notNull(),
+257:     marketResourceId: text('market_resource_id'),
+258:     storefrontResourceId: text('storefront_resource_id'),
+259:     effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),
+260:     semanticFingerprint: text('semantic_fingerprint').notNull(),
+261:     ...attribution(),
+262:   },
+263:   (table) => [
+264:     scopeIdentity('assortment_closed_boundaries_scope_id_uk', table, table.closedBoundaryId),
+265:     unique('assortment_closed_boundaries_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),
+266:     index('assortment_closed_boundaries_current_idx').on(
+267:       table.tenantId,
+268:       table.legalEntityId,
+269:       table.subjectKind,
+270:       table.subjectResourceId,
+271:       table.purpose,
+272:       table.channelResourceId,
+273:       table.marketResourceId,
+274:       table.storefrontResourceId,
+275:       table.effectiveFrom,
+276:     ),
+277:     check(
+278:       'assortment_closed_boundaries_subject_ck',
+279:       sql`${table.subjectKind} in ('RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY') and ${table.subjectResourceId} = btrim(${table.subjectResourceId}) and length(${table.subjectResourceId}) > 0`,
+280:     ),
+281:     check('assortment_closed_boundaries_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),
+282:     trimmed('assortment_closed_boundaries_channel_ck', table.channelResourceId),
+283:     ...scopedPolicies('assortment_closed_boundaries_scope', table),
+284:   ],
+285: );
+286: 
+287: export const closedBoundaryEndFacts = assortmentSchema.table.withRLS(
+288:   'assortment_closed_boundary_end_facts',
+289:   {
+290:     closedBoundaryEndFactId: uuid('closed_boundary_end_fact_id').defaultRandom().primaryKey(),
+291:     ...scopeColumns(),
+292:     closedBoundaryId: uuid('closed_boundary_id').notNull(),
+293:     effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+294:     basisFingerprint: text('basis_fingerprint').notNull(),
+295:     ...attribution(),
+296:   },
+297:   (table) => [
+298:     scopeIdentity('assortment_boundary_end_facts_scope_id_uk', table, table.closedBoundaryEndFactId),
+299:     unique('assortment_boundary_end_facts_boundary_uk').on(table.tenantId, table.legalEntityId, table.closedBoundaryId),
+300:     unique('assortment_boundary_end_facts_idempotency_uk').on(
+301:       table.tenantId,
+302:       table.legalEntityId,
+303:       table.idempotencyKey,
+304:     ),
+305:     foreignKey({
+306:       columns: [table.tenantId, table.legalEntityId, table.closedBoundaryId],
+307:       foreignColumns: [closedBoundaries.tenantId, closedBoundaries.legalEntityId, closedBoundaries.closedBoundaryId],
+308:       name: 'assortment_boundary_end_facts_boundary_fk',
+309:     }).onDelete('restrict'),
+310:     ...scopedPolicies('assortment_boundary_end_facts_scope', table),
+311:   ],
+312: );
+313: 
+314: export const collectionRevisions = assortmentSchema.table.withRLS(
+315:   'assortment_collection_revisions',
+316:   {
+317:     collectionRevisionId: uuid('collection_revision_id').defaultRandom().primaryKey(),
+318:     ...scopeColumns(),
+319:     collectionKind: text('collection_kind').notNull(),
+320:     aggregateId: uuid('aggregate_id').notNull(),
+321:     purpose: text('purpose').notNull(),
+322:     revision: integer('revision').notNull(),
+323:     memberCount: integer('member_count').notNull(),
+324:     completeness: text('completeness').notNull(),
+325:     contentHash: text('content_hash').notNull(),
+326:     ...attribution(),
+327:   },
+328:   (table) => [
+329:     scopeIdentity('assortment_collection_revisions_scope_id_uk', table, table.collectionRevisionId),
+330:     unique('assortment_collection_revisions_aggregate_revision_uk').on(
+331:       table.tenantId,
+332:       table.legalEntityId,
+333:       table.collectionKind,
+334:       table.aggregateId,
+335:       table.revision,
+336:     ),
+337:     unique('assortment_collection_revisions_idempotency_uk').on(
+338:       table.tenantId,
+339:       table.legalEntityId,
+340:       table.idempotencyKey,
+341:     ),
+342:     foreignKey({
+343:       columns: [table.tenantId, table.legalEntityId, table.aggregateId],
+344:       foreignColumns: [closedBoundaries.tenantId, closedBoundaries.legalEntityId, closedBoundaries.closedBoundaryId],
+345:       name: 'assortment_collection_revisions_boundary_fk',
+346:     }).onDelete('restrict'),
+347:     check('assortment_collection_revisions_kind_ck', sql`${table.collectionKind} = 'CLOSED_BOUNDARY_ADMISSION_SET'`),
+348:     check('assortment_collection_revisions_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),
+349:     positive('assortment_collection_revisions_revision_ck', table.revision),
+350:     check('assortment_collection_revisions_member_count_ck', sql`${table.memberCount} >= 0`),
+351:     check('assortment_collection_revisions_completeness_ck', sql`${table.completeness} = 'COMPLETE'`),
+352:     check('assortment_collection_revisions_hash_ck', sql`${table.contentHash} ~ '^[0-9a-f]{64}$'`),
+353:     ...scopedPolicies('assortment_collection_revisions_scope', table),
+354:   ],
+355: );
+356: 
+357: /** Immutable complete Admission Set aggregate header. EMPTY is distinct from an ALL entry. */
+358: export const admissionSets = assortmentSchema.table.withRLS(
+359:   'assortment_admission_sets',
+360:   {
+361:     admissionSetId: uuid('admission_set_id').defaultRandom().primaryKey(),
+362:     ...scopeColumns(),
+363:     closedBoundaryId: uuid('closed_boundary_id').notNull(),
+364:     purpose: text('purpose').notNull(),
+365:     setKind: text('set_kind').notNull(),
+366:     collectionRevisionId: uuid('collection_revision_id').notNull(),
+367:     ...attribution(),
+368:   },
+369:   (table) => [
+370:     scopeIdentity('assortment_admission_sets_scope_id_uk', table, table.admissionSetId),
+371:     unique('assortment_admission_sets_boundary_uk').on(table.tenantId, table.legalEntityId, table.closedBoundaryId),
+372:     unique('assortment_admission_sets_collection_uk').on(
+373:       table.tenantId,
+374:       table.legalEntityId,
+375:       table.collectionRevisionId,
+376:     ),
+377:     unique('assortment_admission_sets_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),
+378:     foreignKey({
+379:       columns: [table.tenantId, table.legalEntityId, table.closedBoundaryId],
+380:       foreignColumns: [closedBoundaries.tenantId, closedBoundaries.legalEntityId, closedBoundaries.closedBoundaryId],
+381:       name: 'assortment_admission_sets_boundary_fk',
+382:     }).onDelete('restrict'),
+383:     foreignKey({
+384:       columns: [table.tenantId, table.legalEntityId, table.collectionRevisionId],
+385:       foreignColumns: [
+386:         collectionRevisions.tenantId,
+387:         collectionRevisions.legalEntityId,
+388:         collectionRevisions.collectionRevisionId,
+389:       ],
+390:       name: 'assortment_admission_sets_collection_fk',
+391:     }).onDelete('restrict'),
+392:     check('assortment_admission_sets_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),
+393:     check('assortment_admission_sets_kind_ck', sql`${table.setKind} in ('EMPTY', 'ENTRIES')`),
+394:     ...scopedPolicies('assortment_admission_sets_scope', table),
+395:   ],
+396: );
+397: 
+398: export const admissionSetEntries = assortmentSchema.table.withRLS(
+399:   'assortment_admission_set_entries',
+400:   {
+401:     admissionSetEntryId: uuid('admission_set_entry_id').defaultRandom().primaryKey(),
+402:     ...scopeColumns(),
+403:     admissionSetId: uuid('admission_set_id').notNull(),
+404:     coverageKind: text('coverage_kind').notNull(),
+405:     targetOwnerModuleId: text('target_owner_module_id'),
+406:     targetResourceId: text('target_resource_id'),
+407:     targetResourceType: text('target_resource_type'),
+408:     ordinal: integer('ordinal').notNull(),
+409:     ...attribution(),
+410:   },
+411:   (table) => [
+412:     scopeIdentity('assortment_admission_entries_scope_id_uk', table, table.admissionSetEntryId),
+413:     unique('assortment_admission_entries_position_uk').on(
+414:       table.tenantId,
+415:       table.legalEntityId,
+416:       table.admissionSetId,
+417:       table.ordinal,
+418:     ),
+419:     unique('assortment_admission_entries_semantics_uk').on(
+420:       table.tenantId,
+421:       table.legalEntityId,
+422:       table.admissionSetId,
+423:       table.coverageKind,
+424:       table.targetResourceId,
+425:     ),
+426:     foreignKey({
+427:       columns: [table.tenantId, table.legalEntityId, table.admissionSetId],
+428:       foreignColumns: [admissionSets.tenantId, admissionSets.legalEntityId, admissionSets.admissionSetId],
+429:       name: 'assortment_admission_entries_set_fk',
+430:     }).onDelete('restrict'),
+431:     check(
+432:       'assortment_admission_entries_kind_ck',
+433:       sql`${table.coverageKind} in ('ALL', 'CATEGORY', 'PRODUCT', 'VARIANT', 'PACKAGE_OPTION')`,
+434:     ),
+435:     check('assortment_admission_entries_ordinal_ck', sql`${table.ordinal} >= 0`),
+436:     check(
+437:       'assortment_admission_entries_target_ck',
+438:       sql`(${table.coverageKind} = 'ALL' and ${table.targetOwnerModuleId} is null and ${table.targetResourceId} is null and ${table.targetResourceType} is null) or (${table.coverageKind} <> 'ALL' and ${table.targetResourceId} is not null and ${table.targetResourceType} is not null and (${table.targetOwnerModuleId} is null or ${table.targetOwnerModuleId} ~ '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$'))`,
+439:     ),
+440:     ...scopedPolicies('assortment_admission_entries_scope', table),
+441:   ],
+442: );
+443: 
+444: /** Tenant-wide mutation fence used to invalidate complete Assortment query proofs. */
+445: export const decisionSetFences = assortmentSchema.table.withRLS(
+446:   'assortment_decision_set_fences',
+447:   {
+448:     generation: uuid('generation').defaultRandom().notNull(),
+449:     tenantId: uuid('tenant_id').primaryKey(),
+450:     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+451:   },
+452:   (table) => {
+453:     const predicate = sql`${table.tenantId} = nullif(current_setting('ontos.tenant_id', true), '')::uuid`;
+454:     return [
+455:       ...tenantPolicies('assortment_decision_set_fences_scope', table),
+456:       // SECURITY DEFINER fence routines remain tenant-scoped under FORCE RLS; runtime has no raw table grants.
+457:       pgPolicy('assortment_decision_set_fences_owner_routine', {
+458:         for: 'all',
+459:         to: 'public',
+460:         using: predicate,
+461:         withCheck: predicate,
+462:       }),
+463:     ];
+464:   },
+465: );
+466: 
+467: /** Immutable owner-local Decision Evidence; explanation reads bind by request fingerprint. */
+468: export const decisionEvidence = assortmentSchema.table.withRLS(
+469:   'assortment_decision_evidence',
+470:   {
+471:     decisionEvidenceId: uuid('decision_evidence_id').defaultRandom().primaryKey(),
+472:     ...scopeColumns(),
+473:     requestFingerprint: text('request_fingerprint').notNull(),
+474:     outcome: text('outcome').notNull(),
+475:     requestJson: jsonb('request_json').$type<Schema.Json>().notNull(),
+476:     decisionJson: jsonb('decision_json').$type<Schema.Json>().notNull(),
+477:     recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+478:   },
+479:   (table) => [
+480:     scopeIdentity('assortment_decision_evidence_scope_id_uk', table, table.decisionEvidenceId),
+481:     index('assortment_decision_evidence_lookup_idx').on(table.tenantId, table.legalEntityId, table.requestFingerprint),
+482:     check('assortment_decision_evidence_fingerprint_ck', sql`${table.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
+483:     check('assortment_decision_evidence_outcome_ck', sql`${table.outcome} in ('ELIGIBLE', 'INELIGIBLE')`),
+484:     ...scopedPolicies('assortment_decision_evidence_scope', table),
+485:   ],
+486: );
+487: 
+488: /** Immutable Attempt-bound Assortment proof; expiry is terminal and rows are never updated. */
+489: export const commitmentConfirmations = assortmentSchema.table.withRLS(
+490:   'assortment_commitment_confirmations',
+491:   {
+492:     commitmentConfirmationId: uuid('commitment_confirmation_id').defaultRandom().primaryKey(),
+493:     ...scopeColumns(),
+494:     attemptModuleId: text('attempt_module_id').notNull(),
+495:     attemptResourceId: text('attempt_resource_id').notNull(),
+496:     attemptResourceType: text('attempt_resource_type').notNull(),
+497:     prospectiveMeaningJson: jsonb('prospective_meaning_json').$type<Schema.Json>().notNull(),
+498:     constituentFingerprint: text('constituent_fingerprint').notNull(),
+499:     constituentJson: jsonb('constituent_json').$type<Schema.Json>().notNull(),
+500:     candidateJson: jsonb('candidate_json').$type<Schema.Json>().notNull(),
+501:     decisionEvidenceJson: jsonb('decision_evidence_json').$type<Schema.Json>().notNull(),
+502:     issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+503:     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+504:     actionInvocationId: uuid('action_invocation_id').notNull(),
+505:     actorPrincipalId: uuid('actor_principal_id').notNull(),
+506:     recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+507:   },
+508:   (table) => [
+509:     scopeIdentity('assortment_commitment_confirmations_scope_id_uk', table, table.commitmentConfirmationId),
+510:     unique('assortment_commitment_confirmations_invocation_uk').on(
+511:       table.tenantId,
+512:       table.legalEntityId,
+513:       table.actionInvocationId,
+514:     ),
+515:     index('assortment_commitment_confirmations_active_idx').on(
+516:       table.tenantId,
+517:       table.legalEntityId,
+518:       table.attemptModuleId,
+519:       table.attemptResourceId,
+520:       table.attemptResourceType,
+521:       table.constituentFingerprint,
+522:       table.expiresAt,
+523:     ),
+524:     check(
+525:       'assortment_commitment_confirmations_attempt_module_ck',
+526:       sql`${table.attemptModuleId} = btrim(${table.attemptModuleId}) and length(${table.attemptModuleId}) between 1 and 200`,
+527:     ),
+528:     check(
+529:       'assortment_commitment_confirmations_attempt_id_ck',
+530:       sql`${table.attemptResourceId} = btrim(${table.attemptResourceId}) and length(${table.attemptResourceId}) between 1 and 200`,
+531:     ),
+532:     check(
+533:       'assortment_commitment_confirmations_attempt_type_ck',
+534:       sql`${table.attemptResourceType} = btrim(${table.attemptResourceType}) and length(${table.attemptResourceType}) between 1 and 200`,
+535:     ),
+536:     check(
+537:       'assortment_commitment_confirmations_fingerprint_ck',
+538:       sql`${table.constituentFingerprint} ~ '^[0-9a-f]{64}$'`,
+539:     ),
+540:     check(
+541:       'assortment_commitment_confirmations_validity_ck',
+542:       sql`${table.expiresAt} > ${table.issuedAt} and ${table.expiresAt} <= ${table.issuedAt} + interval '30 seconds'`,
+543:     ),
+544:     ...scopedPolicies('assortment_commitment_confirmations_scope', table),
+545:   ],
+546: );
+547: 
+548: const databaseSchema = {
+549:   admissionSetEntries,
+550:   admissionSets,
+551:   applicabilityBindingEndFacts,
+552:   applicabilityBindings,
+553:   closedBoundaries,
+554:   closedBoundaryEndFacts,
+555:   collectionRevisions,
+556:   commitmentConfirmations,
+557:   decisionSetFences,
+558:   decisionEvidence,
+559:   ruleRetirementFacts,
+560:   ruleRevisions,
+561:   stableRules,
+562: } as const;
+563: 
+564: export const ASSORTMENT_TABLES = [
+565:   stableRules,
+566:   ruleRevisions,
+567:   ruleRetirementFacts,
+568:   applicabilityBindings,
+569:   applicabilityBindingEndFacts,
+570:   closedBoundaries,
+571:   closedBoundaryEndFacts,
+572:   admissionSets,
+573:   admissionSetEntries,
+574:   collectionRevisions,
+575:   decisionSetFences,
+576:   decisionEvidence,
+577:   commitmentConfirmations,
+578: ] as const;
+579: 
+580: export const assortmentRelations = defineRelations(databaseSchema);

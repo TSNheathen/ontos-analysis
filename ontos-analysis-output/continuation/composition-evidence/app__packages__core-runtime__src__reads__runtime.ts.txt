@@ -1,0 +1,64 @@
+# app/packages/core-runtime/src/reads/runtime.ts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L1540-L1600
+1540:           executor,
+1541:           withOptionalProperty(
+1542:             {
+1543:               accessKind: input.registration.descriptor.accessKind,
+1544:               captureMode: input.registration.descriptor.evidencePolicy.captureMode,
+1545:               outcome: 'denied',
+1546:               outcomeCode: 'read_permission_denied',
+1547:               outcomeStage: 'authz',
+1548:               policyKey: input.registration.descriptor.evidencePolicy.policyKey,
+1549:             },
+1550:             queryHash !== undefined,
+1551:             'queryHash',
+1552:             queryHash,
+1553:             {
+1554:               readKey: input.registration.descriptor.readKey,
+1555:               resultCount: 0,
+1556:               scope,
+1557:               servingModuleKey: input.registration.descriptor.owningModuleKey,
+1558:               ...permissionTargetMetadata,
+1559:             },
+1560:           ),
+1561:         ),
+1562:       );
+1563:       return yield* Effect.failCause(Exit.isFailure(evidenceExit) ? Cause.combine(evidenceExit.cause, cause) : cause);
+1564:     });
+1565:     if (compositionRevision === undefined) {
+1566:       return yield* executeTrustedRead(database.executor);
+1567:     }
+1568:     const governedExit = yield* database.executor
+1569:       .transaction(
+1570:         Effect.fn('ReadRuntime.governedReadTransaction')(function* governedReadTransaction(
+1571:           transaction: CoreTransaction,
+1572:         ) {
+1573:           yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'read').pipe(
+1574:             Effect.mapError((cause) =>
+1575:               preserveFailureCause(
+1576:                 new ReadHandlerUnavailable({
+1577:                   code: 'read_handler_unavailable',
+1578:                   reason: 'The approved Application Composition no longer admits this Read',
+1579:                 }),
+1580:                 cause,
+1581:               ),
+1582:             ),
+1583:           );
+1584:           const executionExit = yield* Effect.exit(executeTrustedRead(transaction));
+1585:           if (
+1586:             Exit.isFailure(executionExit) &&
+1587:             !executionExit.cause.reasons.every(
+1588:               (reason) =>
+1589:                 Cause.isFailReason(reason) &&
+1590:                 (Schema.is(ReadPermissionDenied)(reason.error) || Schema.is(ReadPolicyDenied)(reason.error)),
+1591:             )
+1592:           ) {
+1593:             return yield* Effect.failCause(executionExit.cause);
+1594:           }
+1595:           return executionExit;
+1596:         }),
+1597:       )
+1598:       .pipe(
+1599:         Effect.catchDefect((defect) => (isSqlError(defect) ? Effect.fail(defect) : Effect.die(defect))),
+1600:         Effect.catchCause((cause) =>

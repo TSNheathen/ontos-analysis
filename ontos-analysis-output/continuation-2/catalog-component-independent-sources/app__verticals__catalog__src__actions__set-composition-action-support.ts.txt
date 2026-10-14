@@ -1,0 +1,105 @@
+1: import type { ActionHandlerContext } from '@app/core-runtime';
+2: import { DateTime, Effect, Match } from 'effect';
+3: 
+4: import { SetCompositionActionError } from '../../shared/actions/set-composition-contract.ts';
+5: import type { SetCompositionMutationPayload } from '../../shared/actions/set-composition-contract.ts';
+6: import type {
+7:   PublishSetCompositionInput,
+8:   SetCompositionBasis,
+9:   SetCompositionPersistence,
+10: } from '../persistence/set-composition-persistence.ts';
+11: import { setCompositionPersistenceForScope } from '../persistence/set-composition-persistence.ts';
+12: import { setCompositionComponentCurrentBasisForScope } from '../persistence/set-composition-component-current-basis.ts';
+13: import { cartOpenSelectionPopulationFromEnvironment } from '../../shared/domain/catalog-open-selection-population.ts';
+14: import { setCompositionSelectionImpactForScope } from '../persistence/catalog-selection-change-impact.ts';
+15: 
+16: type ScopedTransaction = Parameters<typeof setCompositionPersistenceForScope>[0];
+17: type Scope = Parameters<typeof setCompositionPersistenceForScope>[1];
+18: type Context = Pick<
+19:   ActionHandlerContext<Readonly<Record<string, never>>, SetCompositionPersistence>,
+20:   'actionInvocationId' | 'recordDataAccess' | 'scope' | 'services'
+21: >;
+22: 
+23: export const setCompositionBasisForScope = (transaction: ScopedTransaction, scope: Scope): SetCompositionBasis => {
+24:   const current = setCompositionComponentCurrentBasisForScope(transaction, scope);
+25:   return {
+26:     verify: ({ at, revision }) => current.read(revision, at).pipe(Effect.map((result) => result.status === 'VALID')),
+27:   };
+28: };
+29: 
+30: export const setCompositionPersistenceServiceFactory = Effect.fn('SetCompositionActionSupport.makePersistence')(
+31:   function* makeSetCompositionPersistence(transaction: ScopedTransaction, scope: Scope) {
+32:     const configuredPopulation = yield* cartOpenSelectionPopulationFromEnvironment;
+33:     return setCompositionPersistenceForScope(
+34:       transaction,
+35:       scope,
+36:       setCompositionBasisForScope(transaction, scope),
+37:       setCompositionSelectionImpactForScope(transaction, scope, configuredPopulation),
+38:     );
+39:   },
+40: );
+41: 
+42: export const handleSetCompositionMutation = Effect.fn('SetCompositionAction.handleMutation')(
+43:   function* handleSetCompositionMutation(
+44:     kind: 'CREATE' | 'REVISE',
+45:     payload: SetCompositionMutationPayload,
+46:     context: Context,
+47:   ) {
+48:     const { revision } = payload;
+49:     if (
+50:       (kind === 'CREATE') !== (payload.expectedRevision === 0) ||
+51:       revision.productRef.tenantId !== context.scope.tenantId ||
+52:       revision.variantRef.tenantId !== context.scope.tenantId ||
+53:       revision.reference.resourceRef.tenantId !== context.scope.tenantId
+54:     ) {
+55:       return yield* new SetCompositionActionError({
+56:         code: 'set_composition_invalid',
+57:         reason: 'Set mutation type or Tenant identity is invalid',
+58:       });
+59:     }
+60:     const publishInput: PublishSetCompositionInput = {
+61:       actingPrincipalId: context.scope.principalId,
+62:       actionInvocationId: context.actionInvocationId,
+63:       effectiveFrom: DateTime.toDateUtc(DateTime.makeUnsafe(payload.effectiveFrom)),
+64:       expectedRevision: payload.expectedRevision,
+65:       lifecycleState: payload.lifecycleState,
+66:       revision,
+67:     };
+68:     if (payload.effectiveTo !== undefined) {
+69:       Object.assign(publishInput, { effectiveTo: DateTime.toDateUtc(DateTime.makeUnsafe(payload.effectiveTo)) });
+70:     }
+71:     const outcome = yield* context.services.publish(publishInput).pipe(
+72:       Effect.mapError((cause) => {
+73:         const failure = new SetCompositionActionError({
+74:           code: 'set_composition_unavailable',
+75:           reason: 'Authoritative Set Current basis or persistence is unavailable',
+76:         });
+77:         Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+78:         return failure;
+79:       }),
+80:     );
+81:     const published = yield* Match.value(outcome).pipe(
+82:       Match.tag('published', () => Effect.succeed(revision.reference)),
+83:       Match.tag('invalid', ({ reason }) =>
+84:         Effect.fail(new SetCompositionActionError({ code: 'set_composition_invalid', reason })),
+85:       ),
+86:       Match.tag('not_found', () =>
+87:         Effect.fail(new SetCompositionActionError({ code: 'set_composition_not_found', reason: 'Set not found' })),
+88:       ),
+89:       Match.tag('stale', () =>
+90:         Effect.fail(new SetCompositionActionError({ code: 'set_composition_stale', reason: 'Set revision changed' })),
+91:       ),
+92:       Match.exhaustive,
+93:     );
+94:     yield* context.recordDataAccess({
+95:       accessKind: 'read',
+96:       queryHash: `catalog-set-composition:${revision.reference.resourceRef.resourceId}`,
+97:       resultCount: 1,
+98:       servingModuleKey: 'commerce.catalog',
+99:       targetModuleKey: 'commerce.catalog',
+100:       targetResourceId: revision.reference.resourceRef.resourceId,
+101:       targetResourceType: 'commerce.catalog.set-composition',
+102:     });
+103:     return { revision: published };
+104:   },
+105: );

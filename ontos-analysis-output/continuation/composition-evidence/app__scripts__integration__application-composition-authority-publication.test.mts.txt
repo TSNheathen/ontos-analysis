@@ -1,0 +1,115 @@
+# app/scripts/integration/application-composition-authority-publication.test.mts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L376-L402
+376:       yield* Ref.set(rejectWrite, true);
+377:       const nativeWriteFailure = yield* publishSnapshot(second, Option.none(), skipInitialProof).pipe(
+378:         Effect.provide(nativeKvLayer),
+379:         Effect.flip,
+380:       );
+381:       expect(nativeWriteFailure).toMatchObject({ reason: 'publication_failed' });
+382:       const [afterNativeWriteFailure] = yield* observer.executor.select().from(applicationCompositionAuthority);
+383:       expect(afterNativeWriteFailure).toMatchObject({ phase: 'draining', revision: first.composition.revision });
+384:       expect(Option.getOrThrow(yield* Ref.get(storedPointer))).toContain(first.composition.revision);
+385:       yield* Ref.set(rejectWrite, false);
+386:       const failedPointer = new ApplicationCompositionAuthorityError({
+387:         code: 'application_composition_authority_unavailable',
+388:         reason: 'Injected provider failure',
+389:       });
+390:       const failure = yield* publishApplicationCompositionAuthoritySnapshot(
+391:         second,
+392:         Effect.fail(failedPointer),
+393:         skipInitialProof,
+394:       ).pipe(Effect.flip);
+395:       expect(failure).toBe(failedPointer);
+396:       const [afterFailure] = yield* observer.executor.select().from(applicationCompositionAuthority);
+397:       expect(afterFailure).toMatchObject({ phase: 'draining', revision: first.composition.revision });
+398: 
+399:       const renewal = { ...first, validUntil: DateTime.add(first.validUntil, { milliseconds: 5000 }) };
+400:       yield* publishApplicationCompositionAuthoritySnapshot(renewal, Effect.void, skipInitialProof);
+401:       const [afterRenewal] = yield* observer.executor.select().from(applicationCompositionAuthority);
+402:       expect(afterRenewal).toMatchObject({ phase: 'draining', revision: first.composition.revision });
+
+## L545-L566
+545:       const fourth = yield* snapshot('fourth', 60_000);
+546:       const interruptionEntered = yield* Deferred.make<boolean>();
+547:       const interruptedPublisher = yield* publishApplicationCompositionAuthoritySnapshot(
+548:         fourth,
+549:         Deferred.succeed(interruptionEntered, true).pipe(Effect.andThen(Effect.never)),
+550:         skipInitialProof,
+551:       ).pipe(Effect.forkChild);
+552:       yield* Deferred.await(interruptionEntered);
+553:       yield* Fiber.interrupt(interruptedPublisher);
+554:       const [afterInterruption] = yield* observer.executor.select().from(applicationCompositionAuthority);
+555:       expect(afterInterruption).toMatchObject({ phase: 'draining', revision: third.composition.revision });
+556:       yield* observer.executor
+557:         .transaction((transaction) =>
+558:           lockApplicationCompositionAuthority(transaction, third.composition.revision, 'match'),
+559:         )
+560:         .pipe(Effect.timeout('2 seconds'));
+561:       // Retrying after cancellation also proves the independent publication lock was released.
+562:       yield* publishApplicationCompositionAuthoritySnapshot(fourth, Effect.void, skipInitialProof).pipe(
+563:         Effect.timeout('5 seconds'),
+564:       );
+565:       const [afterRetry] = yield* observer.executor.select().from(applicationCompositionAuthority);
+566:       expect(afterRetry).toMatchObject({ phase: 'active', revision: fourth.composition.revision });
+
+## L683-L741
+683:       const migratingPublisher = yield* runApplicationCompositionMigration(
+684:         Effect.gen(function* alterSealedAuthority() {
+685:           yield* Ref.update(migrationCalls, (calls) => calls + 1);
+686:           const [sealed] = yield* observer.executor.select().from(applicationCompositionAuthority);
+687:           expect(sealed).toMatchObject({ phase: 'sealed', revision: fourth.composition.revision });
+688:           // A reserved session must hold the common lock without an outer transaction retaining
+689:           // AccessShare on this table. This real incompatible ALTER would otherwise self-deadlock.
+690:           yield* observer.executor
+691:             .execute(
+692:               sql`alter table ${applicationCompositionAuthority} add column ${sql.identifier(migrationColumn)} boolean`,
+693:               'objects',
+694:             )
+695:             .pipe(Effect.timeout('5 seconds'));
+696:           yield* Deferred.succeed(migrationEntered, true);
+697:           yield* Deferred.await(releaseMigration);
+698:           return yield* Effect.fail(injectedMigrationFailure);
+699:         }),
+700:         skipInitialProof,
+701:       ).pipe(Effect.flip, Effect.forkChild);
+702:       yield* observer.executor
+703:         .select({ durableWorkAdmission: applicationCompositionAuthority.durableWorkAdmission })
+704:         .from(applicationCompositionAuthority)
+705:         .pipe(
+706:           Effect.repeat({
+707:             schedule: Schedule.spaced('10 millis'),
+708:             until: (rows) => rows[0]?.durableWorkAdmission === 'closed',
+709:           }),
+710:           Effect.timeout('5 seconds'),
+711:         );
+712:       expect(yield* Ref.get(migrationCalls)).toBe(0);
+713:       yield* observer.executor.execute(
+714:         sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${durableWorkId}, false)`,
+715:         'objects',
+716:       );
+717:       yield* observer.executor
+718:         .select({ phase: applicationCompositionAuthority.phase })
+719:         .from(applicationCompositionAuthority)
+720:         .pipe(
+721:           Effect.repeat({ schedule: Schedule.spaced('10 millis'), until: (rows) => rows[0]?.phase === 'draining' }),
+722:           Effect.timeout('5 seconds'),
+723:         );
+724:       expect(yield* Ref.get(migrationCalls)).toBe(0);
+725:       expect(
+726:         yield* observer.executor.transaction((transaction) =>
+727:           isApplicationCompositionWorkDrained(transaction, fourth.composition.revision),
+728:         ),
+729:       ).toBe(false);
+730:       yield* observer.executor
+731:         .update(outboxMessages)
+732:         .set({ matchedAt: migrationNow })
+733:         .where(eq(outboxMessages.outboxMessageId, messageId));
+734:       for (const status of migrationStatuses) {
+735:         expect(
+736:           yield* observer.executor.transaction((transaction) =>
+737:             isApplicationCompositionWorkDrained(transaction, fourth.composition.revision),
+738:           ),
+739:         ).toBe(false);
+740:         expect(yield* Ref.get(migrationCalls)).toBe(0);
+741:         yield* observer.executor

@@ -1,0 +1,158 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts#L10-L26",
+      "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+      "symbol": "gatewayAssertionRedemption.consume",
+      "lines": "10-26",
+      "quote": "/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,\n);",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L979-L989",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "symbol": "apiRuntime",
+      "lines": "979-989",
+      "quote": "const apiRuntime = makeCommerceCustomerContextApiRuntime(\n  productionReadRuntimeLive,\n  productionActionRuntimeLive,\n  GovernedGatewayAssertionRedemptionLive,\n  deploymentPortalAuthRuntimeLive,\n  Layer.empty,\n  DatabaseConfigLive,\n  ContextAccessLive,\n);\n\nexport default apiRuntime;",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/action-principal.ts#L23-L31",
+      "path": "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+      "symbol": "verifyOperationPrincipal",
+      "lines": "23-31",
+      "quote": "const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n\nconst verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n  GatewayAssertionRedemptionService.pipe(\n    Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n  );\n\n/** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\nexport const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/gateway-principal-verifier/src/server.ts#L524-L550",
+      "path": "app/packages/gateway-principal-verifier/src/server.ts",
+      "symbol": "verifyAndRedeem",
+      "lines": "524-550",
+      "quote": "  function verifyAndRedeem(\n    authorization: Redacted.Redacted<string | undefined>,\n    options: GatewayPrincipalVerificationWithRedemptionOptions,\n  ): Effect.Effect<\n    TrustedPrincipalContext,\n    ActionPrincipalError,\n    GatewayPrincipalVerifierConfiguration | ActiveApplicationCompositionService\n  > {\n    return verifyPrincipal(authorization, options).pipe(\n      Effect.tap(({ expiresAtEpochSeconds, issuer, jti }) =>\n        options.redemption\n          .consume({\n            audience: expectedAudience,\n            expiresAtEpochSeconds,\n            issuer,\n            jti,\n          })\n          .pipe(\n            Effect.catchTags({\n              GatewayAssertionRedemptionUnavailableError: mapRedemptionUnavailable,\n              GatewayAssertionReplayError: mapRedemptionReplay,\n            }),\n          ),\n      ),\n      Effect.map(({ compositionRevision, principal }) =>\n        trustVerifiedGatewayPrincipalContext(principal, compositionRevision),\n      ),",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/principal-authentication.ts#L36-L57",
+      "path": "app/packages/core-runtime/src/http/principal-authentication.ts",
+      "symbol": "makeMicroverticalHttpPrincipalAuthentication",
+      "lines": "36-57",
+      "quote": "export const makeMicroverticalHttpPrincipalAuthentication =\n  <Requirements>(verify: AudienceBoundOperationPrincipalVerifier<Requirements>) =>\n  <AuthenticationProblem, UnavailableProblem>(\n    authorization: Redacted.Redacted<string | undefined>,\n    problems: PrincipalAuthenticationProblems<AuthenticationProblem, UnavailableProblem>,\n  ): Effect.Effect<\n    TrustedPrincipalContext,\n    AuthenticationProblem | UnavailableProblem,\n    HttpServerRequest.HttpServerRequest | Requirements\n  > => {\n    const authentication = () => bearerChallenge.pipe(Effect.andThen(Effect.fail(problems.authentication())));\n    const unavailable = () => Effect.fail(problems.unavailable());\n    return verify(authorization).pipe(\n      Effect.catchTags({\n        ActionPrincipalConfigurationError: unavailable,\n        ActionPrincipalExpiredError: authentication,\n        ActionPrincipalInvalidError: authentication,\n        ActionPrincipalMissingError: authentication,\n        ActionPrincipalScopeError: authentication,\n        ActionPrincipalUnavailableError: unavailable,\n      }),\n    );",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts#L30-L42",
+      "path": "app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts",
+      "symbol": "customerProfileReadReadApiLive",
+      "lines": "30-42",
+      "quote": "export const customerProfileReadReadApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'customerProfileRead',\n  (handlers) =>\n    handlers.handle(\n      'execute',\n      makeGovernedReadHttpHandler({\n        authenticatePrincipal: authenticateOperationPrincipal,\n        problems,\n        registration: customerProfileReadRead,\n      }),\n    ),\n);",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts#L118-L133",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+      "symbol": "authorize",
+      "lines": "118-133",
+      "quote": "  const redemption = yield* GatewayAssertionRedemptionService;\n  const verifier = bindGatewayPrincipalVerifier(configuration.providerEndpointAudience, ultramodernApiMarker);\n  const principal = yield* verifier.verifyAndRedeem(input.authorization, { redemption }).pipe(\n    Effect.catchTags({\n      ActionPrincipalConfigurationError: gatewayVerificationUnavailable,\n      ActionPrincipalExpiredError: gatewayAssertionRejected,\n      ActionPrincipalInvalidError: gatewayAssertionRejected,\n      ActionPrincipalMissingError: gatewayAssertionRejected,\n      ActionPrincipalScopeError: gatewayAssertionRejected,\n      ActionPrincipalUnavailableError: gatewayVerificationUnavailable,\n    }),\n  );\n  const grant = configuration.grants.find((candidate) => matchesGrant(principal, input.request, candidate));\n  if (grant === undefined) {\n    return yield* Effect.fail(rejected('The workload principal is not granted for this exact Commerce request'));\n  }",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts#L859-L896",
+      "path": "app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts",
+      "symbol": "singleUseRedemptionLive / authenticatedRuntime",
+      "lines": "859-896",
+      "quote": "/** A redemption store that accepts each `jti` exactly once, as a deployed redemption store does. */\nconst singleUseRedemptionLive = Layer.sync(GatewayAssertionRedemptionService, () => {\n  const consumed = new Set<string>();\n  return {\n    consume: ({ jti }) =>\n      consumed.has(jti)\n        ? Effect.fail(new GatewayAssertionReplayError({ reason: 'The Bearer assertion was already redeemed' }))\n        : Effect.sync(() => {\n            consumed.add(jti);\n          }),\n  };\n});\n\nconst authenticatedRuntime = (\n  gateway: AcceptanceGatewayIssuer,\n  redemption: Layer.Layer<GatewayAssertionRedemptionService> = singleUseRedemptionLive,\n  /**\n   * The deployed Action runtime by default, which selects its enrollment owner preparation\n   * authority from the ambient `COMMERCE_PORTAL_AUTH_*`/`COMMERCE_CORE_IDENTITY_*` environment —\n   * absent here, so it is the fail-closed one. A scenario that drives a governed owner transition\n   * supplies the configured authority instead.\n   */\n  actionRuntime: Parameters<typeof makeCommerceCustomerContextApiRuntime>[1] = productionActionRuntimeLive,\n) =>\n  Effect.acquireRelease(\n    Effect.gen(function* buildAuthenticatedRuntime() {\n      const realmLive = yield* configuredRealmLive();\n      return makeCommerceCustomerContextApiRuntime(\n        productionReadRuntimeLive,\n        actionRuntime,\n        redemption,\n        realmLive,\n        // The verification material is a composition input of the deployed verifier, so no ambient\n        // environment is touched.\n        gateway.verificationLive,\n        DatabaseConfigLive,\n        ContextAccessLive,\n      ).createHandler();",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts#L224-L291",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+      "symbol": "retailPortalGrantsAreComplete / reconciledGrantsAreComplete / bindingVerdictFor",
+      "lines": "224-291",
+      "quote": "/**\n * The reviewed baseline must be staged exactly: same permissions, all staged, one grant\n * operation.  Anything else is a partially completed grant, not a bound portal profile.\n */\nexport const retailPortalGrantsAreComplete = (result: RetailPortalBindingResult): boolean => {\n  const { permissionMutations } = result;\n  if (permissionMutations === undefined) {\n    return false;\n  }\n  const permissions: readonly string[] = permissionMutations.map(({ permission }) => permission);\n  const expected = new Set<string>(RETAIL_PORTAL_SELF_SERVICE_BASELINE);\n  return (\n    result.authorizationOperation === 'grant' &&\n    permissions.length === expected.size &&\n    new Set(permissions).size === permissions.length &&\n    permissions.every((permission) => expected.has(permission)) &&\n    permissionMutations.every(({ operation, staged }) => staged && operation === 'grant')\n  );\n};\n\n/**\n * A reconciliation reads grant completeness from the durable authorization state, because the owner\n * keeps no copy of the Action's staged mutation list to republish once that response is gone.\n *\n * `PENDING_GRANT` is the state the binding Action itself leaves behind after staging the reviewed\n * baseline — dispatch calls that complete — and `ACTIVE` is the state the owner moves to only once\n * every baseline Permission is terminal. `RECONCILIATION_REQUIRED` is the owner's own record of the\n * partially completed grant, which is the halt the dispatch path records too.\n */\nconst reconciledGrantsAreComplete = (result: RetailPortalBindingResult): boolean => {\n  if (result.permissionMutations !== undefined) {\n    return retailPortalGrantsAreComplete(result);\n  }\n  return (\n    result.authorizationOperation === 'grant' &&\n    (result.authorizationState === 'ACTIVE' || result.authorizationState === 'PENDING_GRANT')\n  );\n};\n\nconst bindingVerdictFor = (\n  result: RetailPortalBindingResult,\n  grantsAreComplete: (result: RetailPortalBindingResult) => boolean,\n): CommerceOwnerVerdict => {\n  if (result.outcome !== 'BINDING_ACTIVATED' || result.state !== 'ACTIVE') {\n    return {\n      kind: 'REJECTED',\n      outcomeCode: 'retail_portal_binding_not_active',\n      reason: 'The Retail Portal Profile Binding did not activate for this enrollment',\n    };\n  }\n  return grantsAreComplete(result)\n    ? {\n        kind: 'SUCCEEDED',\n        outcomeCode: RETAIL_PORTAL_PROFILE_BOUND_OUTCOME_CODE,\n        resourceId: result.bindingRef.resourceId,\n      }\n    : {\n        kind: 'RECONCILE',\n        outcomeCode: RETAIL_PORTAL_GRANTS_INCOMPLETE_OUTCOME_CODE,\n        reason: 'The Retail Portal binding committed without the complete reviewed Permission baseline',\n      };\n};\n\nconst bindingVerdict = (result: RetailPortalBindingResult): CommerceOwnerVerdict =>\n  bindingVerdictFor(result, retailPortalGrantsAreComplete);\n\nconst reconciledBindingVerdict = (result: RetailPortalBindingResult): CommerceOwnerVerdict =>\n  bindingVerdictFor(result, reconciledGrantsAreComplete);",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts#L53-L85",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts",
+      "symbol": "RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS",
+      "lines": "53-85",
+      "quote": "const RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS: readonly JourneyTransitionSpec[] = [\n  {\n    ownerModuleKey: PORTAL_AUTH_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: PORTAL_ACCOUNT_CREATION_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: PARTY_REGISTRY_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: PARTY_CANDIDATE_SUBMISSION_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: COMMERCE_CUSTOMER_CONTEXT_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: ENSURE_RETAIL_CUSTOMER_PROFILE_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: COMMERCE_CUSTOMER_CONTEXT_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: BIND_RETAIL_PORTAL_PROFILE_TRANSITION_KEY,\n  },\n];\n\n/**\n * Every transition of Retail self-enrollment gates completion.  A Retail Portal Profile Binding\n * without the Customer Profile, or a Principal Auth Binding without the portal binding, is an\n * incomplete journey and must never project as COMPLETE.\n */\nexport const retailSelfEnrollmentJourneyDefinition: JourneyDefinition = {\n  kind: 'RETAIL_SELF_ENROLLMENT',\n  optionalTransitions: [],\n  requiredTransitions: RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS,\n};",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts#L61-L94",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+      "symbol": "deriveEnrollmentAttemptState",
+      "lines": "61-94",
+      "quote": "/** A required transition is proven only by a durable, final, required SUCCEEDED owner outcome. */\nconst isProven = (proofs: readonly EnrollmentTransitionProof[], transition: JourneyTransitionSpec): boolean =>\n  proofs.some((proof) => sameTransition(proof, transition) && proof.required && proof.status === 'SUCCEEDED');\n\nconst awaitsReconciliation = (proof: EnrollmentTransitionProof): boolean =>\n  proof.status === 'INDETERMINATE' || proof.status === 'RECONCILIATION_REQUIRED';\n\n/**\n * The single completion rule.\n *\n * An unresolved owner effect outranks everything: while any declared transition is indeterminate,\n * the Attempt cannot be described as progressing or finished, only as needing reconciliation.  A\n * failed outcome never completes a journey even when every required transition is already proven,\n * because the Attempt's last word would then contradict its own state.  Otherwise the Attempt is\n * COMPLETE exactly when every required transition the journey declares carries proof, and stays\n * IN_PROGRESS — or VERIFICATION_REQUIRED, when the owner asked for it — while one does not.\n */\nexport const deriveEnrollmentAttemptState = ({\n  definition,\n  outcomeStatus,\n  proofs,\n  signal,\n}: EnrollmentCompletionInput): DerivedEnrollmentAttemptState => {\n  if (signal === 'RECONCILIATION_REQUIRED' || proofs.some(awaitsReconciliation)) {\n    return 'RECONCILIATION_REQUIRED';\n  }\n  if (\n    outcomeStatus === 'SUCCEEDED' &&\n    definition.requiredTransitions.every((transition) => isProven(proofs, transition))\n  ) {\n    return 'COMPLETE';\n  }\n  return signal === 'VERIFICATION_REQUIRED' ? 'VERIFICATION_REQUIRED' : 'IN_PROGRESS';\n};",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts#L236-L250",
+      "path": "app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+      "symbol": "decideRetailBindingAuthorizationCurrentness",
+      "lines": "236-250",
+      "quote": "export const decideRetailBindingAuthorizationCurrentness = (input: {\n  readonly authorizationOperation: 'grant' | 'revoke';\n  readonly authorizationState: AuthorizationMutationState;\n  readonly bindingState: 'ACTIVE' | 'REVOKED';\n}): RetailBindingAuthorizationCurrentness => {\n  if (\n    input.bindingState === 'REVOKED' ||\n    input.authorizationState === 'REVOKED' ||\n    input.authorizationState === 'PENDING_REVOKE' ||\n    (input.authorizationOperation === 'revoke' && input.authorizationState === 'RECONCILIATION_REQUIRED')\n  ) {\n    return 'REVOKED';\n  }\n  return input.bindingState === 'ACTIVE' && input.authorizationState === 'ACTIVE' ? 'ACTIVE' : 'UNAVAILABLE';\n};",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts#L2781-L2828",
+      "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "symbol": "retailAccessDecision.decideAccess",
+      "lines": "2781-2828",
+      "quote": "                    const authorizationOperation = bindingAuthorization.operation;\n                    const authorizationStateFromBinding = bindingAuthorization.state;\n                    /* oxlint-disable sonarjs/no-nested-functions -- This callback intentionally captures binding, principal, provenance, and permission-read state from the enclosing transaction. */\n                    return transaction\n                      .invoke(readBindingAuthorizationRoutine, [raw.bindingId, authorizationOperation])\n                      .pipe(\n                        Effect.mapError(readUnavailableFromRoutineFailure),\n                        Effect.flatMap(\n                          ([authorizationRow]): Effect.Effect<\n                            RetailAccessDecisionResponse,\n                            ReadHandlerNotFound | ReadHandlerUnavailable\n                          > => {\n                            const authorization = bindingAuthorizationPayloadFromRow(authorizationRow);\n                            const authorizationState =\n                              authorization?.authorizationState ?? authorizationStateFromBinding;\n                            const authorizationFreshness = {\n                              observedAt: authorization?.updatedAt ?? raw.updatedAt,\n                              revision: raw.authorizationMutationId ?? String(raw.revision),\n                              sourceModuleId: 'commerce.customer-context' as const,\n                              status:\n                                authorization !== undefined &&\n                                bindingAuthorizationIsCurrent(\n                                  authorization.authorizationOperation,\n                                  authorization.authorizationState,\n                                )\n                                  ? ('CURRENT' as const)\n                                  : ('INDETERMINATE' as const),\n                            };\n                            return readRetailPermissionProjection(\n                              raw.bindingId,\n                              raw.profileId,\n                              principalId,\n                              raw.updatedAt,\n                            ).pipe(\n                              Effect.map(({ freshness, permissions }) => {\n                                const decision = decideRetailPortalAccess({\n                                  authorizationOperation,\n                                  authorizationState,\n                                  authorizationStatus:\n                                    authorizationFreshness.status === 'CURRENT' && freshness.status === 'CURRENT'\n                                      ? 'AVAILABLE'\n                                      : 'INDETERMINATE',\n                                  bindingState: raw.state,\n                                  boundProfile: { ...input.profileRef, kind: 'RETAIL' },\n                                  grantedPermissions: permissions,\n                                  requestedPermission: input.requiredPermission,\n                                  requestedProfile: { ...input.profileRef, kind: 'RETAIL' },\n                                });",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql#L159-L176",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql",
+      "symbol": "mutate_retail_portal_binding",
+      "lines": "159-176",
+      "quote": "    ELSE\n      INSERT INTO retail_portal_profile_bindings(\n        tenant_id, legal_entity_id, retail_customer_profile_id, principal_id, auth_binding_id,\n        enrollment_evidence_ref, lifecycle, authorization_operation, authorization_state,\n        revision, revoked_at, action_invocation_id, actor_principal_id, reason\n      ) VALUES (\n        p_tenant_id,p_legal_entity_id,p_profile_id,p_principal_id,p_auth_binding_id,\n        btrim(p_enrollment_evidence_ref),'ACTIVE','grant','PENDING_GRANT',\n        1,NULL,p_action_invocation_id,p_actor_principal_id,btrim(p_reason)\n      ) RETURNING * INTO v_binding;\n      v_next_state := 'ACTIVE';\n      v_next_revision := 1;\n      INSERT INTO retail_portal_profile_binding_history(\n        tenant_id,legal_entity_id,retail_portal_profile_binding_id,revision,from_lifecycle,\n        to_lifecycle,effective_at,enrollment_evidence_ref,action_invocation_id,actor_principal_id,reason\n      ) VALUES (\n        p_tenant_id,p_legal_entity_id,v_binding.retail_portal_profile_binding_id,1,NULL,'ACTIVE',\n        p_effective_at,btrim(p_enrollment_evidence_ref),p_action_invocation_id,p_actor_principal_id,btrim(p_reason)",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql#L1021-L1052",
+      "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+      "symbol": "record_portal_enrollment_owner_outcome completion gate",
+      "lines": "1021-1052",
+      "quote": "  IF p_next_state = 'RECONCILIATION_REQUIRED'\n     OR (p_status = 'FAILED' AND p_failure_code = 'owner_reconciliation_required')\n     OR EXISTS (\n       SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n        WHERE operation.tenant_id = p_tenant_id\n          AND operation.portal_enrollment_attempt_id = p_attempt_id\n          AND operation.status IN ('INDETERMINATE', 'RECONCILIATION_REQUIRED')\n     ) THEN\n    next_state := 'RECONCILIATION_REQUIRED';\n  ELSIF EXISTS (\n    SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n     WHERE operation.tenant_id = p_tenant_id\n       AND operation.portal_enrollment_attempt_id = p_attempt_id\n       AND operation.required\n       AND operation.status <> 'SUCCEEDED'\n  ) THEN\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  ELSIF p_next_state = 'COMPLETE'\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n         AND operation.status <> 'SUCCEEDED'\n    ) THEN\n    next_state := 'COMPLETE';",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts#L484-L523",
+      "path": "app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts",
+      "symbol": "bindingResult / staged baseline test",
+      "lines": "484-523",
+      "quote": "const bindingResult = (staged: boolean, complete = true): RetailPortalBindingResult => {\n  const baseline = complete ? RETAIL_PORTAL_SELF_SERVICE_BASELINE : RETAIL_PORTAL_SELF_SERVICE_BASELINE.slice(1);\n  return {\n    authorizationOperation: 'grant',\n    authorizationState: 'PENDING_GRANT',\n    bindingRef,\n    effectiveAt: '2026-09-19T10:00:00.000Z',\n    outcome: 'BINDING_ACTIVATED',\n    permissionMutations: baseline.map((permission, index) => permissionMutation(permission, index, staged)),\n    revision: 1,\n    state: 'ACTIVE',\n  };\n};\n\nconst bindingOwnerInput: RetailPortalBindingOwnerInput = {\n  compositionRevision: 'a'.repeat(64),\n  effectiveAt,\n  enrollmentEvidenceRef: 'enrollment-evidence-1',\n  principalRef,\n  profileRef,\n  reason: 'Retail self-enrollment',\n  requestCorrelation,\n  sellingLegalEntityRef,\n};\n\nconst bindingExecutors = (\n  overrides: Partial<RetailPortalBindingOwnerExecutors> = {},\n): RetailPortalBindingOwnerExecutors => ({\n  bindProfile: () => Effect.succeed(bindingResult(true)),\n  commitResolution: () => Effect.succeed({ result: bindingResult(true), state: 'COMMITTED' }),\n  ...overrides,\n});\n\nit.effect('binds the Retail Portal profile when the reviewed grant baseline is staged in full', () =>\n  Effect.gen(function* boundWithGrants() {\n    const outcome = yield* retailPortalBindingOwnerEffect(bindingOwnerInput, bindingExecutors()).dispatch(transition);\n    expect(outcome.status).toBe('SUCCEEDED');\n    expect(outcome.outcomeCode).toBe(RETAIL_PORTAL_PROFILE_BOUND_OUTCOME_CODE);\n    expect(outcome.resultReference).toBe(bindingRef.resourceId);\n  }),",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    },
+    {
+      "kind": "code",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts#L113-L150",
+      "path": "app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts",
+      "symbol": "handleBindRetailPortalProfileEffect",
+      "lines": "113-150",
+      "quote": "  const permissionMutations = retailPortalBindingStagedPermissionMutations(result.permissionMutations);\n  if (permissionMutations === undefined && result.authorizationState === 'ACTIVE') {\n    return result;\n  }\n  if (permissionMutations === undefined) {\n    return yield* new RetailPortalBindingActionRejected({\n      code: 'OUTCOME_INDETERMINATE',\n      reason: 'The binding authorization intent set was not durably staged',\n      retryable: true,\n    });\n  }\n  const eventPayloadBase = {\n    bindingRef: result.bindingRef,\n    catalogVersion: '1' as const,\n    legalEntityId: yield* Schema.decodeEffect(LegalEntityIdSchema)(legalEntityId).pipe(Effect.orDie),\n    mutationId: context.actionInvocationId,\n    operation: 'grant' as const,\n    principalRef: payload.principalRef,\n    profileRef: payload.profileRef,\n    schemaVersion: '1' as const,\n    sellingLegalEntityRef: payload.sellingLegalEntityRef,\n    transition: 'activation' as const,\n  };\n  const eventPayload: BindRetailPortalProfileCommerceCustomerContextRetailPortalProfileBindingActivationAuthorizationMutationRequestedV1OutboxPayload =\n    {\n      ...eventPayloadBase,\n      permissionMutations: retailPortalBindingPermissionMutationPayloads(permissionMutations),\n    };\n  const event = yield* context.addDomainEvent({\n    eventType: 'commerce.customer-context.retail-portal-profile-binding-activation-authorization-mutation-requested.v1',\n    payloadJson: eventPayload,\n    producerModuleKey: MODULE_KEY,\n    subjectModuleKey: MODULE_KEY,\n    subjectResourceId: result.bindingRef.resourceId,\n    subjectResourceType: result.bindingRef.resourceType,\n  });\n  yield* context.addOutboxMessage(event, createAuthorizationMutationRequestedOutboxMessage(eventPayload));\n  return result;",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    }
+  ]
+}

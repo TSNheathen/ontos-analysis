@@ -1,0 +1,1064 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "package": "core-privacy-composition-drain-independent",
+  "created_at": "2026-10-13T13:43:20.958931+00:00",
+  "verdict": "POTVRZENO statické vzájemné blokování gates; PODMÍNĚNO budoucím dokončením owner report authority pro zdravý end-to-end runtime. Neprokázána regresní vada funkčního produkčního flow.",
+  "findings": [
+    {
+      "candidate_id": "CORE-COMPOSITION-PRIVACY-DRAIN-01-INDEPENDENT",
+      "title": "Composition draining blokuje veřejné owner Reads/Actions potřebné k dokončení registrovaných Privacy deliveries",
+      "type": "consumer/provider lifecycle nesoulad; dostupnost/recovery",
+      "scope": {
+        "domains": [
+          "Core Application Composition",
+          "Core Outbox",
+          "Privacy owner handoff",
+          "Party Registry",
+          "Commerce Customer Context"
+        ],
+        "issues": [
+          374,
+          368,
+          509,
+          595,
+          600,
+          602
+        ],
+        "provider": "composition publication close→durable-work wait→draining; authority read/write fence",
+        "consumer": "actual party.registry a commerce.customer-context execute-privacy-measure workers → receipt Read/owner Action/privacy report Action",
+        "search_scope": "Nezávisle znovu čteny přesné candidate excerpts a oba BFF provider/consumer konce na pinned SHA; textový search 8889 TS/MTS/MJS/SQL souborů pro central track/table, implicit SQL trigger, privilege/drain/reconcile a published subscription activation. Detail Party/CCC workers, registration→deployment-contract→catalog→match→claim; ReadRuntime provenance a ActionRuntime fence. Pouze bounded Privacy owner completion, nikoli celý Core či celý #509."
+      },
+      "history": {
+        "authority": "ADR16 owner public contracts, ADR3 canonical Action writes, ADR9/13 durable independent delivery; current worker contract říká at-least-once completion. PR1074 dodává close new durable admission→finish existing work→drain→seal→migrate.",
+        "issue_urls": [
+          "https://github.com/TechsioCZ/ontos/issues/374",
+          "https://github.com/TechsioCZ/ontos/issues/374#issuecomment-5547535341",
+          "https://github.com/TechsioCZ/ontos/issues/600",
+          "https://github.com/TechsioCZ/ontos/issues/602",
+          "https://github.com/TechsioCZ/ontos/issues/595",
+          "https://github.com/TechsioCZ/ontos/issues/509",
+          "https://github.com/TechsioCZ/ontos/issues/369",
+          "https://github.com/TechsioCZ/ontos/pull/1074",
+          "https://github.com/TechsioCZ/ontos/pull/863"
+        ],
+        "supersession": "PR1074 explicitně nahrazuje mutable service/restart transport a zavádí close durable admission→drain→seal→migrate. Pozdější Core routine migration respektuje closed admission/sealed. PR863 dodává owner gateway completion protocol; nedeklaruje native destructive operations za ready. Fresh decisive body/comments přednostně čteny podle typu otázky; GOLD comments jsou provenance-only dle body #509.",
+        "statuses": "#374 open/planning a #369 open/ready-for-human jsou odděleny od dodávky. PR1074 merged 2026-10-03 a git ancestry exit0 na pinned SHA; PR863 merged 2026-10-12. #509/#595/#600/#602 closed neznamená dokončený produkční launch. Fresh #1074 comments/reviews/review-comments neobsahují supersession; PR863 body omezuje foundation scope a vyjmenovává deferred native ops/providers. #369 je separate production authorization approval gate, nikoli runtime výjimka pro draining.",
+        "actual_children": "REST snapshot tree-509 obsahuje #595; tree-595 obsahuje #600 a #602. Fresh REST tree-374/600/602 jsou prázdné children [] (pcdi-src). Body374 Parent #368 je cross-reference, nikoli důkaz jeho children."
+      },
+      "assertions": [
+        {
+          "source": "PR1074 body",
+          "assertion": "Promotion waits for durable work to finish; close new durable admission; drain existing work→seal→migrate."
+        },
+        {
+          "source": "registered owner workers/gateways",
+          "assertion": "Dokončení delivery vyžaduje gateway.load read; pak případnou execute Action a vždy report Action se stejným revision."
+        },
+        {
+          "source": "prepareDrain + lockApplicationCompositionAuthority",
+          "assertion": "Před phase draining se čeká jen central durable_work; v draining read/write odmítnuty, worker/match povoleny; další čekání vyžaduje každou delivery done."
+        }
+      ],
+      "evidence": [
+        {
+          "path": "app/scripts/application-composition-authority-publication.mts",
+          "symbol": "prepareApplicationCompositionDrain",
+          "lines": [
+            122,
+            163
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/application-composition-authority-publication.mts#L122-L163",
+          "excerpt": "122: const prepareApplicationCompositionDrain = Effect.fn('ApplicationCompositionAuthority.prepareDrain')(\n123:   function* prepareApplicationCompositionDrain(current: CurrentApplicationCompositionAuthority) {\n124:     const database = yield* CoreDatabase;\n125:     const [lease] = yield* database.executor.execute<{ readonly remaining: number }>(\n126:       sql`select (extract(epoch from (${current.validUntil}::timestamptz - clock_timestamp())) * 1000)::double precision as remaining`,\n127:       'objects',\n128:     );\n129:     if (lease === undefined || !Number.isFinite(lease.remaining) || lease.remaining <= 30_000) {\n130:       return yield* unavailable('The old Application Composition lease must be renewed before draining');\n131:     }\n132:     yield* Effect.gen(function* finishOldCompositionWork() {\n133:       if (current.phase === 'active') {\n134:         yield* database.executor.transaction((transaction) =>\n135:           closeApplicationCompositionDurableAdmission(transaction, current.revision),\n136:         );\n137:         while (\n138:           !(yield* database.executor.transaction((transaction) =>\n139:             isApplicationCompositionDurableWorkDrained(transaction, current.revision),\n140:           ))\n141:         ) {\n142:           yield* Effect.sleep(Duration.seconds(3));\n143:         }\n144:         yield* database.executor.transaction((transaction) =>\n145:           drainApplicationCompositionAuthority(transaction, current.revision),\n146:         );\n147:       }\n148:       while (\n149:         !(yield* database.executor.transaction((transaction) =>\n150:           isApplicationCompositionWorkDrained(transaction, current.revision),\n151:         ))\n152:       ) {\n153:         yield* Effect.sleep(Duration.seconds(3));\n154:       }\n155:     }).pipe(\n156:       Effect.timeoutOrElse({\n157:         duration: Duration.millis(Math.min(Duration.toMillis(Duration.minutes(20)), lease.remaining - 30_000)),\n158:         orElse: () =>\n159:           Effect.fail(unavailable('Old Application Composition work did not finish within its freshness lease')),\n160:       }),\n161:     );\n162:     return yield* Effect.void;\n163:   },"
+        },
+        {
+          "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+          "symbol": "lockApplicationCompositionAuthority",
+          "lines": [
+            46,
+            81
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L46-L81",
+          "excerpt": "46: export const lockApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.lock')(\n47:   function* lockApplicationCompositionAuthorityEffect(\n48:     transaction: CoreTransaction,\n49:     expectedRevision: string,\n50:     operation: 'match' | 'read' | 'worker' | 'write',\n51:   ) {\n52:     yield* requireReadCommitted(transaction);\n53:     yield* transaction.execute(\n54:       sql`select pg_advisory_xact_lock_shared(hashtextextended('ontos.application-composition-authority', 0))`,\n55:       'objects',\n56:     );\n57:     const [authority] = yield* transaction\n58:       .select({\n59:         phase: applicationCompositionAuthority.phase,\n60:         revision: applicationCompositionAuthority.revision,\n61:         subscriptionsJson: applicationCompositionAuthority.subscriptionsJson,\n62:         unexpired: sql<boolean>`${applicationCompositionAuthority.validUntil} > clock_timestamp()`,\n63:       })\n64:       .from(applicationCompositionAuthority)\n65:       .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n66:     if (authority === undefined || !authority.unexpired || authority.revision !== expectedRevision) {\n67:       return yield* unavailable('The requested Application Composition is missing, expired, or no longer active');\n68:     }\n69:     if (authority.phase === 'sealed' || authority.phase === 'migrated') {\n70:       return yield* unavailable('Application Composition is sealed for schema migration and replacement');\n71:     }\n72:     if ((operation === 'write' || operation === 'read') && authority.phase !== 'active') {\n73:       return yield* unavailable('Application Composition promotion is draining outstanding work');\n74:     }\n75:     const decodedSubscriptions = yield* Schema.decodeUnknownEffect(\n76:       Schema.Array(OntosOutboxSubscriptionContractSchema),\n77:       { onExcessProperty: 'error' },\n78:     )(authority.subscriptionsJson).pipe(\n79:       Effect.mapError((cause) => unavailable('The approved Outbox subscription authority is invalid', cause)),\n80:     );\n81:     return yield* Effect.try({"
+        },
+        {
+          "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+          "symbol": "isApplicationCompositionDurableWorkDrained",
+          "lines": [
+            164,
+            204
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L164-L204",
+          "excerpt": "164:     .returning({ revision: applicationCompositionAuthority.revision });\n165:   if (changed.length !== 1) {\n166:     return yield* unavailable('Only the exact unexpired active Application Composition can resume durable admission');\n167:   }\n168:   return yield* Effect.void;\n169: });\n170: \n171: /** Polls existing durable jobs after new durable admission has been closed. */\n172: export const isApplicationCompositionDurableWorkDrained = Effect.fn(\n173:   'ApplicationCompositionAuthority.isDurableWorkDrained',\n174: )(function* isApplicationCompositionDurableWorkDrainedEffect(transaction: CoreTransaction, expectedRevision: string) {\n175:   yield* lockApplicationCompositionPublication(transaction);\n176:   const [authority] = yield* transaction\n177:     .select({\n178:       durableWorkAdmission: applicationCompositionAuthority.durableWorkAdmission,\n179:       phase: applicationCompositionAuthority.phase,\n180:       revision: applicationCompositionAuthority.revision,\n181:     })\n182:     .from(applicationCompositionAuthority)\n183:     .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n184:   if (\n185:     authority?.revision !== expectedRevision ||\n186:     authority.phase !== 'active' ||\n187:     authority.durableWorkAdmission !== 'closed'\n188:   ) {\n189:     return yield* unavailable(\n190:       'Only the exact active Application Composition with closed durable admission can report durable drain progress',\n191:     );\n192:   }\n193:   const [work] = yield* transaction.execute<{ readonly blocked: boolean }>(\n194:     sql`select exists(select 1 from ${applicationCompositionDurableWork}) as blocked`,\n195:     'objects',\n196:   );\n197:   if (work === undefined) {\n198:     return yield* unavailable('Application Composition durable drain progress is unavailable');\n199:   }\n200:   return !work.blocked;\n201: });\n202: \n203: /** Stops new owner writes only after all previously admitted owner transactions have committed. */\n204: export const drainApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.drain')("
+        },
+        {
+          "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+          "symbol": "requireDrainedWork/isWorkDrained",
+          "lines": [
+            234,
+            280
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L234-L280",
+          "excerpt": "234:     if (work?.blocked !== false) {\n235:       return yield* unavailable('Outstanding Outbox work must finish or be explicitly reconciled before promotion');\n236:     }\n237:     return yield* Effect.void;\n238:   },\n239: );\n240: \n241: /** Polls committed drain progress without admitting any operation on the retired release. */\n242: export const isApplicationCompositionWorkDrained = Effect.fn('ApplicationCompositionAuthority.isWorkDrained')(\n243:   function* isApplicationCompositionWorkDrainedEffect(transaction: CoreTransaction, expectedRevision: string) {\n244:     yield* lockApplicationCompositionPublication(transaction);\n245:     const [authority] = yield* transaction\n246:       .select({ phase: applicationCompositionAuthority.phase, revision: applicationCompositionAuthority.revision })\n247:       .from(applicationCompositionAuthority)\n248:       .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n249:     if (authority?.revision !== expectedRevision || (authority.phase !== 'draining' && authority.phase !== 'sealed')) {\n250:       return yield* unavailable('Only the exact draining or sealed Application Composition can report drain progress');\n251:     }\n252:     const [work] = yield* transaction.execute<{ readonly blocked: boolean }>(\n253:       sql`select exists(select 1 from ${applicationCompositionDurableWork}) or exists(select 1 from ${outboxMessages} where ${outboxMessages.matchedAt} is null) or exists(select 1 from ${outboxDeliveries} where ${outboxDeliveries.status} <> 'done') as blocked`,\n254:       'objects',\n255:     );\n256:     if (work === undefined) {\n257:       return yield* unavailable('Application Composition drain progress is unavailable');\n258:     }\n259:     return !work.blocked;\n260:   },\n261: );\n262: \n263: /** Retires every old-release admission before schema migration, after old work has fully finished. */\n264: export const sealApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.seal')(\n265:   function* sealApplicationCompositionAuthorityEffect(transaction: CoreTransaction, expectedRevision: string) {\n266:     yield* lockApplicationCompositionPublication(transaction);\n267:     yield* requireDrainedWork(transaction);\n268:     const changed = yield* transaction\n269:       .update(applicationCompositionAuthority)\n270:       .set({ phase: 'sealed', updatedAt: sql`clock_timestamp()` })\n271:       .where(\n272:         and(\n273:           eq(applicationCompositionAuthority.authorityKey, 'active'),\n274:           eq(applicationCompositionAuthority.revision, expectedRevision),\n275:           eq(applicationCompositionAuthority.phase, 'draining'),\n276:         ),\n277:       )\n278:       .returning({ revision: applicationCompositionAuthority.revision })\n279:       .pipe(Effect.mapError((cause) => unavailable('Application Composition sealing is unavailable', cause)));\n280:     if (changed.length !== 1) {"
+        },
+        {
+          "path": "app/verticals/party-registry/src/workers/index.ts",
+          "symbol": "registered executePrivacyMeasureWorker",
+          "lines": [
+            1,
+            41
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/index.ts#L1-L41",
+          "excerpt": "1: import type { AnyOutboxWorkerRegistration } from '@app/core-runtime';\n2: \n3: // <generated-outbox-worker-imports>\n4: import { executePrivacyMeasureWorker } from './execute-privacy-measure.worker.ts';\n5: import { projectContactPointAddedToSearchWorker } from './project-contact-point-added-to-search.worker.ts';\n6: import { projectContactPointEndedToSearchWorker } from './project-contact-point-ended-to-search.worker.ts';\n7: import { projectContactPointUpdatedToSearchWorker } from './project-contact-point-updated-to-search.worker.ts';\n8: import { projectCounterpartyCreatedToSearchWorker } from './project-counterparty-created-to-search.worker.ts';\n9: import { projectCounterpartyRoleAddedToSearchWorker } from './project-counterparty-role-added-to-search.worker.ts';\n10: import { projectCounterpartyRoleEndedToSearchWorker } from './project-counterparty-role-ended-to-search.worker.ts';\n11: import { projectOfficialIdentifierAddedToSearchWorker } from './project-official-identifier-added-to-search.worker.ts';\n12: import { projectOfficialIdentifierEndedToSearchWorker } from './project-official-identifier-ended-to-search.worker.ts';\n13: import { projectOfficialIdentifierUpdatedToSearchWorker } from './project-official-identifier-updated-to-search.worker.ts';\n14: import { projectPartyArchivedToSearchWorker } from './project-party-archived-to-search.worker.ts';\n15: import { projectPartyCreatedToSearchWorker } from './project-party-created-to-search.worker.ts';\n16: import { projectPartyFactCorrectedToSearchWorker } from './project-party-fact-corrected-to-search.worker.ts';\n17: import { projectPartyUnarchivedToSearchWorker } from './project-party-unarchived-to-search.worker.ts';\n18: import { projectPartyUpdatedToSearchWorker } from './project-party-updated-to-search.worker.ts';\n19: import { rebuildSearchWorker } from './rebuild-search.worker.ts';\n20: // </generated-outbox-worker-imports>\n21: \n22: export const outboxWorkers = Object.freeze([\n23:   // <generated-outbox-worker-registrations>\n24:   executePrivacyMeasureWorker,\n25:   projectContactPointAddedToSearchWorker,\n26:   projectContactPointEndedToSearchWorker,\n27:   projectContactPointUpdatedToSearchWorker,\n28:   projectCounterpartyCreatedToSearchWorker,\n29:   projectCounterpartyRoleAddedToSearchWorker,\n30:   projectCounterpartyRoleEndedToSearchWorker,\n31:   projectOfficialIdentifierAddedToSearchWorker,\n32:   projectOfficialIdentifierEndedToSearchWorker,\n33:   projectOfficialIdentifierUpdatedToSearchWorker,\n34:   projectPartyArchivedToSearchWorker,\n35:   projectPartyCreatedToSearchWorker,\n36:   projectPartyFactCorrectedToSearchWorker,\n37:   projectPartyUnarchivedToSearchWorker,\n38:   projectPartyUpdatedToSearchWorker,\n39:   rebuildSearchWorker,\n40:   // </generated-outbox-worker-registrations>\n41: ]) satisfies readonly AnyOutboxWorkerRegistration[];"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/src/workers/index.ts",
+          "symbol": "registered executePrivacyMeasureWorker",
+          "lines": [
+            1,
+            27
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/index.ts#L1-L27",
+          "excerpt": "1: import type { AnyOutboxWorkerRegistration } from '@app/core-runtime';\n2: \n3: // <generated-outbox-worker-imports>\n4: import { executePrivacyMeasureWorker } from './execute-privacy-measure.worker.ts';\n5: import { reconcileCounterpartyAccessAdministratorBootstrapAuthorizationMutationWorker } from './reconcile-counterparty-access-administrator-bootstrap-authorization-mutation.worker.ts';\n6: import { reconcileCounterpartyAccessGrantAuthorizationMutationWorker } from './reconcile-counterparty-access-grant-authorization-mutation.worker.ts';\n7: import { reconcileCounterpartyAccessInvitationClaimAuthorizationMutationWorker } from './reconcile-counterparty-access-invitation-claim-authorization-mutation.worker.ts';\n8: import { reconcileCounterpartyAccessRevokeAuthorizationMutationWorker } from './reconcile-counterparty-access-revoke-authorization-mutation.worker.ts';\n9: import { reconcilePartyMergeWorker } from './reconcile-party-merge.worker.ts';\n10: import { reconcileRetailPortalProfileBindingActivationAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-activation-authorization-mutation.worker.ts';\n11: import { reconcileRetailPortalProfileBindingRecoveryAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-recovery-authorization-mutation.worker.ts';\n12: import { reconcileRetailPortalProfileBindingRevocationAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-revocation-authorization-mutation.worker.ts';\n13: // </generated-outbox-worker-imports>\n14: \n15: export const outboxWorkers = Object.freeze([\n16:   // <generated-outbox-worker-registrations>\n17:   executePrivacyMeasureWorker,\n18:   reconcileCounterpartyAccessAdministratorBootstrapAuthorizationMutationWorker,\n19:   reconcileCounterpartyAccessGrantAuthorizationMutationWorker,\n20:   reconcileCounterpartyAccessInvitationClaimAuthorizationMutationWorker,\n21:   reconcileCounterpartyAccessRevokeAuthorizationMutationWorker,\n22:   reconcilePartyMergeWorker,\n23:   reconcileRetailPortalProfileBindingActivationAuthorizationMutationWorker,\n24:   reconcileRetailPortalProfileBindingRecoveryAuthorizationMutationWorker,\n25:   reconcileRetailPortalProfileBindingRevocationAuthorizationMutationWorker,\n26:   // </generated-outbox-worker-registrations>\n27: ]) satisfies readonly AnyOutboxWorkerRegistration[];"
+        },
+        {
+          "path": "app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts",
+          "symbol": "handleExecutePrivacyMeasure",
+          "lines": [
+            56,
+            92
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts#L56-L92",
+          "excerpt": "56: export const handleExecutePrivacyMeasure = Effect.fn('PartyExecutePrivacyMeasureWorker.handle')(function* handle(\n57:   payload: OutboxPayload,\n58:   context: OutboxWorkerHandlerContext,\n59: ) {\n60:   if (payload.handoff.owningCapability !== OWNER) {\n61:     return yield* Effect.void;\n62:   }\n63:   if (!contextIsExact(payload, context)) {\n64:     return yield* invalid('Core delivery evidence does not match this owner handoff');\n65:   }\n66:   const refs = payload.handoff.resourceRefs.map(parseOwnerResourceRef);\n67:   const legalEntityId = refs[0]?.legalEntityId;\n68:   if (\n69:     legalEntityId === undefined ||\n70:     refs.some((ref) => ref === undefined || ref.moduleId !== OWNER || ref.legalEntityId !== legalEntityId)\n71:   ) {\n72:     return yield* invalid('Owner scope is INDETERMINATE because resource references do not identify one Legal Entity');\n73:   }\n74:   const gateway = yield* PrivacyMeasureOwnerGateway;\n75:   const correlation = context.correlationId ?? context.messageId;\n76:   const fingerprint = fingerprintPrivacyMeasureHandoff(payload.handoff);\n77:   const receipt = yield* gateway.load(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n78:   let outcome: OwnerExecutionOutcome;\n79:   if (Option.isNone(receipt)) {\n80:     outcome = yield* gateway.execute(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n81:   } else {\n82:     const { handoffFingerprint, outcome: durableOutcome } = receipt.value;\n83:     if (handoffFingerprint !== fingerprint) {\n84:       return yield* conflict('The durable owner receipt is bound to a different handoff');\n85:     }\n86:     outcome = durableOutcome;\n87:   }\n88:   if (!outcomeMatches(payload, outcome)) {\n89:     return yield* conflict('The owner outcome does not exactly partition the approved resource scope');\n90:   }\n91:   yield* gateway.report(outcome, legalEntityId, correlation, context.compositionRevision);\n92:   return yield* Effect.void;"
+        },
+        {
+          "path": "app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts",
+          "symbol": "credential/load/execute/report public HTTP calls",
+          "lines": [
+            89,
+            142
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts#L89-L142",
+          "excerpt": "89:   const credential = (\n90:     audience: 'party-registry' | 'privacy',\n91:     legalEntityId: string,\n92:     correlation: string,\n93:     compositionRevision: string,\n94:   ) =>\n95:     issueApiKeyGatewayContext(\n96:       { audience, legalEntityId, compositionRevision },\n97:       { apiKey: configured.apiKey, baseUrl: configured.shellBaseUrl, requestCorrelation: correlation },\n98:     ).pipe(\n99:       Effect.map(({ token }) => `Bearer ${token}`),\n100:       Effect.mapError((cause) => workerFailure(cause, 'Credential issuance')),\n101:     );\n102:   return {\n103:     execute: (handoff, legalEntityId, correlation, compositionRevision) =>\n104:       credential('party-registry', legalEntityId, correlation, compositionRevision).pipe(\n105:         Effect.flatMap((authorization) =>\n106:           executeExecutePrivacyMeasureWithAuthorization({ handoff }, authorization, correlation, {\n107:             baseUrl: configured.ownerBaseUrl,\n108:             compositionRevision,\n109:             idempotencyKey: handoff.idempotencyKey,\n110:           }),\n111:         ),\n112:         Effect.mapError((cause) => workerFailure(cause, 'Party Registry Privacy Measure Action')),\n113:       ),\n114:     load: (handoff, legalEntityId, correlation, compositionRevision) =>\n115:       credential('party-registry', legalEntityId, correlation, compositionRevision).pipe(\n116:         Effect.flatMap((authorization) =>\n117:           executePrivacyMeasureExecutionWithAuthorization(\n118:             { idempotencyKey: handoff.idempotencyKey },\n119:             authorization,\n120:             correlation,\n121:             { baseUrl: configured.ownerBaseUrl, compositionRevision },\n122:           ),\n123:         ),\n124:         Effect.mapError((cause) => workerFailure(cause, 'Party Registry receipt read')),\n125:       ),\n126:     report: (outcome, legalEntityId, correlation, compositionRevision) =>\n127:       credential('privacy', legalEntityId, correlation, compositionRevision).pipe(\n128:         Effect.flatMap((authorization) =>\n129:           executeRecordOwnerExecutionOutcomeWithAuthorization(\n130:             { request: { attempt: outcome.attempt, measureId: outcome.measureId, taskId: outcome.taskId } },\n131:             authorization,\n132:             correlation,\n133:             {\n134:               baseUrl: configured.privacyBaseUrl,\n135:               compositionRevision,\n136:               idempotencyKey: reportIdempotencyKey(outcome),\n137:             },\n138:           ),\n139:         ),\n140:         Effect.asVoid,\n141:         Effect.catchIf(isAlreadyRecorded, () => Effect.void),\n142:         Effect.mapError((cause) => workerFailure(cause, 'Privacy owner-outcome recording')),"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts",
+          "symbol": "credential/load/execute/report public HTTP calls",
+          "lines": [
+            91,
+            144
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts#L91-L144",
+          "excerpt": "91:   const credential = (\n92:     audience: 'commerce-customer-context' | 'privacy',\n93:     legalEntityId: string,\n94:     correlation: string,\n95:     compositionRevision: string,\n96:   ) =>\n97:     issueApiKeyGatewayContext(\n98:       { audience, compositionRevision, legalEntityId },\n99:       { apiKey: configured.apiKey, baseUrl: configured.shellBaseUrl, requestCorrelation: correlation },\n100:     ).pipe(\n101:       Effect.map(({ token }) => `Bearer ${token}`),\n102:       Effect.mapError((cause) => workerFailure(cause, 'Credential issuance')),\n103:     );\n104:   return {\n105:     execute: (handoff, legalEntityId, correlation, compositionRevision) =>\n106:       credential('commerce-customer-context', legalEntityId, correlation, compositionRevision).pipe(\n107:         Effect.flatMap((authorization) =>\n108:           executeExecutePrivacyMeasureWithAuthorization({ handoff }, authorization, correlation, {\n109:             baseUrl: configured.ownerBaseUrl,\n110:             compositionRevision,\n111:             idempotencyKey: handoff.idempotencyKey,\n112:           }),\n113:         ),\n114:         Effect.mapError((cause) => workerFailure(cause, 'Commerce Privacy Measure Action')),\n115:       ),\n116:     load: (handoff, legalEntityId, correlation, compositionRevision) =>\n117:       credential('commerce-customer-context', legalEntityId, correlation, compositionRevision).pipe(\n118:         Effect.flatMap((authorization) =>\n119:           executePrivacyMeasureExecutionWithAuthorization(\n120:             { idempotencyKey: handoff.idempotencyKey },\n121:             authorization,\n122:             correlation,\n123:             { baseUrl: configured.ownerBaseUrl, compositionRevision },\n124:           ),\n125:         ),\n126:         Effect.mapError((cause) => workerFailure(cause, 'Commerce receipt read')),\n127:       ),\n128:     report: (outcome, legalEntityId, correlation, compositionRevision) =>\n129:       credential('privacy', legalEntityId, correlation, compositionRevision).pipe(\n130:         Effect.flatMap((authorization) =>\n131:           executeRecordOwnerExecutionOutcomeWithAuthorization(\n132:             { request: { attempt: outcome.attempt, measureId: outcome.measureId, taskId: outcome.taskId } },\n133:             authorization,\n134:             correlation,\n135:             {\n136:               baseUrl: configured.privacyBaseUrl,\n137:               compositionRevision,\n138:               idempotencyKey: reportIdempotencyKey(outcome),\n139:             },\n140:           ),\n141:         ),\n142:         Effect.asVoid,\n143:         Effect.catchIf(isAlreadyRecorded, () => Effect.void),\n144:         Effect.mapError((cause) => workerFailure(cause, 'Privacy owner-outcome recording')),"
+        },
+        {
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "governedReadTransaction locks revision for read",
+          "lines": [
+            1565,
+            1584
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1565-L1584",
+          "excerpt": "1565:     if (compositionRevision === undefined) {\n1566:       return yield* executeTrustedRead(database.executor);\n1567:     }\n1568:     const governedExit = yield* database.executor\n1569:       .transaction(\n1570:         Effect.fn('ReadRuntime.governedReadTransaction')(function* governedReadTransaction(\n1571:           transaction: CoreTransaction,\n1572:         ) {\n1573:           yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'read').pipe(\n1574:             Effect.mapError((cause) =>\n1575:               preserveFailureCause(\n1576:                 new ReadHandlerUnavailable({\n1577:                   code: 'read_handler_unavailable',\n1578:                   reason: 'The approved Application Composition no longer admits this Read',\n1579:                 }),\n1580:                 cause,\n1581:               ),\n1582:             ),\n1583:           );\n1584:           const executionExit = yield* Effect.exit(executeTrustedRead(transaction));"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "executeTransaction locks revision for write",
+          "lines": [
+            1787,
+            1802
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1787-L1802",
+          "excerpt": "1787:           ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>,\n1788:           ActionCoreError | DomainErrorSchema['Type'],\n1789:           HandlerRequirements\n1790:         > = Effect.fn('ActionRuntime.transaction')(function* executeTransaction(drizzleTransaction: CoreTransaction) {\n1791:           yield* lockCompositionAuthority(drizzleTransaction, admittedCompositionRevision, 'write').pipe(\n1792:             Effect.mapError((cause) =>\n1793:               createActionTransactionErrorWithCause(\n1794:                 {\n1795:                   code: 'action_transaction_failed',\n1796:                   reason: 'The approved Application Composition no longer admits owner writes',\n1797:                 },\n1798:                 cause,\n1799:               ),\n1800:             ),\n1801:           );\n1802:           notifyStage('composition_authority_locked');"
+        },
+        {
+          "path": "app/packages/core-runtime/src/outbox/repository.ts",
+          "symbol": "claimNext worker admission",
+          "lines": [
+            134,
+            150
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/outbox/repository.ts#L134-L150",
+          "excerpt": "134:   claimNext: (registrations, claimOwner, now, compositionRevision) => {\n135:     if (registrations.length === 0) {\n136:       return Effect.succeedNone;\n137:     }\n138:     const byWorkerKey = new Map(registrations.map((registration) => [registration.descriptor.workerKey, registration]));\n139:     return executor\n140:       .transaction(\n141:         Effect.fn('claimNextEffect')(function* claimNextEffect(transaction: CoreTransaction) {\n142:           yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'worker');\n143:           const candidates = yield* transaction\n144:             .select({\n145:               actionInvocationId: domainEvents.actionInvocationId,\n146:               attemptsCount: outboxDeliveries.attemptsCount,\n147:               consumerModuleKey: outboxDeliveries.consumerModuleKey,\n148:               deliveryId: outboxDeliveries.outboxDeliveryId,\n149:               domainEventId: domainEvents.domainEventId,\n150:               messageId: outboxMessages.outboxMessageId,"
+        },
+        {
+          "path": "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+          "symbol": "dispatchMeasure and committed self event/outbox",
+          "lines": [
+            42,
+            58
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts#L42-L58",
+          "excerpt": "42:     const result = yield* context.services.dispatchMeasure(\n43:       scope.tenantId,\n44:       scope.legalEntityId,\n45:       context.actionInvocationId,\n46:       payload.handoff,\n47:     );\n48:     const eventPayload = { handoff: result };\n49:     const event = yield* context.addDomainEvent({\n50:       eventType: 'privacy.measure.dispatched',\n51:       payloadJson: eventPayload,\n52:       producerModuleKey: MODULE_KEY,\n53:       subjectModuleKey: MODULE_KEY,\n54:       subjectResourceId: result.measureId,\n55:       subjectResourceType: 'privacy.core.privacy-measure',\n56:     });\n57:     yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n58:     return yield* completePrivacyAction(context, 'dispatch-privacy-measure', result.measureId, result);"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+          "symbol": "only owner track_application_composition_durable_work hooks",
+          "lines": [
+            70,
+            100
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql#L70-L100",
+          "excerpt": "70:       RAISE EXCEPTION 'Enrollment cannot finish while an owner operation needs reconciliation' USING ERRCODE = '55000';\n71:     END IF;\n72:     work_id := 'enrollment-attempt:' || NEW.tenant_id || ':' || NEW.portal_enrollment_attempt_id;\n73:     pending := NEW.state NOT IN ('COMPLETE', 'TERMINATED');\n74:     -- The Attempt conservatively accounts for every child owner effect until the native\n75:     -- terminal guard above proves that no unresolved operation or live claim remains.\n76:     -- Closing new durable admission must still allow its existing owner transitions.\n77:     PERFORM core.track_application_composition_durable_work(\n78:       'commerce.customer-context', expected_revision, work_id, pending\n79:     );\n80:   ELSE\n81:     pending := NEW.status IN ('IN_PROGRESS', 'INDETERMINATE', 'RECONCILIATION_REQUIRED')\n82:       OR (NEW.status = 'FAILED' AND NEW.failure_code = 'owner_reconciliation_required')\n83:       OR coalesce(NEW.lease_expires_at > clock_timestamp(), false);\n84:     IF pending AND attempt_state IN ('COMPLETE', 'TERMINATED') THEN\n85:       RAISE EXCEPTION 'A terminal Enrollment Attempt cannot create unresolved owner work' USING ERRCODE = '55000';\n86:     END IF;\n87:   END IF;\n88:   RETURN NEW;\n89: END;\n90: $function$;\n91: --> statement-breakpoint\n92: REVOKE ALL ON FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"() FROM PUBLIC, ontos_runtime;\n93: --> statement-breakpoint\n94: CREATE TRIGGER \"ccc_portal_enrollment_attempts_composition_fence\"\n95: BEFORE INSERT OR UPDATE ON \"commerce_customer_context\".\"portal_enrollment_attempts\"\n96: FOR EACH ROW EXECUTE FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"();\n97: --> statement-breakpoint\n98: CREATE TRIGGER \"ccc_portal_enrollment_owner_operations_composition_fence\"\n99: BEFORE INSERT OR UPDATE ON \"commerce_customer_context\".\"portal_enrollment_owner_operations\"\n100: FOR EACH ROW EXECUTE FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"();"
+        },
+        {
+          "path": "app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts",
+          "symbol": "routine-based worker draining test is not public BFF flow",
+          "lines": [
+            77,
+            118
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts#L77-L118",
+          "excerpt": "77: it.effect('permits already approved Workers to finish owner effects while the release drains', () =>\n78:   Effect.gen(function* finishDrainingWorkerScopes() {\n79:     const statements: string[] = [];\n80:     const database = yield* makeTestDatabase((statement) => {\n81:       statements.push(statement);\n82:       if (statement.includes(\"current_setting('transaction_isolation')\")) {\n83:         return Effect.succeed([{ isolation: 'read committed' }]);\n84:       }\n85:       if (statement.includes('from \"core\".\"application_composition_authority\"')) {\n86:         return Effect.succeed([{ phase: 'draining', revision, subscriptionsJson: [], unexpired: true }]);\n87:       }\n88:       if (statement.includes('set_config')) {\n89:         return Effect.succeed([\n90:           {\n91:             legal_entity_id: statement.includes(\"set_config('ontos.legal_entity_id', '', true)\") ? '' : legalEntityId,\n92:             tenant_id: tenantId,\n93:           },\n94:         ]);\n95:       }\n96:       if (statement.includes('from \"core\".\"legal_entities\"')) {\n97:         return Effect.succeed([{ legalEntityId, status: 'active', tenantId }]);\n98:       }\n99:       return Effect.succeed(statement.includes('from \"core\".\"tenants\"') ? [{ status: 'active', tenantId }] : []);\n100:     });\n101:     let callbacks = 0;\n102:     const owner = (scope: { readonly tenantId: string }) =>\n103:       Effect.sync(() => {\n104:         expect(scope.tenantId).toBe(tenantId);\n105:         callbacks += 1;\n106:       });\n107:     const services = yield* Layer.build(\n108:       OutboxWorkerTenantScopeLive.pipe(Layer.provide(Layer.succeed(CoreDatabase, { executor: database }))),\n109:     );\n110:     yield* Context.get(services, OutboxWorkerTenantScope).run(\n111:       attestOutboxWorkerHandlerContext({ ...context, legalEntityScope: 'forbidden' }),\n112:       owner,\n113:     );\n114:     yield* makeOutboxWorkerLegalEntityScopeFanout(\n115:       makePostgresOutboxWorkerLegalEntityScopeBackend({ executor: database }),\n116:     ).forEachScope(attestOutboxWorkerHandlerContext({ ...context, legalEntityScope: 'required' }), owner);\n117:     expect(callbacks).toBe(2);\n118:     expect(statements.filter((statement) => statement.includes('pg_advisory_xact_lock_shared'))).toHaveLength(2);"
+        },
+        {
+          "path": "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+          "symbol": "load exact owner receipt / replay fingerprint",
+          "lines": [
+            94,
+            126
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/privacy-measure-execution.service.ts#L94-L126",
+          "excerpt": "94:   const load: PrivacyMeasureExecutionService['load'] = (idempotencyKey) =>\n95:     transaction\n96:       .select({\n97:         actionInvocationId: privacyMeasureExecutions.actionInvocationId,\n98:         handoffFingerprint: privacyMeasureExecutions.handoffFingerprint,\n99:         outcome: privacyMeasureExecutions.outcome,\n100:       })\n101:       .from(privacyMeasureExecutions)\n102:       .where(\n103:         and(\n104:           eq(privacyMeasureExecutions.tenantId, scope.tenantId),\n105:           eq(privacyMeasureExecutions.legalEntityId, legalEntityId),\n106:           eq(privacyMeasureExecutions.idempotencyKey, idempotencyKey),\n107:         ),\n108:       )\n109:       .limit(1)\n110:       .pipe(\n111:         Effect.map((rows) => Option.fromUndefinedOr(rows[0])),\n112:         Effect.mapError(persistenceUnavailable),\n113:       );\n114: \n115:   const execute: PrivacyMeasureExecutionService['execute'] = Effect.fn('PartyPrivacyMeasureExecution.execute')(\n116:     function* executePrivacyMeasure(handoff, actionInvocationId) {\n117:       const fingerprint = fingerprintPrivacyMeasureHandoff(handoff);\n118:       const prior = yield* load(handoff.idempotencyKey);\n119:       if (Option.isSome(prior)) {\n120:         if (prior.value.handoffFingerprint !== fingerprint) {\n121:           return yield* rejected(\n122:             'PRIVACY_MEASURE_IDEMPOTENCY_CONFLICT',\n123:             'The idempotency identity is already bound to a different Privacy Measure handoff',\n124:             false,\n125:           );\n126:         }"
+        },
+        {
+          "path": "app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql",
+          "symbol": "immutable owner receipt idempotency schema",
+          "lines": [
+            1,
+            24
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql#L1-L24",
+          "excerpt": "1: CREATE TABLE \"party\".\"privacy_measure_executions\" (\n2: \t\"outcome_id\" uuid PRIMARY KEY,\n3: \t\"tenant_id\" uuid NOT NULL,\n4: \t\"legal_entity_id\" uuid NOT NULL,\n5: \t\"measure_id\" text NOT NULL,\n6: \t\"task_id\" text NOT NULL,\n7: \t\"owning_capability\" text NOT NULL,\n8: \t\"idempotency_key\" text NOT NULL,\n9: \t\"source_decision_ref\" text NOT NULL,\n10: \t\"source_decision_revision\" integer NOT NULL,\n11: \t\"handoff_fingerprint\" text NOT NULL,\n12: \t\"handoff\" jsonb NOT NULL,\n13: \t\"outcome\" jsonb NOT NULL,\n14: \t\"action_invocation_id\" uuid NOT NULL,\n15: \t\"actor_principal_id\" uuid NOT NULL,\n16: \t\"occurred_at\" timestamp with time zone NOT NULL,\n17: \t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n18: \tCONSTRAINT \"party_privacy_measure_executions_scope_outcome_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"outcome_id\"),\n19: \tCONSTRAINT \"party_privacy_measure_executions_idempotency_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"idempotency_key\"),\n20: \tCONSTRAINT \"party_privacy_measure_executions_measure_owner_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"measure_id\",\"owning_capability\"),\n21: \tCONSTRAINT \"party_privacy_measure_executions_revision_ck\" CHECK (\"source_decision_revision\" > 0),\n22: \tCONSTRAINT \"party_privacy_measure_executions_handoff_ck\" CHECK (jsonb_typeof(\"handoff\") = 'object'),\n23: \tCONSTRAINT \"party_privacy_measure_executions_outcome_ck\" CHECK (jsonb_typeof(\"outcome\") = 'object'),\n24: \tCONSTRAINT \"party_privacy_measure_executions_fingerprint_ck\" CHECK (\"handoff_fingerprint\" ~ '^[a-f0-9]{64}$')"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql",
+          "symbol": "scoped SQL receipt read/insert exact business identity",
+          "lines": [
+            137,
+            193
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql#L137-L193",
+          "excerpt": "137:   p_tenant_id uuid,\n138:   p_legal_entity_id uuid,\n139:   p_idempotency_key text\n140: ) RETURNS TABLE(action_invocation_id uuid, handoff_fingerprint text, outcome jsonb)\n141: LANGUAGE plpgsql\n142: SECURITY DEFINER\n143: SET search_path = pg_catalog, commerce_customer_context, pg_temp\n144: AS $routine$\n145: BEGIN\n146:   PERFORM assert_profile_operation_scope(p_tenant_id, p_legal_entity_id);\n147:   RETURN QUERY\n148:   SELECT execution.action_invocation_id, execution.handoff_fingerprint, execution.outcome\n149:   FROM privacy_measure_executions execution\n150:   WHERE execution.tenant_id = p_tenant_id AND execution.legal_entity_id = p_legal_entity_id\n151:     AND execution.idempotency_key = p_idempotency_key\n152:   LIMIT 1;\n153: END\n154: $routine$;\n155: --> statement-breakpoint\n156: CREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"record_privacy_measure_execution\"(\n157:   p_tenant_id uuid,\n158:   p_legal_entity_id uuid,\n159:   p_outcome_id uuid,\n160:   p_measure_id text,\n161:   p_task_id text,\n162:   p_owning_capability text,\n163:   p_idempotency_key text,\n164:   p_source_decision_ref text,\n165:   p_source_decision_revision integer,\n166:   p_handoff_fingerprint text,\n167:   p_handoff jsonb,\n168:   p_outcome jsonb,\n169:   p_action_invocation_id uuid,\n170:   p_actor_principal_id uuid,\n171:   p_occurred_at timestamptz\n172: ) RETURNS TABLE(action_invocation_id uuid, handoff_fingerprint text, outcome jsonb)\n173: LANGUAGE plpgsql\n174: SECURITY DEFINER\n175: SET search_path = pg_catalog, commerce_customer_context, pg_temp\n176: AS $routine$\n177: BEGIN\n178:   PERFORM assert_profile_operation_scope(p_tenant_id, p_legal_entity_id);\n179:   INSERT INTO privacy_measure_executions(\n180:     outcome_id, tenant_id, legal_entity_id, measure_id, task_id, owning_capability,\n181:     idempotency_key, source_decision_ref, source_decision_revision, handoff_fingerprint,\n182:     handoff, outcome, action_invocation_id, actor_principal_id, occurred_at, recorded_at\n183:   ) VALUES (\n184:     p_outcome_id, p_tenant_id, p_legal_entity_id, p_measure_id, p_task_id, p_owning_capability,\n185:     p_idempotency_key, p_source_decision_ref, p_source_decision_revision, p_handoff_fingerprint,\n186:     p_handoff, p_outcome, p_action_invocation_id, p_actor_principal_id, p_occurred_at, p_occurred_at\n187:   ) ON CONFLICT (tenant_id, legal_entity_id, idempotency_key) DO NOTHING;\n188:   RETURN QUERY\n189:   SELECT execution.action_invocation_id, execution.handoff_fingerprint, execution.outcome\n190:   FROM privacy_measure_executions execution\n191:   WHERE execution.tenant_id = p_tenant_id AND execution.legal_entity_id = p_legal_entity_id\n192:     AND execution.idempotency_key = p_idempotency_key\n193:   LIMIT 1;"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/src/workers/execute-privacy-measure.worker.ts",
+          "symbol": "handleExecutePrivacyMeasure",
+          "lines": [
+            58,
+            94
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/execute-privacy-measure.worker.ts#L58-L94",
+          "excerpt": "58: export const handleExecutePrivacyMeasure = Effect.fn('CommerceExecutePrivacyMeasureWorker.handle')(function* handle(\n59:   payload: OutboxPayload,\n60:   context: OutboxWorkerHandlerContext,\n61: ) {\n62:   if (payload.handoff.owningCapability !== OWNER) {\n63:     return yield* Effect.void;\n64:   }\n65:   if (!contextIsExact(payload, context)) {\n66:     return yield* invalid('Core delivery evidence does not match this owner handoff');\n67:   }\n68:   const refs = payload.handoff.resourceRefs.map(parseOwnerResourceRef);\n69:   const legalEntityId = refs[0]?.legalEntityId;\n70:   if (\n71:     legalEntityId === undefined ||\n72:     refs.some((ref) => ref === undefined || ref.moduleId !== OWNER || ref.legalEntityId !== legalEntityId)\n73:   ) {\n74:     return yield* invalid('Owner scope is INDETERMINATE because resource references do not identify one Legal Entity');\n75:   }\n76:   const gateway = yield* PrivacyMeasureOwnerGateway;\n77:   const correlation = context.correlationId ?? context.messageId;\n78:   const fingerprint = fingerprintPrivacyMeasureHandoff(payload.handoff);\n79:   const receipt = yield* gateway.load(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n80:   let outcome: OwnerExecutionOutcome;\n81:   if (Option.isNone(receipt)) {\n82:     outcome = yield* gateway.execute(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n83:   } else {\n84:     const { handoffFingerprint, outcome: durableOutcome } = receipt.value;\n85:     if (handoffFingerprint !== fingerprint) {\n86:       return yield* conflict('The durable owner receipt is bound to a different handoff');\n87:     }\n88:     outcome = durableOutcome;\n89:   }\n90:   if (!outcomeMatches(payload, outcome)) {\n91:     return yield* conflict('The owner outcome does not exactly partition the approved resource scope');\n92:   }\n93:   yield* gateway.report(outcome, legalEntityId, correlation, context.compositionRevision);\n94:   return yield* Effect.void;"
+        },
+        {
+          "path": "app/verticals/party-registry/api/privacy-measure-execution-read-server.ts",
+          "symbol": "privacyMeasureExecutionReadApiLive",
+          "lines": [
+            30,
+            42
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/privacy-measure-execution-read-server.ts#L30-L42",
+          "excerpt": "30: export const privacyMeasureExecutionReadApiLive = HttpApiBuilder.group(\n31:   partyRegistryApi,\n32:   'privacyMeasureExecution',\n33:   (handlers) =>\n34:     handlers.handle(\n35:       'execute',\n36:       makeGovernedReadHttpHandler({\n37:         authenticatePrincipal: authenticateOperationPrincipal,\n38:         problems,\n39:         registration: privacyMeasureExecutionRead,\n40:       }),\n41:     ),\n42: );"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/api/privacy-measure-execution-read-server.ts",
+          "symbol": "privacyMeasureExecutionReadApiLive",
+          "lines": [
+            30,
+            42
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/privacy-measure-execution-read-server.ts#L30-L42",
+          "excerpt": "30: export const privacyMeasureExecutionReadApiLive = HttpApiBuilder.group(\n31:   commerceCustomerContextApi,\n32:   'privacyMeasureExecution',\n33:   (handlers) =>\n34:     handlers.handle(\n35:       'execute',\n36:       makeGovernedReadHttpHandler({\n37:         authenticatePrincipal: authenticateOperationPrincipal,\n38:         problems,\n39:         registration: privacyMeasureExecutionRead,\n40:       }),\n41:     ),\n42: );"
+        },
+        {
+          "path": "app/packages/gateway-principal-verifier/src/server.ts",
+          "symbol": "verifyAndRedeem",
+          "lines": [
+            532,
+            550
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/gateway-principal-verifier/src/server.ts#L532-L550",
+          "excerpt": "532:     return verifyPrincipal(authorization, options).pipe(\n533:       Effect.tap(({ expiresAtEpochSeconds, issuer, jti }) =>\n534:         options.redemption\n535:           .consume({\n536:             audience: expectedAudience,\n537:             expiresAtEpochSeconds,\n538:             issuer,\n539:             jti,\n540:           })\n541:           .pipe(\n542:             Effect.catchTags({\n543:               GatewayAssertionRedemptionUnavailableError: mapRedemptionUnavailable,\n544:               GatewayAssertionReplayError: mapRedemptionReplay,\n545:             }),\n546:           ),\n547:       ),\n548:       Effect.map(({ compositionRevision, principal }) =>\n549:         trustVerifiedGatewayPrincipalContext(principal, compositionRevision),\n550:       ),"
+        },
+        {
+          "path": "app/packages/core-runtime/src/auth/system-principal-context-provenance.ts",
+          "symbol": "readVerifiedGatewayCompositionRevision",
+          "lines": [
+            119,
+            142
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/system-principal-context-provenance.ts#L119-L142",
+          "excerpt": "119: /** Marks a context only after an audience-bound gateway assertion has been verified and redeemed. */\n120: export const trustVerifiedGatewayPrincipalContext = <Context extends TrustedPrincipalContext>(\n121:   context: Context,\n122:   compositionRevision: string,\n123: ): Context => {\n124:   if (!Schema.is(CompositionRevisionSchema)(compositionRevision)) {\n125:     return failProvenanceInvariant('Verified gateway provenance requires its signed composition revision');\n126:   }\n127:   return Object.freeze(\n128:     attachPrincipalContextProvenance(context, redeemedGatewayProvenance, undefined, compositionRevision),\n129:   );\n130: };\n131: \n132: /** Returns only the revision carried by this exact verified and redeemed context. */\n133: export const readVerifiedGatewayCompositionRevision = <Context>(context: Context): string | undefined => {\n134:   if (\n135:     !Schema.is(TrustedPrincipalContextSchema)(context) ||\n136:     !Schema.is(PrincipalContextProvenanceCarrierSchema)(context)\n137:   ) {\n138:     return undefined;\n139:   }\n140:   const revision = context[provenanceAccessProperty]?.(context, redeemedGatewayProvenance);\n141:   return Schema.is(CompositionRevisionSchema)(revision) ? revision : undefined;\n142: };"
+        },
+        {
+          "path": "app/packages/core-runtime/src/modules/runtime-registration.ts",
+          "symbol": "describe runtime outboxSubscriptions",
+          "lines": [
+            208,
+            226
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/runtime-registration.ts#L208-L226",
+          "excerpt": "208:     moduleId: registration.moduleId,\n209:     outboxSubscriptions: Object.freeze(\n210:       runtime.outboxWorkers\n211:         .map(({ descriptor }) =>\n212:           Object.freeze({\n213:             consumerModuleKey: descriptor.consumerModuleKey,\n214:             entrypoint: Object.freeze({\n215:               ...descriptor.entrypoint,\n216:               authorization: Object.freeze({\n217:                 kind: 'owner_local_background' as const,\n218:               }),\n219:             }),\n220:             producerModuleKey: descriptor.producerModuleKey,\n221:             topic: descriptor.topic,\n222:             workerKey: descriptor.workerKey,\n223:           }),\n224:         )\n225:         .toSorted((left, right) => left.workerKey.localeCompare(right.workerKey)),\n226:     ),"
+        },
+        {
+          "path": "app/packages/core-runtime/src/modules/catalog.ts",
+          "symbol": "assembleInstalledModuleCatalog subscriptions",
+          "lines": [
+            146,
+            168
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/catalog.ts#L146-L168",
+          "excerpt": "146: const assembleInstalledModuleCatalog = (\n147:   contractsInput: readonly OntosModuleDeploymentContract[],\n148:   deploymentStatuses: readonly InstalledDeploymentStatus[],\n149: ): InstalledModuleCatalog => {\n150:   const byAppId = new Map(contractsInput.map((contract) => [contract.deployment.appId, contract] as const));\n151:   const byModuleId = new Map(contractsInput.map((contract) => [contract.manifest.module.id, contract] as const));\n152:   const outboxSubscriptions = Object.freeze(\n153:     contractsInput\n154:       .flatMap(({ runtime }) =>\n155:         runtime.outboxSubscriptions.map((subscription) =>\n156:           Object.freeze({\n157:             ...subscription,\n158:             entrypoint: Object.freeze({\n159:               ...subscription.entrypoint,\n160:               authorization: Object.freeze({\n161:                 ...subscription.entrypoint.authorization,\n162:               }),\n163:             }),\n164:           }),\n165:         ),\n166:       )\n167:       .toSorted((left, right) => left.workerKey.localeCompare(right.workerKey)),\n168:   );"
+        },
+        {
+          "path": "app/scripts/generate-ontos-module-contract.mts",
+          "symbol": "derive contract.runtime",
+          "lines": [
+            422,
+            447
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/generate-ontos-module-contract.mts#L422-L447",
+          "excerpt": "422:     const contract = {\n423:       deployment: {\n424:         appId,\n425:         buildMarker: releaseIdentity.buildMarker,\n426:       },\n427:       manifest: {\n428:         activation: owner.manifest.activation,\n429:         module: owner.manifest.module,\n430:         publicSurface: {\n431:           actions: safeRuntime.actions,\n432:           api: sorted(apiContracts, (left, right) => left.key.localeCompare(right.key)),\n433:           businessPermissions: owner.manifest.publicSurface.businessPermissions ?? [],\n434:           components: sorted(components, (left, right) => left.key.localeCompare(right.key)),\n435:           events: sorted(events, (left, right) => left.key.localeCompare(right.key)),\n436:           reports: owner.manifest.publicSurface.reports,\n437:           resourceTypes: owner.manifest.publicSurface.resourceTypes,\n438:           search: owner.manifest.publicSurface.search,\n439:           shellContributions: owner.manifest.publicSurface.shellContributions,\n440:         },\n441:       },\n442:       runtime: { outboxSubscriptions: safeRuntime.outboxSubscriptions },\n443:       schemaVersion: ONTOS_MODULE_CONTRACT_SCHEMA_VERSION,\n444:     } as const;\n445:     return yield* Schema.decodeUnknownEffect(OntosModuleDeploymentContractSchema, {\n446:       onExcessProperty: 'error',\n447:     })(contract).pipe(Effect.mapError((cause) => failure('derived OntOS module contract is invalid', cause)));"
+        },
+        {
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "symbol": "dispatchMeasure",
+          "lines": [
+            1940,
+            1975
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1940-L1975",
+          "excerpt": "1940:     dispatchMeasure: Effect.fn('PrivacyOperationPostgresRepository.dispatchMeasure')(\n1941:       function* dispatchMeasureEffect(tenantId, legalEntityId, _actionInvocationId, handoff) {\n1942:         yield* assertScope(tenantId, legalEntityId);\n1943:         const existing = yield* transaction\n1944:           .select({ record: privacyMeasureDispatches.handoffRecord })\n1945:           .from(privacyMeasureDispatches)\n1946:           .where(\n1947:             and(\n1948:               eq(privacyMeasureDispatches.tenantId, tenantId),\n1949:               eq(privacyMeasureDispatches.legalEntityId, legalEntityId),\n1950:               eq(privacyMeasureDispatches.idempotencyKey, handoff.idempotencyKey),\n1951:             ),\n1952:           )\n1953:           .limit(1)\n1954:           .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure dispatch could not be loaded', cause)));\n1955:         const replay = existing.at(0);\n1956:         if (replay !== undefined) {\n1957:           const previous = yield* decode(PrivacyMeasureHandoffSchema, replay.record, 'Privacy Measure Handoff');\n1958:           return Schema.toEquivalence(PrivacyMeasureHandoffSchema)(previous, handoff)\n1959:             ? previous\n1960:             : yield* conflict('Privacy Measure idempotency conflict');\n1961:         }\n1962:         yield* transaction\n1963:           .insert(privacyMeasureDispatches)\n1964:           .values({\n1965:             handoffRecord: encode(PrivacyMeasureHandoffSchema, handoff),\n1966:             idempotencyKey: handoff.idempotencyKey,\n1967:             legalEntityId,\n1968:             measureId: handoff.measureId,\n1969:             status: 'RECEIVED',\n1970:             tenantId,\n1971:           })\n1972:           .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure could not be dispatched', cause)));\n1973:         return handoff;\n1974:       },\n1975:     ),"
+        },
+        {
+          "path": "app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql",
+          "symbol": "track_application_composition_durable_work",
+          "lines": [
+            1,
+            49
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql#L1-L49",
+          "excerpt": "1: CREATE OR REPLACE FUNCTION core.track_application_composition_durable_work(\n2:   p_owner_module_key text,\n3:   p_original_revision text,\n4:   p_work_id text,\n5:   p_pending boolean\n6: ) RETURNS void\n7: LANGUAGE plpgsql\n8: SECURITY INVOKER\n9: SET search_path = pg_catalog, core\n10: AS $function$\n11: DECLARE\n12:   authority core.application_composition_authority%ROWTYPE;\n13: BEGIN\n14:   IF current_setting('transaction_isolation') <> 'read committed' THEN\n15:     RAISE EXCEPTION 'Application Composition durable work requires READ COMMITTED' USING ERRCODE = '55000';\n16:   END IF;\n17:   IF p_owner_module_key IS NULL OR p_owner_module_key !~ '^[a-z][a-z0-9]*([.-][a-z0-9]+)*$'\n18:      OR p_original_revision IS NULL OR p_original_revision !~ '^[a-f0-9]{64}$'\n19:      OR p_work_id IS NULL OR length(p_work_id) NOT BETWEEN 1 AND 500\n20:      OR p_pending IS NULL THEN\n21:     RAISE EXCEPTION 'Invalid Application Composition durable work identity' USING ERRCODE = '22023';\n22:   END IF;\n23:   PERFORM pg_advisory_xact_lock_shared(hashtextextended('ontos.application-composition-authority', 0));\n24:   SELECT * INTO authority FROM core.application_composition_authority WHERE authority_key = 'active';\n25:   IF NOT FOUND OR authority.revision <> p_original_revision OR authority.valid_until <= clock_timestamp() THEN\n26:     RAISE EXCEPTION 'Application Composition durable work authority is missing, expired, or superseded' USING ERRCODE = '55000';\n27:   END IF;\n28:   IF authority.phase IN ('sealed', 'migrated') THEN\n29:     RAISE EXCEPTION 'Application Composition is sealed or migrated' USING ERRCODE = '55000';\n30:   END IF;\n31:   IF p_pending THEN\n32:     IF (authority.phase <> 'active' OR authority.durable_work_admission = 'closed')\n33:        AND NOT EXISTS (\n34:          SELECT 1 FROM core.application_composition_durable_work\n35:          WHERE owner_module_key = p_owner_module_key AND original_revision = p_original_revision AND work_id = p_work_id\n36:        ) THEN\n37:       RAISE EXCEPTION 'Application Composition durable work admission is closed' USING ERRCODE = '55000';\n38:     END IF;\n39:     INSERT INTO core.application_composition_durable_work (owner_module_key, original_revision, work_id)\n40:       VALUES (p_owner_module_key, p_original_revision, p_work_id)\n41:       ON CONFLICT (owner_module_key, original_revision, work_id) DO NOTHING;\n42:   ELSE\n43:     DELETE FROM core.application_composition_durable_work\n44:       WHERE owner_module_key = p_owner_module_key AND original_revision = p_original_revision AND work_id = p_work_id;\n45:   END IF;\n46: END;\n47: $function$;\n48: --> statement-breakpoint\n49: REVOKE ALL ON FUNCTION core.track_application_composition_durable_work(text, text, text, boolean) FROM PUBLIC, ontos_runtime;"
+        },
+        {
+          "path": "app/packages/core-runtime/src/outbox/repository.ts",
+          "symbol": "matchUnmatched creates deliveries",
+          "lines": [
+            453,
+            503
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/outbox/repository.ts#L453-L503",
+          "excerpt": "453:   matchUnmatched: (compositionRevision, now) =>\n454:     executor\n455:       .transaction(\n456:         Effect.fn('matchUnmatchedEffect')(function* matchUnmatchedEffect(transaction: CoreTransaction) {\n457:           const subscriptions = yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'match');\n458:           const messages = yield* transaction\n459:             .select({\n460:               messageId: outboxMessages.outboxMessageId,\n461:               producerModuleKey: outboxMessages.producerModuleKey,\n462:               topic: outboxMessages.topic,\n463:             })\n464:             .from(outboxMessages)\n465:             .where(isNull(outboxMessages.matchedAt))\n466:             .orderBy(asc(outboxMessages.createdAt), asc(outboxMessages.outboxMessageId))\n467:             .limit(100)\n468:             .for('update', { skipLocked: true });\n469:           const matchMessage = Effect.fn('OutboxRepository.matchMessage')(function* matchNextMessage(\n470:             messageIndex: number,\n471:             deliveriesCreated: number,\n472:           ): Effect.fn.Return<number, EffectDrizzleQueryError> {\n473:             const message = messages[messageIndex];\n474:             if (message === undefined) {\n475:               return deliveriesCreated;\n476:             }\n477:             const matches = subscriptions.filter(\n478:               (subscription) =>\n479:                 subscription.producerModuleKey === message.producerModuleKey && subscription.topic === message.topic,\n480:             );\n481:             let nextDeliveriesCreated = deliveriesCreated;\n482:             if (matches.length > 0) {\n483:               const inserted = yield* transaction\n484:                 .insert(outboxDeliveries)\n485:                 .values(\n486:                   matches.map((subscription) => ({\n487:                     consumerModuleKey: subscription.consumerModuleKey,\n488:                     outboxMessageId: message.messageId,\n489:                     workerKey: subscription.workerKey,\n490:                   })),\n491:                 )\n492:                 .onConflictDoNothing()\n493:                 .returning({ deliveryId: outboxDeliveries.outboxDeliveryId });\n494:               nextDeliveriesCreated += inserted.length;\n495:             }\n496:             yield* transaction\n497:               .update(outboxMessages)\n498:               .set({ matchedAt: now })\n499:               .where(and(eq(outboxMessages.outboxMessageId, message.messageId), isNull(outboxMessages.matchedAt)));\n500:             return yield* matchMessage(messageIndex + 1, nextDeliveriesCreated);\n501:           });\n502:           const deliveriesCreated = yield* matchMessage(0, 0);\n503:           return { deliveriesCreated, messagesMatched: messages.length };"
+        },
+        {
+          "path": "app/packages/core-runtime/src/outbox/runtime.ts",
+          "symbol": "processNextOutboxDelivery",
+          "lines": [
+            294,
+            379
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/outbox/runtime.ts#L294-L379",
+          "excerpt": "294: const processNextOutboxDelivery = Effect.fn('makeOutboxRuntime.processNextDelivery')(\n295:   function* processNextOutboxDeliveryEffect<Registration extends AnyOutboxWorkerRegistration>(\n296:     repository: OutboxRepositoryPort,\n297:     execution: OutboxCycleExecution<Registration>,\n298:     state: OutboxCycleProgress,\n299:   ) {\n300:     const claimOption = yield* repository\n301:       .claimNext(execution.registrations, execution.claimOwner, execution.now, execution.compositionRevision)\n302:       .pipe(Effect.tapError(() => logUnexpectedPersistence()));\n303:     if (Option.isNone(claimOption)) {\n304:       return { ...state, stopped: true };\n305:     }\n306:     const claim = claimOption.value;\n307:     const claimedState = { ...state, claimed: state.claimed + 1 };\n308:     const registration = execution.registrationsByKey.get(claim.workerKey);\n309:     if (registration === undefined) {\n310:       return yield* descriptorFailure(`claimed delivery references unknown worker ${claim.workerKey}`);\n311:     }\n312:     const decoded = yield* Effect.exit(\n313:       Schema.decodeUnknownEffect(registration.descriptor.payloadSchema, { onExcessProperty: 'error' })(\n314:         claim.payloadJson,\n315:       ),\n316:     );\n317:     if (Exit.isFailure(decoded)) {\n318:       const decodeError = new OutboxPayloadDecodeError({\n319:         code: 'outbox_payload_invalid',\n320:         reason: 'The Outbox Message payload does not match its published schema',\n321:       });\n322:       return yield* failOutboxDelivery(\n323:         repository,\n324:         claim,\n325:         execution.now,\n326:         claimedState,\n327:         decodeError.reason,\n328:         'payload_decode_failure',\n329:       );\n330:     }\n331: \n332:     const handler = getOutboxWorkerHandler(registration);\n333:     const handlerExit = yield* Effect.exit(\n334:       Effect.suspend(() =>\n335:         handler(\n336:           decoded.value,\n337:           handlerContext(claim, registration.descriptor.legalEntityScope ?? 'required', execution.compositionRevision),\n338:         ),\n339:       ).pipe(\n340:         Effect.match({\n341:           onFailure: (error) => {\n342:             void error;\n343:             return 'declared_failure' as const;\n344:           },\n345:           onSuccess: () => 'success' as const,\n346:         }),\n347:         Effect.withSpan('OutboxWorker.handle', {\n348:           attributes: claimAnnotations(claim),\n349:         }),\n350:       ),\n351:     );\n352:     if (Exit.isFailure(handlerExit)) {\n353:       yield* Effect.annotateLogs(\n354:         Effect.logError('Unexpected Outbox Worker handler defect'),\n355:         claimAnnotations(claim, 'handler_defect'),\n356:       );\n357:     }\n358:     if (Exit.isFailure(handlerExit) || handlerExit.value === 'declared_failure') {\n359:       const executionError = new OutboxHandlerExecutionError({\n360:         code: 'outbox_handler_execution_failed',\n361:         reason: Exit.isFailure(handlerExit)\n362:           ? 'The Outbox Worker handler failed unexpectedly'\n363:           : 'The Outbox Worker handler returned a declared failure',\n364:       });\n365:       return yield* failOutboxDelivery(\n366:         repository,\n367:         claim,\n368:         execution.now,\n369:         claimedState,\n370:         executionError.reason,\n371:         'handler_failure',\n372:       );\n373:     }\n374: \n375:     yield* repository.complete(claim, execution.now).pipe(\n376:       Effect.tapErrorTag('PersistenceFailure', () => logUnexpectedPersistence(claim)),\n377:       (effect) => withOutcomeSpan(effect, claim, 'success'),\n378:     );\n379:     return { ...claimedState, succeeded: claimedState.succeeded + 1 };"
+        },
+        {
+          "path": "app/packages/core-runtime/src/outbox/repository.ts",
+          "symbol": "fail delivery",
+          "lines": [
+            411,
+            446
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/outbox/repository.ts#L411-L446",
+          "excerpt": "411:           const finishedAttempts = yield* transaction\n412:             .update(outboxAttempts)\n413:             .set({\n414:               errorMessage: sanitizeOutboxErrorMessage(safeErrorMessage),\n415:               finishedAt: now,\n416:             })\n417:             .where(and(eq(outboxAttempts.outboxAttemptId, claim.attemptId), isNull(outboxAttempts.finishedAt)))\n418:             .returning({ attemptId: outboxAttempts.outboxAttemptId });\n419:           if (finishedAttempts.length !== 1) {\n420:             return yield* claimLost();\n421:           }\n422:           const status: OutboxFailureStatus = claim.attemptNumber >= claim.retryPolicy.maxAttempts ? 'dead' : 'pending';\n423:           const availableAt =\n424:             status === 'dead' ? now : addMilliseconds(now, retryBackoffMs(claim.retryPolicy, claim.attemptNumber));\n425:           const updated = yield* transaction\n426:             .update(outboxDeliveries)\n427:             .set({\n428:               availableAt,\n429:               claimedAt: null,\n430:               claimedBy: null,\n431:               claimExpiresAt: null,\n432:               status,\n433:               updatedAt: now,\n434:             })\n435:             .where(\n436:               and(\n437:                 eq(outboxDeliveries.outboxDeliveryId, claim.deliveryId),\n438:                 eq(outboxDeliveries.status, 'processing'),\n439:                 eq(outboxDeliveries.claimedBy, claim.claimId),\n440:               ),\n441:             )\n442:             .returning({ deliveryId: outboxDeliveries.outboxDeliveryId });\n443:           if (updated.length !== 1) {\n444:             return yield* claimLost();\n445:           }\n446:           return status;"
+        },
+        {
+          "path": "app/verticals/party-registry/api/auth/action-principal.ts",
+          "symbol": "verifyOperationPrincipal",
+          "lines": [
+            43,
+            51
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/auth/action-principal.ts#L43-L51",
+          "excerpt": "43: const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n44: \n45: const verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n46:   GatewayAssertionRedemptionService.pipe(\n47:     Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n48:   );\n49: \n50: /** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\n51: export const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+          "symbol": "verifyOperationPrincipal",
+          "lines": [
+            23,
+            31
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/action-principal.ts#L23-L31",
+          "excerpt": "23: const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n24: \n25: const verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n26:   GatewayAssertionRedemptionService.pipe(\n27:     Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n28:   );\n29: \n30: /** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\n31: export const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+          "symbol": "fail-closed generated consume",
+          "lines": [
+            10,
+            26
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts#L10-L26",
+          "excerpt": "10: /**\n11:  * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n12:  * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n13:  */\n14: const gatewayAssertionRedemption: GatewayAssertionRedemption = {\n15:   consume: () =>\n16:     Effect.fail(\n17:       new GatewayAssertionRedemptionUnavailableError({\n18:         reason: 'Bearer assertion redemption storage is not configured',\n19:       }),\n20:     ),\n21: };\n22: \n23: export const GatewayAssertionRedemptionLive = Layer.succeed(\n24:   GatewayAssertionRedemptionService,\n25:   gatewayAssertionRedemption,\n26: );"
+        },
+        {
+          "path": "app/verticals/party-registry/api/index.ts",
+          "symbol": "live redemptions and runtimes",
+          "lines": [
+            75,
+            89
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/index.ts#L75-L89",
+          "excerpt": "75: const gatewayAssertionRedemptionLive = GatewayAssertionRedemptionLive.pipe(\n76:   Layer.provide(GatewayAssertionRedemptionDatabaseLive),\n77:   Layer.provide(DatabaseConfigLive),\n78: );\n79: const runtimeObservabilityLive = Layer.mergeAll(\n80:   Logger.layer([Logger.defaultLogger, Logger.tracerLogger]),\n81:   Layer.succeed(Tracer.Tracer, Tracer.make({ span: (options) => new Tracer.NativeSpan(options) })),\n82:   Layer.succeed(References.MinimumLogLevel, 'Info'),\n83: );\n84: \n85: const productionReadRuntimeLive = partyRegistryReadRuntimeLive.pipe(Layer.provide(DatabaseConfigLive));\n86: const productionSearchProjectionGatewayLive = partyRegistrySearchProjectionGatewayLive.pipe(\n87:   Layer.provide(DatabaseConfigLive),\n88: );\n89: const productionActionRuntimeLive = partyRegistryActionRuntimeLive.pipe(Layer.provide(DatabaseConfigLive));"
+        },
+        {
+          "path": "app/verticals/privacy/vertical.manifest.ts",
+          "symbol": "activation",
+          "lines": [
+            72,
+            85
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts#L72-L85",
+          "excerpt": "72: export const privacyManifest: OntosModuleManifestInput = defineOntosModuleManifest({\n73:   activation: {\n74:     defaultState: 'inactive',\n75:     preservesHistoryWhenInactive: true,\n76:     scope: 'tenant',\n77:     supportedStates: ['inactive', 'active', 'read_only', 'suspended', 'quarantined', 'deprecated', 'archived'],\n78:   },\n79:   module: {\n80:     description: 'Privacy business capability.',\n81:     displayName: 'Privacy',\n82:     id: 'privacy.core',\n83:     implementedAs: 'ultramodern_microvertical',\n84:     kind: 'business_module',\n85:   },"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts",
+          "symbol": "makeOutcome",
+          "lines": [
+            99,
+            118
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts#L99-L118",
+          "excerpt": "99: const makeOutcome = ({ handoff, now, reason }: MakeOutcomeInput): OwnerExecutionOutcome => {\n100:   const outcomeId = randomUUID();\n101:   const instant = DateTime.formatIso(DateTime.makeUnsafe(now));\n102:   return {\n103:     attempt: 1,\n104:     evidenceRefs: [`commerce.customer-context.privacy-measure-execution:${outcomeId}`],\n105:     idempotencyKey: handoff.idempotencyKey,\n106:     includedResourceRefs: [],\n107:     measureId: handoff.measureId,\n108:     occurredAt: instant,\n109:     outcomeId,\n110:     owningCapability: OWNER,\n111:     reason,\n112:     recordedAt: instant,\n113:     remainingResourceRefs: [...handoff.resourceRefs],\n114:     sourceDecisionRef: handoff.sourceDecisionRef,\n115:     sourceDecisionRevision: handoff.sourceDecisionRevision,\n116:     status: 'BUSINESS_REJECTED',\n117:     taskId: handoff.taskId,\n118:   };"
+        },
+        {
+          "path": "app/verticals/party-registry/src/worker-host/layer.ts",
+          "symbol": "outboxWorkerLayer",
+          "lines": [
+            65,
+            76
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/worker-host/layer.ts#L65-L76",
+          "excerpt": "65: export const outboxWorkerLayer: Layer.Layer<\n66:   OutboxRuntime | PartySearchProjector | PrivacyMeasureOwnerGateway,\n67:   never,\n68:   | Layer.Services<typeof OutboxWorkerInfrastructureLive>\n69:   | CoreSearchIngestion\n70:   | CoreSearchProjectionStore\n71:   | PartySearchProjectionSource\n72: > = Layer.mergeAll(\n73:   outboxWorkerInfrastructureLayer,\n74:   outboxWorkerHandlerLayers.projector,\n75:   PrivacyMeasureOwnerGatewayLive,\n76: );"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/src/worker-host/layer.ts",
+          "symbol": "outboxWorkerLayer",
+          "lines": [
+            39,
+            60
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/worker-host/layer.ts#L39-L60",
+          "excerpt": "39: type OutboxWorkerOwnerServices =\n40:   | OutboxRuntime\n41:   | OutboxWorkerLegalEntityScopeFanout\n42:   | AccessAuthorizationMutationReconciliation\n43:   | PrivacyMeasureOwnerGateway\n44:   | ReconcilePartyMergePersistence\n45:   | RetailBindingAuthorizationMutationReconciliation;\n46: \n47: export const outboxWorkerLayer: Layer.Layer<\n48:   OutboxWorkerOwnerServices,\n49:   never,\n50:   | Layer.Services<typeof OutboxWorkerInfrastructureLive>\n51:   | Layer.Services<typeof AccessAuthorizationMutationReconciliationLive>\n52:   | Layer.Services<typeof outboxWorkerHandlerLayer>\n53:   | Layer.Services<typeof OutboxWorkerLegalEntityScopeFanoutLive>\n54: > = Layer.mergeAll(\n55:   OutboxWorkerInfrastructureLive,\n56:   AccessAuthorizationMutationReconciliationLive,\n57:   PrivacyMeasureOwnerGatewayLive,\n58:   outboxWorkerHandlerLayer,\n59:   OutboxWorkerLegalEntityScopeFanoutLive,\n60: );"
+        },
+        {
+          "path": "app/verticals/party-registry/vertical.registration.ts",
+          "symbol": "outboxWorkers",
+          "lines": [
+            138,
+            159
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/vertical.registration.ts#L138-L159",
+          "excerpt": "138:   manifest: partyRegistryManifest,\n139:   outboxWorkers: [\n140:     // <generated-module-registration-workers>\n141:     executePrivacyMeasureWorker,\n142:     projectContactPointAddedToSearchWorker,\n143:     projectContactPointEndedToSearchWorker,\n144:     projectContactPointUpdatedToSearchWorker,\n145:     projectCounterpartyCreatedToSearchWorker,\n146:     projectCounterpartyRoleAddedToSearchWorker,\n147:     projectCounterpartyRoleEndedToSearchWorker,\n148:     projectOfficialIdentifierAddedToSearchWorker,\n149:     projectOfficialIdentifierEndedToSearchWorker,\n150:     projectOfficialIdentifierUpdatedToSearchWorker,\n151:     projectPartyArchivedToSearchWorker,\n152:     projectPartyCreatedToSearchWorker,\n153:     projectPartyFactCorrectedToSearchWorker,\n154:     projectPartyUnarchivedToSearchWorker,\n155:     projectPartyUpdatedToSearchWorker,\n156:     rebuildSearchWorker,\n157:     // </generated-module-registration-workers>\n158:   ],\n159: });"
+        },
+        {
+          "path": "app/verticals/commerce-customer-context/vertical.registration.ts",
+          "symbol": "outboxWorkers",
+          "lines": [
+            236,
+            250
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/vertical.registration.ts#L236-L250",
+          "excerpt": "236:   manifest: commerceCustomerContextManifest,\n237:   outboxWorkers: [\n238:     executePrivacyMeasureWorker,\n239:     // <generated-module-registration-workers>\n240:     reconcileCounterpartyAccessAdministratorBootstrapAuthorizationMutationWorker,\n241:     reconcileCounterpartyAccessGrantAuthorizationMutationWorker,\n242:     reconcileCounterpartyAccessInvitationClaimAuthorizationMutationWorker,\n243:     reconcileCounterpartyAccessRevokeAuthorizationMutationWorker,\n244:     reconcilePartyMergeWorker,\n245:     reconcileRetailPortalProfileBindingActivationAuthorizationMutationWorker,\n246:     reconcileRetailPortalProfileBindingRecoveryAuthorizationMutationWorker,\n247:     reconcileRetailPortalProfileBindingRevocationAuthorizationMutationWorker,\n248:     // </generated-module-registration-workers>\n249:   ],\n250: });"
+        },
+        {
+          "path": "app/packages/core-runtime/src/http/http-instrumentation-seam.ts",
+          "symbol": "runGovernedActionHttp",
+          "lines": [
+            227,
+            261
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/http-instrumentation-seam.ts#L227-L261",
+          "excerpt": "227:     const principal = yield* input.principal.authenticate(input.requestHeaders.authorization);\n228:     const encodedPayload = yield* Schema.encodeEffect(input.registration.descriptor.payloadSchema)(input.payload).pipe(\n229:       Effect.orDie,\n230:     );\n231:     const runtime = yield* ActionRuntime;\n232:     let receivingAudience: Pick<OperationalScopeRequest, 'audience'> = {};\n233:     if (input.audience !== undefined) {\n234:       receivingAudience = { audience: input.audience };\n235:     }\n236:     let transport: ActionTransportMetadata;\n237:     if (input.endpointHeaders.idempotencyKey === undefined) {\n238:       transport =\n239:         input.endpointHeaders.traceId === undefined\n240:           ? { correlationId }\n241:           : { correlationId, traceId: input.endpointHeaders.traceId };\n242:     } else {\n243:       transport =\n244:         input.endpointHeaders.traceId === undefined\n245:           ? {\n246:               correlationId,\n247:               idempotencyKey: input.endpointHeaders.idempotencyKey,\n248:             }\n249:           : {\n250:               correlationId,\n251:               idempotencyKey: input.endpointHeaders.idempotencyKey,\n252:               traceId: input.endpointHeaders.traceId,\n253:             };\n254:     }\n255:     const action = runtime.runAction({\n256:       ...receivingAudience,\n257:       payload: encodedPayload,\n258:       principal,\n259:       registration: input.registration,\n260:       transport,\n261:     });"
+        },
+        {
+          "path": "app/packages/core-runtime/src/http/governed-read.ts",
+          "symbol": "makeGovernedReadHttpHandler",
+          "lines": [
+            479,
+            495
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/governed-read.ts#L479-L495",
+          "excerpt": "479:       const principal = yield* options.authenticatePrincipal(Redacted.make(request.headers['authorization']), {\n480:         authentication: options.problems.authentication,\n481:         unavailable: options.problems.unavailable,\n482:       });\n483:       const runtime = yield* ReadRuntime;\n484:       let receivingAudience: Pick<OperationalScopeRequest, 'audience'> = {};\n485:       if (options.audience !== undefined) {\n486:         receivingAudience = { audience: options.audience };\n487:       }\n488:       return yield* runtime\n489:         .runRead({\n490:           ...receivingAudience,\n491:           input: payload,\n492:           principal,\n493:           registration: options.registration,\n494:           transport: { correlationId },\n495:         })"
+        },
+        {
+          "path": "app/verticals/privacy/src/actions/privacy-owner-execution-authority.ts",
+          "symbol": "OwnerExecutionAuthority/default unavailable",
+          "lines": [
+            1,
+            47
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-owner-execution-authority.ts#L1-L47",
+          "excerpt": "1: import { Context, Effect, Layer } from 'effect';\n2: \n3: import type {\n4:   OwnerExecutionAuthorityResult,\n5:   OwnerExecutionOutcomeRequest,\n6:   PrivacyMeasureHandoff,\n7: } from '../../shared/domain/privacy-measure-handoff.ts';\n8: import type { PrivacyActionRejected } from './privacy-action-rejected.ts';\n9: import { PrivacyOperationPersistenceError } from '../persistence/privacy-operation-repository.ts';\n10: \n11: interface OwnerExecutionAuthorityContext {\n12:   readonly actionInvocationId: string;\n13:   readonly handoff: PrivacyMeasureHandoff;\n14:   readonly legalEntityId: string;\n15:   readonly principalId: string;\n16:   readonly tenantId: string;\n17: }\n18: \n19: /**\n20:  * Private owner boundary for execution receipts. Public Actions provide only\n21:  * the request identity; an adapter must load and attest the actual result.\n22:  */\n23: export interface OwnerExecutionAuthorityService {\n24:   readonly resolve: (\n25:     request: OwnerExecutionOutcomeRequest,\n26:     context: OwnerExecutionAuthorityContext,\n27:   ) => Effect.Effect<OwnerExecutionAuthorityResult, PrivacyActionRejected | PrivacyOperationPersistenceError>;\n28: }\n29: \n30: export class OwnerExecutionAuthority extends Context.Service<OwnerExecutionAuthority, OwnerExecutionAuthorityService>()(\n31:   '@app/privacy/actions/privacy-owner-execution-authority/OwnerExecutionAuthority',\n32: ) {}\n33: \n34: export const ownerExecutionAuthorityUnavailable = Object.freeze({\n35:   resolve: () =>\n36:     Effect.fail(\n37:       new PrivacyOperationPersistenceError({\n38:         code: 'privacy_operation_persistence_unavailable',\n39:         reason: 'Owner execution authority is not configured',\n40:       }),\n41:     ),\n42: }) satisfies OwnerExecutionAuthorityService;\n43: \n44: export const OwnerExecutionAuthorityUnavailableLive = Layer.succeed(\n45:   OwnerExecutionAuthority,\n46:   ownerExecutionAuthorityUnavailable,\n47: );"
+        },
+        {
+          "path": "app/verticals/privacy/src/actions/privacy-operation-action-support.ts",
+          "symbol": "resolveOwnerExecutionAuthority",
+          "lines": [
+            74,
+            126
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-operation-action-support.ts#L74-L126",
+          "excerpt": "74: export const resolveOwnerExecutionAuthority = Effect.fn('PrivacyOperationActionSupport.resolveOwnerExecutionAuthority')(\n75:   function* resolveOwnerExecutionAuthorityEffect(\n76:     request: OwnerExecutionOutcomeRequest,\n77:     scope: TrustedPrivacyActionScope,\n78:     context: ActionHandlerContext<typeof privacyActionDomainEvents, OwnerExecutionAuthorityActionServices>,\n79:   ): Effect.fn.Return<ValidatedOwnerExecutionAuthority, PrivacyActionRejected | PrivacyOperationPersistenceError> {\n80:     const handoffOption = yield* context.services.getPrivacyMeasureHandoff(\n81:       scope.tenantId,\n82:       scope.legalEntityId,\n83:       request.measureId,\n84:     );\n85:     if (Option.isNone(handoffOption)) {\n86:       return yield* new PrivacyOperationPersistenceError({\n87:         code: 'privacy_operation_not_found',\n88:         reason: 'Privacy Measure dispatch was not found',\n89:       });\n90:     }\n91:     const authority = yield* context.services.authority.resolve(request, {\n92:       actionInvocationId: context.actionInvocationId,\n93:       handoff: handoffOption.value,\n94:       legalEntityId: scope.legalEntityId,\n95:       principalId: context.scope.principalId,\n96:       tenantId: scope.tenantId,\n97:     });\n98:     const authorityError = validateOwnerExecutionAuthorityResult(handoffOption.value, request, authority);\n99:     if (authorityError !== undefined) {\n100:       return yield* new PrivacyActionRejected({ code: 'privacy_action_rejected', reason: authorityError });\n101:     }\n102:     return { authority, handoff: handoffOption.value };\n103:   },\n104: );\n105: \n106: const samePurposeRef = Schema.toEquivalence(ProcessingPurposeRefSchema);\n107: \n108: export const loadAndValidateConsentPurpose = Effect.fn('PrivacyAction.loadAndValidateConsentPurpose')(\n109:   function* loadAndValidateConsentPurposeEffect(\n110:     decision: ConsentDecision,\n111:     scope: TrustedPrivacyActionScope,\n112:     getPurpose: ProcessingPurposeRepositoryService['get'],\n113:   ) {\n114:     const purposeOption = yield* getPurpose(\n115:       scope.tenantId,\n116:       scope.legalEntityId,\n117:       decision.scope.processingPurposeRef.resourceId,\n118:     ).pipe(\n119:       Effect.mapError(\n120:         (error) =>\n121:           new PrivacyOperationPersistenceError({\n122:             code: 'privacy_operation_persistence_unavailable',\n123:             reason: error.reason,\n124:           }),\n125:       ),\n126:     );"
+        },
+        {
+          "path": "app/verticals/privacy/src/actions/record-owner-execution-outcome.action.ts",
+          "symbol": "handleRecordOwnerExecutionOutcome",
+          "lines": [
+            32,
+            48
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-owner-execution-outcome.action.ts#L32-L48",
+          "excerpt": "32: export const handleRecordOwnerExecutionOutcome = Effect.fn('RecordOwnerExecutionOutcomeAction.handle')(\n33:   function* handleRecordOwnerExecutionOutcome(\n34:     payload: RecordOwnerExecutionOutcomePayload,\n35:     context: ActionHandlerContext<typeof privacyActionDomainEvents, RecordOwnerExecutionOutcomeServices>,\n36:   ) {\n37:     const scope = yield* requirePrivacyActionScope(context.scope);\n38:     const { authority } = yield* resolveOwnerExecutionAuthority(payload.request, scope, context);\n39:     const result = yield* context.services.recordOwnerOutcome(\n40:       scope.tenantId,\n41:       scope.legalEntityId,\n42:       context.actionInvocationId,\n43:       payload.request,\n44:       authority,\n45:     );\n46:     yield* context.recordAuditEvidence({ operationKind: 'record-owner-execution-outcome', recordId: result.outcomeId });\n47:     return result;\n48:   },"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "verifyInvocation succeeded replay",
+          "lines": [
+            851,
+            870
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L851-L870",
+          "excerpt": "851: const verifyInvocation = (\n852:   invocation: ActionInvocationRecord,\n853:   requestHash: string,\n854:   recordedRejection: Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>,\n855: ): Effect.Effect<\n856:   void,\n857:   | ActionAlreadyCommitted\n858:   | ActionCommitIndeterminate\n859:   | ActionInvocationPersistenceError\n860:   | ActionInvocationStateError\n861:   | ActionPermissionDenied\n862:   | ActionPolicyDenied\n863:   | ActionRequestHashConflict\n864: > => {\n865:   if (invocation.requestHash !== requestHash) {\n866:     return Effect.fail(requestHashConflict());\n867:   }\n868:   if (invocation.status === 'succeeded') {\n869:     return Effect.fail(alreadyCommitted(invocation.actionInvocationId));\n870:   }"
+        },
+        {
+          "path": "app/verticals/privacy/api/index.ts",
+          "symbol": "privacyAuthoritiesLive hardwires OwnerExecutionAuthorityUnavailableLive",
+          "lines": [
+            145,
+            176
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L145-L176",
+          "excerpt": "145:   Layer.succeed(References.MinimumLogLevel, 'Info'),\n146: );\n147: const tenantModuleStateServiceLive = TenantModuleStateServiceLive.pipe(Layer.provide(CorePersistenceLive));\n148: const compositionSourceLive = ActiveApplicationCompositionSourceLive.pipe(\n149:   Layer.provide(\n150:     FetchHttpClient.layer.pipe(\n151:       Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { cache: 'no-store', redirect: 'manual' })),\n152:     ),\n153:   ),\n154: );\n155: const moduleStateGateLive = ModuleStateGateLive.pipe(Layer.provide(tenantModuleStateServiceLive));\n156: const operationalScopeResolverLive = Layer.provide(\n157:   OperationalScopeResolverLive,\n158:   Layer.mergeAll(CorePersistenceLive, ContextAccessLive),\n159: );\n160: const moduleEntrypointGatewayLive = ModuleEntrypointGatewayLive.pipe(Layer.provide(moduleStateGateLive));\n161: const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n162:   ConsentSelfServiceAuthorityUnavailableLive,\n163:   PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n164:   DsrDeadlineAuthorityUnavailableLive,\n165:   DsrDeliveryAuthorityUnavailableLive,\n166:   DsrDeliveryAccessAuthorityUnavailableLive,\n167:   DsrIntakeReceiptAuthorityUnavailableLive,\n168:   DsrOwnerInventoryAuthorityUnavailableLive,\n169:   DsrOwnerTaskAuthorityUnavailableLive,\n170:   DsrSubstantiveDecisionAuthorityUnavailableLive,\n171:   OwnerExecutionAuthorityUnavailableLive,\n172:   AntiResurrectionEnforcementAuthorityUnavailableLive,\n173:   RetentionDispositionAuthorityUnavailableLive,\n174:   ProcessingActivityCoverageAuthorityUnavailableLive,\n175:   RetentionRuleGovernanceAuthorityUnavailableLive,\n176:   DsrVerificationAuthorityUnavailableLive,"
+        }
+      ],
+      "expected": "Dříve přijatá podporovaná owner workflow musí mít možnost dojít k durable completion před uzavřením operací, které její skutečný consumer používá. Public owner Actions/Reads nezískávají bypass; nález netvrdí, že draining má otevřít všechny writes.",
+      "scenario": "Schválené složení R obsahuje Party/CCC + Privacy. Privacy je pro konkrétní Tenant explicitně active; targeted Party module také active, validně nastavené worker gateway credentials/URLs a owner API auth/permissions. Action dispatchMeasure commitne validní Party handoff message. Targeted delivery ještě není done (např. dosud neclaimnutá, retry po receipt nebo restart). Žádný jiný tracked enrollment/durable_work řádek nezadržuje active phase. Publisher při migration/promotion zavře new durable admission a změní phase na draining před další receipt Read. CCC je pouze druhá strukturálně shodná implementace protokolu: její default redemption storage stub už má nezávislý canonical finding, a není použita jako primární průchozí HTTP scénář. Zdravé dokončení celého flow předpokládá skutečně dodaný OwnerExecutionAuthority adapter, nikoli pouze environment config: pinned Privacy API hardwires unavailable provider. Pro actual pending dispatch/read-gate kolizi není výsledek report providera potřebný; pro tvrzení o regresi zdravého end-to-end workflow ano.",
+      "code_behavior": {
+        "classification": "ODVOZENO Z KÓDU",
+        "description": "Privacy dispatch atomicky ukládá owner handoff RECEIVED a DomainEvent/OutboxMessage; central durable_work neaktualizuje. Owner registration se serializuje do outboxSubscriptions; installed catalog je sloučí a matcher vytvoří delivery pro oba exact producer/topic consumers. Netargeted owner ihned vrací void; targeted handler vždy nejprve provádí gateway.load. Claim vyžaduje active tenant consumer state, ale composition operation worker je v draining povolena. Gateway issued credential nese R; oba API verifyAndRedeem připojí verified composition provenance. ReadRuntime tento R čte a před receipt lookup volá lock(...,read), který v draining failne. Pending untracked delivery nebrání přepnutí active→draining, ale pending/processing/dead brání pozdějšímu isWorkDrained/seal/replacement. Handler failure ukládá pending/dead, nikoli done.",
+        "action_gate_qualification": "Owner execute a Privacy report jsou normální veřejné ActionRuntime calls: nová business transakce volá lock(...,write) a je v draining odmítnuta. Již committed Action může return ActionAlreadyCommitted před business transaction fence; report catcher jej může převést na void. To nesnižuje nález, protože targeted retry vždy začne gated receipt Read. Nelze tvrdit, že všechny Action replay paths vždy failnou.",
+        "prediction": "PODMÍNĚNÁ PREDIKCE: při popsané dosažitelné Party pending delivery / doběhu na receipt Read po draining dokončení nelze provést běžným worker retry. Publisher timeoutuje a seal/migration/replacement se neprovede. Neověřeno exekucí; nejde o důkaz aktuální produkční aktivity nebo prodlení DSR."
+      },
+      "impact": "Možné uvíznutí konkrétní Privacy owner koordinace a composition promotion/migration; i již commitnutý owner receipt nelze public readem reconciliovat. Bez důkazu ztráty dat, duplicate destructive effect, privilege escalation nebo legální prodlení v produkci.",
+      "inter_stage_importance": "Přímý integrující kontrakt pro module release/migration/recovery po dodání Privacy foundation. Netýká se PARK downstream privacy scénářů ani celého runtime; týká se existujících registrovaných consumerů.",
+      "severity_and_confidence": {
+        "severity": "střední",
+        "confidence": "vysoká pro statickou gate kolizi a skutečné dispatch/worker/read zapojení; omezená pro zdravé end-to-end flow, protože report authority v pinned API je hardwired unavailable"
+      },
+      "severity_rationale": "Kód by při pending targeted privacy delivery po draining blokoval mandatory owner receipt Read a tím completion/release. Privacy je však inactive default, CCC má známý redemption blocker a report authority je hardwired unavailable. Proto střední potenciální integrační dopad, nikoli prokázaná výpadková produkční regrese.",
+      "existing_remediation": {
+        "at_sha": "PR1074 + generic tracker správně podporují explicitně tracked enrollment před draining, a Core worker-only scoped routines mohou finish během draining. Public owner completion gateways PR863 tracker hook nemají. V SHA je Party GatewayAssertionRedemptionLive skutečně durable a installed; obecné původní Action-gateway defects nelze přičíst této větvi. CCC stále defaultuje na fail-closed redemption stub (canonical identity-redemption): samostatný známý blocker. Žádná nalezená implicit Core outbox→central track nebo Privacy SQL trigger ji nenahrazuje. Privacy API index.ts145–176 navíc hardwires OwnerExecutionAuthorityUnavailableLive; není jen chybějící environment config. Běžný end-to-end report není v default runtime dokončitelný ani active. Tento deliberate deferred boundary není další nález, ale zásadní limit tvrzení, že promotion zablokuje jinak zdravé plně fungující privacy flow.",
+        "after_sha": "Žádný novější runtime SHA nebyl auditován; fetched metadatové snapshoty slouží jen ověření dodávky a hranic."
+      },
+      "counterevidence_and_limits": [
+        "Privacy foundation je inactive default; absence native RECTIFY/DELETE/ANONYMIZE/reálných authority providers sama není finding.",
+        "Owner může vrátit podporovaný REJECTED/NOT_APPLICABLE receipt bez destructive mutation, ale i load/report cesta zůstává public governed.",
+        "Routine-based worker fanout a tenantScope používají operation=worker a úspěšně drainují; neextrapoluji problém na inventory, containment ani všech 34 workers.",
+        "Jestli delivery doběhne ještě před phase draining nebo žádná taková delivery neexistuje, drain funguje.",
+        "Nezaměňuji durable owner business receipt s Core central composition durable-work row.",
+        "Generic unit test finish-draining-worker-scopes neprovádí public BFF Read/Action; nebyl spuštěn.",
+        "Není duplicate00012 stale-cycle clock ani00014 deployment docs.",
+        "No live auth/provider, service run, test, PoC, env read ani produktová změna.",
+        "Nepovažuji deliberate dead-letter/reconciliation hold za chybu. Chyba je dřívější odebrání read/write nutných k běžnému finish i zdravé validně admitted delivery. Dead je záměrně non-done; manual reconciliation policy zůstává platná.",
+        "Mimo implicit track hledán plný literál table name i TS symbol; pouze native enrollment caller, routine definition/migrations a tests/verification/bootstrap. Generic runtime všechny worker messages automaticky netrackuje v tomto SHA.",
+        "Trusted Read bez verified gatewayRevision má executeTrustedRead branch bez composition lock. Skutečná owner HTTP autentizace však verifyAndRedeem připojí R; nelze tento interní branch vydávat za privilegovaný drain credential použitý tímto workerem.",
+        "API-key/service Principal není operation=worker na owner HTTP endpointu. BFF descriptor/runtime zůstává read nebo write; restricted OutboxHandlerContext se nepromění v public drain capability.",
+        "Automatic durable admission resume je jen active; renewal zachovává phase. Nezjistěn veřejný privileged drain context v obou gateways. Explicit admin/SQL reconciliation může být možná; neclaimuji nemožnost jakéhokoli manuálního zotavení.",
+        "Privacy default inactive a unavailable gateway fallback odkládají praktický dopad. Nativní BUSINESS_REJECTED není destructive success, ale podporovaný completion receipt/report protocol existuje. Nové PARK runtime scénáře nerozpracovány.",
+        "Canonical findings+coverage a relevantní continuation/composition-authority/outbox-independent/continuation-2 porovnány: exact gate deadlock není duplicate composition transport docs ani stale cycle clock; druhá CCC větev má známý odlišný redemption blocker.",
+        "Audit nezměnil constants ani produktové soubory; nepřečetl .env; nespustil test/PoC/service.",
+        "Privacy report handler vyžaduje OwnerExecutionAuthority; jeho default unavailable zachovává foundation boundary PR863. Samostatný provider-ready production claim není učiněn. Dispatch však má reálnou guarded Action/outbox cestu a targeted worker mandatory receipt Read; nález je průřezový release-gate kontrakt existujícího protokolu, ne finding absence tohoto providera."
+      ],
+      "independent_of": "CORE-COMPOSITION-PRIVACY-DRAIN-01",
+      "verdict": "POTVRZENO statické vzájemné blokování gates; PODMÍNĚNO budoucím dokončením owner report authority pro zdravý end-to-end runtime. Neprokázána regresní vada funkčního produkčního flow."
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Core Composition ↔ Privacy Owner handoff",
+      "contract": "Admitted owner completion před seal/replacement",
+      "provider": "Core publisher prepareDrain + composition authority fence",
+      "consumer": "Party execute-privacy-measure worker → Party receipt Read/owner Action → Privacy report Action",
+      "issue_branches": [
+        374,
+        509,
+        595,
+        600,
+        602
+      ],
+      "status": "prověřeno",
+      "verification": "Staticky potvrzen lifecycle nesoulad; oba provider/consumer konce a verified revision provenance ověřeny.",
+      "examined_files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "app/README.md",
+        "app/docs/architecture/MICROVERTICALS.md",
+        "app/docs/architecture/OUTBOX_WORKERS.md",
+        "app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/auth/system-principal-context-provenance.ts",
+        "app/packages/core-runtime/src/http/governed-read.ts",
+        "app/packages/core-runtime/src/http/http-instrumentation-seam.ts",
+        "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+        "app/packages/core-runtime/src/modules/application-composition-catalog.ts",
+        "app/packages/core-runtime/src/modules/catalog.ts",
+        "app/packages/core-runtime/src/modules/runtime-registration.ts",
+        "app/packages/core-runtime/src/outbox/repository.ts",
+        "app/packages/core-runtime/src/outbox/runtime.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts",
+        "app/packages/gateway-principal-verifier/src/server.ts",
+        "app/scripts/application-composition-authority-publication.mts",
+        "app/scripts/generate-ontos-module-contract.mts",
+        "app/scripts/outbox-worker-host.generated.mts",
+        "app/topology/application-release-intent.json",
+        "app/topology/local-overlays/development.json",
+        "app/verticals/commerce-customer-context/api/action-http-runner.ts",
+        "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+        "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+        "app/verticals/commerce-customer-context/api/execute-privacy-measure-action-server.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/api/privacy-measure-execution-read-server.ts",
+        "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql",
+        "app/verticals/commerce-customer-context/src/api/privacy-measure-execution-client.ts",
+        "app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts",
+        "app/verticals/commerce-customer-context/src/worker-host/entry.ts",
+        "app/verticals/commerce-customer-context/src/worker-host/layer.ts",
+        "app/verticals/commerce-customer-context/src/workers/index.ts",
+        "app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts",
+        "app/verticals/commerce-customer-context/vertical.manifest.ts",
+        "app/verticals/commerce-customer-context/vertical.registration.ts",
+        "app/verticals/party-registry/api/action-http-runner.ts",
+        "app/verticals/party-registry/api/auth/action-principal.ts",
+        "app/verticals/party-registry/api/execute-privacy-measure-action-server.ts",
+        "app/verticals/party-registry/api/index.ts",
+        "app/verticals/party-registry/api/privacy-measure-execution-read-server.ts",
+        "app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql",
+        "app/verticals/party-registry/src/api/privacy-measure-execution-client.ts",
+        "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+        "app/verticals/party-registry/src/worker-host/entry.ts",
+        "app/verticals/party-registry/src/worker-host/layer.ts",
+        "app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts",
+        "app/verticals/party-registry/src/workers/index.ts",
+        "app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts",
+        "app/verticals/party-registry/vertical.manifest.ts",
+        "app/verticals/party-registry/vertical.registration.ts",
+        "app/verticals/privacy/api/action-http-runner.ts",
+        "app/verticals/privacy/api/index.ts",
+        "app/verticals/privacy/api/record-owner-execution-outcome-action-server.ts",
+        "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+        "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+        "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+        "app/verticals/privacy/vertical.manifest.ts",
+        "docs/README.md",
+        "docs/adr/0003-action-driven-core-evented-side-effects.md",
+        "docs/adr/0009-postgres-outbox-idempotent-workers.md",
+        "docs/adr/0013-broadcast-outbox-deliveries.md",
+        "docs/adr/0016-independently-deployable-microverticals.md",
+        "docs/adr/0019-explicit-action-authorization.md",
+        "docs/contexts/ontos/CONTEXT.md",
+        "docs/contexts/privacy/CONTEXT.md"
+      ],
+      "limits": [
+        "Bez runtime execution; active tenant/config/auth předpoklady explicitní."
+      ],
+      "candidate": "CORE-COMPOSITION-PRIVACY-DRAIN-01-INDEPENDENT",
+      "checked_no_findings": false
+    },
+    {
+      "domain": "Privacy owner delivery activation",
+      "contract": "Registration→serialized subscriptions→match→tenant active claim",
+      "provider": "Core module contract derivation/catalog/matcher",
+      "consumer": "Party/CCC registered worker hosts",
+      "issue_branches": [
+        509,
+        595,
+        600
+      ],
+      "status": "prověřeno",
+      "verification": "Skutečné workers registration, host Layers a published schema-only topic přítomny; targeted filter až v handleru.",
+      "examined_files": [
+        "app/packages/core-runtime/src/modules/runtime-registration.ts",
+        "app/packages/core-runtime/src/modules/catalog.ts",
+        "app/scripts/generate-ontos-module-contract.mts",
+        "app/packages/core-runtime/src/outbox/repository.ts",
+        "app/packages/core-runtime/src/outbox/repository.ts",
+        "app/verticals/party-registry/src/worker-host/layer.ts",
+        "app/verticals/commerce-customer-context/src/worker-host/layer.ts",
+        "app/verticals/party-registry/vertical.registration.ts",
+        "app/verticals/commerce-customer-context/vertical.registration.ts"
+      ],
+      "limits": [
+        "Live composition/tenant state nedoloženy."
+      ],
+      "candidate": null,
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Core durable-work tracking",
+      "contract": "No implicit central ledger insertion pro privacy outbox/receipt",
+      "provider": "SQL track_application_composition_durable_work + runtime admission",
+      "consumer": "Privacy dispatch / Party receipt / CCC receipt",
+      "issue_branches": [
+        374,
+        595,
+        600,
+        602
+      ],
+      "status": "prověřeno",
+      "verification": "Full 8889 code-file literal/symbol scan; jediný production hook caller enrollment trigger. Exact routine, table migration, dispatch, owner receipt SQL prověřeny.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/tests/support/enrollment-acceptance-fixture.ts",
+        "app/verticals/commerce-customer-context/tests/integration/enrollment-attempts.test.ts",
+        "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+        "app/scripts/tests/bootstrap-runtime-role.test.mts",
+        "app/scripts/tests/application-composition-release-lifecycle.test.mts",
+        "app/scripts/postgres/bootstrap-runtime-role.mts",
+        "app/scripts/integration/application-composition-authority-publication.test.mts",
+        "app/packages/core-runtime/tests/unit/schema-contract.test.ts",
+        "app/packages/core-runtime/tests/integration/application-composition-seal.test.ts",
+        "app/packages/core-runtime/tests/integration/application-composition-durable-work.test.ts",
+        "app/packages/core-runtime/tests/integration/application-composition-durable-work-migration.test.ts",
+        "app/packages/core-runtime/src/db/schema.ts",
+        "app/packages/core-runtime/scripts/verify-db-schema.mts",
+        "app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql",
+        "app/packages/core-runtime/drizzle/20261002181122_seal-application-composition-durable-work/migration.sql",
+        "app/packages/core-runtime/drizzle/20261002172202_track-application-composition-durable-work/migration.sql",
+        "app/packages/core-runtime/drizzle/20261002172150_application-composition-durable-work/migration.sql",
+        "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts"
+      ],
+      "limits": [
+        "Nepokrývá necommitované provozní DB triggers/config."
+      ],
+      "candidate": "CORE-COMPOSITION-PRIVACY-DRAIN-01-INDEPENDENT",
+      "checked_no_findings": false
+    },
+    {
+      "domain": "Core recovery and authorization",
+      "contract": "Worker scopes, manual reconciliation, no privileged public drain credential",
+      "provider": "Core scoped-worker gates + Action/Read auth provenance",
+      "consumer": "Party/CCC public gateways",
+      "issue_branches": [
+        369,
+        374,
+        595,
+        602
+      ],
+      "status": "prověřeno",
+      "verification": "Worker scoped routines povoleny; public request auth připojuje R. Replay ActionAlreadyCommitted může krátce uznat committed report, ale load není přeskočen.",
+      "examined_files": [
+        "app/packages/gateway-principal-verifier/src/server.ts",
+        "app/packages/core-runtime/src/auth/system-principal-context-provenance.ts",
+        "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+        "app/packages/core-runtime/src/http/http-instrumentation-seam.ts",
+        "app/packages/core-runtime/src/http/governed-read.ts",
+        "app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts"
+      ],
+      "limits": [
+        "Ruční admin reconciliation není odvozené běžné completion; produkční approval #369 samostatný."
+      ],
+      "candidate": null,
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Privacy future production",
+      "contract": "Activation/providers/native ops boundary",
+      "provider": "Privacy default inactive + PR863 scoped deliverable",
+      "consumer": "Production privacy scenarios",
+      "issue_branches": [
+        509,
+        595,
+        600,
+        602
+      ],
+      "status": "mimo rozsah",
+      "verification": "Zapsána pouze explicitní inactive default/native ops/provider boundary PR863; absence nativních operací není finding.",
+      "examined_files": [
+        "app/verticals/privacy/vertical.manifest.ts",
+        "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+        "app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts"
+      ],
+      "limits": [
+        "Žádné rozpracování future runtime/PARK."
+      ],
+      "candidate": null,
+      "checked_no_findings": true
+    }
+  ],
+  "source_records": [
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/issue-1074.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1074",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-10-03T08:34:12Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/comments-1074.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1074/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-10-03T00:18:31Z",
+        "2026-10-03T00:18:32Z",
+        "2026-10-03T00:18:44Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/pr-1074.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1074",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-10-03T08:34:12Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/issue-369.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/369",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-09-03T17:43:16Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/comments-369.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/369/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/issue-374.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/374",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-09-04T23:16:15Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/comments-374.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/374/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-09-04T23:16:15Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/pr-863.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/863",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-10-12T13:05:57Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/comments-863.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/863/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:35:29.162812+00:00",
+      "updated_at": [
+        "2026-10-09T08:38:32Z",
+        "2026-10-12T12:47:50Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-509.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509",
+      "fetched_at": "2026-10-13T13:37:52.948751+00:00",
+      "updated_at": [
+        "2026-10-02T07:04:19Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-509-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:37:52.949264+00:00",
+      "updated_at": [
+        "2026-09-11T08:07:49Z",
+        "2026-09-18T10:16:04Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-595.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/595",
+      "fetched_at": "2026-10-13T13:37:52.949664+00:00",
+      "updated_at": [
+        "2026-10-02T07:27:36Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-595-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/595/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:37:52.950133+00:00",
+      "updated_at": [
+        "2026-09-11T08:21:43Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-600.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/600",
+      "fetched_at": "2026-10-13T13:37:52.950521+00:00",
+      "updated_at": [
+        "2026-10-02T07:27:36Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-600-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/600/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:37:52.950924+00:00",
+      "updated_at": [
+        "2026-09-11T08:29:05Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-602.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/602",
+      "fetched_at": "2026-10-13T13:37:52.951323+00:00",
+      "updated_at": [
+        "2026-10-02T07:27:36Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/leaf-602-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/602/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:37:52.951753+00:00",
+      "updated_at": [
+        "2026-09-11T08:29:24Z"
+      ]
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/reviews-1074.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1074/reviews?per_page=100",
+      "fetched_at": "2026-10-13T13:39:50.827031+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/review-comments-1074.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1074/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:39:50.827200+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/reviews-863.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/863/reviews?per_page=100",
+      "fetched_at": "2026-10-13T13:39:50.827292+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/review-comments-863.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/863/comments?per_page=100",
+      "fetched_at": "2026-10-13T13:39:50.827376+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/tree-374.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/374/sub_issues?per_page=100",
+      "fetched_at": "2026-10-13T13:43:56.434871+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/tree-600.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/600/sub_issues?per_page=100",
+      "fetched_at": "2026-10-13T13:43:56.435166+00:00",
+      "updated_at": []
+    },
+    {
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/pcdi-src/tree-602.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/602/sub_issues?per_page=100",
+      "fetched_at": "2026-10-13T13:43:56.435378+00:00",
+      "updated_at": []
+    }
+  ],
+  "evidence_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-3/core-privacy-composition-drain-independent-evidence.json",
+  "tests": {
+    "executed": [],
+    "policy": "Testy nespouštěny. Mise/dependencies chybí a DB/provider izolace nedoložena. Pouze statický read-only audit."
+  },
+  "unresolved": [
+    {
+      "subject": "Production reachability",
+      "detail": "Current approved production composition, active tenant states, worker credentials/provider setup a operation permissions nebyly čteny ani provedeny; #369 production gate open."
+    },
+    {
+      "subject": "Admission kandidáta versus deferred Privacy authority",
+      "detail": "Parent musí při final admission odlišit current code gate nesoulad od runtime v ready části: Privacy report OwnerExecutionAuthority je explicitně hardwired unavailable. Statická kolize existuje, ale jinak zdravé end-to-end completion na pinned standard API nedoloženo; případné zařazení jako podmíněný integrační nález, nikoli current production failure."
+    }
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "subject": "Implicit central tracking counterexample",
+      "result": "V pinned code searchu nenalezen; explicit enrollment hook nepokrývá Privacy dispatch/receipts."
+    },
+    {
+      "subject": "Universal Action failure claim",
+      "result": "Odmítnuto: committed Action replay může vyhnout nové write transaction. Mandatory receipt Read je dostatečný zablokovaný krok."
+    },
+    {
+      "subject": "All owner HTTP paths working claim",
+      "result": "Odmítnuto: CCC known default redemption blocker; hlavní dosažitelný protokol doložen na Party s durable redemption; skutečný deployment je podmíněný."
+    },
+    {
+      "subject": "Manual dead-letter policy as bug",
+      "result": "Odmítnuto: záměrný hold dead/outstanding zachován. Nález je activation drain pořadí proti existující běžné Read completion."
+    }
+  ]
+}

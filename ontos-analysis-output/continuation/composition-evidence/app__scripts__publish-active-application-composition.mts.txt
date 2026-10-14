@@ -1,0 +1,252 @@
+# app/scripts/publish-active-application-composition.mts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L248-L324
+248:   },
+249: );
+250: 
+251: const stageServiceId = Effect.fn('ActiveApplicationComposition.stageServiceId')(function* stageServiceId(
+252:   setup: string,
+253: ) {
+254:   const serviceId = yield* provisionedStageServiceId(setup);
+255:   if (serviceId === undefined) {
+256:     return yield* new ZeropsApiError({ message: `missing stage service variable ${serviceIdVariable(setup)}` });
+257:   }
+258:   return serviceId;
+259: });
+260: 
+261: /** Only the provider-native KV value endpoint may receive a publication credential. */
+262: export const publicationUrl = Config.String(ACTIVE_APPLICATION_COMPOSITION_POLICY.sourceUrlVariable).pipe(
+263:   Effect.flatMap(validateNativeCompositionSourceUrl),
+264: );
+265: 
+266: const providerFailure = (message: string) => () =>
+267:   new ActiveApplicationCompositionPublicationError({ message, reason: 'publication_failed' });
+268: 
+269: const publicationClient = Effect.gen(function* publicationClient() {
+270:   const client = yield* HttpClient.HttpClient;
+271:   const token = yield* Config.Redacted('CLOUDFLARE_API_TOKEN');
+272:   return client.pipe(HttpClient.mapRequest((request) => HttpClientRequest.bearerToken(request, Redacted.value(token))));
+273: });
+274: 
+275: /** Reads native provider storage directly; consumers use a distinct read-only credential. */
+276: export const readPublishedSnapshot = Effect.gen(function* readPublishedSnapshot() {
+277:   const [client, url] = yield* Effect.all([publicationClient, publicationUrl]);
+278:   return yield* client
+279:     .execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader('cache-control', 'no-cache')))
+280:     .pipe(
+281:       Effect.flatMap((response) =>
+282:         Effect.gen(function* decodePublishedSnapshotResponse() {
+283:           if (response.status === 404) {
+284:             return Option.none<string>();
+285:           }
+286:           if (response.status !== 200) {
+287:             return yield* new ActiveApplicationCompositionPublicationError({
+288:               message: `composition storage read returned HTTP ${String(response.status)}`,
+289:               reason: 'publication_failed',
+290:             });
+291:           }
+292:           return Option.some(yield* response.text);
+293:         }),
+294:       ),
+295:       Effect.mapError(providerFailure('composition storage could not be read')),
+296:       Effect.timeoutOrElse({
+297:         duration: ARTIFACT_FETCH_TIMEOUT,
+298:         orElse: () =>
+299:           Effect.fail(
+300:             new ActiveApplicationCompositionPublicationError({
+301:               message: 'composition storage read timed out',
+302:               reason: 'publication_failed',
+303:             }),
+304:           ),
+305:       }),
+306:     );
+307: });
+308: 
+309: /** Caller holds the publication lock through using these exact approved release pins. */
+310: export const readCurrentApprovedApplicationCompositionSnapshot = Effect.gen(
+311:   function* readCurrentApprovedApplicationCompositionSnapshot() {
+312:     const stored = yield* readPublishedSnapshot;
+313:     if (Option.isNone(stored)) {
+314:       return yield* providerFailure('a published Application Composition is required')();
+315:     }
+316:     const snapshot = yield* decodeActiveApplicationCompositionSnapshot(stored.value);
+317:     const approved = yield* validateActiveApplicationCompositionSnapshot(snapshot);
+318:     const database = yield* CoreDatabase;
+319:     const [authority] = yield* database.executor
+320:       .select({
+321:         phase: applicationCompositionAuthority.phase,
+322:         revision: applicationCompositionAuthority.revision,
+323:         unexpired: sql<boolean>`${applicationCompositionAuthority.validUntil} > clock_timestamp()`,
+324:       })
+
+## L359-L363
+359: const ProviderWriteSchema = Schema.Struct({ success: Schema.Boolean });
+360: 
+361: /**
+362:  * The native database publication lock covers this entire operation. KV has no compare-and-swap:
+363:  * provider readback checks this write, but cannot provide a distributed transaction or global visibility.
+
+## L427-L525
+427: export const publishSnapshot = Effect.fn('ActiveApplicationComposition.publishSnapshot')(function* publishSnapshot<
+428:   InitialFailure,
+429:   InitialRequirements,
+430: >(
+431:   input: ActiveApplicationCompositionSnapshot,
+432:   snapshotFile: Option.Option<string>,
+433:   verifyInitialCutover: Effect.Effect<void, InitialFailure, InitialRequirements>,
+434:   retainedShellRevision?: string,
+435: ) {
+436:   const snapshot = yield* validateActiveApplicationCompositionSnapshot(input).pipe(
+437:     Effect.mapError(
+438:       () =>
+439:         new ActiveApplicationCompositionPublicationError({
+440:           message: 'the complete Application Composition snapshot is invalid or expired',
+441:           reason: 'invalid_observation',
+442:         }),
+443:     ),
+444:   );
+445:   yield* assertRetainedReleaseArtifactPaths(snapshot);
+446:   const encoded = yield* encodeActiveApplicationCompositionSnapshot(snapshot);
+447:   yield* publishApplicationCompositionAuthoritySnapshot(
+448:     snapshot,
+449:     Effect.gen(function* publishProviderPointer() {
+450:       const current = yield* readPublishedSnapshot;
+451:       yield* assertNoConflictingPublication(current, snapshot);
+452:       if (retainedShellRevision !== undefined) {
+453:         if (Option.isNone(current)) {
+454:           return yield* providerFailure('retained Shell pins require their current approved release')();
+455:         }
+456:         const previous = yield* decodeActiveApplicationCompositionSnapshot(current.value).pipe(
+457:           Effect.flatMap(validateActiveApplicationCompositionSnapshot),
+458:         );
+459:         if (
+460:           previous.composition.revision !== retainedShellRevision ||
+461:           !Schema.toEquivalence(ApplicationCompositionSchema.fields.shell)(
+462:             previous.composition.shell,
+463:             snapshot.composition.shell,
+464:           )
+465:         ) {
+466:           return yield* providerFailure('retained Shell pins no longer match their current approved release')();
+467:         }
+468:       }
+469:       const [client, url] = yield* Effect.all([publicationClient, publicationUrl]);
+470:       const result = yield* client
+471:         .execute(HttpClientRequest.put(url).pipe(HttpClientRequest.bodyText(encoded, 'application/octet-stream')))
+472:         .pipe(
+473:           Effect.flatMap((response) =>
+474:             Effect.gen(function* decodePublicationResponse() {
+475:               if (response.status < 200 || response.status >= 300) {
+476:                 return yield* new ActiveApplicationCompositionPublicationError({
+477:                   message: `composition storage write returned HTTP ${String(response.status)}`,
+478:                   reason: 'publication_failed',
+479:                 });
+480:               }
+481:               return yield* response.json;
+482:             }),
+483:           ),
+484:           Effect.flatMap(Schema.decodeUnknownEffect(ProviderWriteSchema)),
+485:           Effect.mapError(providerFailure('composition storage write failed')),
+486:           Effect.timeoutOrElse({
+487:             duration: ARTIFACT_FETCH_TIMEOUT,
+488:             orElse: () =>
+489:               Effect.fail(
+490:                 new ActiveApplicationCompositionPublicationError({
+491:                   message: 'composition storage write timed out',
+492:                   reason: 'publication_failed',
+493:                 }),
+494:               ),
+495:           }),
+496:         );
+497:       if (!result.success) {
+498:         return yield* new ActiveApplicationCompositionPublicationError({
+499:           message: 'composition storage rejected the write',
+500:           reason: 'publication_failed',
+501:         });
+502:       }
+503:       yield* readPublishedSnapshot.pipe(
+504:         Effect.repeat({
+505:           schedule: Schedule.spaced(PUBLICATION_READBACK_POLL),
+506:           until: (value) => Option.contains(value, encoded),
+507:         }),
+508:         Effect.timeoutOrElse({
+509:           duration: PUBLICATION_READBACK_TIMEOUT,
+510:           orElse: () =>
+511:             Effect.fail(
+512:               new ActiveApplicationCompositionPublicationError({
+513:                 message: 'composition storage readback did not return the published value',
+514:                 reason: 'publication_failed',
+515:               }),
+516:             ),
+517:         }),
+518:       );
+519:       return snapshot;
+520:     }),
+521:     verifyInitialCutover,
+522:   );
+523:   if (Option.isSome(snapshotFile)) {
+524:     const fileSystem = yield* FileSystem.FileSystem;
+525:     yield* fileSystem.writeFileString(snapshotFile.value, encoded);
+
+## L751-L812
+751: const publishCommand = Command.make(
+752:   'publish',
+753:   {
+754:     candidateFile: Flag.String('candidate-file'),
+755:     environment: Flag.String('environment'),
+756:     snapshotFile: Flag.String('snapshot-file').pipe(Flag.optional),
+757:   },
+758:   ({ candidateFile, environment, snapshotFile }) =>
+759:     readPublicationCandidate(candidateFile).pipe(
+760:       Effect.flatMap((candidate) =>
+761:         observeCandidate(environment, candidate).pipe(
+762:           Effect.flatMap((snapshot) =>
+763:             publishSnapshot(
+764:               snapshot,
+765:               snapshotFile,
+766:               configuredInitialCutover(environment),
+767:               candidate.retainedShellRevision,
+768:             ),
+769:           ),
+770:         ),
+771:       ),
+772:     ),
+773: ).pipe(Command.provide(() => ApplicationCompositionAuthorityAdminDatabaseLive));
+774: 
+775: const refreshCommand = Command.make(
+776:   'refresh',
+777:   {
+778:     environment: Flag.String('environment'),
+779:   },
+780:   ({ environment }) =>
+781:     Effect.gen(function* refreshComposition() {
+782:       const current = yield* readPublishedSnapshot;
+783:       if (Option.isNone(current)) {
+784:         return yield* new ActiveApplicationCompositionPublicationError({
+785:           message: 'composition storage has no approved release to refresh',
+786:           reason: 'invalid_observation',
+787:         });
+788:       }
+789:       const approved = yield* decodeActiveApplicationCompositionSnapshot(current.value);
+790:       const candidate: PublicationCandidate = {
+791:         modules: approved.composition.modules.map((module) => {
+792:           const common = { appId: module.deployment.appId, backend: module.backend, contractUrl: module.contract.url };
+793:           return module.federation.execution === 'browser'
+794:             ? { ...common, federationManifestUrl: module.federation.manifest.url }
+795:             : common;
+796:         }),
+797:         shell: {
+798:           deployment: approved.composition.shell.deployment,
+799:           federationManifest: approved.composition.shell.federationManifest,
+800:           runtimeContract: approved.composition.shell.runtimeContract,
+801:         },
+802:       };
+803:       const snapshot = yield* observeCandidate(environment, candidate);
+804:       if (snapshot.composition.revision !== approved.composition.revision) {
+805:         return yield* new ActiveApplicationCompositionPublicationError({
+806:           message: 'refresh observed different release artifacts; an explicit promotion is required',
+807:           reason: 'conflicting_revision',
+808:         });
+809:       }
+810:       return yield* publishSnapshot(snapshot, Option.none(), configuredInitialCutover(environment));
+811:     }),
+812: ).pipe(Command.provide(() => ApplicationCompositionAuthorityAdminDatabaseLive));

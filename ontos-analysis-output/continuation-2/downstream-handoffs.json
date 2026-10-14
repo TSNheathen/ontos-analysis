@@ -1,0 +1,798 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "created_at": "2026-10-13T12:44:37.439113+00:00",
+  "scope": "Continuation2 DOWNSTREAM bounded existing handoffs; analysis-only",
+  "findings": [
+    {
+      "candidate_id": "DOWN-APPROVAL-EXPIRY-01",
+      "title": "Approval Decision po čekání v transakci kontroluje expiry podle starého now()",
+      "type": "implementační rozpor s Current expiry invariantem",
+      "scope": {
+        "domains": [
+          "Commerce Customer Context",
+          "Purchasing Approval",
+          "Core Action runtime"
+        ],
+        "issues": [
+          317,
+          322,
+          345,
+          297
+        ],
+        "provider": "CCC decide_purchase_approval_request",
+        "consumer": "governed decide-purchase-approval-request Action/API; future Approval UI absent",
+        "search_range": "read-only pinned checkout: všechny .sql definice decide_purchase_approval_request; owner Action/API/persistence/authorization overlay/Core transaction; vybrané existující unit tests"
+      },
+      "history": "PR #618 merged 2026-09-13 obsahuje Approval integration. Stávající #317/#322/#345 jsou PARK pro step32; stav ani label nevyjadřují bezpečnost již napsané rutiny. Migrace má jedinou nalezenou definici decide_purchase_approval_request; git path log ukazuje 55c533756. Nenašel jsem supersession povolující Decision po expiry ani pozdější SQL předefinování. Záměrné vypnutí produkční Currentness je oddělený známý handoff, ne tento nález.",
+      "conflicting_assertions": [
+        "#322 Preconditions: request je PENDING a non-expired; Permission/eligibility se ověřují při Decision.",
+        "#345 Expiry rules 2: A request cannot receive a new Approval Decision after its expiry boundary.",
+        "SQL po request FOR UPDATE kontroluje now() >= expires_at; now() je čas začátku transakce. v_operation_at a recordedAt rovněž drží tentýž čas."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "decide_purchase_approval_request v_operation_at + post-lock expiry",
+          "lines": [
+            621,
+            624
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L621-L624",
+          "quote": "  v_kind text := p_payload->>'decision';\n  v_request_id text := p_payload->'requestRef'->>'resourceId';\n  v_idempotency text := p_payload->>'idempotencyKey';\n  v_operation_at timestamptz := now();"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "decide_purchase_approval_request FOR UPDATE / now()",
+          "lines": [
+            663,
+            672
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L663-L672",
+          "quote": "  SELECT * INTO v_request_row FROM purchase_approval_requests\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND request_resource_id = v_request_id FOR UPDATE;\n  IF NOT FOUND THEN RAISE EXCEPTION 'approval request is unavailable' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_not_pending'; END IF;\n  IF v_request_row.request_revision <> (p_payload->>'expectedRequestRevision')::integer\n     OR v_request_row.proposal_revision_resource_id <> (p_payload->'proposalRevisionRef'->>'resourceId')\n     OR v_request_row.request_snapshot->'proposal'->'proposalRevisionRef' IS DISTINCT FROM p_payload->'proposalRevisionRef'\n     OR v_request_row.status <> 'PENDING'\n     OR (v_request_row.request_snapshot->'route'->>'status') <> 'PENDING'\n     OR now() >= v_request_row.expires_at THEN\n    RAISE EXCEPTION 'approval request CAS or currentness check failed' USING ERRCODE = '40001', CONSTRAINT = 'pa_request_cas';"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "decide_purchase_approval_request decision persistence",
+          "lines": [
+            700,
+            724
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L700-L724",
+          "quote": "  v_status := CASE WHEN v_kind = 'RETURN' THEN 'RETURNED' WHEN v_kind = 'REJECT' THEN 'REJECTED' ELSE 'PENDING' END;\n  IF v_kind = 'APPROVE' THEN\n    SELECT min((level->>'order')::integer) INTO v_next FROM jsonb_array_elements(v_route->'levels') AS levels(level)\n      WHERE (level->>'order')::integer > v_current_level AND level->>'completedBy' IS NULL;\n    SELECT jsonb_agg(\n      CASE WHEN (level->>'order')::integer = v_current_level\n        THEN level || jsonb_build_object('completedBy', p_payload->'actor', 'completedAt', v_operation_at)\n        ELSE level END ORDER BY (level->>'order')::integer\n    ) INTO v_levels FROM jsonb_array_elements(v_route->'levels') AS levels(level);\n    v_status := CASE WHEN v_next IS NULL THEN 'APPROVED' ELSE 'PENDING' END;\n    v_route := v_route || jsonb_build_object('levels', v_levels, 'currentLevelOrder', COALESCE(v_next, (v_route->>'currentLevelOrder')::integer), 'status', v_status);\n  END IF;\n  v_decision_ref := jsonb_build_object('moduleId', 'commerce.customer-context', 'resourceId', 'approval-decision:' || v_request_id || ':' || (v_request_row.request_revision + 1), 'resourceType', 'commerce.customer-context.approval-decision', 'tenantId', p_tenant_id);\n  v_decision_bundle_hash := encode(sha256(convert_to(jsonb_build_object(\n    'requestRef', v_request_row.request_snapshot->'requestRef',\n    'proposalRevisionRef', v_proposal->'proposalRevisionRef',\n    'hierarchyRef', v_route->'hierarchyRef',\n    'hierarchyRevision', v_route->>'hierarchyRevision',\n    'routeRef', v_route->'routeRef',\n    'route', v_route,\n    'decisionRef', v_decision_ref,\n    'requestRevision', v_request_row.request_revision + 1\n  )::text, 'UTF8')), 'hex');\n  v_decision := jsonb_build_object('decisionRef', v_decision_ref, 'requestRef', v_request_row.request_snapshot->'requestRef', 'proposalRevisionRef', v_proposal->'proposalRevisionRef', 'actor', p_payload->'actor', 'kind', v_kind, 'levelOrder', v_current_level, 'reason', p_payload->'reason', 'recordedAt', v_operation_at, 'requestRevision', v_request_row.request_revision + 1, 'routeRef', v_route->'routeRef', 'hierarchyRef', v_route->'hierarchyRef', 'hierarchyRevision', (v_route->>'hierarchyRevision')::integer, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1', 'idempotencyKey', v_idempotency);\n  v_next_request := v_request_row.request_snapshot || jsonb_build_object('route', v_route, 'status', v_status, 'requestRevision', v_request_row.request_revision + 1, 'lastDecisionRef', v_decision_ref, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1');"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+          "symbol": "handleDecidePurchaseApprovalRequest",
+          "lines": [
+            56,
+            78
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts#L56-L78",
+          "quote": ") {\n  if (!trustedPurchasingContext(payload.counterpartyRef, payload.storefrontId, context.scope)) {\n    return yield* new DecidePurchaseApprovalRequestRejected({\n      code: 'PERMISSION_DENIED',\n      reason: 'Decision scope must match trusted Counterparty Storefront context',\n      retryable: false,\n    });\n  }\n  const { actor: _untrustedActor, ...command } = payload;\n  const workflow = context.services.workflow.forActionInvocation(context.actionInvocationId);\n  const result = yield* workflow.decide({\n    ...command,\n    actor: { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n  });\n  yield* Effect.all(\n    [\n      recordPurchasingApprovalRequestResources(context, result.request, payload.storefrontId),\n      recordPurchasingApprovalResourceAccess(context, {\n        queryHash: `purchasing-approval-decision:${result.decision.decisionRef.resourceId}:${payload.storefrontId}`,\n        resourceRef: result.decision.decisionRef,\n      }),\n      recordPurchasingApprovalResourceAccess(context, {\n        queryHash: `purchasing-approval-profile:${result.request.proposal.identity.profileRef.resourceId}:${payload.storefrontId}`,"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+          "symbol": "makeWorkflow.decide",
+          "lines": [
+            601,
+            613
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts#L601-L613",
+          "quote": "  const decide = Effect.fn('makeWorkflow.decide')(function* decideEffect(input: DecidePurchaseApprovalRequestInput) {\n    const actor = { ...input.actor, principalId: scope.principalId, tenantId: scope.tenantId };\n    const encoded = yield* encodeJson(DecidePurchaseApprovalRequestInputSchema, {\n      ...input,\n      actor,\n    });\n    return yield* invokeRoutine(\n      transaction,\n      scope,\n      decideRoutine,\n      withOwnerMetadata(encoded, scope, actionInvocationId),\n      DecidePurchaseApprovalRequestResultSchema,\n    );"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "ActionRuntime.transaction",
+          "lines": [
+            1803,
+            1847
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1803-L1847",
+          "quote": "          const lockedInvocation = yield* repository\n            .lockInvocation(drizzleTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('invocation_locked');\n          yield* verifyInvocation(\n            lockedInvocation,\n            requestHash,\n            repository.loadRecordedRejection(drizzleTransaction, lockedInvocation.actionInvocationId),\n          );\n\n          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "decidePurchaseApprovalRequestActionApiLive governed route",
+          "lines": [
+            872,
+            872
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L872-L872",
+          "quote": "    decidePurchaseApprovalRequestActionApiLive.pipe(GovernedReadLayer.provide(governedActionRuntimeLive)),"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/322",
+          "section": "Preconditions 3 / Transition rules 9,12",
+          "quote": "## Preconditions\n\nEvery Decision requires:\n\n1. Current `counterparty.approval.decide` Permission for the exact Counterparty/Storefront scope;\n2. Current eligibility at the request's Current Approval Level under its captured Approval Route;\n3. request state `PENDING` and non-expired/non-superseded exact proposal revision;\n4. self-approval allowed when Buyer and Approver are the same Principal;\n5. successful persistence of required audit/business evidence.\n",
+          "updated_at": "2026-10-01T08:45:59Z",
+          "fetched_at": "2026-10-13T12:32:01.580772+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+          "symbol": "durablePurchaseLimitEvaluationCurrentness deliberate fail-closed",
+          "lines": [
+            1224,
+            1262
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts#L1224-L1262",
+          "quote": "/**\n * The checked-in proposal snapshot is an owner record, but it is not a currentness oracle for\n * Cart, Storefront, or Customer Commerce Policy. Until those owners supply a transaction-bound\n * adapter, the production layer is deliberately fail-closed rather than promoting its persisted\n * external source vector as fresh evidence. A deployment can replace this layer with the real\n * owner adapter without changing Action or SQL boundaries.\n */\nconst durablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  forTransaction: () => ({\n    resolveCandidate: () =>\n      Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n    resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n  }),\n  resolveCandidate: () =>\n    Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n  resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n});\n\nconst unavailablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  resolveCurrent: () =>\n    Effect.fail(\n      dependencyUnavailableFromCause(\n        EVALUATION_CURRENTNESS_DEPENDENCY,\n        'Current Purchase Proposal, profile, Storefront, and Customer Commerce Policy owners are not configured',\n      ),\n    ),\n});\n\n// eslint-disable-next-line no-unused-vars -- Retain the fail-closed Layer that keeps its private unavailable currentness factory structurally connected.\nconst purchaseLimitEvaluationCurrentnessUnavailableLayer = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  unavailablePurchaseLimitEvaluationCurrentness(),\n);\n\n/** Real transaction-bound Currentness adapter for approval-trigger evaluation. */\nexport const purchaseLimitEvaluationCurrentnessLive = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  durablePurchaseLimitEvaluationCurrentness(),\n);"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "revalidate_purchase_approval contrasting actual-time guard",
+          "lines": [
+            1323,
+            1359
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L1323-L1359",
+          "quote": "  -- checkedAt/validUntil are owner evidence supplied by the caller, but the routine's\n  -- server clock is authoritative for accepting and replaying that evidence.\n  v_now := clock_timestamp();\n  v_status := CASE WHEN v_request_row.status = 'CONSUMED' THEN 'ALREADY_CONSUMED' ELSE 'APPROVAL_VALID' END;\n  v_checked_at := v_now;\n  IF p_payload->>'checkedAt' IS NULL\n     OR p_payload->>'validUntil' IS NULL\n     OR (p_payload->>'checkedAt')::timestamptz > v_now\n     OR (p_payload->>'validUntil')::timestamptz <= v_now\n     OR (p_payload->>'validUntil')::timestamptz <= (p_payload->>'checkedAt')::timestamptz THEN\n    RAISE EXCEPTION 'approval revalidation evidence is outside the trusted validity window' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_revalidation_expired';\n  END IF;\n  IF v_status = 'APPROVAL_VALID' THEN\n    IF p_payload->>'buyerPermission' <> 'ALLOWED' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_buyer_denied';\n    END IF;\n    IF v_profile_state <> 'ACTIVE' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_profile_inactive';\n    END IF;\n    IF NOT v_route_current THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_policy_route';\n    END IF;\n    v_valid_until := LEAST(\n      v_request_row.expires_at,\n      (p_payload->>'validUntil')::timestamptz,\n      v_checked_at + interval '5 minutes'\n    );\n    IF v_request_row.status <> 'APPROVED'\n       OR v_request_row.request_snapshot->'route'->>'status' <> 'APPROVED'\n       OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_request_row.request_snapshot->'route'->'levels') AS levels(level) WHERE level->'completedBy' IS NULL) THEN\n      RAISE EXCEPTION 'approval request is not currently revalidatable' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_not_pending';\n    END IF;\n    IF v_checked_at >= v_request_row.expires_at THEN\n      RAISE EXCEPTION 'approval request validity window has expired' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_expired';\n    END IF;\n    IF v_valid_until <= v_checked_at THEN\n      RAISE EXCEPTION 'approval revalidation evidence is outside the trusted validity window' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_revalidation_expired';"
+        }
+      ],
+      "expected_behavior": "Nový Decision nesmí být přijat po skutečném trusted expiry boundary; předchozí start transakce nenahrazuje actual Decision time. Exact retry již dříve committed Decision je odlišný případ.",
+      "scenario": "Existuje uložený validní PENDING request, platná exact Approver Permission a route eligibility. Nová Action má nový idempotencyKey a začne před expires_at. Čekání na invocation/owner/request lock nebo prodleva posune běh za expires_at bez změny requestRevision či stavu. Po získání zámku rutina pokračuje ve vytvoření nového Decision.",
+      "actual_behavior": {
+        "ODVOZENO Z KÓDU": "Core zahájí transaction před invocation lock; rozhodovací Action nepoužívá PurchaseLimitEvaluationCurrentnessPort. trusted actor je přepsán z context.scope. Workflow volá jedinou decide rutinu. FOR UPDATE serializuje řádek, ale následný now() i recordedAt jsou transakční, nikoli čas získání zámku. PENDING/expires_at jsou ověřeny podle starého instantu.",
+        "PODMÍNĚNÁ PREDIKCE": "Pokud existuje request a prodleva překročí expiry bez CAS/status změny a všechny ostatní gates uspějí, nový approve/return/reject se může commitnout po expiry. Neprokázal jsem live request v produkci ani skutečný race běh."
+      },
+      "impact": "Možný pozdní nový Approval Decision a backdated historické evidence. Není doložen následný Order commit: finální revalidation má vlastní actual-time guard a default Currentness fail-closed.",
+      "interstage_importance": "Před step32 používáním již existujícího workflow; step34 nesmí považovat samotné APPROVED za Order authority. Dotčené approved historické evidence může zůstat, i když pozdější Gate Order odmítne.",
+      "severity": "medium (podmíněná dosažitelnost přes již uložený request; žádný prokázaný commit bypass)",
+      "confidence": {
+        "static": "high",
+        "runtime_impact": "medium",
+        "overall": "medium-high"
+      },
+      "remediation": "Žádná nalezená existující oprava decide expiry v pinned SHA. Revalidate rutina má clock_timestamp() a validUntil guards; chrání jinou operaci, nikoli tento Decision. PARK/plánování neznamená opravu již napsané rutiny.",
+      "counterevidence": [
+        "Default durablePurchaseLimitEvaluationCurrentness záměrně vždy selže; create/submit/revalidate proto neposkytují živou end-to-end cestu pro nové requesty.",
+        "Existence runtime API není důkaz deploymentu ani již uloženého requestu.",
+        "FOR UPDATE a expectedRequestRevision zabrání mnoha současným conflicting Decisions; scénář vyžaduje prodlevu bez relevantní změny.",
+        "Owner authorization overlay kontroluje lockingCurrentOwnerAccess a trusted actor nelze podvrhnout payloadem.",
+        "Finální revalidation po expiry explicitně odmítá; tvrzení nálezu se omezuje na nový Decision, ne Order."
+      ],
+      "limitations": [
+        "Bez runtime/SQL race testu, bez nových testů či PoC.",
+        "Existující tests jen staticky čteny; neprověřen celý integration suite.",
+        "PostgreSQL standardní význam now() je předpoklad, nikoli výsledek host experimentu.",
+        "Neověřen live deployment, request data ani application activation."
+      ]
+    },
+    {
+      "candidate_id": "DOWN-PAYABLE-DOC-01",
+      "title": "Purchase Payable Amount glossary stále nerozlišuje GROSS Shipping při přičtení Tax Result",
+      "type": "dokumentační authority nesoulad v již napsaném handoffu",
+      "scope": {
+        "domains": [
+          "Commerce context",
+          "Checkout handoff",
+          "TAX"
+        ],
+        "issues": [
+          921,
+          329,
+          330
+        ],
+        "provider": "Accepted ADR0029 + TAX explicit amount-basis/output contract",
+        "consumer": "docs/contexts/commerce/CONTEXT.md Purchase Payable Amount; skutečný Checkout/Billing absent",
+        "search_range": "Focused Commerce purchasing glossary, Accepted ADR0029 Q05–Q07, závazný #921 comment; nikoli celý TAX strom"
+      },
+      "history": "Accepted ADR0029 PO 2026-10-11 a #921 comment6112450976 supersedují nerozlišený model Pricing + celá Shipping + celá Tax. Commerce glossary v pinned SHA má stále obecné combine complete Pricing pre-Tax total + separately issued components + authoritative Tax Result. Deduplikace: jiné než canonical IDs0004/0005 due-date/time; žádný nový TAX runtime defect.",
+      "conflicting_assertions": [
+        "Commerce glossary: For Launch it combines the complete Pricing pre-Tax total, separately owner-issued commercial components ... and the authoritative Tax Result exactly once.",
+        "ADR0029: + the VAT of the NET-basis amounts only; GROSS Shipping 99 yields332.00, not346.02.",
+        "#921 PO: superseduje Pricing + celá doprava + celá Tax bez ohledu na bázi."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "docs/contexts/commerce/CONTEXT.md",
+          "symbol": "Purchase Payable Amount",
+          "lines": [
+            709,
+            716
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L709-L716",
+          "quote": "**Purchase Payable Amount** — Commerce-owned derived Monetary Amount for one exact purchase,\ncomposed from authoritative owner-issued monetary outputs needed to pay for that purchase. For Launch\nit combines the complete Pricing pre-Tax total, separately owner-issued commercial components not\nalready included there (such as Delivery/Shipping), and the authoritative Tax Result exactly once in\none explicit currency. It does not transfer ownership of Pricing, Delivery/Shipping or Tax, is not\nPurchase Value, and is not a Payment authorization/settlement fact.\n_Avoid_: Purchase Value including VAT, Pricing owning Tax, TAX owning the commercial total, Payment\nrecalculating Price/Tax, Storefront adding Price + Shipping + Tax locally."
+        },
+        {
+          "kind": "code",
+          "path": "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+          "symbol": "Accepted Q05–Q07 tax exactly once",
+          "lines": [
+            42,
+            54
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md#L42-L54",
+          "quote": "  the reference for that basis is the customer-charged Shipping price, not carrier cost.\n  *Tax exactly once* (#921): TAX does not own the payable — Checkout composes it (roadmap #253\n  step 33) as every owner-issued amount once, in its own basis (Line Commercial Values and the\n  Shipping charge), + the VAT of the NET-basis amounts only; Launch NET lines are the canonical\n  instance. When no owner-issued amount is GROSS, the VAT added is the published Purchase Tax Total\n  (100 @ 21 % + 100 @ 12 % + Shipping 99 NET → 200 + 99 + 49.51 = 348.51, not the exact 49.507…).\n  When a GROSS amount is present, Checkout adds the exact VAT of the NET-basis amounts and rounds it\n  (GROSS Shipping 99 → 200 + 99 + 33.00 = 332.00, not the naive 346.02 that counts 14.02 twice).\n  A `NON_PAYER` adds the charge once at `0.00` Tax (1 000 + 99 = 1 099). Line and Shipping VAT of\n  one unit are rounded together, so TAX publishes no separate rounded line VAT; it publishes the\n  exact components, and the cent rounding of a payable with a GROSS amount belongs to Checkout.\n- **Q08–Q09 — import.** OntOS imports an existing seller-declared VAT regime from the source system\n  through a new governed Action; no merchant re-confirmation and no external verification. Known"
+        },
+        {
+          "kind": "issuecomment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/921#issuecomment-6112450976",
+          "quote": "**Pricing zůstává kanonicky NET/pre-Tax.** TAX odvozuje gross shipping váhy, nikoli nový Pricing total. Delivery/Shipping dodává samostatnou zákaznickou cenu s explicitní bází; Launch musí podporovat **NET i GROSS dopravu**. Kontrolní součet shipping allocations zachová owner-issued částku ve skutečné bázi.\n\nSuperseduje případné skládání nerozlišených monetary components stylem „Pricing + celá doprava + celá Tax“ bez ohledu na bázi. **Daň obsažená v GROSS dopravě se nesmí přičíst podruhé.** NET/GROSS source amounts, odvozené taxable bases, Tax Result a konečný payable mají odlišný význam; Commerce je skládá podle dohodnutého handoffu. TAX nevlastní payable a Pricing nedopočítává daň.\n\n<!-- tax-907-downstream-handoff:start -->\n### Roadmap #253 — reálné složení ceny a pozdější vratka\n\n**Krok 12 TAX nyní:** definovat bázi `NET|GROSS`, daňové výstupy a pravidlo *Tax exactly once* ve veřejném kontraktu. Nevytvářet zde skutečný Checkout, Order payable store ani Billing dokumenty.",
+          "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+          "updated_at": "2026-10-11T20:27:43Z"
+        }
+      ],
+      "expected_behavior": "Již napsaný Purchase Payable Amount handoff musí zachovat explicit NET/GROSS bázi a nerozumět exactly once jako automatické přičtení celého Purchase Tax Total ke GROSS komponentě.",
+      "scenario": "Launch Pricing lines100@21% a100@12% NET; owner Shipping99 GROSS. Text glossary je čten jako skládání Pricing200 + Shipping99 + publikovaný Purchase Tax Total47.02.",
+      "actual_behavior": {
+        "ODVOZENO Z KÓDU": "Glosář explicitně popisuje kombinaci celého Pricing pre-Tax total, samostatné Shipping a authoritative Tax Result bez podmínky NET/GROSS. Accepted ADR0029 rozlišuje pouze VAT NET komponent a uvádí332.00 jako správný payable.",
+        "PODMÍNĚNÁ PREDIKCE": "Doslovné použití obecného textu jako amount sum vede k346.02, dvojímu přičtení VAT obsažené v GROSS Shipping. Skutečný Checkout consumer není implementován; jde o riziko nesprávného handoffu, ne doloženou platbu."
+      },
+      "impact": "Nejednoznačná canonical doménová definice může vést downstream implementaci ke dvojímu VAT. Aktuální zákazníkovi účtovaná chyba není doložena.",
+      "interstage_importance": "Step30 Delivery explicit amount basis → step33 Checkout payable/customer confirmation → step34 immutable Bundle. Neaktivuje PARK.",
+      "severity": "low (dokumentace, consumer absent)",
+      "confidence": {
+        "text_mismatch": "high",
+        "literal_formula_interpretation": "medium",
+        "overall": "medium"
+      },
+      "remediation": "ADR0029 a závazný #921 patch už obsahují přesné omezení a příklady; glosář dosud jejich NET/GROSS rozlišení neobsahuje. Není potvrzena runtime remediation/consumer implementace.",
+      "counterevidence": [
+        "Slova Tax Result exactly once lze vyložit jako business invariant, nikoli příkaz sečíst celý Tax Total; proto nelze z textu prohlásit runtime bug.",
+        "docs/README.md požaduje authority podle typu otázky; accepted ADR poskytuje správné explicitní pravidlo.",
+        "#330 Current body vyžaduje Commerce composition podle #921, nikoli opakovaný Tax owner.",
+        "Skutečný Checkout není v module inventory."
+      ],
+      "limitations": [
+        "Čistě dokumentační nález; žádný runtime test.",
+        "Neověřena úplná Delivery/Billing plánovací větev.",
+        "Žádný nový návrh payable algoritmu; pouze známé accepted pravidlo."
+      ],
+      "independent_review": {
+        "reviewer": "tax-commercial-handoffs",
+        "judgment": "Podporuje bounded dokumentační konflikt; confidence medium pro ambiguity/invariant counterevidence; nededuplikuje time/due-date; žádný Checkout incident."
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "CCC Purchasing Limits",
+      "contract": "exact Principal+Counterparty policy precedence, Purchase Value amount/currency, Currentness provider → evaluation read/trigger",
+      "provider": "purchase-limit-policy/persistence + PurchaseLimitEvaluationCurrentnessPort",
+      "consumer": "purchase-limit-evaluation.read.ts; trigger-purchase-approval.action.ts; submit/revalidate preparation",
+      "issue_branches": [
+        263,
+        303,
+        304,
+        305,
+        306,
+        297,
+        333
+      ],
+      "read_depth": "bodies+all comments read; #263/#306 GOLD history constrained by current bodies; selected domain/Action/production composition read",
+      "status": "checked-no-findings",
+      "verification_type": "static",
+      "checked_no_findings": [
+        "exact equality <= versus >",
+        "Principal override fully replaces counterparty default; mismatched scope typed inconsistent",
+        "same-currency uses exact amounts; cross-currency production CZK cutline explicitly unavailable, not guessed FX",
+        "Currentness production leaf deliberately fail-closed; no trusted echo of payload"
+      ],
+      "files": [
+        "app/verticals/commerce-customer-context/src/api/purchase-limit-evaluation.read.ts",
+        "app/verticals/commerce-customer-context/shared/apis/purchase-limit-evaluation.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-limit-evaluation-currentness-port.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+        "app/verticals/commerce-customer-context/src/actions/trigger-purchase-approval.action.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-limit.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-limit-policy.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-limit-evaluation.ts",
+        "app/verticals/commerce-customer-context/api/index.ts"
+      ],
+      "limits": "Není doložen real Cart/currentness provider ani E2E; candidate arithmetic upstream Pricing nebylo znovu celé auditováno."
+    },
+    {
+      "domain": "Approval hierarchy/workflow",
+      "contract": "Hierarchy scope/range/time selection → route capture/Current sequential level → Decision Permission + eligibility + self-approval + expiry",
+      "provider": "CCC hierarchy schema/workflow/SQL + Core and CCC owner permission overlay",
+      "consumer": "registered create-hierarchy/submit/decide/reroute Actions and BFF; actual Approval UI absent",
+      "issue_branches": [
+        317,
+        318,
+        319,
+        320,
+        321,
+        322,
+        345,
+        297
+      ],
+      "actual_children": {
+        "317": [
+          320,
+          323,
+          318,
+          322,
+          345,
+          321,
+          319
+        ]
+      },
+      "read_depth": "root/7 REST children bodies+all comments (0 each); selected public schemas, Actions, persistence, exact SQL261–735/762–1086, permission targets, owner overlay, Core transaction",
+      "status": "partial; one candidate DOWN-APPROVAL-EXPIRY-01",
+      "verification_type": "static",
+      "checked_no_findings": [
+        "Actor je přepsán trusted effective Principalem; payload actor není autorita.",
+        "Exact Counterparty/Storefront permission target a owner grant lock jsou oddělené od captured route candidate.",
+        "Contiguous ONE_APPROVER levels validated in workflow/SQL; same-precedence ambiguity typed; Storefront-specific precedence explicit.",
+        "Return/reject supersede immutable proposal lineage in SQL; ordered progression/CAS serialized."
+      ],
+      "files": [
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+        "app/verticals/commerce-customer-context/src/actions/create-approval-hierarchy.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-approval-currentness-port.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+        "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/verticals/commerce-customer-context/vertical.manifest.ts",
+        "app/verticals/commerce-customer-context/vertical.registration.ts"
+      ],
+      "limits": "Automatic all-revoked route marking, scopeConstraints semantics, timing/escalation policy selection/worker/notification absent/future; bez vyvozování vady jen z nepřítomnosti PARK implementace. Reroute policy completed-level behavior nebylo celé provedeno runtime."
+    },
+    {
+      "domain": "Approval → Order Commitment",
+      "contract": "pre-Bundle compatibility vs actual Attempt proof; proposal hash vs Approval snapshot hash vs future Order Bundle; Order-authorized single use",
+      "provider": "CCC currentness/workflow/revalidation/consume schemas + accepted owner facts",
+      "consumer": "existing CCC revalidate/consume Action; future Order Gate/Checkout consumer absent",
+      "issue_branches": [
+        323,
+        329,
+        330,
+        331
+      ],
+      "actual_children": {
+        "329": [
+          330,
+          331
+        ]
+      },
+      "read_depth": "all bodies and all comments (0); Accepted ADR21/27/26/29 full; code public schemas + Currentness provider + workflow + consume port; references searched both directions in all app non-test TS",
+      "status": "checked-no-new-findings; known future handoffs retained",
+      "verification_type": "static",
+      "checked_no_findings": [
+        "#330 explicit TAX domain isolation distinguishes existing approval-decision-bundle.v1 from future #330 hash; naming collision not automatically identity cycle.",
+        "#323 explicitly marks phase1 missing/refactor as implementation handoff; no dummy final hash required.",
+        "Inventory nonrenewable Confirmation preserved in #323/#329–331; generic ADR21 renewal only under owning contract.",
+        "TAX final for original candidate T preserved and not future proof TTL; actual Current proof-use times in written #329–331 agree with ADR27."
+      ],
+      "files": [
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-approval-currentness-port.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-approval-order-commitment-port.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+        "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/consume-purchase-approval.action.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql"
+      ],
+      "limits": "No Cart/Checkout/Order module runtime in 13 vertical manifests; final Order proof adapter absent. No cross-owner E2E or activation claim. Detailed future phase1 design not audited."
+    },
+    {
+      "domain": "Billing/aftercare TAX upstream handoff",
+      "contract": "Accepted original terms and correction original authority → cumulative proposed state → later Billing acceptance; Order return authority vs Fulfillment facts",
+      "provider": "TAX accepted-tax-terms/correction/declaration-purpose shared schemas + pure kernel",
+      "consumer": "declared-purpose kernel; Billing/Order/Claim/Aftercare actual consumer absent",
+      "issue_branches": [
+        947,
+        948
+      ],
+      "read_depth": "focused issue bodies+all comments2 each; decisive PO comment6112417081/6112419905 + register6112360638; only four historical/correction files + domain baseline read, not whole TAX rescan",
+      "status": "checked-no-findings in focused handoff",
+      "verification_type": "static",
+      "checked_no_findings": [
+        "Already invoiced supply uses Billing document; pre-document ambiguity is explicit and Q11.2 final matrix remains open, not silently answered.",
+        "Billing previous accepted state version echoed; TAX proposes delta without accepted sequence mutation.",
+        "Shipping changes explicit and disjoint per component; quantity reduction does not fabricate shipping refund.",
+        "NON_PAYER zero Tax/no Shipping allocation does not imply shipping refund entitlement denial; scoped future zero-Tax API question remains open, not TAX defect.",
+        "Declared NEW_EVENT unsupported remains Later; partial fulfillment not automatically new taxable event."
+      ],
+      "files": [
+        "app/verticals/tax/shared/domain/tax-kernel/accepted-tax-terms.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-correction-delta.ts",
+        "app/verticals/tax/shared/domain/tax-kernel/tax-declared-purpose.ts",
+        "app/verticals/tax/src/domain/tax-correction-delta.ts"
+      ],
+      "limits": "Only already-written corrections handoff; no legal advice, partial-credit approval or Billing sequencing implementation. Does not claim corrected live invoice pathway."
+    },
+    {
+      "domain": "Commerce payable handoff",
+      "contract": "owner amount basis NET/GROSS → Purchase Payable Amount definition → future Checkout/Bundle",
+      "provider": "Accepted ADR29 and #921 PO comment6112450976",
+      "consumer": "Commerce glossary definition; future Checkout absent",
+      "issue_branches": [
+        921,
+        329,
+        330
+      ],
+      "read_depth": "glossary709–716 + scoped Accepted Q05–Q07 + specific comment only",
+      "status": "partial; doc candidate DOWN-PAYABLE-DOC-01",
+      "verification_type": "documentation comparison",
+      "files": [
+        "docs/contexts/commerce/CONTEXT.md",
+        "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md"
+      ],
+      "limits": "Could be invariant rather than literal sum; no future Checkout arithmetic incident. Independent review requested."
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue_and_comments",
+      "number": 317,
+      "url": "https://github.com/TechsioCZ/ontos/issues/317",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-06T10:12:50Z",
+      "body_file": "downstream-sources/issue-317.json",
+      "comments_file": "downstream-sources/comments-317.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 318,
+      "url": "https://github.com/TechsioCZ/ontos/issues/318",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-06T10:12:52Z",
+      "body_file": "downstream-sources/issue-318.json",
+      "comments_file": "downstream-sources/comments-318.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 319,
+      "url": "https://github.com/TechsioCZ/ontos/issues/319",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:45:47Z",
+      "body_file": "downstream-sources/issue-319.json",
+      "comments_file": "downstream-sources/comments-319.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 320,
+      "url": "https://github.com/TechsioCZ/ontos/issues/320",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:45:52Z",
+      "body_file": "downstream-sources/issue-320.json",
+      "comments_file": "downstream-sources/comments-320.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 321,
+      "url": "https://github.com/TechsioCZ/ontos/issues/321",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:45:55Z",
+      "body_file": "downstream-sources/issue-321.json",
+      "comments_file": "downstream-sources/comments-321.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 322,
+      "url": "https://github.com/TechsioCZ/ontos/issues/322",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:45:59Z",
+      "body_file": "downstream-sources/issue-322.json",
+      "comments_file": "downstream-sources/comments-322.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 323,
+      "url": "https://github.com/TechsioCZ/ontos/issues/323",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-06T10:12:54Z",
+      "body_file": "downstream-sources/issue-323.json",
+      "comments_file": "downstream-sources/comments-323.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 329,
+      "url": "https://github.com/TechsioCZ/ontos/issues/329",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-07T07:45:55Z",
+      "body_file": "downstream-sources/issue-329.json",
+      "comments_file": "downstream-sources/comments-329.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 330,
+      "url": "https://github.com/TechsioCZ/ontos/issues/330",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-07T07:45:58Z",
+      "body_file": "downstream-sources/issue-330.json",
+      "comments_file": "downstream-sources/comments-330.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 331,
+      "url": "https://github.com/TechsioCZ/ontos/issues/331",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-07T07:46:01Z",
+      "body_file": "downstream-sources/issue-331.json",
+      "comments_file": "downstream-sources/comments-331.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 345,
+      "url": "https://github.com/TechsioCZ/ontos/issues/345",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:46:07Z",
+      "body_file": "downstream-sources/issue-345.json",
+      "comments_file": "downstream-sources/comments-345.json",
+      "comments_count": 0,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 263,
+      "url": "https://github.com/TechsioCZ/ontos/issues/263",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:17:17Z",
+      "body_file": "downstream-sources/issue-263.json",
+      "comments_file": "downstream-sources/comments-263.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 303,
+      "url": "https://github.com/TechsioCZ/ontos/issues/303",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:19:52Z",
+      "body_file": "downstream-sources/issue-303.json",
+      "comments_file": "downstream-sources/comments-303.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 304,
+      "url": "https://github.com/TechsioCZ/ontos/issues/304",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:19:55Z",
+      "body_file": "downstream-sources/issue-304.json",
+      "comments_file": "downstream-sources/comments-304.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 305,
+      "url": "https://github.com/TechsioCZ/ontos/issues/305",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:19:57Z",
+      "body_file": "downstream-sources/issue-305.json",
+      "comments_file": "downstream-sources/comments-305.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 306,
+      "url": "https://github.com/TechsioCZ/ontos/issues/306",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:20:00Z",
+      "body_file": "downstream-sources/issue-306.json",
+      "comments_file": "downstream-sources/comments-306.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 297,
+      "url": "https://github.com/TechsioCZ/ontos/issues/297",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T08:19:34Z",
+      "body_file": "downstream-sources/issue-297.json",
+      "comments_file": "downstream-sources/comments-297.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 333,
+      "url": "https://github.com/TechsioCZ/ontos/issues/333",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-01T12:21:31Z",
+      "body_file": "downstream-sources/issue-333.json",
+      "comments_file": "downstream-sources/comments-333.json",
+      "comments_count": 2,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 794,
+      "url": "https://github.com/TechsioCZ/ontos/issues/794",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-02T14:38:49Z",
+      "body_file": "downstream-sources/issue-794.json",
+      "comments_file": "downstream-sources/comments-794.json",
+      "comments_count": 3,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 795,
+      "url": "https://github.com/TechsioCZ/ontos/issues/795",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-02T16:25:34Z",
+      "body_file": "downstream-sources/issue-795.json",
+      "comments_file": "downstream-sources/comments-795.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 1014,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1014",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-08T09:45:02Z",
+      "body_file": "downstream-sources/issue-1014.json",
+      "comments_file": "downstream-sources/comments-1014.json",
+      "comments_count": 1,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 947,
+      "url": "https://github.com/TechsioCZ/ontos/issues/947",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-11T19:35:58Z",
+      "body_file": "downstream-sources/issue-947.json",
+      "comments_file": "downstream-sources/comments-947.json",
+      "comments_count": 2,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "issue_and_comments",
+      "number": 948,
+      "url": "https://github.com/TechsioCZ/ontos/issues/948",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-11T20:28:23Z",
+      "body_file": "downstream-sources/issue-948.json",
+      "comments_file": "downstream-sources/comments-948.json",
+      "comments_count": 2,
+      "body_changed_since_original_snapshot": false
+    },
+    {
+      "kind": "pull_request",
+      "number": 618,
+      "url": "https://github.com/TechsioCZ/ontos/pull/618",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-09-13T15:10:21Z",
+      "path": "downstream-sources/pr-618.json",
+      "comment_path": "downstream-sources/pr-comments-618.json",
+      "read": "body+comments2; no personal profiles retained"
+    },
+    {
+      "kind": "issuecomment",
+      "id": 6112360638,
+      "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638",
+      "path": "downstream-sources/comment-6112360638.json",
+      "read": "full retained PO register+downstream boundaries; focused authority Q07/H10/Q11.2"
+    },
+    {
+      "kind": "issuecomment",
+      "id": 6112450976,
+      "url": "https://github.com/TechsioCZ/ontos/issues/921#issuecomment-6112450976",
+      "path": "downstream-sources/comment-6112450976.json",
+      "read": "full specific payable patch",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-11T20:27:43Z"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not_run",
+      "reason": "mise not present command-v exit1; node_modules absent; isolated Locki supported sandbox unavailable. Static only; no product/runtime tests, new test or PoC.",
+      "inspected_test_files": [
+        "app/verticals/commerce-customer-context/tests/unit/purchasing-approval-action-evidence.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/purchasing-approval-domain.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/purchase-limit-persistence.test.ts"
+      ],
+      "result": "Unit test evidence only read; mock/no DB race coverage inferred, not passing proof."
+    }
+  ],
+  "unresolved": [
+    {
+      "question": "actual production/new-request reachability",
+      "limit": "Currentness intentionally unavailable; expiry candidate conditional on durable existing request and successful auth gates."
+    },
+    {
+      "question": "Billing/later-event allowed matrix and partial-credit legal rule",
+      "limit": "Q11.2 legal answer not available; no product decision supplied."
+    },
+    {
+      "question": "remaining future boundaries",
+      "limit": "No full #253 roadmap completeness claim; Cart/Checkout/Order/Billing runtime absent. #345 scheduling/notifications only boundaries read."
+    }
+  ],
+  "suspicions": [
+    {
+      "candidate_id": "DOWN-HIERARCHY-CONSTRAINTS",
+      "status": "not finding; bounded suspicion",
+      "concern": "schema hierarchy levels has scopeConstraints; SQL route construction copies only eligiblePrincipals/order; no actual scopeConstraints evaluator found in examined provider. Current future specification does not define concrete interpretation and standard store/subject scopes are independently checked.",
+      "limits": "Insufficient accepted semantics for defect; PARK not expanded."
+    },
+    {
+      "candidate_id": "DOWN-EXPLICIT-POLICY",
+      "status": "not finding; future handoff",
+      "concern": "Creation input accepts EXPLICIT_POLICY trigger, currentness verifyCurrentApprovalEvaluation requires amount APPPROVAL_REQUIRED. No explicit-policy actual provider found; CCC closed four-family policy boundary and parked independent policy implementation must not be invented.",
+      "limits": "No demonstrated supported current explicit-policy consumer."
+    }
+  ],
+  "resolved": [
+    {
+      "candidate_id": "DOWN-OLD-HASH",
+      "disposition": "nevydat nový finding",
+      "reason": "#330 explicitně odděluje legacy Approval-owned decisionBundleHash od Order Acceptance Decision Bundle; downstream refactor je známý gated handoff."
+    },
+    {
+      "candidate_id": "DOWN-CURRENTNESS-ABSENT",
+      "disposition": "checked-no-findings",
+      "reason": "Provider záměrně always unavailable1231–1239; PARK future adapter absent není fresh correctness claim."
+    },
+    {
+      "candidate_id": "DOWN-NONPAYER-SHIPPING-REFUND",
+      "disposition": "nevydat TAX contract defect",
+      "reason": "#948 comment výslovně nechává zero-tax preview decision steps39/41/42 po právním Q11.2. Existing correction only tax-existing basis správně nesimuluje obchodní nárok."
+    },
+    {
+      "candidate_id": "DOWN-TIME-DOC-DUPE",
+      "disposition": "deduplicated",
+      "reason": "Canonical CROSS-TIME-DOC-02 / ONT-AUD0005 už pokrývá overbroad commitment-time glossary."
+    },
+    {
+      "candidate_id": "DOWN-PT-DUPE",
+      "disposition": "deduplicated",
+      "reason": "Canonical CROSS-PT-CROSSLINK-01 / ONT-AUD0004 už pokrývá due-date semantics link v #317/#318/#323/#330."
+    }
+  ],
+  "assumptions": [
+    "PostgreSQL now() is transaction-start timestamp, clock_timestamp() actual wall time; no host runtime experiment.",
+    "No hidden external deployment adapter is assumed; report uses pinned repository composition only."
+  ],
+  "constants_changed": []
+}

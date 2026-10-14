@@ -1,0 +1,175 @@
+## Finální GOLD specifikace — po domain-modeling review
+
+### A. Executive summary
+
+Catalog oznamuje ostatním capabilities pouze skutečně committed katalogové změny. Domain Event říká „tato Catalog-owned skutečnost se změnila“; není to command, který by consumerovi přikázal změnit Price, Cart, Assortment, Search projection, Order nebo jiný cizí business state.
+
+Událost vzniká až po úspěšné canonical změně. Rejected nebo failed Action nesmí publikovat event tvrzený jako hotová změna. Event nese bezpečnou identitu dotčeného Resource, business význam změny a source/revision/freshness evidence potřebnou k rozpoznání novějšího nebo staršího stavu. Consumer vlastní svou reakci.
+
+Doručení může být opožděné, opakované nebo mimo pořadí. Consumers proto musí být idempotentní a starší event nesmí obnovit překonaný stav. Event stream nenahrazuje Current validation před závazným purchase rozhodnutím a pozdější Catalog event nikdy nepřepisuje Accepted Order.
+
+### B. Business cíl
+
+Umožnit Search, projections a dalším explicitním consumerům reagovat na relevantní Catalog změny bez polling-only závislosti a bez přenosu business ownershipu nebo rizika, že opožděný/duplicitní event změní canonical pravdu.
+
+### C. Aktéři
+
+- Catalog Action, který commitne canonical změnu.
+- Catalog jako producent Domain Event/outbox evidence o committed změně.
+- Commerce Search nebo jiný projection consumer.
+- Jiná owning capability, která má konkrétní business potřebu reagovat na změnu.
+- Prospective purchase flow, který event může použít jako signál zastarání, ale stále provádí Current validation.
+- Outbox worker/delivery mechanismus zajišťující technické doručení bez převzetí business významu.
+
+### D. Scope
+
+- business význam Catalog change events;
+- event families pro relevantní druhy committed změn;
+- bezpečná event evidence a ResourceRef;
+- určení konkrétního consumer purpose;
+- duplicate/out-of-order/lag semantics;
+- hranice mezi eventem a consumer-owned reakcí;
+- event při změně Current resolved factu způsobené Local Override z #481.
+
+### E. Mimo scope
+
+- transportní infrastruktura, retry scheduler, dead-letter implementace a monitoring internals;
+- technické schema naming/versioning detail;
+- consumer-owned Search, Assortment, Pricing nebo Cart write semantics;
+- Current purchase evidence — #479/#330;
+- importní přijetí a Local Override lifecycle — #481;
+- Accepted Order mutation;
+- univerzální event pro každou změnu databázového pole bez consumer need.
+
+### F. Business pravidla
+
+1. Catalog change event popisuje již committed canonical Catalog změnu.
+2. Event není žádost o změnu a není náhradou Catalog Action.
+3. Rejected, failed nebo necommitnutý Action nesmí vydat event tvrzený jako úspěšná Catalog změna.
+4. Event/outbox evidence se vytváří v souladu s committed změnou tak, aby nebyla externím dual-write zdrojem pravdy.
+5. Consumer vlastní svou reakci na event a Catalog mu nesmí eventem přikázat cizí business rozhodnutí.
+6. Event nesmí sám měnit Price, Availability, Assortment, Cart selection, approval, Payment ani Order.
+7. Event obsahuje bezpečný `ResourceRef` dotčeného Catalog Resource nebo jinou canonical owner reference potřebnou k identifikaci změny.
+8. Event musí umožnit rozlišit business family změny, nikoli pouze neurčité `CatalogChanged` bez významu.
+9. Event musí nést resulting source revision/freshness identity nebo obdobnou owner-issued evidence dostatečnou pro rozpoznání překonaného stavu a dohledání Current dat.
+10. Event nemusí obsahovat celý Product payload, pokud consumer může bezpečně použít ResourceRef a povolený Catalog read.
+11. Event nesmí přenášet private data, secrets nebo facts, které consumer nepotřebuje pro deklarovaný purpose.
+12. První základní business event family je změna Catalog descriptive facts, například katalogového názvu nebo věcného popisu, pokud existuje consumer jako Search/projection.
+13. Druhá základní family je Catalog lifecycle change, například retirement nebo reactivation Product/Variant.
+14. Třetí základní family je změna selection semantics, která může ovlivnit Variant/Configuration/Set/package/unit nebo jiný material prospective purchase podklad.
+15. Product relationships nebo media assignments mohou mít samostatnou semantic event family pouze tehdy, existuje-li konkrétní consumer/business need; tato specifikace nevyžaduje broadcast každé drobnosti všem.
+16. Nová event family musí mít popsaný business význam a alespoň jednoho konkrétního consuming purpose; databázový field change sám nestačí.
+17. Stejný committed Catalog change může být doručen consumerovi opakovaně.
+18. Duplicate delivery nesmí být interpretováno jako druhá Catalog business změna.
+19. Consumer zpracovává opakované eventy idempotentně podle event/source identity.
+20. Event může dorazit později než novější event stejného subjectu.
+21. Starší/out-of-order event nesmí obnovit překonanou projection nebo jiný consumer state, jako by byl novější canonical Catalog stav.
+22. Consumer musí použít event revision/freshness identity nebo nové owner read tak, aby rozpoznal překonaný event.
+23. Outbox lag nebo consumer lag nemění Current Catalog truth.
+24. Prospective purchase flow nesmí považovat poslední obdržený event za důkaz Current validity; před acceptance se používá Current evidence podle #479/#330.
+25. Event může consumerovi signalizovat, že jeho projection nebo prospective evidence může být stale; konkrétní revalidation/rebuild vlastní consumer.
+26. Event o Product retirement sám nemaže Accepted Order ani historickou Catalog evidence.
+27. Event o configuration change sám nevybere zákazníkovi jinou konfiguraci.
+28. Event o Product relationship nebo successor vztahu sám neprovede silent substitution v nákupu.
+29. Pokud aktivace, změna nebo release Local Override podle #481 změní resolved Current Catalog fact, jde o committed Catalog změnu a vznikne odpovídající semantic change event.
+30. Pokud během aktivního Local Override přijde nová authoritative source assertion, která aktualizuje pouze underlying base source state, ale resolved Current Catalog fact se nezmění, nesmí být tato skutečnost vydávána za změnu resolved Current hodnoty.
+31. Catalog může publikovat samostatný import/source-evidence event pouze při konkrétním consumer need; nesmí jej zaměňovat za Current resolved fact change.
+32. Pozdější Catalog event nikdy nepřepisuje Accepted Facts již committed Orderu.
+
+### G. Klíčové výjimky a hraniční situace
+
+- Product je úspěšně přejmenován: Search může dostat descriptive-facts event a obnovit projection.
+- Přejmenování je odmítnuto: nesmí vzniknout event tvrzený jako hotové přejmenování.
+- Variant je retired a stejný event dorazí dvakrát: consumer provede nanejvýš jeden odpovídající business/projection effect.
+- Event pro revision R2 dorazí před starším R1: pozdější doručení R1 nesmí vrátit projection do R1.
+- Checkout ještě nedostal lifecycle event: to nesmí umožnit použít stale Catalog evidence při final acceptance.
+- Configuration rules se změní: event může označit consumer evidence za stale, ale nemění zákaznickou volbu na jinou konfiguraci.
+- Local Override změní šířku resolved Current faktu na 90 cm: vznikne relevantní Catalog fact change event.
+- Během stejného override dorazí upstream assertion 95 cm: base assertion se může aktualizovat, ale pokud Current resolved hodnota zůstává 90 cm, event nesmí tvrdit, že Current šířka je nyní 95 cm.
+
+### H. Akceptační kritéria
+
+- Event vzniká pouze pro committed canonical změnu, kterou skutečně popisuje.
+- Failed/rejected Action nevydává falešný change event.
+- Event má safe subject identity a revision/freshness evidence.
+- Event family má konkrétní business význam a consumer purpose.
+- Generic event ani field-level broadcast nenahrazuje doménové semantics.
+- Consumer vlastní reakci a event nepřenáší Catalog ownership na jinou capability.
+- Duplicate delivery nevytváří druhý business effect.
+- Out-of-order starší event neobnoví překonaný stav.
+- Event lag nenahrazuje Current validation před purchase acceptance.
+- Event nemění Accepted Order.
+- Aktivace/release Local Override, která změní resolved Current fact, se projeví jako odpovídající committed Catalog change.
+
+### I. BDD scénáře v Gherkinu
+
+```gherkin
+Feature: Události potvrzených katalogových změn
+
+  Rule: Event vzniká až po committed změně
+
+    Scenario: Product je úspěšně přejmenován
+      Given oprávněný správce požádal o přejmenování Productu P1
+      When Catalog Action změnu úspěšně commitne
+      Then Catalog může publikovat descriptive-facts change event pro P1
+      And event identifikuje resulting Catalog revision nebo freshness
+
+    Scenario: Přejmenování je odmítnuto
+      Given změnový Action necommitne nový Catalog state
+      When je request ukončen jako rejected nebo failed
+      Then nesmí vzniknout event tvrdící, že Product byl přejmenován
+
+  Rule: Consumer vlastní reakci
+
+    Scenario: Search obdrží Product descriptive-facts event
+      Given Catalog commitnul změnu názvu Productu P1
+      When Commerce Search obdrží event
+      Then event smí Search upozornit na změnu P1
+      But Catalog event nesmí určovat Search relevance ani jiný Search-owned business state
+
+  Rule: Duplicate event nevytváří druhou změnu
+
+    Scenario: Stejný event dorazí dvakrát
+      Given Catalog změna C1 proběhla jednou
+      And consumer již event C1 zpracoval
+      When obdrží stejnou event/source identity znovu
+      Then druhé doručení nesmí být interpretováno jako nová Catalog změna
+
+  Rule: Starší event neobnovuje překonaný stav
+
+    Scenario: R1 dorazí po R2
+      Given consumer již zpracoval změnu Productu na revision R2
+      When později obdrží event odkazující na starší revision R1
+      Then nesmí obnovit R1 jako novější Current projection
+
+  Rule: Event není final Current validation
+
+    Scenario: Checkout má poslední známý Catalog event
+      Given purchase candidate používá Catalog evidence vytvořenou před možnou další změnou
+      And consumer neví, zda od posledního eventu nenastal novější Catalog state
+      When má být purchase Accepted
+      Then samotný event stream nesmí potvrdit Current Catalog platnost
+      And musí se použít Current evidence podle #479/#330
+
+  Rule: Local Override event odpovídá resolved Current změně
+
+    Scenario: Local Override změní Current hodnotu
+      Given accepted authoritative base hodnota faktu je 80 cm
+      When oprávněný správce aktivuje Local Override na 90 cm a změna commitne
+      Then resolved Current Catalog hodnota je 90 cm
+      And Catalog publikuje odpovídající semantic fact-change event
+
+    Scenario: Upstream se změní pod aktivním override
+      Given Local Override drží resolved Current hodnotu 90 cm
+      When je accepted novější authoritative source assertion 95 cm
+      And Local Override zůstává aktivní
+      Then base source state může být aktualizován na 95 cm
+      But resolved Current hodnota zůstává 90 cm
+      And Catalog nesmí publikovat event tvrzený jako Current změna z 90 cm na 95 cm
+```
+
+### J. Explicitní hypotézy
+
+Žádné.
+
+Domain-modeling review potvrdil soulad s ADR-0003/ADR-0009: eventy jsou post-commit facts, outbox je delivery mechanismus a consumer side-effects nepřenášejí canonical ownership.

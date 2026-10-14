@@ -1,0 +1,793 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/src/services/boundary-administration.service.ts
+1: import { defineScopedRoutine } from '@app/core-runtime';
+2: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+3: import { DateTime, Effect, Option, Schema } from 'effect';
+4: import { and, eq } from 'drizzle-orm';
+5: import {
+6:   admissionSetEntries,
+7:   admissionSets,
+8:   closedBoundaries,
+9:   closedBoundaryEndFacts,
+10:   collectionRevisions,
+11: } from '../database/schema.ts';
+12: import type {
+13:   CreateClosedAssortmentBoundaryPayload,
+14:   EndClosedAssortmentBoundaryPayload,
+15:   ReplaceClosedAssortmentBoundaryPayload,
+16: } from '../../shared/actions/boundary-administration.ts';
+17: import {
+18:   boundaryAdmissionEvidence,
+19:   boundaryMeaningFingerprint,
+20:   collectionRevisionRef,
+21: } from '../actions/boundary-administration-support.ts';
+22: import type { BoundaryAdmissionEvidence } from '../actions/boundary-administration-support.ts';
+23: import { AssortmentPolicyPersistenceUnavailable } from '../../shared/domain/policy-errors.ts';
+24: 
+25: type Failure = InstanceType<typeof AssortmentPolicyPersistenceUnavailable>;
+26: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+27: type Common = Readonly<{
+28:   actionInvocationId: string;
+29:   actorPrincipalId: string;
+30:   legalEntityId: string;
+31:   tenantId: string;
+32: }>;
+33: type Conflict = Readonly<{
+34:   readonly conflict: 'IDEMPOTENCY_REUSED' | 'CONCURRENT_OVERLAP' | 'LIFECYCLE';
+35:   readonly kind: 'conflict';
+36: }>;
+37: type NotFound = Readonly<{ readonly kind: 'not_found' }>;
+38: type Stale = Readonly<{ readonly kind: 'stale_basis' }>;
+39: export type BoundaryOutcome =
+40:   | Readonly<{
+41:       readonly admissionSet: PersistedAdmissionSetEvidence;
+42:       readonly boundaryId: string;
+43:       readonly created: boolean;
+44:     }>
+45:   | Conflict
+46:   | NotFound
+47:   | Stale;
+48: export type EndBoundaryOutcome = Readonly<{ readonly ended: boolean }> | Conflict | NotFound | Stale;
+49: export type ReplaceBoundaryOutcome =
+50:   | Readonly<{ readonly createdBoundaryId: string; readonly replaced: boolean }>
+51:   | Conflict
+52:   | NotFound
+53:   | Stale;
+54: export interface BoundaryAdministrationService {
+55:   readonly create: (input: CreateClosedAssortmentBoundaryPayload & Common) => Effect.Effect<BoundaryOutcome, Failure>;
+56:   readonly end: (input: EndClosedAssortmentBoundaryPayload & Common) => Effect.Effect<EndBoundaryOutcome, Failure>;
+57:   readonly replace: (
+58:     input: ReplaceClosedAssortmentBoundaryPayload & Common,
+59:   ) => Effect.Effect<ReplaceBoundaryOutcome, Failure>;
+60: }
+61: const unavailable = () =>
+62:   new AssortmentPolicyPersistenceUnavailable({
+63:     code: 'assortment_policy_persistence_unavailable',
+64:     reason: 'Assortment boundary persistence is unavailable',
+65:   });
+66: const notFound = () => ({ kind: 'not_found' as const });
+67: const lockClosedBoundaryScope = defineScopedRoutine({
+68:   name: 'lock_closed_assortment_boundary_scope',
+69:   ownerModuleKey: 'commerce.assortment',
+70:   parameters: [
+71:     { source: 'tenantId', type: 'uuid' },
+72:     { source: 'legalEntityId', type: 'uuid' },
+73:     { source: 'input', type: 'text' },
+74:     { source: 'input', type: 'text' },
+75:     { source: 'input', type: 'text' },
+76:     { source: 'input', type: 'text' },
+77:   ],
+78:   resultSchema: Schema.Struct({ locked: Schema.Boolean }),
+79:   routineKey: 'boundary.lock-scope',
+80:   schema: 'assortment',
+81: });
+82: const db = <Value, FailureError>(effect: Effect.Effect<Value, FailureError>) =>
+83:   effect.pipe(
+84:     Effect.mapError((failure) => {
+85:       void failure;
+86:       return unavailable();
+87:     }),
+88:   );
+89: const subjectKey = (input: CreateClosedAssortmentBoundaryPayload) =>
+90:   input.subject.kind === 'COUNTERPARTY'
+91:     ? { id: input.subject.counterpartyRef.resourceId, kind: input.subject.kind }
+92:     : { id: input.subject.profileRef.resourceId, kind: input.subject.kind };
+93: export const boundaryRef = (tenantId: string, resourceId: string) => ({
+94:   moduleId: 'commerce.assortment' as const,
+95:   resourceId,
+96:   resourceType: 'commerce.assortment.closed-assortment-boundary' as const,
+97:   tenantId,
+98: });
+99: type PersistedAdmissionSetEvidence = BoundaryAdmissionEvidence &
+100:   Readonly<{
+101:     readonly collectionRevisionRef: ReturnType<typeof collectionRevisionRef>;
+102:   }>;
+103: 
+104: const persistedAdmissionSetEvidence = (
+105:   tenantId: string,
+106:   revision: Readonly<{
+107:     readonly collectionKind: string;
+108:     readonly collectionRevisionId: string;
+109:     readonly completeness: string;
+110:     readonly contentHash: string;
+111:     readonly memberCount: number;
+112:   }>,
+113:   admissionSet: Readonly<{ readonly setKind: string }>,
+114: ): PersistedAdmissionSetEvidence | undefined => {
+115:   if (
+116:     revision.collectionKind !== 'CLOSED_BOUNDARY_ADMISSION_SET' ||
+117:     revision.completeness !== 'COMPLETE' ||
+118:     !/^[0-9a-f]{64}$/u.test(revision.contentHash) ||
+119:     !Number.isInteger(revision.memberCount) ||
+120:     revision.memberCount < 0 ||
+121:     (admissionSet.setKind !== 'EMPTY' && admissionSet.setKind !== 'ENTRIES') ||
+122:     (admissionSet.setKind === 'EMPTY' && revision.memberCount !== 0) ||
+123:     (admissionSet.setKind === 'ENTRIES' && revision.memberCount === 0)
+124:   ) {
+125:     return undefined;
+126:   }
+127:   return {
+128:     collectionRevisionRef: collectionRevisionRef(tenantId, revision.collectionRevisionId),
+129:     contentHash: revision.contentHash,
+130:     memberCount: revision.memberCount,
+131:     setKind: admissionSet.setKind,
+132:   };
+133: };
+134: const lock = (tx: ScopedTransaction, key: readonly [string, string, string, string]) =>
+135:   db(tx.invoke(lockClosedBoundaryScope, key)).pipe(
+136:     Effect.flatMap((rows) => (rows[0]?.locked === true ? Effect.succeed(true) : Effect.fail(unavailable()))),
+137:   );
+138: const entryTarget = (entry: CreateClosedAssortmentBoundaryPayload['admissionSet']['entries'][number]) => {
+139:   if (entry.kind === 'ALL') {
+140:     return { id: null, moduleId: null, type: null };
+141:   }
+142:   if (entry.kind === 'CATEGORY') {
+143:     return {
+144:       id: entry.categoryRef.resourceId,
+145:       moduleId: entry.categoryRef.moduleId,
+146:       type: entry.categoryRef.resourceType,
+147:     };
+148:   }
+149:   if (entry.kind === 'PRODUCT') {
+150:     return {
+151:       id: entry.productRef.resourceId,
+152:       moduleId: entry.productRef.moduleId,
+153:       type: entry.productRef.resourceType,
+154:     };
+155:   }
+156:   if (entry.kind === 'VARIANT') {
+157:     return {
+158:       id: entry.variantRef.resourceId,
+159:       moduleId: entry.variantRef.moduleId,
+160:       type: entry.variantRef.resourceType,
+161:     };
+162:   }
+163:   const ref = entry.packageOptionRef;
+164:   return { id: ref.resourceId, moduleId: ref.moduleId, type: ref.resourceType };
+165: };
+166: export const matchesBoundaryCreateReplay = (
+167:   row: Readonly<{ actor: string; provenance: string; reason: string; semanticFingerprint: string }>,
+168:   input: CreateClosedAssortmentBoundaryPayload & Common,
+169: ): boolean =>
+170:   row.actor === input.actorPrincipalId &&
+171:   row.provenance === input.provenanceRef &&
+172:   row.reason === input.reason &&
+173:   row.semanticFingerprint === boundaryMeaningFingerprint(input);
+174: export const matchesBoundaryEndReplay = (
+175:   row: Readonly<{
+176:     actor: string;
+177:     basisFingerprint: string;
+178:     boundaryId: string;
+179:     effectiveAt: Date;
+180:     provenance: string;
+181:     reason: string;
+182:   }>,
+183:   input: EndClosedAssortmentBoundaryPayload & Common,
+184: ): boolean =>
+185:   row.actor === input.actorPrincipalId &&
+186:   row.basisFingerprint === input.expectedBasisFingerprint &&
+187:   row.boundaryId === input.boundaryRef.resourceId &&
+188:   row.effectiveAt.getTime() === DateTime.toDateUtc(input.effectiveAt).getTime() &&
+189:   row.provenance === input.provenanceRef &&
+190:   row.reason === input.reason;
+191: type ScopeRow = Readonly<{ marketResourceId: string | null; storefrontResourceId: string | null }>;
+192: type BoundaryStateRow = ScopeRow & Readonly<{ boundaryId: string; effectiveFrom: Date; effectiveTo?: Date }>;
+193: type BoundaryGroup = readonly [subjectKind: string, subjectId: string, purpose: string, channelId: string];
+194: const narrower = (left: ScopeRow, right: ScopeRow): boolean => {
+195:   const leftAdds =
+196:     (left.marketResourceId !== null && right.marketResourceId === null) ||
+197:     (left.storefrontResourceId !== null && right.storefrontResourceId === null);
+198:   return (
+199:     leftAdds &&
+200:     (right.marketResourceId === null || right.marketResourceId === left.marketResourceId) &&
+201:     (right.storefrontResourceId === null || right.storefrontResourceId === left.storefrontResourceId)
+202:   );
+203: };
+204: const overlapConflict = (left: ScopeRow, right: ScopeRow): boolean =>
+205:   !(
+206:     (left.marketResourceId !== null &&
+207:       right.marketResourceId !== null &&
+208:       left.marketResourceId !== right.marketResourceId) ||
+209:     (left.storefrontResourceId !== null &&
+210:       right.storefrontResourceId !== null &&
+211:       left.storefrontResourceId !== right.storefrontResourceId)
+212:   ) &&
+213:   ((left.marketResourceId === right.marketResourceId && left.storefrontResourceId === right.storefrontResourceId) ||
+214:     (!narrower(left, right) && !narrower(right, left)));
+215: export const boundaryScopeConflict = overlapConflict;
+216: export const boundaryIntervalsOverlap = (existingEnd: number | undefined, proposedStart: number): boolean =>
+217:   existingEnd === undefined || existingEnd > proposedStart;
+218: 
+219: const loadPersistedAdmissionSetEvidence = (
+220:   tx: ScopedTransaction,
+221:   tenantId: string,
+222:   legalEntityId: string,
+223:   boundaryId: string,
+224: ): Effect.Effect<PersistedAdmissionSetEvidence, Failure> =>
+225:   Effect.all(
+226:     [
+227:       db(
+228:         tx
+229:           .select({
+230:             collectionKind: collectionRevisions.collectionKind,
+231:             collectionRevisionId: collectionRevisions.collectionRevisionId,
+232:             completeness: collectionRevisions.completeness,
+233:             contentHash: collectionRevisions.contentHash,
+234:             memberCount: collectionRevisions.memberCount,
+235:           })
+236:           .from(collectionRevisions)
+237:           .where(
+238:             and(
+239:               eq(collectionRevisions.tenantId, tenantId),
+240:               eq(collectionRevisions.legalEntityId, legalEntityId),
+241:               eq(collectionRevisions.aggregateId, boundaryId),
+242:             ),
+243:           )
+244:           .limit(1),
+245:       ),
+246:       db(
+247:         tx
+248:           .select({ setKind: admissionSets.setKind })
+249:           .from(admissionSets)
+250:           .where(
+251:             and(
+252:               eq(admissionSets.tenantId, tenantId),
+253:               eq(admissionSets.legalEntityId, legalEntityId),
+254:               eq(admissionSets.closedBoundaryId, boundaryId),
+255:             ),
+256:           )
+257:           .limit(1),
+258:       ),
+259:     ],
+260:     { concurrency: 2 },
+261:   ).pipe(
+262:     Effect.flatMap(([revision, admissionSet]) => {
+263:       const evidence =
+264:         revision[0] === undefined || admissionSet[0] === undefined
+265:           ? undefined
+266:           : persistedAdmissionSetEvidence(tenantId, revision[0], admissionSet[0]);
+267:       return evidence === undefined ? Effect.fail(unavailable()) : Effect.succeed(evidence);
+268:     }),
+269:   );
+270: 
+271: const resolveCreateReplay = Effect.fn('BoundaryAdministrationService.resolveCreateReplay')(
+272:   function* resolveCreateReplayEffect(tx: ScopedTransaction, input: CreateClosedAssortmentBoundaryPayload & Common) {
+273:     const replay = yield* db(
+274:       tx
+275:         .select({
+276:           actor: closedBoundaries.actorPrincipalId,
+277:           id: closedBoundaries.closedBoundaryId,
+278:           provenance: closedBoundaries.provenanceRef,
+279:           reason: closedBoundaries.reason,
+280:           semanticFingerprint: closedBoundaries.semanticFingerprint,
+281:         })
+282:         .from(closedBoundaries)
+283:         .where(
+284:           and(
+285:             eq(closedBoundaries.tenantId, input.tenantId),
+286:             eq(closedBoundaries.legalEntityId, input.legalEntityId),
+287:             eq(closedBoundaries.idempotencyKey, input.actionInvocationId),
+288:           ),
+289:         )
+290:         .limit(1),
+291:     );
+292:     const [row] = replay;
+293:     if (row === undefined) {
+294:       return Option.none<BoundaryOutcome>();
+295:     }
+296:     if (!matchesBoundaryCreateReplay(row, input)) {
+297:       return Option.some<BoundaryOutcome>({ conflict: 'IDEMPOTENCY_REUSED' as const, kind: 'conflict' as const });
+298:     }
+299:     const admissionSet = yield* loadPersistedAdmissionSetEvidence(tx, input.tenantId, input.legalEntityId, row.id);
+300:     return Option.some<BoundaryOutcome>({ admissionSet, boundaryId: row.id, created: false });
+301:   },
+302: );
+303: 
+304: const scopeMatchesCell = (scope: ScopeRow, cell: ScopeRow): boolean =>
+305:   (scope.marketResourceId === null || scope.marketResourceId === cell.marketResourceId) &&
+306:   (scope.storefrontResourceId === null || scope.storefrontResourceId === cell.storefrontResourceId);
+307: 
+308: /** Named equality cells plus null cover every optional context value, including absence. */
+309: export const boundaryResultingStateConflict = (
+310:   rows: readonly BoundaryStateRow[],
+311:   affected: readonly ScopeRow[],
+312:   effectiveAt: number,
+313: ): boolean => {
+314:   const markets = new Set([null, ...rows.map((row) => row.marketResourceId)]);
+315:   const storefronts = new Set([null, ...rows.map((row) => row.storefrontResourceId)]);
+316:   const times = new Set([effectiveAt]);
+317:   for (const row of rows) {
+318:     if (row.effectiveFrom.getTime() >= effectiveAt) {
+319:       times.add(row.effectiveFrom.getTime());
+320:     }
+321:     if (row.effectiveTo !== undefined && row.effectiveTo.getTime() >= effectiveAt) {
+322:       times.add(row.effectiveTo.getTime());
+323:     }
+324:   }
+325:   for (const at of times) {
+326:     const active = rows.filter(
+327:       (row) => row.effectiveFrom.getTime() <= at && (row.effectiveTo === undefined || at < row.effectiveTo.getTime()),
+328:     );
+329:     for (const marketResourceId of markets) {
+330:       for (const storefrontResourceId of storefronts) {
+331:         const cell = { marketResourceId, storefrontResourceId };
+332:         if (!affected.some((scope) => scopeMatchesCell(scope, cell))) {
+333:           continue;
+334:         }
+335:         const applicable = active.filter((row) => scopeMatchesCell(row, cell));
+336:         const maximal = applicable.filter((row) => !applicable.some((other) => narrower(other, row)));
+337:         if (maximal.length > 1) {
+338:           return true;
+339:         }
+340:       }
+341:     }
+342:   }
+343:   return false;
+344: };
+345: 
+346: const groupForCreate = (input: CreateClosedAssortmentBoundaryPayload): BoundaryGroup => {
+347:   const subject = subjectKey(input);
+348:   return [subject.kind, subject.id, input.decisionPurpose, input.commercialScope.channelRef.resourceId];
+349: };
+350: const scopeForCreate = (input: CreateClosedAssortmentBoundaryPayload): ScopeRow => ({
+351:   marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,
+352:   storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,
+353: });
+354: const sameGroup = (left: BoundaryGroup, right: BoundaryGroup) =>
+355:   left.length === right.length && left.every((value, index) => value === right[index]);
+356: const compareGroups = (left: BoundaryGroup, right: BoundaryGroup): number => {
+357:   for (const [index, value] of left.entries()) {
+358:     const other = right[index];
+359:     if (other !== undefined && value !== other) {
+360:       return value < other ? -1 : 1;
+361:     }
+362:   }
+363:   return 0;
+364: };
+365: const overlapOutcome = (): Conflict => ({ conflict: 'CONCURRENT_OVERLAP', kind: 'conflict' });
+366: 
+367: const loadBoundaryGroup = Effect.fn('BoundaryAdministrationService.loadBoundaryGroup')(
+368:   function* loadBoundaryGroupEffect(tx: ScopedTransaction, input: Common, group: BoundaryGroup) {
+369:     const [subjectKind, subjectId, purpose, channelId] = group;
+370:     const [rows, ended] = yield* Effect.all(
+371:       [
+372:         db(
+373:           tx
+374:             .select({
+375:               boundaryId: closedBoundaries.closedBoundaryId,
+376:               effectiveFrom: closedBoundaries.effectiveFrom,
+377:               marketResourceId: closedBoundaries.marketResourceId,
+378:               storefrontResourceId: closedBoundaries.storefrontResourceId,
+379:             })
+380:             .from(closedBoundaries)
+381:             .where(
+382:               and(
+383:                 eq(closedBoundaries.tenantId, input.tenantId),
+384:                 eq(closedBoundaries.legalEntityId, input.legalEntityId),
+385:                 eq(closedBoundaries.subjectKind, subjectKind),
+386:                 eq(closedBoundaries.subjectResourceId, subjectId),
+387:                 eq(closedBoundaries.purpose, purpose),
+388:                 eq(closedBoundaries.channelResourceId, channelId),
+389:               ),
+390:             ),
+391:         ),
+392:         db(
+393:           tx
+394:             .select({
+395:               boundaryId: closedBoundaryEndFacts.closedBoundaryId,
+396:               effectiveAt: closedBoundaryEndFacts.effectiveAt,
+397:             })
+398:             .from(closedBoundaryEndFacts)
+399:             .where(
+400:               and(
+401:                 eq(closedBoundaryEndFacts.tenantId, input.tenantId),
+402:                 eq(closedBoundaryEndFacts.legalEntityId, input.legalEntityId),
+403:               ),
+404:             ),
+405:         ),
+406:       ],
+407:       { concurrency: 2 },
+408:     );
+409:     const ends = new Map(ended.map((row) => [row.boundaryId, row.effectiveAt]));
+410:     return rows.map((row): BoundaryStateRow => {
+411:       const effectiveTo = ends.get(row.boundaryId);
+412:       return effectiveTo === undefined ? row : { ...row, effectiveTo };
+413:     });
+414:   },
+415: );
+416: 
+417: const loadBoundary = (tx: ScopedTransaction, input: Common, boundaryId: string) =>
+418:   db(
+419:     tx
+420:       .select({
+421:         boundaryId: closedBoundaries.closedBoundaryId,
+422:         channel: closedBoundaries.channelResourceId,
+423:         effectiveFrom: closedBoundaries.effectiveFrom,
+424:         marketResourceId: closedBoundaries.marketResourceId,
+425:         purpose: closedBoundaries.purpose,
+426:         semanticFingerprint: closedBoundaries.semanticFingerprint,
+427:         storefrontResourceId: closedBoundaries.storefrontResourceId,
+428:         subjectKind: closedBoundaries.subjectKind,
+429:         subjectResourceId: closedBoundaries.subjectResourceId,
+430:       })
+431:       .from(closedBoundaries)
+432:       .where(
+433:         and(
+434:           eq(closedBoundaries.tenantId, input.tenantId),
+435:           eq(closedBoundaries.legalEntityId, input.legalEntityId),
+436:           eq(closedBoundaries.closedBoundaryId, boundaryId),
+437:         ),
+438:       )
+439:       .limit(1),
+440:   );
+441: const groupForBoundary = (row: {
+442:   channel: string;
+443:   purpose: string;
+444:   subjectKind: string;
+445:   subjectResourceId: string;
+446: }): BoundaryGroup => [row.subjectKind, row.subjectResourceId, row.purpose, row.channel];
+447: const loadEndReplay = (tx: ScopedTransaction, input: Common) =>
+448:   db(
+449:     tx
+450:       .select({
+451:         actor: closedBoundaryEndFacts.actorPrincipalId,
+452:         basisFingerprint: closedBoundaryEndFacts.basisFingerprint,
+453:         boundaryId: closedBoundaryEndFacts.closedBoundaryId,
+454:         effectiveAt: closedBoundaryEndFacts.effectiveAt,
+455:         provenance: closedBoundaryEndFacts.provenanceRef,
+456:         reason: closedBoundaryEndFacts.reason,
+457:       })
+458:       .from(closedBoundaryEndFacts)
+459:       .where(
+460:         and(
+461:           eq(closedBoundaryEndFacts.tenantId, input.tenantId),
+462:           eq(closedBoundaryEndFacts.legalEntityId, input.legalEntityId),
+463:           eq(closedBoundaryEndFacts.idempotencyKey, input.actionInvocationId),
+464:         ),
+465:       )
+466:       .limit(1),
+467:   );
+468: const persistBoundaryEnd = (tx: ScopedTransaction, input: EndClosedAssortmentBoundaryPayload & Common) =>
+469:   db(
+470:     tx
+471:       .insert(closedBoundaryEndFacts)
+472:       .values({
+473:         actionInvocationId: input.actionInvocationId,
+474:         actorPrincipalId: input.actorPrincipalId,
+475:         basisFingerprint: input.expectedBasisFingerprint,
+476:         closedBoundaryId: input.boundaryRef.resourceId,
+477:         effectiveAt: DateTime.toDateUtc(input.effectiveAt),
+478:         idempotencyKey: input.actionInvocationId,
+479:         legalEntityId: input.legalEntityId,
+480:         provenanceRef: input.provenanceRef,
+481:         reason: input.reason,
+482:         tenantId: input.tenantId,
+483:       })
+484:       .returning({ id: closedBoundaryEndFacts.closedBoundaryEndFactId }),
+485:   ).pipe(
+486:     Effect.flatMap((rows) => (rows[0] === undefined ? Effect.fail(unavailable()) : Effect.succeed({ ended: true }))),
+487:   );
+488: 
+489: const persistCreatedBoundary = Effect.fn('BoundaryAdministrationService.persistCreatedBoundary')(
+490:   function* persistCreatedBoundaryEffect(
+491:     tx: ScopedTransaction,
+492:     input: CreateClosedAssortmentBoundaryPayload & Common,
+493:     evidence: BoundaryAdmissionEvidence,
+494:   ) {
+495:     const subject = subjectKey(input);
+496:     const rows = yield* db(
+497:       tx
+498:         .insert(closedBoundaries)
+499:         .values({
+500:           actionInvocationId: input.actionInvocationId,
+501:           actorPrincipalId: input.actorPrincipalId,
+502:           channelResourceId: input.commercialScope.channelRef.resourceId,
+503:           effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),
+504:           idempotencyKey: input.actionInvocationId,
+505:           legalEntityId: input.legalEntityId,
+506:           marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,
+507:           provenanceRef: input.provenanceRef,
+508:           purpose: input.decisionPurpose,
+509:           reason: input.reason,
+510:           semanticFingerprint: boundaryMeaningFingerprint(input),
+511:           storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,
+512:           subjectKind: subject.kind,
+513:           subjectResourceId: subject.id,
+514:           tenantId: input.tenantId,
+515:         })
+516:         .returning({ id: closedBoundaries.closedBoundaryId }),
+517:     );
+518:     const boundaryId = rows[0]?.id;
+519:     if (boundaryId === undefined) {
+520:       return yield* unavailable();
+521:     }
+522:     const revisionRows = yield* db(
+523:       tx
+524:         .insert(collectionRevisions)
+525:         .values({
+526:           actionInvocationId: input.actionInvocationId,
+527:           actorPrincipalId: input.actorPrincipalId,
+528:           aggregateId: boundaryId,
+529:           collectionKind: 'CLOSED_BOUNDARY_ADMISSION_SET',
+530:           completeness: 'COMPLETE',
+531:           contentHash: evidence.contentHash,
+532:           idempotencyKey: input.actionInvocationId,
+533:           legalEntityId: input.legalEntityId,
+534:           memberCount: evidence.memberCount,
+535:           provenanceRef: input.provenanceRef,
+536:           purpose: input.decisionPurpose,
+537:           reason: input.reason,
+538:           revision: 1,
+539:           tenantId: input.tenantId,
+540:         })
+541:         .returning({ id: collectionRevisions.collectionRevisionId }),
+542:     );
+543:     const collectionRevisionId = revisionRows[0]?.id;
+544:     if (collectionRevisionId === undefined) {
+545:       return yield* unavailable();
+546:     }
+547:     const setRows = yield* db(
+548:       tx
+549:         .insert(admissionSets)
+550:         .values({
+551:           actionInvocationId: input.actionInvocationId,
+552:           actorPrincipalId: input.actorPrincipalId,
+553:           closedBoundaryId: boundaryId,
+554:           collectionRevisionId,
+555:           idempotencyKey: input.actionInvocationId,
+556:           legalEntityId: input.legalEntityId,
+557:           provenanceRef: input.provenanceRef,
+558:           purpose: input.decisionPurpose,
+559:           reason: input.reason,
+560:           setKind: evidence.setKind,
+561:           tenantId: input.tenantId,
+562:         })
+563:         .returning({ id: admissionSets.admissionSetId }),
+564:     );
+565:     const setId = setRows[0]?.id;
+566:     if (setId === undefined) {
+567:       return yield* unavailable();
+568:     }
+569:     if (input.admissionSet.entries.length > 0) {
+570:       yield* db(
+571:         tx.insert(admissionSetEntries).values(
+572:           input.admissionSet.entries.map((entry, ordinal) => {
+573:             const target = entryTarget(entry);
+574:             return {
+575:               actionInvocationId: input.actionInvocationId,
+576:               actorPrincipalId: input.actorPrincipalId,
+577:               admissionSetId: setId,
+578:               coverageKind: entry.kind,
+579:               idempotencyKey: input.actionInvocationId,
+580:               legalEntityId: input.legalEntityId,
+581:               ordinal,
+582:               provenanceRef: input.provenanceRef,
+583:               reason: input.reason,
+584:               targetOwnerModuleId: target.moduleId,
+585:               targetResourceId: target.id,
+586:               targetResourceType: target.type,
+587:               tenantId: input.tenantId,
+588:             };
+589:           }),
+590:         ),
+591:       );
+592:     }
+593:     return {
+594:       admissionSet: { ...evidence, collectionRevisionRef: collectionRevisionRef(input.tenantId, collectionRevisionId) },
+595:       boundaryId,
+596:       created: true,
+597:     };
+598:   },
+599: );
+600: 
+601: const resolveReplaceReplay = Effect.fn('BoundaryAdministrationService.resolveReplaceReplay')(
+602:   function* resolveReplaceReplayEffect(
+603:     tx: ScopedTransaction,
+604:     input: ReplaceClosedAssortmentBoundaryPayload & Common,
+605:     proposed: CreateClosedAssortmentBoundaryPayload & Common,
+606:   ) {
+607:     const replay = yield* db(
+608:       tx
+609:         .select({
+610:           actor: closedBoundaries.actorPrincipalId,
+611:           id: closedBoundaries.closedBoundaryId,
+612:           provenance: closedBoundaries.provenanceRef,
+613:           reason: closedBoundaries.reason,
+614:           semanticFingerprint: closedBoundaries.semanticFingerprint,
+615:         })
+616:         .from(closedBoundaries)
+617:         .where(
+618:           and(
+619:             eq(closedBoundaries.tenantId, input.tenantId),
+620:             eq(closedBoundaries.legalEntityId, input.legalEntityId),
+621:             eq(closedBoundaries.idempotencyKey, input.actionInvocationId),
+622:           ),
+623:         )
+624:         .limit(1),
+625:     );
+626:     const [created] = replay;
+627:     if (created === undefined) {
+628:       return Option.none<ReplaceBoundaryOutcome>();
+629:     }
+630:     const [ended] = yield* loadEndReplay(tx, input);
+631:     const exact =
+632:       ended !== undefined &&
+633:       matchesBoundaryCreateReplay(created, proposed) &&
+634:       matchesBoundaryEndReplay(ended, {
+635:         ...input,
+636:         boundaryRef: input.existingBoundaryRef,
+637:         expectedBasisFingerprint: input.expectedExistingBasisFingerprint,
+638:       });
+639:     return Option.some<ReplaceBoundaryOutcome>(
+640:       exact ? { createdBoundaryId: created.id, replaced: false } : { conflict: 'IDEMPOTENCY_REUSED', kind: 'conflict' },
+641:     );
+642:   },
+643: );
+644: 
+645: const endProjection = (rows: readonly BoundaryStateRow[], boundaryId: string, effectiveTo: Date) =>
+646:   rows.map((row) => (row.boundaryId === boundaryId ? { ...row, effectiveTo } : row));
+647: const proposedRow = (input: CreateClosedAssortmentBoundaryPayload): BoundaryStateRow => ({
+648:   ...scopeForCreate(input),
+649:   boundaryId: 'proposed',
+650:   effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),
+651: });
+652: const stateIsVerifiable = (rows: readonly BoundaryStateRow[]): boolean =>
+653:   rows.every(
+654:     (row) =>
+655:       Schema.is(Schema.Date)(row.effectiveFrom) &&
+656:       Number.isFinite(row.effectiveFrom.getTime()) &&
+657:       (row.effectiveTo === undefined ||
+658:         (Schema.is(Schema.Date)(row.effectiveTo) && Number.isFinite(row.effectiveTo.getTime()))),
+659:   );
+660: 
+661: export const boundaryAdministrationPersistenceForScope = (
+662:   tx: ScopedTransaction,
+663:   _scope: OperationalScope,
+664: ): BoundaryAdministrationService => {
+665:   const create: BoundaryAdministrationService['create'] = Effect.fn('boundaryAdministration.create')(
+666:     function* create(input) {
+667:       const group = groupForCreate(input);
+668:       yield* lock(tx, group);
+669:       const replay = yield* resolveCreateReplay(tx, input);
+670:       if (Option.isSome(replay)) {
+671:         return replay.value;
+672:       }
+673:       const existing = yield* loadBoundaryGroup(tx, input, group);
+674:       if (!stateIsVerifiable(existing)) {
+675:         return yield* unavailable();
+676:       }
+677:       const proposed = proposedRow(input);
+678:       if (boundaryResultingStateConflict([...existing, proposed], [proposed], proposed.effectiveFrom.getTime())) {
+679:         return overlapOutcome();
+680:       }
+681:       return yield* persistCreatedBoundary(tx, input, boundaryAdmissionEvidence(input));
+682:     },
+683:   );
+684:   const end: BoundaryAdministrationService['end'] = Effect.fn('boundaryAdministration.end')(function* end(input) {
+685:     const [replay] = yield* loadEndReplay(tx, input);
+686:     if (replay !== undefined) {
+687:       return matchesBoundaryEndReplay(replay, input)
+688:         ? { ended: false }
+689:         : { conflict: 'IDEMPOTENCY_REUSED', kind: 'conflict' };
+690:     }
+691:     const [boundary] = yield* loadBoundary(tx, input, input.boundaryRef.resourceId);
+692:     if (boundary === undefined) {
+693:       return notFound();
+694:     }
+695:     if (boundary.semanticFingerprint !== input.expectedBasisFingerprint) {
+696:       return { kind: 'stale_basis' };
+697:     }
+698:     const group = groupForBoundary(boundary);
+699:     yield* lock(tx, group);
+700:     const [completedReplay] = yield* loadEndReplay(tx, input);
+701:     if (completedReplay !== undefined) {
+702:       return matchesBoundaryEndReplay(completedReplay, input)
+703:         ? { ended: false }
+704:         : { conflict: 'IDEMPOTENCY_REUSED', kind: 'conflict' };
+705:     }
+706:     const existing = yield* loadBoundaryGroup(tx, input, group);
+707:     if (!stateIsVerifiable(existing)) {
+708:       return yield* unavailable();
+709:     }
+710:     const current = existing.find((row) => row.boundaryId === input.boundaryRef.resourceId);
+711:     if (current === undefined) {
+712:       return notFound();
+713:     }
+714:     if (current.effectiveTo !== undefined) {
+715:       return { conflict: 'LIFECYCLE', kind: 'conflict' };
+716:     }
+717:     const at = DateTime.toDateUtc(input.effectiveAt);
+718:     if (boundaryResultingStateConflict(endProjection(existing, current.boundaryId, at), [current], at.getTime())) {
+719:       return overlapOutcome();
+720:     }
+721:     return yield* persistBoundaryEnd(tx, input);
+722:   });
+723:   const replace: BoundaryAdministrationService['replace'] = Effect.fn('boundaryAdministration.replace')(
+724:     function* replace(input) {
+725:       const proposed = {
+726:         ...input,
+727:         admissionSet: input.proposedAdmissionSet,
+728:         commercialScope: input.proposedCommercialScope,
+729:         decisionPurpose: input.proposedDecisionPurpose,
+730:         effectiveFrom: input.proposedEffectiveFrom,
+731:         subject: input.proposedSubject,
+732:       };
+733:       const replay = yield* resolveReplaceReplay(tx, input, proposed);
+734:       if (Option.isSome(replay)) {
+735:         return replay.value;
+736:       }
+737:       const [old] = yield* loadBoundary(tx, input, input.existingBoundaryRef.resourceId);
+738:       if (old === undefined) {
+739:         return notFound();
+740:       }
+741:       if (old.semanticFingerprint !== input.expectedExistingBasisFingerprint) {
+742:         return { kind: 'stale_basis' };
+743:       }
+744:       const oldGroup = groupForBoundary(old);
+745:       const newGroup = groupForCreate(proposed);
+746:       const groups = sameGroup(oldGroup, newGroup) ? [oldGroup] : [oldGroup, newGroup].toSorted(compareGroups);
+747:       yield* Effect.forEach(groups, (group) => lock(tx, group), { concurrency: 1, discard: true });
+748:       const completedReplay = yield* resolveReplaceReplay(tx, input, proposed);
+749:       if (Option.isSome(completedReplay)) {
+750:         return completedReplay.value;
+751:       }
+752:       const at = DateTime.toDateUtc(input.effectiveAt);
+753:       const candidate = proposedRow(proposed);
+754:       const states = yield* Effect.forEach(
+755:         groups,
+756:         (group) => loadBoundaryGroup(tx, input, group).pipe(Effect.map((existing) => ({ existing, group }))),
+757:         { concurrency: 1 },
+758:       );
+759:       if (states.some(({ existing }) => !stateIsVerifiable(existing))) {
+760:         return yield* unavailable();
+761:       }
+762:       for (const { existing, group } of states) {
+763:         const isOldGroup = sameGroup(group, oldGroup);
+764:         const isNewGroup = sameGroup(group, newGroup);
+765:         const current = isOldGroup ? existing.find((row) => row.boundaryId === old.boundaryId) : undefined;
+766:         if (isOldGroup && current === undefined) {
+767:           return notFound();
+768:         }
+769:         if (current?.effectiveTo !== undefined) {
+770:           return { conflict: 'LIFECYCLE', kind: 'conflict' };
+771:         }
+772:         const projected = isOldGroup ? endProjection(existing, old.boundaryId, at) : existing;
+773:         const resulting = isNewGroup ? [...projected, candidate] : projected;
+774:         const affected = [...(current === undefined ? [] : [current]), ...(isNewGroup ? [candidate] : [])];
+775:         if (boundaryResultingStateConflict(resulting, affected, at.getTime())) {
+776:           return overlapOutcome();
+777:         }
+778:       }
+779:       yield* persistBoundaryEnd(tx, {
+780:         ...input,
+781:         boundaryRef: input.existingBoundaryRef,
+782:         expectedBasisFingerprint: input.expectedExistingBasisFingerprint,
+783:       });
+784:       const created = yield* persistCreatedBoundary(tx, proposed, boundaryAdmissionEvidence(proposed));
+785:       return { createdBoundaryId: created.boundaryId, replaced: true };
+786:     },
+787:   );
+788:   return { create, end, replace };
+789: };
+790: export const boundaryAdministrationService = (tx: ScopedTransaction, scope: OperationalScope) =>
+791:   Effect.succeed(boundaryAdministrationPersistenceForScope(tx, scope));

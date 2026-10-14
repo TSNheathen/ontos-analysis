@@ -1,0 +1,320 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/shared/domain/set-composition.ts
+1: import { Result, Schema } from 'effect';
+2: 
+3: import { CatalogSelectionSchema, SetCompositionSelectionRevisionSchema } from './catalog-selection-evidence.ts';
+4: import type { CatalogSelection } from './catalog-selection-evidence.ts';
+5: import { sameCatalogRevisionReference } from './catalog-revision-reference.ts';
+6: import type { CatalogResourceRef } from './catalog-revision-reference.ts';
+7: import { ProductRefSchema } from '../resources/product.ts';
+8: import { ProductUnitRefSchema } from '../resources/product-unit.ts';
+9: import { VariantRefSchema } from '../resources/variant.ts';
+10: 
+11: const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300), Schema.isTrimmed());
+12: const componentId = Schema.String.check(Schema.isUUID(), Schema.isTrimmed()).pipe(Schema.brand('SetComponentId'));
+13: const positiveAmount = Schema.String.check(
+14:   Schema.isPattern(/^(?:0|[1-9]\d*)(?:\.\d+)?$/u),
+15:   Schema.makeFilter((value) => (/[1-9]/u.test(value) ? undefined : 'Component Quantity must be positive')),
+16: );
+17: 
+18: /** One stable need in one Set, not an optional or customer-selected alternative. */
+19: const SetComponentSchema = Schema.Struct({
+20:   componentId,
+21:   quantity: Schema.Struct({ amount: positiveAmount, unitRef: ProductUnitRefSchema }),
+22:   selection: CatalogSelectionSchema,
+23: }).check(
+24:   Schema.makeFilter(({ quantity, selection }) =>
+25:     selection.setComposition === undefined && quantity.unitRef.tenantId === selection.productRef.tenantId
+26:       ? undefined
+27:       : 'Set components must be non-Set selections with a Quantity in the same Tenant',
+28:   ),
+29: );
+30: export type SetComponent = typeof SetComponentSchema.Type;
+31: 
+32: /** An issued revision is never edited. Corrections also issue a new revision with provenance. */
+33: export const SetCompositionRevisionSchema = Schema.Struct({
+34:   components: Schema.Array(SetComponentSchema).check(Schema.isMinLength(2)),
+35:   predecessor: Schema.optionalKey(SetCompositionSelectionRevisionSchema),
+36:   productRef: ProductRefSchema,
+37:   provenance: Schema.Struct({
+38:     changeKind: Schema.Literals(['INITIAL', 'MATERIAL_CHANGE', 'EVIDENCE_CORRECTION']),
+39:     evidenceRefs: Schema.Array(nonEmptyText),
+40:     reason: nonEmptyText,
+41:   }),
+42:   reference: SetCompositionSelectionRevisionSchema,
+43:   variantRef: VariantRefSchema,
+44: }).check(
+45:   Schema.makeFilter(({ components, predecessor, productRef, reference, variantRef }) => {
+46:     const { tenantId } = productRef;
+47:     if (reference.resourceRef.tenantId !== tenantId || variantRef.tenantId !== tenantId) {
+48:       return 'Set Product, Variant, and composition revision must share one Tenant';
+49:     }
+50:     if (components.some(({ selection }) => selection.productRef.tenantId !== tenantId)) {
+51:       return 'Set components must share the Set Tenant';
+52:     }
+53:     if (components.some(({ selection }) => selection.productRef.resourceId === productRef.resourceId)) {
+54:       return 'A Set Product cannot contain itself';
+55:     }
+56:     if (
+57:       predecessor !== undefined &&
+58:       (predecessor.resourceRef.resourceId !== reference.resourceRef.resourceId ||
+59:         predecessor.resourceRef.tenantId !== tenantId ||
+60:         predecessor.revision >= reference.revision ||
+61:         sameCatalogRevisionReference(predecessor, reference))
+62:     ) {
+63:       return 'A predecessor must be an older revision of the same Set Composition Resource';
+64:     }
+65:     return new Set(components.map(({ componentId: id }) => id)).size === components.length
+66:       ? undefined
+67:       : 'Set component identities must be unique within a revision';
+68:   }),
+69: );
+70: export type SetCompositionRevision = typeof SetCompositionRevisionSchema.Type;
+71: 
+72: const sameSelection = Schema.toEquivalence(CatalogSelectionSchema);
+73: const sameUnit = (left: CatalogResourceRef, right: CatalogResourceRef): boolean =>
+74:   left.moduleId === right.moduleId &&
+75:   left.resourceType === right.resourceType &&
+76:   left.resourceId === right.resourceId &&
+77:   left.tenantId === right.tenantId;
+78: 
+79: interface Decimal {
+80:   readonly coefficient: bigint;
+81:   readonly scale: number;
+82: }
+83: 
+84: const decimal = (amount: string): Decimal => {
+85:   const [whole = '', fraction = ''] = amount.split('.');
+86:   return { coefficient: BigInt(`${whole}${fraction}`), scale: fraction.length };
+87: };
+88: 
+89: const format = ({ coefficient, scale }: Decimal): string => {
+90:   if (scale === 0) {
+91:     return coefficient.toString();
+92:   }
+93:   const padded = coefficient.toString().padStart(scale + 1, '0');
+94:   const fractional = padded.slice(-scale).replace(/0+$/u, '');
+95:   return fractional.length === 0 ? padded.slice(0, -scale) : `${padded.slice(0, -scale)}.${fractional}`;
+96: };
+97: 
+98: const sameSetComponent = (left: SetComponent, right: SetComponent): boolean =>
+99:   sameSelection(left.selection, right.selection) &&
+100:   sameUnit(left.quantity.unitRef, right.quantity.unitRef) &&
+101:   format(decimal(left.quantity.amount)) === format(decimal(right.quantity.amount));
+102: 
+103: /** Evidence-only corrections can preserve actual content; changed component meaning cannot. */
+104: export const classifySetCompositionChange = (
+105:   previous: SetCompositionRevision,
+106:   next: SetCompositionRevision,
+107: ): 'SAME_CONTENT' | 'MATERIAL_CHANGE' | 'EVIDENCE_CORRECTION' => {
+108:   if (previous.components.length !== next.components.length) {
+109:     return 'MATERIAL_CHANGE';
+110:   }
+111:   // Component IDs identify recorded needs, not the goods delivered by the Set.
+112:   // Match as a multiset so re-keying a need is not mistaken for changed content,
+113:   // while repeated identical needs still have to match one-for-one.
+114:   const unmatched = [...previous.components];
+115:   const sameContent = next.components.every((component) => {
+116:     const index = unmatched.findIndex((prior) => sameSetComponent(prior, component));
+117:     if (index === -1) {
+118:       return false;
+119:     }
+120:     unmatched.splice(index, 1);
+121:     return true;
+122:   });
+123:   if (sameContent) {
+124:     return 'SAME_CONTENT';
+125:   }
+126:   // A correction of a recorded amount is not a change to the actual assortment.
+127:   // Require an explicit original-data-error evidence reference and exact R1 -> R2
+128:   // lineage; prose reason or the requested change kind alone cannot assert this.
+129:   const isExactSuccessor =
+130:     next.predecessor !== undefined &&
+131:     sameCatalogRevisionReference(next.predecessor, previous.reference) &&
+132:     next.reference.revision === previous.reference.revision + 1 &&
+133:     next.reference.resourceRef.resourceId === previous.reference.resourceRef.resourceId;
+134:   const hasOriginalDataErrorEvidence = next.provenance.evidenceRefs.some((ref) =>
+135:     ref.startsWith('original-data-error:'),
+136:   );
+137:   const quantityOnly = next.components.every((component) => {
+138:     const prior = previous.components.find((item) => item.componentId === component.componentId);
+139:     return (
+140:       prior !== undefined &&
+141:       sameSelection(prior.selection, component.selection) &&
+142:       sameUnit(prior.quantity.unitRef, component.quantity.unitRef)
+143:     );
+144:   });
+145:   return next.provenance.changeKind === 'EVIDENCE_CORRECTION' &&
+146:     isExactSuccessor &&
+147:     hasOriginalDataErrorEvidence &&
+148:     quantityOnly
+149:     ? 'EVIDENCE_CORRECTION'
+150:     : 'MATERIAL_CHANGE';
+151: };
+152: 
+153: /** One explicitly named recorded need whose exact component value is being changed. */
+154: export const SetComponentRevisionChangeSchema = Schema.Struct({
+155:   componentId,
+156:   provenance: SetCompositionRevisionSchema.fields.provenance,
+157:   quantity: Schema.Struct({ amount: positiveAmount, unitRef: ProductUnitRefSchema }),
+158:   reference: SetCompositionSelectionRevisionSchema,
+159:   selection: CatalogSelectionSchema,
+160: });
+161: export type SetComponentRevisionChange = typeof SetComponentRevisionChangeSchema.Type;
+162: 
+163: const SetCompositionRevisionRejectionSchema = Schema.Literals([
+164:   'SET_COMPONENT_NOT_RECORDED',
+165:   'SET_COMPONENT_UNCHANGED',
+166:   'SET_REVISION_KIND_INVALID',
+167:   'SET_REVISION_NOT_SUCCESSOR',
+168:   'SET_REVISION_PROVENANCE_INVALID',
+169:   'SET_REVISION_SELECTION_INVALID',
+170: ]);
+171: type SetCompositionRevisionRejection = typeof SetCompositionRevisionRejectionSchema.Type;
+172: 
+173: export type SetCompositionRevisionChange =
+174:   | { readonly revision: SetCompositionRevision; readonly status: 'CHANGED' }
+175:   | { readonly code: SetCompositionRevisionRejection; readonly reason: string; readonly status: 'REJECTED' };
+176: 
+177: const rejected = (code: SetCompositionRevisionRejection, reason: string): SetCompositionRevisionChange => ({
+178:   code,
+179:   reason,
+180:   status: 'REJECTED',
+181: });
+182: 
+183: const isExactSuccessorReference = (
+184:   previous: SetCompositionRevision,
+185:   reference: SetCompositionRevision['reference'],
+186: ): boolean =>
+187:   reference.resourceRef.moduleId === previous.reference.resourceRef.moduleId &&
+188:   reference.resourceRef.resourceType === previous.reference.resourceRef.resourceType &&
+189:   reference.resourceRef.resourceId === previous.reference.resourceRef.resourceId &&
+190:   reference.resourceRef.tenantId === previous.reference.resourceRef.tenantId &&
+191:   reference.revision === previous.reference.revision + 1;
+192: 
+193: const buildSuccessor = (
+194:   previous: SetCompositionRevision,
+195:   change: {
+196:     readonly expectedKind: SetCompositionRevision['provenance']['changeKind'];
+197:     readonly input: SetComponentRevisionChange;
+198:   },
+199: ): SetCompositionRevisionChange => {
+200:   const { expectedKind, input } = change;
+201:   const index = previous.components.findIndex((component) => component.componentId === input.componentId);
+202:   if (index === -1) {
+203:     return rejected('SET_COMPONENT_NOT_RECORDED', 'The changed need is not recorded in the previous revision');
+204:   }
+205:   if (input.provenance.changeKind !== expectedKind) {
+206:     return rejected('SET_REVISION_KIND_INVALID', `A ${expectedKind} revision is required for this change`);
+207:   }
+208:   if (input.provenance.reason.trim().length === 0 || input.provenance.evidenceRefs.length === 0) {
+209:     return rejected('SET_REVISION_PROVENANCE_INVALID', 'A Set composition change requires a reason and evidence');
+210:   }
+211:   if (!isExactSuccessorReference(previous, input.reference)) {
+212:     return rejected('SET_REVISION_NOT_SUCCESSOR', 'A change must be the next numbered successor of the same Set');
+213:   }
+214:   const recorded = previous.components[index];
+215:   if (recorded === undefined) {
+216:     return rejected('SET_COMPONENT_NOT_RECORDED', 'The changed need is not recorded in the previous revision');
+217:   }
+218:   const replacement: SetComponent = {
+219:     componentId: input.componentId,
+220:     quantity: input.quantity,
+221:     selection: input.selection,
+222:   };
+223:   if (sameSetComponent(recorded, replacement)) {
+224:     return rejected('SET_COMPONENT_UNCHANGED', 'The recorded need keeps the same exact value');
+225:   }
+226:   if (expectedKind === 'EVIDENCE_CORRECTION') {
+227:     if (
+228:       !sameSelection(recorded.selection, replacement.selection) ||
+229:       !sameUnit(recorded.quantity.unitRef, replacement.quantity.unitRef)
+230:     ) {
+231:       return rejected(
+232:         'SET_REVISION_SELECTION_INVALID',
+233:         'An evidence correction cannot change the recorded goods or Unit',
+234:       );
+235:     }
+236:     if (!input.provenance.evidenceRefs.some((ref) => ref.startsWith('original-data-error:'))) {
+237:       return rejected(
+238:         'SET_REVISION_PROVENANCE_INVALID',
+239:         'An evidence correction requires an original-data-error evidence reference',
+240:       );
+241:     }
+242:   }
+243:   // Build a fresh successor; the accepted previous revision is never mutated or repointed.
+244:   const candidate = {
+245:     components: previous.components.map((component, position) => (position === index ? replacement : component)),
+246:     predecessor: previous.reference,
+247:     productRef: previous.productRef,
+248:     provenance: input.provenance,
+249:     reference: input.reference,
+250:     variantRef: previous.variantRef,
+251:   };
+252:   const decoded = Schema.decodeResult(SetCompositionRevisionSchema)(candidate);
+253:   return Result.isFailure(decoded)
+254:     ? rejected('SET_REVISION_SELECTION_INVALID', 'The change does not form a valid Set composition revision')
+255:     : { revision: Result.getOrThrow(decoded), status: 'CHANGED' };
+256: };
+257: 
+258: /**
+259:  * Replace exactly one recorded need with a materially different exact Selection or Quantity.
+260:  * The returned successor keeps the previous revision as predecessor and as immutable history.
+261:  */
+262: export const replaceSetComponent = (
+263:   previous: SetCompositionRevision,
+264:   input: SetComponentRevisionChange,
+265: ): SetCompositionRevisionChange => buildSuccessor(previous, { expectedKind: 'MATERIAL_CHANGE', input });
+266: 
+267: /**
+268:  * Correct incorrectly recorded evidence for the same actual goods and Unit.
+269:  * It still issues a new numbered revision so a used immutable revision keeps its original error.
+270:  */
+271: export const correctSetComponentEvidence = (
+272:   previous: SetCompositionRevision,
+273:   input: SetComponentRevisionChange,
+274: ): SetCompositionRevisionChange => buildSuccessor(previous, { expectedKind: 'EVIDENCE_CORRECTION', input });
+275: 
+276: const add = (left: Decimal, right: Decimal): Decimal => {
+277:   const scale = Math.max(left.scale, right.scale);
+278:   return {
+279:     coefficient:
+280:       left.coefficient * 10n ** BigInt(scale - left.scale) + right.coefficient * 10n ** BigInt(scale - right.scale),
+281:     scale,
+282:   };
+283: };
+284: 
+285: const multiply = (left: Decimal, right: Decimal): Decimal => ({
+286:   coefficient: left.coefficient * right.coefficient,
+287:   scale: left.scale + right.scale,
+288: });
+289: 
+290: /** Scale one Set's exact needs by ordered Set Quantity; only identical selections and Units combine. */
+291: export const summarizeSetComponents = (components: readonly SetComponent[], orderedSetQuantity: string) =>
+292:   Result.map(Schema.decodeResult(positiveAmount)(orderedSetQuantity), (validQuantity) => {
+293:     const orderQuantity = decimal(validQuantity);
+294:     const totals: {
+295:       amount: Decimal;
+296:       componentIds: string[];
+297:       selection: CatalogSelection;
+298:       unitRef: CatalogResourceRef;
+299:     }[] = [];
+300:     for (const component of components) {
+301:       const match = totals.find(
+302:         (total) =>
+303:           sameSelection(total.selection, component.selection) && sameUnit(total.unitRef, component.quantity.unitRef),
+304:       );
+305:       if (match === undefined) {
+306:         totals.push({
+307:           amount: decimal(component.quantity.amount),
+308:           componentIds: [component.componentId],
+309:           selection: component.selection,
+310:           unitRef: component.quantity.unitRef,
+311:         });
+312:       } else {
+313:         match.amount = add(match.amount, decimal(component.quantity.amount));
+314:         match.componentIds.push(component.componentId);
+315:       }
+316:     }
+317:     return totals.map((total) => ({ ...total, amount: format(multiply(total.amount, orderQuantity)) }));
+318:   });

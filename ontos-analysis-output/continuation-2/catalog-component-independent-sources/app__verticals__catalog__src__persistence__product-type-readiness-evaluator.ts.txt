@@ -1,0 +1,372 @@
+1: import type { EffectiveAttributeValuesResult } from '../../shared/domain/effective-attribute-values.ts';
+2: import type { AttributeValue } from '../../shared/domain/attribute-values.ts';
+3: import type {
+4:   ProductTypeAttributeRule,
+5:   ProductTypeCurrentValue,
+6:   ProductTypeRulesResult,
+7: } from '../../shared/domain/product-type-rules.ts';
+8: import { evaluateProductTypeRules } from '../../shared/domain/product-type-rules.ts';
+9: import type { ProductRef } from '../../shared/resources/product.ts';
+10: import type { VariantRef } from '../../shared/resources/variant.ts';
+11: import type { ProductTypeReadinessSource } from './product-type-readiness-source.ts';
+12: 
+13: /** A complete, owner-verified Current snapshot; callers must not construct this from browser input. */
+14: export interface ProductTypeReadinessSnapshot {
+15:   /** Owner-validated latest decision; absent means Type necessity remains unresolved. */
+16:   readonly confirmedUntypedDecisionRevision?: number | undefined;
+17:   readonly productValues: readonly ProductTypeCurrentValue[];
+18:   /** Exact owner-read value-set/definition revisions; an empty list is valid only with complete inventory proof. */
+19:   readonly productValueSource?: { readonly complete: true; readonly revisionTokens: readonly string[] };
+20:   readonly source: ProductTypeReadinessSource;
+21:   /** Exact Current Variant inventory verified by the owner in the same read transaction. */
+22:   readonly variantRefs: readonly VariantRef[];
+23:   readonly variants: readonly {
+24:     /** Complete direct Current Variant facts, including attributes outside the Type's allowed set. */
+25:     readonly currentAttributeDefinitionIds?: readonly string[];
+26:     readonly currentValueSource?: { readonly complete: true; readonly revisionTokens: readonly string[] };
+27:     /** One result per allowed Variant-level rule, including absent values. */
+28:     readonly effectiveValues: readonly {
+29:       readonly attributeDefinitionId: string;
+30:       readonly result: EffectiveAttributeValuesResult;
+31:     }[];
+32:     readonly variantRef: VariantRef;
+33:   }[];
+34: }
+35: 
+36: export type ProductTypeReadinessEvaluation =
+37:   | { readonly reason: string; readonly status: 'INDETERMINATE' }
+38:   | {
+39:       readonly rules: ProductTypeRulesResult;
+40:       readonly status: 'UNTYPED_PARTIAL';
+41:     }
+42:   | {
+43:       readonly decisionRevision: number;
+44:       readonly rules: ProductTypeRulesResult;
+45:       readonly status: 'CONFIRMED_UNTYPED_MINIMUM';
+46:     }
+47:   | {
+48:       readonly assignmentRevision: number;
+49:       readonly productValueSourceRevisionTokens: readonly string[];
+50:       readonly rules: ProductTypeRulesResult;
+51:       readonly rulesRevision: number;
+52:       readonly rulesRevisionId: string;
+53:       readonly status: 'VERIFIED_TYPE_MINIMUM' | 'INVALID';
+54:       readonly valueRevisions: readonly {
+55:         readonly attributeDefinitionId: string;
+56:         readonly productRevision?: number | undefined;
+57:         readonly variantId: string;
+58:         readonly variantRevision?: number | undefined;
+59:       }[];
+60:     };
+61: 
+62: const sameRef = (left: ProductRef | VariantRef, right: ProductRef | VariantRef): boolean =>
+63:   left.tenantId === right.tenantId && left.resourceId === right.resourceId;
+64: const catalogModuleId = 'commerce.catalog';
+65: const definitionResourceType = 'commerce.catalog.attribute-definition';
+66: const variantResourceType = 'commerce.catalog.variant';
+67: 
+68: const countsAsEffectiveValue = (
+69:   values: readonly AttributeValue[],
+70:   rules: readonly ProductTypeAttributeRule[],
+71:   definitionId: string,
+72: ): boolean => {
+73:   if (values.length === 0) {
+74:     return false;
+75:   }
+76:   const required = rules.some(
+77:     (rule) => rule.level === 'VARIANT' && rule.required && rule.attributeDefinitionRef.resourceId === definitionId,
+78:   );
+79:   // An allowed explicit special state is structurally valid, but it does not confirm a required fact.
+80:   return !required || values.some((value) => value.kind !== 'SPECIAL');
+81: };
+82: 
+83: const currentVariantValue = (attributeDefinitionId: string, tenantId: string): ProductTypeCurrentValue => ({
+84:   attributeDefinitionRef: {
+85:     moduleId: catalogModuleId,
+86:     resourceId: attributeDefinitionId,
+87:     resourceType: definitionResourceType,
+88:     tenantId,
+89:   },
+90:   valid: false,
+91: });
+92: 
+93: const untypedVariantValues = (
+94:   variant: ProductTypeReadinessSnapshot['variants'][number],
+95:   tenantId: string,
+96: ): ProductTypeCurrentValue[] =>
+97:   (variant.currentAttributeDefinitionIds ?? []).map((attributeDefinitionId) =>
+98:     currentVariantValue(attributeDefinitionId, tenantId),
+99:   );
+100: 
+101: const disallowedVariantValues = (
+102:   ids: readonly string[] | undefined,
+103:   source: Extract<ProductTypeReadinessSource, { readonly status: 'VERIFIED' }>,
+104: ): ProductTypeCurrentValue[] => {
+105:   const allowed = new Set<string>();
+106:   for (const rule of source.rulesRevision.rules) {
+107:     if (rule.level === 'VARIANT') {
+108:       allowed.add(rule.attributeDefinitionRef.resourceId);
+109:     }
+110:   }
+111:   const { tenantId } = source.productRef;
+112:   const disallowed: ProductTypeCurrentValue[] = [];
+113:   for (const id of ids ?? []) {
+114:     if (!allowed.has(id)) {
+115:       disallowed.push(currentVariantValue(id, tenantId));
+116:     }
+117:   }
+118:   return disallowed;
+119: };
+120: 
+121: const effectiveSourceProblem = (
+122:   result: Extract<EffectiveAttributeValuesResult, { readonly status: 'CURRENT' }>,
+123:   productRef: ProductRef,
+124:   variantRef: VariantRef,
+125: ): string | null => {
+126:   const effectiveSource = result.source;
+127:   if (effectiveSource === undefined) {
+128:     return null;
+129:   }
+130:   if (!sameRef(effectiveSource.productRef, productRef)) {
+131:     return 'Effective value belongs to another Product';
+132:   }
+133:   const sourceVariantRef = effectiveSource.variantRef;
+134:   if (sourceVariantRef !== undefined && !sameRef(sourceVariantRef, variantRef)) {
+135:     return 'Effective value belongs to another Variant';
+136:   }
+137:   if (
+138:     effectiveSource.level === 'PRODUCT'
+139:       ? sourceVariantRef !== undefined || effectiveSource.revision !== result.productRevision
+140:       : sourceVariantRef === undefined || effectiveSource.revision !== result.variantRevision
+141:   ) {
+142:     return 'Effective value source revision is inconsistent';
+143:   }
+144:   return null;
+145: };
+146: 
+147: const snapshotProblem = ({
+148:   productValues,
+149:   productValueSource,
+150:   source,
+151:   variantRefs,
+152:   variants,
+153: }: ProductTypeReadinessSnapshot): string | null => {
+154:   if (
+155:     productValueSource?.complete !== true ||
+156:     productValueSource.revisionTokens.some((token) => token.length === 0) ||
+157:     new Set(productValueSource.revisionTokens).size !== productValueSource.revisionTokens.length
+158:   ) {
+159:     return 'Complete Current Product value source is unavailable';
+160:   }
+161:   const productValueIds = new Set<string>();
+162:   for (const value of productValues) {
+163:     const ref = value.attributeDefinitionRef;
+164:     if (
+165:       ref.tenantId !== source.productRef.tenantId ||
+166:       ref.moduleId !== catalogModuleId ||
+167:       ref.resourceType !== definitionResourceType
+168:     ) {
+169:       return 'Product value inventory contains a foreign Attribute Definition';
+170:     }
+171:     if (productValueIds.has(ref.resourceId)) {
+172:       return 'Product value inventory contains a duplicate Attribute Definition';
+173:     }
+174:     productValueIds.add(ref.resourceId);
+175:   }
+176:   if (
+177:     variantRefs.some(
+178:       (variant) =>
+179:         variant.tenantId !== source.productRef.tenantId ||
+180:         variant.moduleId !== catalogModuleId ||
+181:         variant.resourceType !== variantResourceType,
+182:     )
+183:   ) {
+184:     return 'Current Variant inventory contains a foreign Variant';
+185:   }
+186:   const variantIds = new Set(variantRefs.map((variant) => variant.resourceId));
+187:   if (
+188:     variantIds.size !== variantRefs.length ||
+189:     variants.length !== variantRefs.length ||
+190:     variants.some(
+191:       (variant) =>
+192:         variant.variantRef.tenantId !== source.productRef.tenantId ||
+193:         variant.variantRef.moduleId !== catalogModuleId ||
+194:         variant.variantRef.resourceType !== variantResourceType ||
+195:         !variantIds.has(variant.variantRef.resourceId),
+196:     ) ||
+197:     new Set(variants.map((variant) => variant.variantRef.resourceId)).size !== variants.length
+198:   ) {
+199:     return 'Current Variant inventory is incomplete or inconsistent';
+200:   }
+201:   if (
+202:     variants.some(
+203:       (variant) =>
+204:         variant.currentValueSource?.complete !== true ||
+205:         variant.currentValueSource.revisionTokens.some((token) => token.length === 0) ||
+206:         new Set(variant.currentValueSource.revisionTokens).size !== variant.currentValueSource.revisionTokens.length ||
+207:         variant.currentAttributeDefinitionIds === undefined ||
+208:         new Set(variant.currentAttributeDefinitionIds).size !== variant.currentAttributeDefinitionIds.length,
+209:     )
+210:   ) {
+211:     return 'Complete Current Variant value inventory is unavailable or ambiguous';
+212:   }
+213:   return null;
+214: };
+215: 
+216: const evaluateUntypedReadiness = (snapshot: ProductTypeReadinessSnapshot): ProductTypeReadinessEvaluation => {
+217:   const { productValues, productValueSource, source, variants } = snapshot;
+218:   if (source.status !== 'UNTYPED' || productValueSource === undefined) {
+219:     return { reason: 'Untyped Product source is unavailable', status: 'INDETERMINATE' };
+220:   }
+221:   if (variants.some((variant) => variant.effectiveValues.length > 0)) {
+222:     return { reason: 'Untyped Variant value authority is unavailable', status: 'INDETERMINATE' };
+223:   }
+224:   const rules = evaluateProductTypeRules({
+225:     productRef: source.productRef,
+226:     productValues,
+227:     variants: variants.map((variant) => ({
+228:       effectiveValues: untypedVariantValues(variant, source.productRef.tenantId),
+229:       productRef: source.productRef,
+230:       variantRef: variant.variantRef,
+231:     })),
+232:   });
+233:   if (rules.basisStatus !== 'UNTYPED') {
+234:     return { reason: 'Untyped Product snapshot is malformed', status: 'INDETERMINATE' };
+235:   }
+236:   const revision = snapshot.confirmedUntypedDecisionRevision;
+237:   if (revision === undefined) {
+238:     return { rules, status: 'UNTYPED_PARTIAL' };
+239:   }
+240:   if (!Number.isSafeInteger(revision) || revision < 1) {
+241:     return { reason: 'Untyped decision revision is invalid', status: 'INDETERMINATE' };
+242:   }
+243:   if (productValues.length > 0 || variants.some((variant) => variant.currentAttributeDefinitionIds?.length !== 0)) {
+244:     return { reason: 'Confirmed untyped Product has structured Current facts', status: 'INDETERMINATE' };
+245:   }
+246:   return { decisionRevision: revision, rules, status: 'CONFIRMED_UNTYPED_MINIMUM' };
+247: };
+248: 
+249: const attestedVariant = (snapshot: ProductTypeReadinessSnapshot, variantRef: VariantRef): boolean =>
+250:   variantRef.moduleId === catalogModuleId &&
+251:   variantRef.resourceType === variantResourceType &&
+252:   snapshot.variantRefs.some((ref) => sameRef(ref, variantRef));
+253: 
+254: /** #424 partial minimum only; no result here asserts overall #414 Catalog readiness. */
+255: export const evaluateCurrentProductTypeReadiness = (
+256:   snapshot: ProductTypeReadinessSnapshot,
+257:   selectedVariantRef?: VariantRef,
+258: ): ProductTypeReadinessEvaluation => {
+259:   const { productValues, productValueSource, source, variants } = snapshot;
+260:   const problem = snapshotProblem(snapshot);
+261:   if (problem !== null) {
+262:     return { reason: problem, status: 'INDETERMINATE' };
+263:   }
+264:   if (productValueSource === undefined) {
+265:     return { reason: 'Current Product value source is unavailable', status: 'INDETERMINATE' };
+266:   }
+267:   if (selectedVariantRef !== undefined && !attestedVariant(snapshot, selectedVariantRef)) {
+268:     return { reason: 'Selected Variant is outside the owner-attested inventory', status: 'INDETERMINATE' };
+269:   }
+270:   if (source.status === 'UNTYPED') {
+271:     return evaluateUntypedReadiness(snapshot);
+272:   }
+273:   const { basis, rulesRevision } = source;
+274:   if (!Number.isSafeInteger(source.assignmentRevision) || source.assignmentRevision < 1) {
+275:     return { reason: 'Current Product Type assignment revision is invalid', status: 'INDETERMINATE' };
+276:   }
+277:   const valueRevisions: {
+278:     attributeDefinitionId: string;
+279:     productRevision?: number | undefined;
+280:     variantId: string;
+281:     variantRevision?: number | undefined;
+282:   }[] = [];
+283:   const variantValues = [];
+284:   // Product-wide diagnostics remain complete. Exact-selection readiness uses only that
+285:   // Variant's facts; shared Product requirements and combination checks stay authoritative.
+286:   const selectedVariants =
+287:     selectedVariantRef === undefined
+288:       ? variants
+289:       : variants.filter(({ variantRef }) => sameRef(variantRef, selectedVariantRef));
+290:   for (const variant of selectedVariants) {
+291:     const values: ProductTypeCurrentValue[] = disallowedVariantValues(variant.currentAttributeDefinitionIds, source);
+292:     const seen = new Set<string>();
+293:     for (const value of variant.effectiveValues) {
+294:       if (seen.has(value.attributeDefinitionId)) {
+295:         return { reason: 'Duplicate effective Attribute Definition', status: 'INDETERMINATE' };
+296:       }
+297:       seen.add(value.attributeDefinitionId);
+298:       const { result } = value;
+299:       if (
+300:         !rulesRevision.rules.some(
+301:           (rule) => rule.level === 'VARIANT' && rule.attributeDefinitionRef.resourceId === value.attributeDefinitionId,
+302:         )
+303:       ) {
+304:         return { reason: 'Effective Variant inventory contains a foreign rule', status: 'INDETERMINATE' };
+305:       }
+306:       if (result.status === 'INVALID_VALUE') {
+307:         values.push({
+308:           attributeDefinitionRef: {
+309:             moduleId: catalogModuleId,
+310:             resourceId: value.attributeDefinitionId,
+311:             resourceType: definitionResourceType,
+312:             tenantId: source.productRef.tenantId,
+313:           },
+314:           valid: false,
+315:         });
+316:         continue;
+317:       }
+318:       if (result.status !== 'CURRENT') {
+319:         return { reason: `Effective value is ${result.status}`, status: 'INDETERMINATE' };
+320:       }
+321:       const sourceProblem = effectiveSourceProblem(result, source.productRef, variant.variantRef);
+322:       if (sourceProblem !== null) {
+323:         return { reason: sourceProblem, status: 'INDETERMINATE' };
+324:       }
+325:       valueRevisions.push({
+326:         attributeDefinitionId: value.attributeDefinitionId,
+327:         productRevision: result.productRevision,
+328:         variantId: variant.variantRef.resourceId,
+329:         variantRevision: result.variantRevision,
+330:       });
+331:       if (countsAsEffectiveValue(result.values, rulesRevision.rules, value.attributeDefinitionId)) {
+332:         values.push({
+333:           attributeDefinitionRef: {
+334:             moduleId: catalogModuleId,
+335:             resourceId: value.attributeDefinitionId,
+336:             resourceType: definitionResourceType,
+337:             tenantId: source.productRef.tenantId,
+338:           },
+339:           valid: true,
+340:         });
+341:       }
+342:     }
+343:     if (
+344:       rulesRevision.rules.some((rule) => rule.level === 'VARIANT' && !seen.has(rule.attributeDefinitionRef.resourceId))
+345:     ) {
+346:       return { reason: 'Effective Variant rule coverage is incomplete', status: 'INDETERMINATE' };
+347:     }
+348:     variantValues.push({ effectiveValues: values, productRef: source.productRef, variantRef: variant.variantRef });
+349:   }
+350:   const rules = evaluateProductTypeRules(
+351:     {
+352:       currentProductTypeRef: basis.productTypeRef,
+353:       productRef: source.productRef,
+354:       productValues,
+355:       variants: variantValues,
+356:     },
+357:     rulesRevision,
+358:     basis,
+359:   );
+360:   if (rules.basisStatus !== 'CURRENT') {
+361:     return { reason: `Product Type basis is ${rules.basisStatus}`, status: 'INDETERMINATE' };
+362:   }
+363:   return {
+364:     assignmentRevision: source.assignmentRevision,
+365:     productValueSourceRevisionTokens: productValueSource.revisionTokens,
+366:     rules,
+367:     rulesRevision: rulesRevision.revision,
+368:     rulesRevisionId: rulesRevision.revisionId,
+369:     status: rules.minimumSatisfied ? 'VERIFIED_TYPE_MINIMUM' : 'INVALID',
+370:     valueRevisions,
+371:   };
+372: };

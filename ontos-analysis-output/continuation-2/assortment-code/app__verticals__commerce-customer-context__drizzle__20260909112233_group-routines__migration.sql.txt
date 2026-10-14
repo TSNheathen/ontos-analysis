@@ -1,0 +1,1176 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/commerce-customer-context/drizzle/20260909112233_group-routines/migration.sql
+1: CREATE FUNCTION "commerce_customer_context"."customer_group_document"(
+2:   p_tenant_id uuid,
+3:   p_legal_entity_id uuid,
+4:   p_customer_group_id uuid
+5: )
+6: RETURNS jsonb
+7: LANGUAGE plpgsql
+8: STABLE
+9: SECURITY DEFINER
+10: SET search_path = pg_catalog, commerce_customer_context
+11: AS $$
+12: DECLARE
+13:   v_document jsonb;
+14: BEGIN
+15:   SELECT jsonb_build_object(
+16:     'businessCode', customer_group.stable_code,
+17:     'currentDefinition', (
+18:       SELECT jsonb_build_object(
+19:         'changeKind', revision.change_kind,
+20:         'description', revision.description,
+21:         'membershipCriteria', revision.membership_criteria,
+22:         'name', revision.display_name,
+23:         'purpose', revision.purpose,
+24:         'reason', revision.reason,
+25:         'recordedAt', to_char(revision.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+26:         'revision', revision.revision
+27:       )
+28:       FROM commerce_customer_context.customer_group_revisions AS revision
+29:       WHERE revision.tenant_id = p_tenant_id
+30:         AND revision.legal_entity_id = p_legal_entity_id
+31:         AND revision.customer_group_id = p_customer_group_id
+32:       ORDER BY revision.revision DESC
+33:       LIMIT 1
+34:     ),
+35:     'currentState', customer_group.lifecycle,
+36:     'definitionHistory', coalesce((
+37:       SELECT jsonb_agg(
+38:         jsonb_build_object(
+39:           'changeKind', revision.change_kind,
+40:           'description', revision.description,
+41:           'membershipCriteria', revision.membership_criteria,
+42:           'name', revision.display_name,
+43:           'purpose', revision.purpose,
+44:           'reason', revision.reason,
+45:           'recordedAt', to_char(revision.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+46:           'revision', revision.revision
+47:         ) ORDER BY revision.revision
+48:       )
+49:       FROM commerce_customer_context.customer_group_revisions AS revision
+50:       WHERE revision.tenant_id = p_tenant_id
+51:         AND revision.legal_entity_id = p_legal_entity_id
+52:         AND revision.customer_group_id = p_customer_group_id
+53:     ), '[]'::jsonb),
+54:     'groupRef', jsonb_build_object(
+55:       'moduleId', 'commerce.customer-context',
+56:       'resourceId', customer_group.customer_group_id::text,
+57:       'resourceType', 'commerce.customer-context.customer-group',
+58:       'tenantId', customer_group.tenant_id::text
+59:     ),
+60:     'lifecycleHistory', coalesce((
+61:       SELECT jsonb_agg(
+62:         jsonb_build_object(
+63:           'activeFrom', to_char(period.active_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+64:           'archivedAt', CASE WHEN period.archived_at IS NULL THEN NULL ELSE to_char(period.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+65:           'reason', period.reason,
+66:           'recordedAt', to_char(period.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+67:         ) ORDER BY period.active_from, period.revision
+68:       )
+69:       FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+70:       WHERE period.tenant_id = p_tenant_id
+71:         AND period.legal_entity_id = p_legal_entity_id
+72:         AND period.customer_group_id = p_customer_group_id
+73:     ), '[]'::jsonb),
+74:     'meaningKey', customer_group.meaning_key,
+75:     'revision', customer_group.current_revision
+76:   ) INTO v_document
+77:   FROM commerce_customer_context.customer_groups AS customer_group
+78:   WHERE customer_group.tenant_id = p_tenant_id
+79:     AND customer_group.legal_entity_id = p_legal_entity_id
+80:     AND customer_group.customer_group_id = p_customer_group_id;
+81:   RETURN v_document;
+82: END;
+83: $$;
+84: --> statement-breakpoint
+85: CREATE FUNCTION "commerce_customer_context"."customer_group_membership_document"(
+86:   p_tenant_id uuid,
+87:   p_legal_entity_id uuid,
+88:   p_customer_group_membership_id uuid
+89: )
+90: RETURNS jsonb
+91: LANGUAGE sql
+92: STABLE
+93: SECURITY DEFINER
+94: SET search_path = pg_catalog, commerce_customer_context
+95: AS $$
+96:   SELECT jsonb_build_object(
+97:     'assignedAt', metadata.value->>'assignedAt',
+98:     'assignmentReason', metadata.value->>'assignmentReason',
+99:     'effectiveFrom', to_char(membership.effective_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+100:     'effectiveTo', CASE WHEN membership.effective_to IS NULL THEN NULL ELSE to_char(membership.effective_to AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+101:     'groupRef', jsonb_build_object(
+102:       'moduleId', 'commerce.customer-context',
+103:       'resourceId', membership.customer_group_id::text,
+104:       'resourceType', 'commerce.customer-context.customer-group',
+105:       'tenantId', membership.tenant_id::text
+106:     ),
+107:     'membershipRef', jsonb_build_object(
+108:       'moduleId', 'commerce.customer-context',
+109:       'resourceId', membership.customer_group_membership_id::text,
+110:       'resourceType', 'commerce.customer-context.customer-group-membership',
+111:       'tenantId', membership.tenant_id::text
+112:     ),
+113:     'profile', jsonb_build_object(
+114:       'profileKind', profile.profile_kind,
+115:       'profileRef', jsonb_build_object(
+116:         'moduleId', 'commerce.customer-context',
+117:         'resourceId', profile.customer_profile_id::text,
+118:         'resourceType', CASE profile.profile_kind
+119:           WHEN 'RETAIL' THEN 'commerce.customer-context.retail-customer-profile'
+120:           ELSE 'commerce.customer-context.counterparty-purchasing-profile'
+121:         END,
+122:         'tenantId', profile.tenant_id::text
+123:       )
+124:     ),
+125:     'removal', metadata.value->'removal',
+126:     'revision', membership.revision,
+127:     'state', CASE WHEN membership.lifecycle = 'CANCELLED' THEN 'CANCELLED' ELSE 'VALID' END
+128:   )
+129:   FROM commerce_customer_context.customer_group_memberships AS membership
+130:   JOIN commerce_customer_context.customer_profiles AS profile
+131:     ON profile.tenant_id = membership.tenant_id
+132:    AND profile.legal_entity_id = membership.legal_entity_id
+133:    AND profile.customer_profile_id = membership.customer_profile_id
+134:   CROSS JOIN LATERAL (SELECT membership.reason::jsonb AS value) AS metadata
+135:   WHERE membership.tenant_id = p_tenant_id
+136:     AND membership.legal_entity_id = p_legal_entity_id
+137:     AND membership.customer_group_membership_id = p_customer_group_membership_id;
+138: $$;
+139: --> statement-breakpoint
+140: CREATE FUNCTION "commerce_customer_context"."read_customer_group"(
+141:   p_tenant_id uuid,
+142:   p_legal_entity_id uuid,
+143:   p_customer_group_id uuid
+144: )
+145: RETURNS TABLE (outcome text, actual_revision integer, changed boolean, group_json jsonb)
+146: LANGUAGE plpgsql
+147: SECURITY DEFINER
+148: SET search_path = pg_catalog, commerce_customer_context
+149: AS $$
+150: DECLARE
+151:   v_revision integer;
+152: BEGIN
+153:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+154:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+155:   THEN
+156:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+157:   END IF;
+158: 
+159:   SELECT customer_group.current_revision
+160:   INTO v_revision
+161:   FROM commerce_customer_context.customer_groups AS customer_group
+162:   WHERE customer_group.tenant_id = p_tenant_id
+163:     AND customer_group.legal_entity_id = p_legal_entity_id
+164:     AND customer_group.customer_group_id = p_customer_group_id;
+165: 
+166:   IF v_revision IS NULL THEN
+167:     RETURN QUERY SELECT 'NOT_FOUND'::text, 0, false, NULL::jsonb;
+168:   ELSE
+169:     RETURN QUERY SELECT 'PRESENT'::text, v_revision, false,
+170:       commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+171:   END IF;
+172: END;
+173: $$;
+174: --> statement-breakpoint
+175: CREATE FUNCTION "commerce_customer_context"."create_customer_group"(
+176:   p_tenant_id uuid,
+177:   p_legal_entity_id uuid,
+178:   p_business_code text,
+179:   p_meaning_key text,
+180:   p_description text,
+181:   p_membership_criteria text,
+182:   p_display_name text,
+183:   p_purpose text,
+184:   p_reason text,
+185:   p_recorded_at timestamptz,
+186:   p_actor_principal_id uuid,
+187:   p_action_invocation_id uuid
+188: )
+189: RETURNS TABLE (outcome text, actual_revision integer, changed boolean, group_json jsonb)
+190: LANGUAGE plpgsql
+191: SECURITY DEFINER
+192: SET search_path = pg_catalog, commerce_customer_context
+193: AS $$
+194: DECLARE
+195:   v_customer_group_id uuid;
+196:   v_existing record;
+197:   v_fingerprint text;
+198:   v_semantic_input text;
+199: BEGIN
+200:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+201:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+202:   THEN
+203:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+204:   END IF;
+205:   IF p_recorded_at IS NULL OR btrim(p_reason) = '' THEN
+206:     RAISE EXCEPTION 'Invalid Customer Group creation command' USING ERRCODE = '22023';
+207:   END IF;
+208: 
+209:   PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_legal_entity_id::text, 0));
+210:   v_semantic_input := jsonb_build_array(
+211:     lower(regexp_replace(btrim(p_purpose), '\s+', ' ', 'g')),
+212:     lower(regexp_replace(btrim(p_membership_criteria), '\s+', ' ', 'g'))
+213:   )::text;
+214:   v_fingerprint := encode(sha256(convert_to(v_semantic_input, 'UTF8')), 'hex');
+215: 
+216:   SELECT customer_group.customer_group_id, customer_group.stable_code, customer_group.meaning_key,
+217:          revision.semantic_fingerprint, revision.action_invocation_id
+218:   INTO v_existing
+219:   FROM commerce_customer_context.customer_groups AS customer_group
+220:   JOIN commerce_customer_context.customer_group_revisions AS revision
+221:     ON revision.tenant_id = customer_group.tenant_id
+222:    AND revision.legal_entity_id = customer_group.legal_entity_id
+223:    AND revision.customer_group_id = customer_group.customer_group_id
+224:    AND revision.revision = 1
+225:   WHERE customer_group.tenant_id = p_tenant_id
+226:     AND customer_group.legal_entity_id = p_legal_entity_id
+227:     AND (customer_group.stable_code = p_business_code
+228:       OR customer_group.meaning_key = p_meaning_key
+229:       OR revision.semantic_fingerprint = v_fingerprint)
+230:   ORDER BY CASE WHEN revision.action_invocation_id = p_action_invocation_id THEN 0
+231:                 WHEN customer_group.stable_code = p_business_code THEN 1 ELSE 2 END
+232:   LIMIT 1;
+233: 
+234:   IF v_existing.customer_group_id IS NOT NULL THEN
+235:     IF v_existing.action_invocation_id = p_action_invocation_id
+236:       OR (v_existing.stable_code = p_business_code
+237:         AND v_existing.meaning_key = p_meaning_key
+238:         AND v_existing.semantic_fingerprint = v_fingerprint)
+239:     THEN
+240:       RETURN QUERY SELECT 'REUSED'::text, 1, false,
+241:         commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, v_existing.customer_group_id);
+242:     ELSIF v_existing.stable_code = p_business_code THEN
+243:       RETURN QUERY SELECT 'BUSINESS_CODE_CONFLICT'::text, 0, false, NULL::jsonb;
+244:     ELSE
+245:       RETURN QUERY SELECT 'SEMANTIC_DUPLICATE'::text, 0, false, NULL::jsonb;
+246:     END IF;
+247:     RETURN;
+248:   END IF;
+249: 
+250:   v_customer_group_id := gen_random_uuid();
+251:   INSERT INTO commerce_customer_context.customer_groups (
+252:     customer_group_id, tenant_id, legal_entity_id, stable_code, meaning_key,
+253:     lifecycle, current_revision, created_at, updated_at
+254:   ) VALUES (
+255:     v_customer_group_id, p_tenant_id, p_legal_entity_id, p_business_code, p_meaning_key,
+256:     'ACTIVE', 1, p_recorded_at, p_recorded_at
+257:   );
+258:   INSERT INTO commerce_customer_context.customer_group_revisions (
+259:     tenant_id, legal_entity_id, customer_group_id, revision, display_name, description,
+260:     purpose, membership_criteria, change_kind, semantic_fingerprint, action_invocation_id,
+261:     actor_principal_id, reason, recorded_at
+262:   ) VALUES (
+263:     p_tenant_id, p_legal_entity_id, v_customer_group_id, 1, p_display_name, p_description,
+264:     p_purpose, p_membership_criteria, 'CREATED', v_fingerprint, p_action_invocation_id,
+265:     p_actor_principal_id, p_reason, p_recorded_at
+266:   );
+267:   INSERT INTO commerce_customer_context.customer_group_lifecycle_periods (
+268:     tenant_id, legal_entity_id, customer_group_id, active_from, revision,
+269:     action_invocation_id, actor_principal_id, reason, recorded_at
+270:   ) VALUES (
+271:     p_tenant_id, p_legal_entity_id, v_customer_group_id, p_recorded_at, 1,
+272:     p_action_invocation_id, p_actor_principal_id, p_reason, p_recorded_at
+273:   );
+274: 
+275:   RETURN QUERY SELECT 'CREATED'::text, 1, true,
+276:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, v_customer_group_id);
+277: END;
+278: $$;
+279: --> statement-breakpoint
+280: CREATE FUNCTION "commerce_customer_context"."update_customer_group"(
+281:   p_tenant_id uuid,
+282:   p_legal_entity_id uuid,
+283:   p_customer_group_id uuid,
+284:   p_expected_revision integer,
+285:   p_description text,
+286:   p_membership_criteria text,
+287:   p_display_name text,
+288:   p_purpose text,
+289:   p_reason text,
+290:   p_recorded_at timestamptz,
+291:   p_actor_principal_id uuid,
+292:   p_action_invocation_id uuid
+293: )
+294: RETURNS TABLE (outcome text, actual_revision integer, changed boolean, group_json jsonb)
+295: LANGUAGE plpgsql
+296: SECURITY DEFINER
+297: SET search_path = pg_catalog, commerce_customer_context
+298: AS $$
+299: DECLARE
+300:   v_group commerce_customer_context.customer_groups%ROWTYPE;
+301:   v_current_definition commerce_customer_context.customer_group_revisions%ROWTYPE;
+302:   v_change_kind text;
+303:   v_definition_revision integer;
+304: BEGIN
+305:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+306:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+307:   THEN
+308:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+309:   END IF;
+310:   IF p_expected_revision < 1 OR p_recorded_at IS NULL OR btrim(p_reason) = ''
+311:   THEN
+312:     RAISE EXCEPTION 'Invalid Customer Group update command' USING ERRCODE = '22023';
+313:   END IF;
+314: 
+315:   SELECT customer_group.* INTO v_group
+316:   FROM commerce_customer_context.customer_groups AS customer_group
+317:   WHERE customer_group.tenant_id = p_tenant_id
+318:     AND customer_group.legal_entity_id = p_legal_entity_id
+319:     AND customer_group.customer_group_id = p_customer_group_id
+320:   FOR UPDATE;
+321:   IF v_group.customer_group_id IS NULL THEN
+322:     RETURN QUERY SELECT 'NOT_FOUND'::text, 0, false, NULL::jsonb;
+323:     RETURN;
+324:   END IF;
+325: 
+326:   SELECT revision.* INTO v_current_definition
+327:   FROM commerce_customer_context.customer_group_revisions AS revision
+328:   WHERE revision.tenant_id = p_tenant_id
+329:     AND revision.legal_entity_id = p_legal_entity_id
+330:     AND revision.customer_group_id = p_customer_group_id
+331:   ORDER BY revision.revision DESC
+332:   LIMIT 1;
+333: 
+334:   IF EXISTS (
+335:     SELECT 1 FROM commerce_customer_context.customer_group_revisions AS revision
+336:     WHERE revision.tenant_id = p_tenant_id
+337:       AND revision.legal_entity_id = p_legal_entity_id
+338:       AND revision.customer_group_id = p_customer_group_id
+339:       AND revision.action_invocation_id = p_action_invocation_id
+340:   ) THEN
+341:     RETURN QUERY SELECT 'UPDATED'::text, v_group.current_revision, false,
+342:       commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+343:     RETURN;
+344:   END IF;
+345:   IF v_group.current_revision <> p_expected_revision THEN
+346:     RETURN QUERY SELECT 'REVISION_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb;
+347:     RETURN;
+348:   END IF;
+349:   IF p_membership_criteria IS DISTINCT FROM v_current_definition.membership_criteria
+350:     OR p_purpose IS DISTINCT FROM v_current_definition.purpose
+351:   THEN
+352:     RETURN QUERY SELECT 'NEW_GROUP_REQUIRED'::text, v_group.current_revision, false, NULL::jsonb;
+353:     RETURN;
+354:   END IF;
+355:   IF v_group.lifecycle = 'ARCHIVED'
+356:     AND (p_display_name IS DISTINCT FROM v_current_definition.display_name
+357:       OR p_description IS DISTINCT FROM v_current_definition.description)
+358:   THEN
+359:     RETURN QUERY SELECT 'ARCHIVED_CORRECTION_FORBIDDEN'::text, v_group.current_revision, false, NULL::jsonb;
+360:     RETURN;
+361:   END IF;
+362:   IF p_display_name = v_current_definition.display_name
+363:     AND p_description = v_current_definition.description
+364:   THEN
+365:     RETURN QUERY SELECT 'UPDATED'::text, v_group.current_revision, false,
+366:       commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+367:     RETURN;
+368:   END IF;
+369: 
+370:   v_change_kind := CASE
+371:     WHEN p_description IS DISTINCT FROM v_current_definition.description
+372:       THEN 'DESCRIPTION_CLARIFICATION'
+373:     ELSE 'COSMETIC_RENAME'
+374:   END;
+375:   v_definition_revision := v_current_definition.revision + 1;
+376:   INSERT INTO commerce_customer_context.customer_group_revisions (
+377:     tenant_id, legal_entity_id, customer_group_id, revision, display_name, description,
+378:     purpose, membership_criteria, change_kind, semantic_fingerprint, action_invocation_id,
+379:     actor_principal_id, reason, recorded_at
+380:   ) VALUES (
+381:     p_tenant_id, p_legal_entity_id, p_customer_group_id, v_definition_revision,
+382:     p_display_name, p_description, p_purpose, p_membership_criteria, v_change_kind,
+383:     v_current_definition.semantic_fingerprint, p_action_invocation_id,
+384:     p_actor_principal_id, p_reason, p_recorded_at
+385:   );
+386:   UPDATE commerce_customer_context.customer_groups
+387:   SET current_revision = current_revision + 1, updated_at = p_recorded_at
+388:   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id
+389:     AND customer_group_id = p_customer_group_id;
+390: 
+391:   RETURN QUERY SELECT 'UPDATED'::text, v_group.current_revision + 1, true,
+392:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+393: END;
+394: $$;
+395: --> statement-breakpoint
+396: CREATE FUNCTION "commerce_customer_context"."archive_customer_group"(
+397:   p_tenant_id uuid,
+398:   p_legal_entity_id uuid,
+399:   p_customer_group_id uuid,
+400:   p_expected_revision integer,
+401:   p_effective_at timestamptz,
+402:   p_reason text,
+403:   p_recorded_at timestamptz,
+404:   p_actor_principal_id uuid,
+405:   p_action_invocation_id uuid
+406: )
+407: RETURNS TABLE (
+408:   outcome text, actual_revision integer, changed boolean, group_json jsonb,
+409:   ended_count integer, cancelled_count integer
+410: )
+411: LANGUAGE plpgsql
+412: SECURITY DEFINER
+413: SET search_path = pg_catalog, commerce_customer_context
+414: AS $$
+415: DECLARE
+416:   v_group commerce_customer_context.customer_groups%ROWTYPE;
+417:   v_open_period commerce_customer_context.customer_group_lifecycle_periods%ROWTYPE;
+418:   v_ended_count integer := 0;
+419:   v_cancelled_count integer := 0;
+420: BEGIN
+421:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+422:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+423:   THEN
+424:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+425:   END IF;
+426:   IF p_expected_revision < 1 OR p_effective_at IS NULL OR p_recorded_at IS NULL OR btrim(p_reason) = '' THEN
+427:     RAISE EXCEPTION 'Invalid Customer Group archive command' USING ERRCODE = '22023';
+428:   END IF;
+429: 
+430:   SELECT customer_group.* INTO v_group
+431:   FROM commerce_customer_context.customer_groups AS customer_group
+432:   WHERE customer_group.tenant_id = p_tenant_id
+433:     AND customer_group.legal_entity_id = p_legal_entity_id
+434:     AND customer_group.customer_group_id = p_customer_group_id
+435:   FOR UPDATE;
+436:   IF v_group.customer_group_id IS NULL THEN
+437:     RETURN QUERY SELECT 'NOT_FOUND'::text, 0, false, NULL::jsonb, 0, 0;
+438:     RETURN;
+439:   END IF;
+440:   IF v_group.lifecycle = 'ARCHIVED' AND v_group.archived_at = p_effective_at THEN
+441:     RETURN QUERY SELECT 'ARCHIVED'::text, v_group.current_revision, false,
+442:       commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id), 0, 0;
+443:     RETURN;
+444:   END IF;
+445:   IF v_group.current_revision <> p_expected_revision THEN
+446:     RETURN QUERY SELECT 'REVISION_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb, 0, 0;
+447:     RETURN;
+448:   END IF;
+449: 
+450:   SELECT period.* INTO v_open_period
+451:   FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+452:   WHERE period.tenant_id = p_tenant_id
+453:     AND period.legal_entity_id = p_legal_entity_id
+454:     AND period.customer_group_id = p_customer_group_id
+455:     AND period.archived_at IS NULL
+456:   FOR UPDATE;
+457:   IF v_open_period.customer_group_lifecycle_period_id IS NULL
+458:     OR p_effective_at <= v_open_period.active_from
+459:     OR p_effective_at > p_recorded_at
+460:   THEN
+461:     RETURN QUERY SELECT 'LIFECYCLE_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb, 0, 0;
+462:     RETURN;
+463:   END IF;
+464: 
+465:   UPDATE commerce_customer_context.customer_group_memberships AS membership
+466:   SET effective_to = p_effective_at,
+467:       lifecycle = 'ENDED',
+468:       revision = membership.revision + 1,
+469:       action_invocation_id = p_action_invocation_id,
+470:       actor_principal_id = p_actor_principal_id,
+471:       recorded_at = p_recorded_at,
+472:       reason = jsonb_set(
+473:         membership.reason::jsonb,
+474:         '{removal}',
+475:         jsonb_build_object(
+476:           'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+477:           'kind', 'GROUP_ARCHIVED',
+478:           'reason', p_reason,
+479:           'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+480:         )
+481:       )::text
+482:   WHERE membership.tenant_id = p_tenant_id
+483:     AND membership.legal_entity_id = p_legal_entity_id
+484:     AND membership.customer_group_id = p_customer_group_id
+485:     AND membership.lifecycle = 'ACTIVE'
+486:     AND membership.effective_from < p_effective_at
+487:     AND (membership.effective_to IS NULL OR membership.effective_to > p_effective_at);
+488:   GET DIAGNOSTICS v_ended_count = ROW_COUNT;
+489: 
+490:   UPDATE commerce_customer_context.customer_group_memberships AS membership
+491:   SET lifecycle = 'CANCELLED',
+492:       revision = membership.revision + 1,
+493:       action_invocation_id = p_action_invocation_id,
+494:       actor_principal_id = p_actor_principal_id,
+495:       recorded_at = p_recorded_at,
+496:       reason = jsonb_set(
+497:         membership.reason::jsonb,
+498:         '{removal}',
+499:         jsonb_build_object(
+500:           'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+501:           'kind', 'GROUP_ARCHIVED',
+502:           'reason', p_reason,
+503:           'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+504:         )
+505:       )::text
+506:   WHERE membership.tenant_id = p_tenant_id
+507:     AND membership.legal_entity_id = p_legal_entity_id
+508:     AND membership.customer_group_id = p_customer_group_id
+509:     AND membership.lifecycle = 'ACTIVE'
+510:     AND membership.effective_from >= p_effective_at;
+511:   GET DIAGNOSTICS v_cancelled_count = ROW_COUNT;
+512: 
+513:   INSERT INTO commerce_customer_context.customer_setting_revisions (
+514:     tenant_id, legal_entity_id, customer_profile_id, setting_kind, current_revision,
+515:     last_action_invocation_id, updated_at
+516:   )
+517:   SELECT p_tenant_id, p_legal_entity_id, affected.customer_profile_id, 'GROUP_MEMBERSHIP', 1,
+518:          p_action_invocation_id, p_recorded_at
+519:   FROM (
+520:     SELECT DISTINCT membership.customer_profile_id
+521:     FROM commerce_customer_context.customer_group_memberships AS membership
+522:     WHERE membership.tenant_id = p_tenant_id
+523:       AND membership.legal_entity_id = p_legal_entity_id
+524:       AND membership.customer_group_id = p_customer_group_id
+525:       AND membership.action_invocation_id = p_action_invocation_id
+526:   ) AS affected
+527:   ON CONFLICT (tenant_id, legal_entity_id, customer_profile_id, setting_kind)
+528:   DO UPDATE SET current_revision = commerce_customer_context.customer_setting_revisions.current_revision + 1,
+529:                 last_action_invocation_id = excluded.last_action_invocation_id,
+530:                 updated_at = excluded.updated_at;
+531: 
+532:   UPDATE commerce_customer_context.customer_group_lifecycle_periods
+533:   SET archived_at = p_effective_at, action_invocation_id = p_action_invocation_id,
+534:       actor_principal_id = p_actor_principal_id, reason = p_reason, recorded_at = p_recorded_at
+535:   WHERE customer_group_lifecycle_period_id = v_open_period.customer_group_lifecycle_period_id;
+536:   UPDATE commerce_customer_context.customer_groups
+537:   SET lifecycle = 'ARCHIVED', archived_at = p_effective_at,
+538:       current_revision = current_revision + 1, updated_at = p_recorded_at
+539:   WHERE customer_group_id = p_customer_group_id;
+540: 
+541:   RETURN QUERY SELECT 'ARCHIVED'::text, v_group.current_revision + 1, true,
+542:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id),
+543:     v_ended_count, v_cancelled_count;
+544: END;
+545: $$;
+546: --> statement-breakpoint
+547: CREATE FUNCTION "commerce_customer_context"."reactivate_customer_group"(
+548:   p_tenant_id uuid,
+549:   p_legal_entity_id uuid,
+550:   p_customer_group_id uuid,
+551:   p_expected_revision integer,
+552:   p_effective_at timestamptz,
+553:   p_reason text,
+554:   p_recorded_at timestamptz,
+555:   p_actor_principal_id uuid,
+556:   p_action_invocation_id uuid
+557: )
+558: RETURNS TABLE (outcome text, actual_revision integer, changed boolean, group_json jsonb)
+559: LANGUAGE plpgsql
+560: SECURITY DEFINER
+561: SET search_path = pg_catalog, commerce_customer_context
+562: AS $$
+563: DECLARE
+564:   v_group commerce_customer_context.customer_groups%ROWTYPE;
+565:   v_last_period commerce_customer_context.customer_group_lifecycle_periods%ROWTYPE;
+566: BEGIN
+567:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+568:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+569:   THEN
+570:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+571:   END IF;
+572:   IF p_expected_revision < 1 OR p_effective_at IS NULL OR p_recorded_at IS NULL OR btrim(p_reason) = '' THEN
+573:     RAISE EXCEPTION 'Invalid Customer Group reactivation command' USING ERRCODE = '22023';
+574:   END IF;
+575: 
+576:   SELECT customer_group.* INTO v_group
+577:   FROM commerce_customer_context.customer_groups AS customer_group
+578:   WHERE customer_group.tenant_id = p_tenant_id
+579:     AND customer_group.legal_entity_id = p_legal_entity_id
+580:     AND customer_group.customer_group_id = p_customer_group_id
+581:   FOR UPDATE;
+582:   IF v_group.customer_group_id IS NULL THEN
+583:     RETURN QUERY SELECT 'NOT_FOUND'::text, 0, false, NULL::jsonb;
+584:     RETURN;
+585:   END IF;
+586:   SELECT period.* INTO v_last_period
+587:   FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+588:   WHERE period.tenant_id = p_tenant_id
+589:     AND period.legal_entity_id = p_legal_entity_id
+590:     AND period.customer_group_id = p_customer_group_id
+591:   ORDER BY period.active_from DESC, period.revision DESC
+592:   LIMIT 1;
+593: 
+594:   IF v_group.lifecycle = 'ACTIVE' AND v_last_period.active_from = p_effective_at THEN
+595:     RETURN QUERY SELECT 'REACTIVATED'::text, v_group.current_revision, false,
+596:       commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+597:     RETURN;
+598:   END IF;
+599:   IF v_group.current_revision <> p_expected_revision THEN
+600:     RETURN QUERY SELECT 'REVISION_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb;
+601:     RETURN;
+602:   END IF;
+603:   IF v_group.lifecycle <> 'ARCHIVED' OR v_last_period.archived_at IS NULL
+604:     OR p_effective_at <= v_last_period.archived_at OR p_effective_at > p_recorded_at
+605:   THEN
+606:     RETURN QUERY SELECT 'LIFECYCLE_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb;
+607:     RETURN;
+608:   END IF;
+609: 
+610:   INSERT INTO commerce_customer_context.customer_group_lifecycle_periods (
+611:     tenant_id, legal_entity_id, customer_group_id, active_from, revision,
+612:     action_invocation_id, actor_principal_id, reason, recorded_at
+613:   ) VALUES (
+614:     p_tenant_id, p_legal_entity_id, p_customer_group_id, p_effective_at,
+615:     v_group.current_revision + 1, p_action_invocation_id, p_actor_principal_id,
+616:     p_reason, p_recorded_at
+617:   );
+618:   UPDATE commerce_customer_context.customer_groups
+619:   SET lifecycle = 'ACTIVE', archived_at = NULL, current_revision = current_revision + 1,
+620:       updated_at = p_recorded_at
+621:   WHERE customer_group_id = p_customer_group_id;
+622: 
+623:   RETURN QUERY SELECT 'REACTIVATED'::text, v_group.current_revision + 1, true,
+624:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);
+625: END;
+626: $$;
+627: --> statement-breakpoint
+628: CREATE FUNCTION "commerce_customer_context"."assign_customer_group_membership"(
+629:   p_tenant_id uuid,
+630:   p_legal_entity_id uuid,
+631:   p_customer_group_id uuid,
+632:   p_customer_profile_id uuid,
+633:   p_profile_kind text,
+634:   p_effective_from timestamptz,
+635:   p_effective_to timestamptz,
+636:   p_reason text,
+637:   p_recorded_at timestamptz,
+638:   p_actor_principal_id uuid,
+639:   p_action_invocation_id uuid
+640: )
+641: RETURNS TABLE (outcome text, changed boolean, membership_json jsonb, profile_state text)
+642: LANGUAGE plpgsql
+643: SECURITY DEFINER
+644: SET search_path = pg_catalog, commerce_customer_context
+645: AS $$
+646: DECLARE
+647:   v_group commerce_customer_context.customer_groups%ROWTYPE;
+648:   v_profile commerce_customer_context.customer_profiles%ROWTYPE;
+649:   v_membership_id uuid;
+650: BEGIN
+651:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+652:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+653:   THEN
+654:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+655:   END IF;
+656:   IF p_profile_kind NOT IN ('RETAIL', 'COUNTERPARTY') OR p_effective_from IS NULL
+657:     OR (p_effective_to IS NOT NULL AND p_effective_to <= p_effective_from)
+658:     OR p_recorded_at IS NULL OR btrim(p_reason) = ''
+659:   THEN
+660:     RAISE EXCEPTION 'Invalid Customer Group assignment command' USING ERRCODE = '22023';
+661:   END IF;
+662: 
+663:   SELECT customer_group.* INTO v_group
+664:   FROM commerce_customer_context.customer_groups AS customer_group
+665:   WHERE customer_group.tenant_id = p_tenant_id
+666:     AND customer_group.legal_entity_id = p_legal_entity_id
+667:     AND customer_group.customer_group_id = p_customer_group_id
+668:   FOR UPDATE;
+669:   IF v_group.customer_group_id IS NULL THEN
+670:     RETURN QUERY SELECT 'NOT_FOUND'::text, false, NULL::jsonb, NULL::text;
+671:     RETURN;
+672:   END IF;
+673:   SELECT profile.* INTO v_profile
+674:   FROM commerce_customer_context.customer_profiles AS profile
+675:   WHERE profile.tenant_id = p_tenant_id
+676:     AND profile.legal_entity_id = p_legal_entity_id
+677:     AND profile.customer_profile_id = p_customer_profile_id
+678:     AND profile.profile_kind = p_profile_kind
+679:   FOR UPDATE;
+680:   IF v_profile.customer_profile_id IS NULL THEN
+681:     RETURN QUERY SELECT 'PROFILE_NOT_FOUND'::text, false, NULL::jsonb, NULL::text;
+682:     RETURN;
+683:   END IF;
+684: 
+685:   SELECT membership.customer_group_membership_id INTO v_membership_id
+686:   FROM commerce_customer_context.customer_group_memberships AS membership
+687:   WHERE membership.tenant_id = p_tenant_id
+688:     AND membership.legal_entity_id = p_legal_entity_id
+689:     AND membership.customer_profile_id = p_customer_profile_id
+690:     AND membership.customer_group_id = p_customer_group_id
+691:     AND membership.effective_from = p_effective_from
+692:     AND membership.effective_to IS NOT DISTINCT FROM p_effective_to
+693:   ORDER BY membership.customer_group_membership_id
+694:   LIMIT 1;
+695:   IF v_membership_id IS NOT NULL THEN
+696:     RETURN QUERY SELECT 'ALREADY_ASSIGNED'::text, false,
+697:       commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, v_membership_id), NULL::text;
+698:     RETURN;
+699:   END IF;
+700: 
+701:   IF v_profile.lifecycle <> 'ACTIVE' THEN
+702:     RETURN QUERY SELECT 'PROFILE_INELIGIBLE'::text, false, NULL::jsonb, v_profile.lifecycle;
+703:     RETURN;
+704:   END IF;
+705:   IF v_group.lifecycle <> 'ACTIVE' OR NOT EXISTS (
+706:     SELECT 1
+707:     FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+708:     WHERE period.tenant_id = p_tenant_id
+709:       AND period.legal_entity_id = p_legal_entity_id
+710:       AND period.customer_group_id = p_customer_group_id
+711:       AND period.active_from <= p_effective_from
+712:       AND (period.archived_at IS NULL OR p_effective_from < period.archived_at)
+713:   ) THEN
+714:     RETURN QUERY SELECT 'GROUP_INACTIVE'::text, false, NULL::jsonb, NULL::text;
+715:     RETURN;
+716:   END IF;
+717: 
+718:   SELECT membership.customer_group_membership_id INTO v_membership_id
+719:   FROM commerce_customer_context.customer_group_memberships AS membership
+720:   WHERE membership.tenant_id = p_tenant_id
+721:     AND membership.legal_entity_id = p_legal_entity_id
+722:     AND membership.customer_profile_id = p_customer_profile_id
+723:     AND membership.customer_group_id = p_customer_group_id
+724:     AND membership.lifecycle <> 'CANCELLED'
+725:     AND tstzrange(membership.effective_from, membership.effective_to, '[)')
+726:       && tstzrange(p_effective_from, p_effective_to, '[)')
+727:   ORDER BY membership.customer_group_membership_id
+728:   LIMIT 1;
+729:   IF v_membership_id IS NOT NULL THEN
+730:     RETURN QUERY SELECT 'OVERLAP'::text, false,
+731:       commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, v_membership_id), NULL::text;
+732:     RETURN;
+733:   END IF;
+734: 
+735:   v_membership_id := gen_random_uuid();
+736:   INSERT INTO commerce_customer_context.customer_group_memberships (
+737:     customer_group_membership_id, tenant_id, legal_entity_id, customer_profile_id,
+738:     customer_group_id, effective_from, effective_to, lifecycle, revision,
+739:     action_invocation_id, actor_principal_id, reason, recorded_at
+740:   ) VALUES (
+741:     v_membership_id, p_tenant_id, p_legal_entity_id, p_customer_profile_id,
+742:     p_customer_group_id, p_effective_from, p_effective_to, 'ACTIVE', 1,
+743:     p_action_invocation_id, p_actor_principal_id,
+744:     jsonb_build_object(
+745:       'assignedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+746:       'assignmentReason', p_reason,
+747:       'removal', NULL
+748:     )::text,
+749:     p_recorded_at
+750:   );
+751:   INSERT INTO commerce_customer_context.customer_setting_revisions (
+752:     tenant_id, legal_entity_id, customer_profile_id, setting_kind, current_revision,
+753:     last_action_invocation_id, updated_at
+754:   ) VALUES (
+755:     p_tenant_id, p_legal_entity_id, p_customer_profile_id, 'GROUP_MEMBERSHIP', 1,
+756:     p_action_invocation_id, p_recorded_at
+757:   )
+758:   ON CONFLICT (tenant_id, legal_entity_id, customer_profile_id, setting_kind)
+759:   DO UPDATE SET current_revision = commerce_customer_context.customer_setting_revisions.current_revision + 1,
+760:                 last_action_invocation_id = excluded.last_action_invocation_id,
+761:                 updated_at = excluded.updated_at;
+762: 
+763:   RETURN QUERY SELECT 'ASSIGNED'::text, true,
+764:     commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, v_membership_id), NULL::text;
+765: END;
+766: $$;
+767: --> statement-breakpoint
+768: CREATE FUNCTION "commerce_customer_context"."remove_customer_group_membership"(
+769:   p_tenant_id uuid,
+770:   p_legal_entity_id uuid,
+771:   p_customer_group_membership_id uuid,
+772:   p_customer_group_id uuid,
+773:   p_customer_profile_id uuid,
+774:   p_profile_kind text,
+775:   p_effective_at timestamptz,
+776:   p_reason text,
+777:   p_recorded_at timestamptz,
+778:   p_actor_principal_id uuid,
+779:   p_action_invocation_id uuid
+780: )
+781: RETURNS TABLE (outcome text, changed boolean, membership_json jsonb, profile_state text)
+782: LANGUAGE plpgsql
+783: SECURITY DEFINER
+784: SET search_path = pg_catalog, commerce_customer_context
+785: AS $$
+786: DECLARE
+787:   v_membership commerce_customer_context.customer_group_memberships%ROWTYPE;
+788:   v_metadata jsonb;
+789:   v_removal_effective_at timestamptz;
+790:   v_cancel boolean;
+791: BEGIN
+792:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+793:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+794:   THEN
+795:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+796:   END IF;
+797:   IF p_profile_kind NOT IN ('RETAIL', 'COUNTERPARTY') OR p_effective_at IS NULL
+798:     OR p_recorded_at IS NULL OR btrim(p_reason) = ''
+799:   THEN
+800:     RAISE EXCEPTION 'Invalid Customer Group removal command' USING ERRCODE = '22023';
+801:   END IF;
+802: 
+803:   SELECT membership.* INTO v_membership
+804:   FROM commerce_customer_context.customer_group_memberships AS membership
+805:   JOIN commerce_customer_context.customer_profiles AS profile
+806:     ON profile.tenant_id = membership.tenant_id
+807:    AND profile.legal_entity_id = membership.legal_entity_id
+808:    AND profile.customer_profile_id = membership.customer_profile_id
+809:    AND profile.profile_kind = p_profile_kind
+810:   WHERE membership.tenant_id = p_tenant_id
+811:     AND membership.legal_entity_id = p_legal_entity_id
+812:     AND membership.customer_group_membership_id = p_customer_group_membership_id
+813:     AND membership.customer_group_id = p_customer_group_id
+814:     AND membership.customer_profile_id = p_customer_profile_id
+815:   FOR UPDATE OF membership;
+816:   IF v_membership.customer_group_membership_id IS NULL THEN
+817:     RETURN QUERY SELECT 'NOT_FOUND'::text, false, NULL::jsonb, NULL::text;
+818:     RETURN;
+819:   END IF;
+820: 
+821:   v_metadata := v_membership.reason::jsonb;
+822:   IF v_metadata->'removal' IS NOT NULL AND jsonb_typeof(v_metadata->'removal') <> 'null' THEN
+823:     v_removal_effective_at := (v_metadata->'removal'->>'effectiveAt')::timestamptz;
+824:     RETURN QUERY SELECT
+825:       CASE WHEN v_removal_effective_at = p_effective_at THEN 'REMOVED' ELSE 'REMOVAL_CONFLICT' END,
+826:       false,
+827:       commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, p_customer_group_membership_id),
+828:       NULL::text;
+829:     RETURN;
+830:   END IF;
+831:   IF v_membership.effective_to IS NOT NULL AND v_membership.effective_to <= p_effective_at THEN
+832:     RETURN QUERY SELECT 'ALREADY_ENDED'::text, false,
+833:       commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, p_customer_group_membership_id), NULL::text;
+834:     RETURN;
+835:   END IF;
+836: 
+837:   v_cancel := p_effective_at <= v_membership.effective_from;
+838:   UPDATE commerce_customer_context.customer_group_memberships
+839:   SET effective_to = CASE WHEN v_cancel THEN effective_to ELSE p_effective_at END,
+840:       lifecycle = CASE WHEN v_cancel THEN 'CANCELLED' ELSE 'ENDED' END,
+841:       revision = revision + 1,
+842:       action_invocation_id = p_action_invocation_id,
+843:       actor_principal_id = p_actor_principal_id,
+844:       recorded_at = p_recorded_at,
+845:       reason = jsonb_set(
+846:         v_metadata,
+847:         '{removal}',
+848:         jsonb_build_object(
+849:           'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+850:           'kind', CASE WHEN v_cancel THEN 'EXPLICIT_CANCEL' ELSE 'EXPLICIT_END' END,
+851:           'reason', p_reason,
+852:           'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+853:         )
+854:       )::text
+855:   WHERE customer_group_membership_id = p_customer_group_membership_id;
+856:   INSERT INTO commerce_customer_context.customer_setting_revisions (
+857:     tenant_id, legal_entity_id, customer_profile_id, setting_kind, current_revision,
+858:     last_action_invocation_id, updated_at
+859:   ) VALUES (
+860:     p_tenant_id, p_legal_entity_id, p_customer_profile_id, 'GROUP_MEMBERSHIP', 1,
+861:     p_action_invocation_id, p_recorded_at
+862:   )
+863:   ON CONFLICT (tenant_id, legal_entity_id, customer_profile_id, setting_kind)
+864:   DO UPDATE SET current_revision = commerce_customer_context.customer_setting_revisions.current_revision + 1,
+865:                 last_action_invocation_id = excluded.last_action_invocation_id,
+866:                 updated_at = excluded.updated_at;
+867: 
+868:   RETURN QUERY SELECT 'REMOVED'::text, true,
+869:     commerce_customer_context.customer_group_membership_document(p_tenant_id, p_legal_entity_id, p_customer_group_membership_id), NULL::text;
+870: END;
+871: $$;
+872: --> statement-breakpoint
+873: CREATE FUNCTION "commerce_customer_context"."read_customer_group_members"(
+874:   p_tenant_id uuid,
+875:   p_legal_entity_id uuid,
+876:   p_customer_group_id uuid,
+877:   p_effective_at timestamptz,
+878:   p_profile_kind text,
+879:   p_cursor text,
+880:   p_limit integer
+881: )
+882: RETURNS TABLE (outcome text, group_json jsonb, items_json jsonb, next_cursor text)
+883: LANGUAGE plpgsql
+884: SECURITY DEFINER
+885: SET search_path = pg_catalog, commerce_customer_context
+886: AS $$
+887: BEGIN
+888:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+889:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+890:   THEN
+891:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+892:   END IF;
+893:   IF p_effective_at IS NULL OR p_limit < 1 OR p_limit > 100
+894:     OR (p_profile_kind IS NOT NULL AND p_profile_kind NOT IN ('RETAIL', 'COUNTERPARTY'))
+895:   THEN
+896:     RAISE EXCEPTION 'Invalid Customer Group member query' USING ERRCODE = '22023';
+897:   END IF;
+898:   IF NOT EXISTS (
+899:     SELECT 1 FROM commerce_customer_context.customer_groups AS customer_group
+900:     WHERE customer_group.tenant_id = p_tenant_id
+901:       AND customer_group.legal_entity_id = p_legal_entity_id
+902:       AND customer_group.customer_group_id = p_customer_group_id
+903:   ) THEN
+904:     RETURN QUERY SELECT 'NOT_FOUND'::text, NULL::jsonb, '[]'::jsonb, NULL::text;
+905:     RETURN;
+906:   END IF;
+907: 
+908:   RETURN QUERY
+909:   WITH candidates AS MATERIALIZED (
+910:     SELECT membership.customer_group_membership_id
+911:     FROM commerce_customer_context.customer_group_memberships AS membership
+912:     JOIN commerce_customer_context.customer_profiles AS profile
+913:       ON profile.tenant_id = membership.tenant_id
+914:      AND profile.legal_entity_id = membership.legal_entity_id
+915:      AND profile.customer_profile_id = membership.customer_profile_id
+916:     WHERE membership.tenant_id = p_tenant_id
+917:       AND membership.legal_entity_id = p_legal_entity_id
+918:       AND membership.customer_group_id = p_customer_group_id
+919:       AND membership.lifecycle <> 'CANCELLED'
+920:       AND membership.effective_from <= p_effective_at
+921:       AND (membership.effective_to IS NULL OR p_effective_at < membership.effective_to)
+922:       AND (
+923:         SELECT history.to_lifecycle
+924:         FROM commerce_customer_context.customer_profile_lifecycle_history AS history
+925:         WHERE history.tenant_id = p_tenant_id
+926:           AND history.legal_entity_id = p_legal_entity_id
+927:           AND history.customer_profile_id = profile.customer_profile_id
+928:           AND history.recorded_at <= p_effective_at
+929:         ORDER BY history.recorded_at DESC, history.revision DESC
+930:         LIMIT 1
+931:       ) = 'ACTIVE'
+932:       AND (p_profile_kind IS NULL OR profile.profile_kind = p_profile_kind)
+933:       AND (p_cursor IS NULL OR membership.customer_group_membership_id::text > p_cursor)
+934:       AND EXISTS (
+935:         SELECT 1 FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+936:         WHERE period.tenant_id = p_tenant_id
+937:           AND period.legal_entity_id = p_legal_entity_id
+938:           AND period.customer_group_id = p_customer_group_id
+939:           AND period.active_from <= p_effective_at
+940:           AND (period.archived_at IS NULL OR p_effective_at < period.archived_at)
+941:       )
+942:     ORDER BY membership.customer_group_membership_id::text
+943:     LIMIT p_limit + 1
+944:   ), page AS (
+945:     SELECT candidate.customer_group_membership_id
+946:     FROM candidates AS candidate
+947:     ORDER BY candidate.customer_group_membership_id::text
+948:     LIMIT p_limit
+949:   )
+950:   SELECT 'PRESENT'::text,
+951:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id),
+952:     coalesce((
+953:       SELECT jsonb_agg(
+954:         commerce_customer_context.customer_group_membership_document(
+955:           p_tenant_id, p_legal_entity_id, page_row.customer_group_membership_id
+956:         ) ORDER BY page_row.customer_group_membership_id::text
+957:       ) FROM page AS page_row
+958:     ), '[]'::jsonb),
+959:     CASE WHEN (SELECT count(*) FROM candidates) > p_limit
+960:       THEN (SELECT max(page_row.customer_group_membership_id::text) FROM page AS page_row)
+961:       ELSE NULL::text END;
+962: END;
+963: $$;
+964: --> statement-breakpoint
+965: CREATE FUNCTION "commerce_customer_context"."read_customer_group_history"(
+966:   p_tenant_id uuid,
+967:   p_legal_entity_id uuid,
+968:   p_customer_group_id uuid,
+969:   p_as_of timestamptz,
+970:   p_cursor text,
+971:   p_limit integer
+972: )
+973: RETURNS TABLE (outcome text, group_json jsonb, items_json jsonb, next_cursor text)
+974: LANGUAGE plpgsql
+975: SECURITY DEFINER
+976: SET search_path = pg_catalog, commerce_customer_context
+977: AS $$
+978: BEGIN
+979:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+980:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+981:   THEN
+982:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+983:   END IF;
+984:   IF p_limit < 1 OR p_limit > 100 THEN
+985:     RAISE EXCEPTION 'Invalid Customer Group history query' USING ERRCODE = '22023';
+986:   END IF;
+987:   IF NOT EXISTS (
+988:     SELECT 1 FROM commerce_customer_context.customer_groups AS customer_group
+989:     WHERE customer_group.tenant_id = p_tenant_id
+990:       AND customer_group.legal_entity_id = p_legal_entity_id
+991:       AND customer_group.customer_group_id = p_customer_group_id
+992:   ) THEN
+993:     RETURN QUERY SELECT 'NOT_FOUND'::text, NULL::jsonb, '[]'::jsonb, NULL::text;
+994:     RETURN;
+995:   END IF;
+996: 
+997:   RETURN QUERY
+998:   WITH candidates AS MATERIALIZED (
+999:     SELECT membership.customer_group_membership_id
+1000:     FROM commerce_customer_context.customer_group_memberships AS membership
+1001:     WHERE membership.tenant_id = p_tenant_id
+1002:       AND membership.legal_entity_id = p_legal_entity_id
+1003:       AND membership.customer_group_id = p_customer_group_id
+1004:       AND (
+1005:         p_as_of IS NULL
+1006:         OR (
+1007:           membership.lifecycle <> 'CANCELLED'
+1008:           AND membership.effective_from <= p_as_of
+1009:           AND (membership.effective_to IS NULL OR p_as_of < membership.effective_to)
+1010:           AND EXISTS (
+1011:             SELECT 1
+1012:             FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+1013:             WHERE period.tenant_id = p_tenant_id
+1014:               AND period.legal_entity_id = p_legal_entity_id
+1015:               AND period.customer_group_id = p_customer_group_id
+1016:               AND period.active_from <= p_as_of
+1017:               AND (period.archived_at IS NULL OR p_as_of < period.archived_at)
+1018:           )
+1019:           AND (
+1020:             SELECT history.to_lifecycle
+1021:             FROM commerce_customer_context.customer_profile_lifecycle_history AS history
+1022:             WHERE history.tenant_id = p_tenant_id
+1023:               AND history.legal_entity_id = p_legal_entity_id
+1024:               AND history.customer_profile_id = membership.customer_profile_id
+1025:               AND history.recorded_at <= p_as_of
+1026:             ORDER BY history.recorded_at DESC, history.revision DESC
+1027:             LIMIT 1
+1028:           ) = 'ACTIVE'
+1029:         )
+1030:       )
+1031:       AND (p_cursor IS NULL OR membership.customer_group_membership_id::text > p_cursor)
+1032:     ORDER BY membership.customer_group_membership_id::text
+1033:     LIMIT p_limit + 1
+1034:   ), page AS (
+1035:     SELECT candidate.customer_group_membership_id
+1036:     FROM candidates AS candidate
+1037:     ORDER BY candidate.customer_group_membership_id::text
+1038:     LIMIT p_limit
+1039:   )
+1040:   SELECT 'PRESENT'::text,
+1041:     commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id),
+1042:     coalesce((
+1043:       SELECT jsonb_agg(
+1044:         commerce_customer_context.customer_group_membership_document(
+1045:           p_tenant_id, p_legal_entity_id, page_row.customer_group_membership_id
+1046:         ) ORDER BY page_row.customer_group_membership_id::text
+1047:       ) FROM page AS page_row
+1048:     ), '[]'::jsonb),
+1049:     CASE WHEN (SELECT count(*) FROM candidates) > p_limit
+1050:       THEN (SELECT max(page_row.customer_group_membership_id::text) FROM page AS page_row)
+1051:       ELSE NULL::text END;
+1052: END;
+1053: $$;
+1054: --> statement-breakpoint
+1055: CREATE FUNCTION "commerce_customer_context"."read_effective_customer_group_memberships"(
+1056:   p_tenant_id uuid,
+1057:   p_legal_entity_id uuid,
+1058:   p_customer_profile_id uuid,
+1059:   p_profile_kind text,
+1060:   p_effective_at timestamptz
+1061: )
+1062: RETURNS TABLE (outcome text, group_json jsonb, items_json jsonb, next_cursor text)
+1063: LANGUAGE plpgsql
+1064: SECURITY DEFINER
+1065: SET search_path = pg_catalog, commerce_customer_context
+1066: AS $$
+1067: DECLARE
+1068:   v_profile_exists boolean;
+1069:   v_profile_lifecycle text;
+1070: BEGIN
+1071:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+1072:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+1073:   THEN
+1074:     RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';
+1075:   END IF;
+1076:   IF p_profile_kind NOT IN ('RETAIL', 'COUNTERPARTY') OR p_effective_at IS NULL THEN
+1077:     RAISE EXCEPTION 'Invalid effective Customer Group Membership query' USING ERRCODE = '22023';
+1078:   END IF;
+1079: 
+1080:   SELECT EXISTS (
+1081:     SELECT 1
+1082:     FROM commerce_customer_context.customer_profiles AS profile
+1083:     WHERE profile.tenant_id = p_tenant_id
+1084:       AND profile.legal_entity_id = p_legal_entity_id
+1085:       AND profile.customer_profile_id = p_customer_profile_id
+1086:       AND profile.profile_kind = p_profile_kind
+1087:   ) INTO v_profile_exists;
+1088:   IF NOT v_profile_exists THEN
+1089:     RETURN QUERY SELECT 'PROFILE_NOT_FOUND'::text, NULL::jsonb, '[]'::jsonb, NULL::text;
+1090:     RETURN;
+1091:   END IF;
+1092: 
+1093:   SELECT history.to_lifecycle INTO v_profile_lifecycle
+1094:   FROM commerce_customer_context.customer_profile_lifecycle_history AS history
+1095:   WHERE history.tenant_id = p_tenant_id
+1096:     AND history.legal_entity_id = p_legal_entity_id
+1097:     AND history.customer_profile_id = p_customer_profile_id
+1098:     AND history.recorded_at <= p_effective_at
+1099:   ORDER BY history.recorded_at DESC, history.revision DESC
+1100:   LIMIT 1;
+1101:   IF v_profile_lifecycle IS DISTINCT FROM 'ACTIVE' THEN
+1102:     RETURN QUERY SELECT 'PRESENT'::text, NULL::jsonb, '[]'::jsonb, NULL::text;
+1103:     RETURN;
+1104:   END IF;
+1105: 
+1106:   RETURN QUERY
+1107:   SELECT 'PRESENT'::text, NULL::jsonb,
+1108:     coalesce(jsonb_agg(
+1109:       commerce_customer_context.customer_group_membership_document(
+1110:         p_tenant_id, p_legal_entity_id, membership.customer_group_membership_id
+1111:       ) ORDER BY membership.customer_group_membership_id::text
+1112:     ), '[]'::jsonb),
+1113:     NULL::text
+1114:   FROM commerce_customer_context.customer_group_memberships AS membership
+1115:   WHERE membership.tenant_id = p_tenant_id
+1116:     AND membership.legal_entity_id = p_legal_entity_id
+1117:     AND membership.customer_profile_id = p_customer_profile_id
+1118:     AND membership.lifecycle <> 'CANCELLED'
+1119:     AND membership.effective_from <= p_effective_at
+1120:     AND (membership.effective_to IS NULL OR p_effective_at < membership.effective_to)
+1121:     AND EXISTS (
+1122:       SELECT 1 FROM commerce_customer_context.customer_group_lifecycle_periods AS period
+1123:       WHERE period.tenant_id = p_tenant_id
+1124:         AND period.legal_entity_id = p_legal_entity_id
+1125:         AND period.customer_group_id = membership.customer_group_id
+1126:         AND period.active_from <= p_effective_at
+1127:         AND (period.archived_at IS NULL OR p_effective_at < period.archived_at)
+1128:     );
+1129: END;
+1130: $$;
+1131: --> statement-breakpoint
+1132: REVOKE ALL ON FUNCTION "commerce_customer_context"."customer_group_document"(uuid, uuid, uuid) FROM PUBLIC, "ontos_runtime";
+1133: --> statement-breakpoint
+1134: REVOKE ALL ON FUNCTION "commerce_customer_context"."customer_group_membership_document"(uuid, uuid, uuid) FROM PUBLIC, "ontos_runtime";
+1135: --> statement-breakpoint
+1136: REVOKE ALL ON FUNCTION "commerce_customer_context"."read_customer_group"(uuid, uuid, uuid) FROM PUBLIC;
+1137: --> statement-breakpoint
+1138: REVOKE ALL ON FUNCTION "commerce_customer_context"."create_customer_group"(uuid, uuid, text, text, text, text, text, text, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1139: --> statement-breakpoint
+1140: REVOKE ALL ON FUNCTION "commerce_customer_context"."update_customer_group"(uuid, uuid, uuid, integer, text, text, text, text, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1141: --> statement-breakpoint
+1142: REVOKE ALL ON FUNCTION "commerce_customer_context"."archive_customer_group"(uuid, uuid, uuid, integer, timestamptz, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1143: --> statement-breakpoint
+1144: REVOKE ALL ON FUNCTION "commerce_customer_context"."reactivate_customer_group"(uuid, uuid, uuid, integer, timestamptz, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1145: --> statement-breakpoint
+1146: REVOKE ALL ON FUNCTION "commerce_customer_context"."assign_customer_group_membership"(uuid, uuid, uuid, uuid, text, timestamptz, timestamptz, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1147: --> statement-breakpoint
+1148: REVOKE ALL ON FUNCTION "commerce_customer_context"."remove_customer_group_membership"(uuid, uuid, uuid, uuid, uuid, text, timestamptz, text, timestamptz, uuid, uuid) FROM PUBLIC;
+1149: --> statement-breakpoint
+1150: REVOKE ALL ON FUNCTION "commerce_customer_context"."read_customer_group_members"(uuid, uuid, uuid, timestamptz, text, text, integer) FROM PUBLIC;
+1151: --> statement-breakpoint
+1152: REVOKE ALL ON FUNCTION "commerce_customer_context"."read_customer_group_history"(uuid, uuid, uuid, timestamptz, text, integer) FROM PUBLIC;
+1153: --> statement-breakpoint
+1154: REVOKE ALL ON FUNCTION "commerce_customer_context"."read_effective_customer_group_memberships"(uuid, uuid, uuid, text, timestamptz) FROM PUBLIC;
+1155: --> statement-breakpoint
+1156: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."read_customer_group"(uuid, uuid, uuid) TO "ontos_runtime";
+1157: --> statement-breakpoint
+1158: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."create_customer_group"(uuid, uuid, text, text, text, text, text, text, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1159: --> statement-breakpoint
+1160: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."update_customer_group"(uuid, uuid, uuid, integer, text, text, text, text, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1161: --> statement-breakpoint
+1162: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."archive_customer_group"(uuid, uuid, uuid, integer, timestamptz, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1163: --> statement-breakpoint
+1164: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."reactivate_customer_group"(uuid, uuid, uuid, integer, timestamptz, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1165: --> statement-breakpoint
+1166: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."assign_customer_group_membership"(uuid, uuid, uuid, uuid, text, timestamptz, timestamptz, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1167: --> statement-breakpoint
+1168: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."remove_customer_group_membership"(uuid, uuid, uuid, uuid, uuid, text, timestamptz, text, timestamptz, uuid, uuid) TO "ontos_runtime";
+1169: --> statement-breakpoint
+1170: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."read_customer_group_members"(uuid, uuid, uuid, timestamptz, text, text, integer) TO "ontos_runtime";
+1171: --> statement-breakpoint
+1172: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."read_customer_group_history"(uuid, uuid, uuid, timestamptz, text, integer) TO "ontos_runtime";
+1173: --> statement-breakpoint
+1174: GRANT EXECUTE ON FUNCTION "commerce_customer_context"."read_effective_customer_group_memberships"(uuid, uuid, uuid, text, timestamptz) TO "ontos_runtime";

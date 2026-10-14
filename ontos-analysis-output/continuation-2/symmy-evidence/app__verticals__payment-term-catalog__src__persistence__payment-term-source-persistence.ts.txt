@@ -1,0 +1,123 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/payment-term-catalog/src/persistence/payment-term-source-persistence.ts
+
+00001 import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+00002 import { OperationContextUnavailable, defineScopedRoutine } from '@app/core-runtime';
+00003 import type { Option } from 'effect';
+00004 import { Effect, Schema } from 'effect';
+00005 import { PaymentTermSourceRecordHistoryResponseSchema } from '../../shared/apis/payment-term-source-record-history.ts';
+00006 import type {
+00007   PaymentTermSourceRecordHistoryRequest,
+00008   PaymentTermSourceRecordHistoryResponse,
+00009 } from '../../shared/apis/payment-term-source-record-history.ts';
+00010 import {
+00011   AcceptPaymentTermSourceStatementResultSchema,
+00012   ConfigurePaymentTermSourceAuthorityResultSchema,
+00013 } from '../../shared/domain/payment-term-source.ts';
+00014 import type {
+00015   AcceptPaymentTermSourceStatementPayload,
+00016   AcceptPaymentTermSourceStatementResult,
+00017   ConfigurePaymentTermSourceAuthorityPayload,
+00018   ConfigurePaymentTermSourceAuthorityResult,
+00019   PaymentTermSourceKey,
+00020 } from '../../shared/domain/payment-term-source.ts';
+00021 import { PaymentTermCatalogPersistenceUnavailable } from './errors.ts';
+00022 
+00023 type Transaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+00024 interface MutationContext {
+00025   readonly actingPrincipalId: string;
+00026   readonly actionInvocationId: string;
+00027 }
+00028 const DecisionSchema = Schema.Struct({
+00029   canonicalCreated: Schema.Boolean,
+00030   changed: Schema.Boolean,
+00031   result: AcceptPaymentTermSourceStatementResultSchema,
+00032 });
+00033 const routine = (name: string) =>
+00034   defineScopedRoutine({
+00035     name,
+00036     ownerModuleKey: 'payment.term-catalog',
+00037     parameters: [
+00038       { source: 'tenantId', type: 'uuid' },
+00039       { source: 'legalEntityId', type: 'uuid' },
+00040       { source: 'input', type: 'jsonb' },
+00041     ],
+00042     resultSchema: Schema.Struct({ payload: Schema.Unknown }),
+00043     routineKey: `catalog.${name}`,
+00044     schema: 'payment_term_catalog',
+00045   });
+00046 export const configureSourceAuthorityRoutine = routine('configure_source_authority');
+00047 export const acceptSourceStatementRoutine = routine('accept_source_statement');
+00048 export const getSourceStatementRoutine = routine('get_source_statement');
+00049 export const getSourceRecordHistoryRoutine = routine('get_source_record_history');
+00050 const unavailable = (cause?: unknown) => {
+00051   const failure = new PaymentTermCatalogPersistenceUnavailable({
+00052     code: 'payment_term_catalog_persistence_unavailable',
+00053     reason: 'Payment Term source persistence is temporarily unavailable',
+00054   });
+00055   if (cause !== undefined) {
+00056     Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+00057   }
+00058   return failure;
+00059 };
+00060 export interface PaymentTermSourcePersistence {
+00061   readonly acceptSourceStatement: (
+00062     input: AcceptPaymentTermSourceStatementPayload & MutationContext,
+00063   ) => Effect.Effect<typeof DecisionSchema.Type, PaymentTermCatalogPersistenceUnavailable>;
+00064   readonly configureSourceAuthority: (
+00065     input: ConfigurePaymentTermSourceAuthorityPayload & MutationContext,
+00066   ) => Effect.Effect<ConfigurePaymentTermSourceAuthorityResult, PaymentTermCatalogPersistenceUnavailable>;
+00067   readonly getSourceRecordHistory: (
+00068     input: PaymentTermSourceRecordHistoryRequest,
+00069   ) => Effect.Effect<Option.Option<PaymentTermSourceRecordHistoryResponse>, PaymentTermCatalogPersistenceUnavailable>;
+00070   readonly getSourceStatement: (
+00071     input: PaymentTermSourceKey,
+00072   ) => Effect.Effect<Option.Option<AcceptPaymentTermSourceStatementResult>, PaymentTermCatalogPersistenceUnavailable>;
+00073 }
+00074 export const paymentTermSourcePersistenceForScope = (
+00075   transaction: Transaction,
+00076   scope: OperationalScope,
+00077 ): Effect.Effect<PaymentTermSourcePersistence, OperationContextUnavailable> => {
+00078   if (scope.legalEntityId === undefined) {
+00079     return Effect.fail(
+00080       new OperationContextUnavailable({
+00081         code: 'operation_context_unavailable',
+00082         reason: 'Payment Term source operations require a trusted legal entity',
+00083       }),
+00084     );
+00085   }
+00086   const invoke = <A>(
+00087     selected: ReturnType<typeof routine>,
+00088     input:
+00089       | PaymentTermSourceKey
+00090       | PaymentTermSourceRecordHistoryRequest
+00091       | (ConfigurePaymentTermSourceAuthorityPayload & MutationContext)
+00092       | (AcceptPaymentTermSourceStatementPayload & MutationContext),
+00093     schema: Schema.ConstraintDecoder<A>,
+00094   ): Effect.Effect<A, PaymentTermCatalogPersistenceUnavailable> =>
+00095     transaction.invoke(selected, [input]).pipe(
+00096       Effect.mapError(unavailable),
+00097       Effect.flatMap((rows) => {
+00098         const [row] = rows;
+00099         return row === undefined
+00100           ? Effect.fail(unavailable())
+00101           : Schema.decodeUnknownEffect(schema)(row.payload).pipe(Effect.mapError(unavailable));
+00102       }),
+00103     );
+00104   return Effect.succeed(
+00105     Object.freeze({
+00106       acceptSourceStatement: (input: AcceptPaymentTermSourceStatementPayload & MutationContext) =>
+00107         invoke(acceptSourceStatementRoutine, input, DecisionSchema),
+00108       configureSourceAuthority: (input: ConfigurePaymentTermSourceAuthorityPayload & MutationContext) =>
+00109         invoke(configureSourceAuthorityRoutine, input, ConfigurePaymentTermSourceAuthorityResultSchema),
+00110       getSourceRecordHistory: (input: PaymentTermSourceRecordHistoryRequest) =>
+00111         invoke(
+00112           getSourceRecordHistoryRoutine,
+00113           input,
+00114           Schema.OptionFromNullOr(PaymentTermSourceRecordHistoryResponseSchema),
+00115         ),
+00116       getSourceStatement: (input: PaymentTermSourceKey) =>
+00117         invoke(getSourceStatementRoutine, input, Schema.OptionFromNullOr(AcceptPaymentTermSourceStatementResultSchema)),
+00118     }),
+00119   );
+00120 };

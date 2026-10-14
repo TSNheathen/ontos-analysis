@@ -1,0 +1,200 @@
+# app/packages/core-runtime/src/actions/runtime.ts @ 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+
+## L1770-L1820
+1770:         const allowedPolicies = yield* evaluatePolicies();
+1771:         // Keep the public stage contract stable. The durable status transition happens inside the
+1772:         // owner-authorized transaction below, after the transaction-local fence has passed.
+1773:         notifyStage('invocation_running');
+1774:         return allowedPolicies;
+1775:       },
+1776:     );
+1777:     const allowedPolicies = yield* authorizeAndEvaluatePolicies();
+1778:     const admittedCompositionRevision = yield* resolveCompositionRevision(principal);
+1779: 
+1780:     const executeTransactionAndHandleExit = Effect.fn('ActionRuntime.executeTransactionAndHandleExit')(
+1781:       function* executeTransactionAndHandleExitEffect() {
+1782:         const transactionBodyCompleted = yield* Ref.make(false);
+1783:         const transactionBodyExit = yield* Ref.make<Exit.Exit<unknown, unknown> | null>(null);
+1784:         const transactionProgram: (
+1785:           drizzleTransaction: CoreTransaction,
+1786:         ) => Effect.Effect<
+1787:           ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>,
+1788:           ActionCoreError | DomainErrorSchema['Type'],
+1789:           HandlerRequirements
+1790:         > = Effect.fn('ActionRuntime.transaction')(function* executeTransaction(drizzleTransaction: CoreTransaction) {
+1791:           yield* lockCompositionAuthority(drizzleTransaction, admittedCompositionRevision, 'write').pipe(
+1792:             Effect.mapError((cause) =>
+1793:               createActionTransactionErrorWithCause(
+1794:                 {
+1795:                   code: 'action_transaction_failed',
+1796:                   reason: 'The approved Application Composition no longer admits owner writes',
+1797:                 },
+1798:                 cause,
+1799:               ),
+1800:             ),
+1801:           );
+1802:           notifyStage('composition_authority_locked');
+1803:           const lockedInvocation = yield* repository
+1804:             .lockInvocation(drizzleTransaction, invocation.actionInvocationId)
+1805:             .pipe(
+1806:               Effect.tapError((error) =>
+1807:                 logInvocationPersistenceFailure(error, {
+1808:                   actionKey: input.registration.descriptor.actionKey,
+1809:                   correlationId: transport.correlationId,
+1810:                   invocationId: invocation.actionInvocationId,
+1811:                 }),
+1812:               ),
+1813:             );
+1814:           notifyStage('invocation_locked');
+1815:           yield* verifyInvocation(
+1816:             lockedInvocation,
+1817:             requestHash,
+1818:             repository.loadRecordedRejection(drizzleTransaction, lockedInvocation.actionInvocationId),
+1819:           );
+1820: 
+
+## L2144-L2174
+2144: /** Core-private resolver shared by the live runtime and its release-race regression tests. */
+2145: export const makeActionCompositionRevisionResolver = (
+2146:   applicationComposition: ActiveApplicationCompositionServiceContract,
+2147:   expectedDeployment: typeof OntosDeploymentIdentitySchema.Type,
+2148: ) => {
+2149:   const receivingDeployment = Object.freeze({ ...expectedDeployment });
+2150:   return Effect.fn('ActionRuntime.resolveCompositionRevision')(function* resolveCompositionRevision(
+2151:     principal: TrustedPrincipalContext,
+2152:   ) {
+2153:     const snapshot = yield* applicationComposition.load.pipe(
+2154:       Effect.flatMap(validateActiveApplicationCompositionSnapshot),
+2155:       Effect.mapError(unavailableActionComposition),
+2156:     );
+2157:     const selectedOwner = snapshot.composition.modules.find(
+2158:       (module) =>
+2159:         module.deployment.appId === receivingDeployment.appId &&
+2160:         module.deployment.buildMarker === receivingDeployment.buildMarker,
+2161:     );
+2162:     const shellDeployment = snapshot.composition.shell.deployment;
+2163:     const isSelectedShell =
+2164:       receivingDeployment.appId === shellDeployment.appId &&
+2165:       receivingDeployment.buildMarker === shellDeployment.buildMarker;
+2166:     const gatewayRevision = readVerifiedGatewayCompositionRevision(principal);
+2167:     if (
+2168:       (selectedOwner === undefined && !isSelectedShell) ||
+2169:       (gatewayRevision !== undefined && gatewayRevision !== snapshot.composition.revision)
+2170:     ) {
+2171:       return yield* unavailableActionComposition();
+2172:     }
+2173:     return snapshot.composition.revision;
+2174:   });
+
+## L2180-L2240
+2180:     Effect.gen(function* makeActionRuntimeService() {
+2181:       const applicationComposition = yield* ActiveApplicationCompositionService;
+2182:       const ownerAuthorizationOverlay = yield* Effect.serviceOption(OwnerAuthorizationOverlay);
+2183:       const authorizationPreflight = yield* Effect.serviceOption(ActionAuthorizationPreflight);
+2184:       const [database, repository, permission, moduleEntrypointGateway, moduleStateGate, scopeResolver, contextAccess] =
+2185:         yield* Effect.all(
+2186:           [
+2187:             CoreDatabaseService,
+2188:             ActionRepository,
+2189:             ActionPermission,
+2190:             ModuleEntrypointGateway,
+2191:             ModuleStateGate,
+2192:             OperationalScopeResolver,
+2193:             ContextAccess,
+2194:           ] as const,
+2195:           { concurrency: 7 },
+2196:         );
+2197:       let runtimeOptions: ActionRuntimeOptions = {
+2198:         contextAccess,
+2199:         moduleEntrypointGateway,
+2200:         moduleStateGate,
+2201:         ownerAuthorizationOverlay: Option.isSome(ownerAuthorizationOverlay)
+2202:           ? ownerAuthorizationOverlay.value
+2203:           : failClosedOwnerAuthorizationOverlay,
+2204:         resolveCompositionRevision: makeActionCompositionRevisionResolver(applicationComposition, expectedDeployment),
+2205:       };
+2206:       if (Option.isSome(authorizationPreflight)) {
+2207:         runtimeOptions = { ...runtimeOptions, authorizationPreflight: authorizationPreflight.value };
+2208:       }
+2209:       return makeActionRuntime(database, repository, permission, scopeResolver, runtimeOptions);
+2210:     }),
+2211:   );
+2212: 
+2213: export const runAction = <
+2214:   PayloadSchema extends Schema.ConstraintDecoder<unknown>,
+2215:   ResultSchema extends Schema.ConstraintDecoder<unknown>,
+2216:   DomainErrorSchema extends Schema.ConstraintDecoder<{ readonly _tag: string }>,
+2217:   DomainEvents extends DomainEventContractMap,
+2218:   Owner extends string,
+2219:   Services,
+2220:   HandlerRequirements,
+2221: >(
+2222:   input: RunActionInput<
+2223:     PayloadSchema,
+2224:     ResultSchema,
+2225:     DomainErrorSchema,
+2226:     DomainEvents,
+2227:     Owner,
+2228:     Services,
+2229:     HandlerRequirements
+2230:   >,
+2231: ): Effect.Effect<
+2232:   ResultSchema['Type'],
+2233:   ActionCoreError | DomainErrorSchema['Type'],
+2234:   ActionRuntime | HandlerRequirements
+2235: > => ActionRuntime.pipe(Effect.flatMap((runtime) => runtime.runAction(input)));
+2236: 
+2237: export const resolveActionCommit = (
+2238:   input: ResolveActionCommitInput,
+2239: ): Effect.Effect<
+2240:   ActionCommitOpen,
+
+## L1767-L1778
+1767:     const authorizeAndEvaluatePolicies = Effect.fn('ActionRuntime.authorizeAndEvaluatePolicies')(
+1768:       function* authorizeAndEvaluatePoliciesEffect() {
+1769:         yield* authorizePermissions();
+1770:         const allowedPolicies = yield* evaluatePolicies();
+1771:         // Keep the public stage contract stable. The durable status transition happens inside the
+1772:         // owner-authorized transaction below, after the transaction-local fence has passed.
+1773:         notifyStage('invocation_running');
+1774:         return allowedPolicies;
+1775:       },
+1776:     );
+1777:     const allowedPolicies = yield* authorizeAndEvaluatePolicies();
+1778:     const admittedCompositionRevision = yield* resolveCompositionRevision(principal);
+
+## L1833-L1866
+1833:           const operationAt = yield* trustedTransactionTime(drizzleTransaction);
+1834:           const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(
+1835:             scopedTransaction,
+1836:             Object.freeze({
+1837:               operation: 'action' as const,
+1838:               operationAt,
+1839:               operationKey: input.registration.descriptor.actionKey,
+1840:               owningModuleKey: input.registration.descriptor.owningModuleKey,
+1841:               scope,
+1842:               targets: frozenOwnerAuthorizationTargets,
+1843:             }),
+1844:           );
+1845:           if (ownerAuthorizationDecision !== 'allowed') {
+1846:             return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);
+1847:           }
+1848:           const runningInvocation = yield* repository
+1849:             .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)
+1850:             .pipe(
+1851:               Effect.tapError((error) =>
+1852:                 logInvocationPersistenceFailure(error, {
+1853:                   actionKey: input.registration.descriptor.actionKey,
+1854:                   correlationId: transport.correlationId,
+1855:                   invocationId: invocation.actionInvocationId,
+1856:                 }),
+1857:               ),
+1858:             );
+1859:           yield* verifyInvocation(
+1860:             runningInvocation,
+1861:             requestHash,
+1862:             repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),
+1863:           );
+1864:           const serviceFactory = resolveServiceFactory(input.registration);
+1865:           const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);
+1866:           const handler = resolveHandler(input.registration);

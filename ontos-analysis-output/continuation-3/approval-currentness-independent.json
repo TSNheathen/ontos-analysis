@@ -1,0 +1,749 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "completed_at": "2026-10-13T13:37:43.282643+00:00",
+  "verdict": "POTVRZENO_STATICKY_S_PODMÍNĚNÝM_RUNTIME_DOPADEM",
+  "summary": "APRSEC-01 payload mismatch potvrzen nezávisle; factory.make neblokuje valid-scope dosažení snapshot lookupu, přesto žádný universal live Approval claim. Nejde o další canonical nález.",
+  "findings": [
+    {
+      "candidate_id": "APRSEC-01-INDEPENDENT",
+      "verifies_candidate": "APRSEC-01",
+      "title": "Approval Revalidation currentness adapter posílá string místo requestRef objektu vyžadovaného SQL",
+      "type": "provider–consumer nesoulad existující implementace; fail-closed blokace owner snapshot lookupu",
+      "scope": {
+        "owner": "commerce.customer-context",
+        "provider": "PostgreSQL read_current_purchase_approval_revalidation(uuid,uuid,jsonb)",
+        "consumer": "purchaseApprovalCurrentnessFactoryLive → resolveRevalidation → revalidate Purchase Approval Action",
+        "baseline_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "issue_branches": [
+          253,
+          317,
+          319,
+          323
+        ],
+        "execution_gate": "#317/#319/#323 status:park; accepted future workflow. Hodnocena pouze již přítomná konkrétní runtime dvojice, nikoliv absence aktivace."
+      },
+      "history": "Fresh #317/#319/#323 bodies a comments + roadmap comment 5661414584 potvrzují PARK hranici. #323 updated 2026-10-06 nově výslovně rozlišuje pre-Bundle compatibility od Attempt-bound revalidation a současně uznává existující main RevalidatePurchaseApprovalInputSchema. Tato supersession nemění requestRef objektovou identitu ani payload snapshot lookupu. PR #618 (merged) již deklaruje purchasing approval integration a review remediation Launch scope; notes uvádějí, že live PostgreSQL/SpiceDB proof nebyl proveden. PR #870 přinesl identity wiring, není doložená oprava payloadu. Git historie adapteru obsahuje následné review/CI/identity commits, ale pinned kód stále posílá string. V bounded hledání a fresh relevantních sources nebyla nalezena explicitní remediation této závady.",
+      "conflicting_assertions": [
+        "SQL read_current_purchase_approval_revalidation čte p_payload->requestRef->>resourceId; tedy očekává requestRef objekt.",
+        "invokeCurrentnessSnapshot typuje requestRef:string a invoke předává [{requestRef}]; resolveRevalidation bere claimed.requestRef.resourceId.",
+        "Veřejný RevalidatePurchaseApprovalInputSchema a SQL submit request producer používají celý requestRef s resourceId, moduleId, resourceType, tenantId.",
+        "#323 a port contract požadují currentness z owner-held request/proposal/route/decision snapshots; valid identity má umožnit čtení těchto snapshots před kontrolou dalších owner facts."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+          "symbol": "invokeCurrentnessSnapshot / error mapping",
+          "lines": "71-140",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts#L71-L140",
+          "quote": "  const rejection = new PurchasingApprovalRejected({\n    code: 'CURRENT_STATE_INDETERMINATE',\n    reason,\n    retryable: true,\n  });\n  if (cause !== undefined) {\n    Object.defineProperty(rejection, 'cause', { configurable: true, value: cause });\n  }\n  return rejection;\n};\n\nconst mapCurrentnessError =\n  (reason: string) =>\n  (cause: unknown): PurchasingApprovalRejected =>\n    currentnessRejected(reason, cause);\n\nconst denied = (reason: string): PurchasingApprovalRejected =>\n  new PurchasingApprovalRejected({ code: 'PERMISSION_DENIED', reason, retryable: false });\n\nconst sameRef = (\n  left: {\n    readonly moduleId: string;\n    readonly resourceId: string;\n    readonly resourceType: string;\n    readonly tenantId: string;\n  },\n  right: {\n    readonly moduleId: string;\n    readonly resourceId: string;\n    readonly resourceType: string;\n    readonly tenantId: string;\n  },\n): boolean =>\n  left.moduleId === right.moduleId &&\n  left.resourceId === right.resourceId &&\n  left.resourceType === right.resourceType &&\n  left.tenantId === right.tenantId;\n\nconst sourceMap = (sources: readonly { readonly revision: string; readonly source: string }[]) =>\n  new Map(sources.map(({ revision, source }) => [source, revision] as const));\n\nconst sameSourceVector = (\n  left: readonly { readonly revision: string; readonly source: string }[],\n  right: readonly { readonly revision: string; readonly source: string }[],\n): boolean => {\n  const leftMap = sourceMap(left);\n  const rightMap = sourceMap(right);\n  return (\n    leftMap.size === rightMap.size && [...leftMap].every(([source, revision]) => rightMap.get(source) === revision)\n  );\n};\n\nconst invokeCurrentnessSnapshot = (\n  transaction: ScopedTransactionExecutor,\n  requestRef: string,\n): Effect.Effect<Snapshot, PurchasingApprovalRejected> =>\n  transaction.invoke(readCurrentPurchaseApprovalRevalidationRoutine, [{ requestRef }]).pipe(\n    Effect.mapError(mapCurrentnessError('The current Purchasing Approval snapshots are unavailable')),\n    Effect.flatMap(([row]) =>\n      row === undefined\n        ? Effect.fail(currentnessRejected('The current Purchasing Approval snapshots are unavailable'))\n        : Schema.decodeEffect(CurrentnessResultSchema)(row).pipe(\n            Effect.mapError(mapCurrentnessError('The currentness owner returned an invalid result')),\n            Effect.flatMap(({ result }) =>\n              Schema.decodeUnknownEffect(SnapshotSchema)(result).pipe(\n                Effect.mapError(mapCurrentnessError('The current Purchasing Approval snapshot is malformed')),\n              ),\n            ),\n          ),\n    ),"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+          "symbol": "resolveRevalidation",
+          "lines": "550-595",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts#L550-L595",
+          "quote": "  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope & {\n    readonly legalEntityId: string;\n    readonly trustedStorefrontId: string;\n  },\n  // eslint-disable-next-line effect-native/no-dependency-parameters -- This owner-local constructor receives already-yielded Core and currentness services before closing the transaction-scoped adapter; expires: 2027-09-10.\n  contextAccess: ContextAccessService,\n  // eslint-disable-next-line effect-native/no-dependency-parameters -- This owner-local constructor receives already-yielded Core and currentness services before closing the transaction-scoped adapter; expires: 2027-09-10.\n  purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,\n  // eslint-disable-next-line effect-native/no-dependency-parameters -- This owner-local constructor receives already-yielded Core and currentness services before closing the transaction-scoped adapter; expires: 2027-09-10.\n  evaluationSource?: PurchaseLimitEvaluationSourceService,\n): PurchaseApprovalCurrentnessService => {\n  const trustedScope: PurchaseApprovalCurrentnessTrustedScope = {\n    legalEntityId: scope.legalEntityId,\n    principalId: scope.principalId,\n    storefrontId: scope.trustedStorefrontId,\n    tenantId: scope.tenantId,\n  };\n  const scopedTransaction = transaction;\n  const service: PurchaseApprovalCurrentnessService = {\n    forTransaction: () => service,\n    resolveRevalidation: Effect.fn('service.resolveRevalidation')(({ claimed }) =>\n      Effect.gen(function* resolveRevalidation() {\n        const snapshot = yield* invokeCurrentnessSnapshot(transaction, claimed.requestRef.resourceId);\n        yield* assertClaimedTarget(claimed, snapshot, trustedScope);\n        const { buyer, now, profile, sourceRevisions } = yield* loadCurrentApprovalFacts(\n          scopedTransaction,\n          snapshot,\n          trustedScope,\n          contextAccess,\n          purchaseLimitCurrentness,\n        );\n        yield* verifyCurrentApprovalEvaluation(evaluationSource, snapshot, trustedScope);\n        return makeTrustedRevalidation({\n          buyer,\n          claimed,\n          now,\n          profileState: profile.gate.outcome === 'ACTIVE' && profile.gate.canAcceptNewOrder ? 'ACTIVE' : 'INACTIVE',\n          scope: trustedScope,\n          snapshot,\n          sourceRevisions,\n        });\n      }),\n    ),\n    resolveSubmission: Effect.fn('service.resolveSubmission')(({ claimed }) =>\n      Effect.gen(function* resolveSubmission() {"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+          "symbol": "purchaseApprovalCurrentnessFactoryLive",
+          "lines": "627-661",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts#L627-L661",
+          "quote": "        return makeTrustedSubmission({ claimed, scope: trustedScope, snapshot });\n      }),\n    ),\n  };\n  return service;\n};\n\n/**\n * Runtime composition for the generated submit/revalidate Actions. The Actions receive only this\n * narrow owner-local factory; the transaction-bound implementation and its scoped routines stay\n * behind the persistence boundary.\n */\nexport const purchaseApprovalCurrentnessFactoryLive = Layer.succeed(PurchaseApprovalCurrentnessFactory, {\n  make: <Transaction>(\n    transaction: Transaction,\n    scope: OperationalScope & {\n      readonly legalEntityId: string;\n      readonly trustedStorefrontId: string;\n    },\n    // eslint-disable-next-line effect-native/no-dependency-parameters -- The factory receives this already-yielded Core service before closing the owner-local Action adapter; expires: 2027-09-10.\n    contextAccess: ContextAccessService,\n    // eslint-disable-next-line effect-native/no-dependency-parameters -- The factory receives this already-yielded currentness port before closing the owner-local Action adapter; expires: 2027-09-10.\n    purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,\n    // eslint-disable-next-line effect-native/no-dependency-parameters -- The factory receives this already-yielded evaluation source before closing the owner-local Action adapter; expires: 2027-09-10.\n    evaluationSource: PurchaseLimitEvaluationSourceService,\n  ) =>\n    purchaseApprovalCurrentnessForTransaction(\n      // eslint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Core invokes owner factories only with its branded, scope-installed transaction; expires: 2027-03-31.\n      transaction as ScopedTransactionExecutor,\n      scope,\n      contextAccess,\n      purchaseLimitCurrentness,\n      evaluationSource,\n    ),\n} satisfies PurchaseApprovalCurrentnessFactoryContract);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+          "symbol": "routine declarations",
+          "lines": "56-120",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts#L56-L120",
+          "quote": "const RoutineResultSchema = Schema.Struct({ result: Schema.Json });\nconst routineParameters = [\n  { source: 'tenantId', type: 'uuid' },\n  { source: 'legalEntityId', type: 'uuid' },\n  { source: 'input', type: 'jsonb' },\n] as const;\n\nconst createProposalRoutine = defineScopedRoutine({\n  name: 'create_purchase_proposal_revision',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.create-proposal-revision',\n  schema: ROUTINE_SCHEMA,\n});\nconst createHierarchyRoutine = defineScopedRoutine({\n  name: 'create_approval_hierarchy',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.create-hierarchy',\n  schema: ROUTINE_SCHEMA,\n});\nconst submitRequestRoutine = defineScopedRoutine({\n  name: 'submit_purchase_approval_request',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.submit-request',\n  schema: ROUTINE_SCHEMA,\n});\nconst decideRoutine = defineScopedRoutine({\n  name: 'decide_purchase_approval_request',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.decide-request',\n  schema: ROUTINE_SCHEMA,\n});\nconst rerouteRoutine = defineScopedRoutine({\n  name: 'reroute_purchase_approval_request',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.reroute-request',\n  schema: ROUTINE_SCHEMA,\n});\nexport const readCurrentPurchaseApprovalRevalidationRoutine = defineScopedRoutine({\n  name: 'read_current_purchase_approval_revalidation',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.read-current-revalidation',\n  schema: ROUTINE_SCHEMA,\n});\nconst revalidateRoutine = defineScopedRoutine({\n  name: 'revalidate_purchase_approval',\n  ownerModuleKey: MODULE_KEY,\n  parameters: routineParameters,\n  resultSchema: RoutineResultSchema,\n  routineKey: 'purchasing-approval.revalidate',\n  schema: ROUTINE_SCHEMA,\n});\nconst consumeRoutine = defineScopedRoutine({\n  name: 'consume_purchase_approval',"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "read_current_purchase_approval_revalidation",
+          "lines": "60-150",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L60-L150",
+          "quote": "-- Revalidation currentness is read from every owner snapshot participating in the approval.  The\n-- Action may provide only the stable request identity; proposal, route, decision, and source\n-- facts are selected under the same scoped transaction and are never copied from caller claims.\nCREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"read_current_purchase_approval_revalidation\"(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_payload jsonb\n)\nRETURNS TABLE(result jsonb)\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = pg_catalog, commerce_customer_context\nSET row_security = on\nAS $$\nDECLARE\n  v_request_row purchase_approval_requests%ROWTYPE;\n  v_proposal_row purchase_proposal_revisions%ROWTYPE;\n  v_route_row approval_routes%ROWTYPE;\n  v_decision_row approval_decisions%ROWTYPE;\n  v_request_id text := p_payload->'requestRef'->>'resourceId';\nBEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n     OR v_request_id IS NULL OR btrim(v_request_id) = '' THEN\n    RAISE EXCEPTION 'verified operation scope or approval request reference is invalid'\n      USING ERRCODE = '42501', CONSTRAINT = 'pa_scope';\n  END IF;\n\n  SELECT * INTO v_request_row\n    FROM purchase_approval_requests\n   WHERE tenant_id = p_tenant_id\n     AND legal_entity_id = p_legal_entity_id\n     AND request_resource_id = v_request_id\n   FOR SHARE;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'current approval request is unavailable'\n      USING ERRCODE = 'P0001', CONSTRAINT = 'pa_currentness_not_found';\n  END IF;\n\n  SELECT * INTO v_proposal_row\n    FROM purchase_proposal_revisions\n   WHERE tenant_id = p_tenant_id\n     AND legal_entity_id = p_legal_entity_id\n     AND proposal_revision_resource_id = v_request_row.proposal_revision_resource_id\n     AND revision = (v_request_row.request_snapshot->'proposal'->>'revision')::integer\n     AND state IN ('CURRENT', 'CONSUMED')\n   FOR SHARE;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'captured purchase proposal is unavailable'\n      USING ERRCODE = 'P0001', CONSTRAINT = 'pa_currentness_not_found';\n  END IF;\n\n  SELECT * INTO v_route_row\n    FROM approval_routes\n   WHERE tenant_id = p_tenant_id\n     AND legal_entity_id = p_legal_entity_id\n     AND route_resource_id = v_request_row.route_resource_id\n     AND request_resource_id = v_request_row.request_resource_id\n   FOR SHARE;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'current approval route is unavailable'\n      USING ERRCODE = 'P0001', CONSTRAINT = 'pa_currentness_not_found';\n  END IF;\n\n  IF v_request_row.last_decision_resource_id IS NULL THEN\n    RAISE EXCEPTION 'current approval decision is unavailable'\n      USING ERRCODE = 'P0001', CONSTRAINT = 'pa_currentness_not_found';\n  END IF;\n  SELECT * INTO v_decision_row\n    FROM approval_decisions\n   WHERE tenant_id = p_tenant_id\n     AND legal_entity_id = p_legal_entity_id\n     AND decision_resource_id = v_request_row.last_decision_resource_id\n     AND request_resource_id = v_request_row.request_resource_id\n   FOR SHARE;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'current approval decision is unavailable'\n      USING ERRCODE = 'P0001', CONSTRAINT = 'pa_currentness_not_found';\n  END IF;\n\n  RETURN QUERY SELECT jsonb_build_object(\n    'request', v_request_row.request_snapshot,\n    'proposal', v_proposal_row.proposal_snapshot,\n    'route', v_route_row.route_snapshot,\n    'decision', v_decision_row.decision_snapshot,\n    'sourceRevisions', v_proposal_row.source_revision_vector\n  );\nEND;\n$$;\n\nCREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"create_purchase_proposal_revision\"("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "submit_purchase_approval_request request producer",
+          "lines": "443-452",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L443-L452",
+          "quote": "   LIMIT 1 FOR UPDATE;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'requested purchase proposal revision is unavailable or not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_proposal_not_current';\n  END IF;\n  v_request_id := 'approval-request:' || v_proposal_id || ':' || v_proposal_row.revision;\n  v_route_id := 'approval-route:' || v_proposal_id || ':' || v_proposal_row.revision;\n  -- Locking the proposal above serializes concurrent submissions for one\n  -- immutable revision.  Re-read the deterministic request identity after\n  -- that lock so a different idempotency key becomes a typed conflict rather\n  -- than leaking the raw request-resource unique violation."
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "submit_purchase_approval_request request ref producer",
+          "lines": "548-588",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L548-L588",
+          "quote": "     ) THEN\n    RAISE EXCEPTION 'approval hierarchy has no eligible route levels' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_route_empty';\n  END IF;\n  v_route := jsonb_build_object(\n    'routeRef', jsonb_build_object('moduleId', 'commerce.customer-context', 'resourceId', v_route_id,\n      'resourceType', 'commerce.customer-context.approval-route', 'tenantId', p_tenant_id),\n    'requestRef', jsonb_build_object('moduleId', 'commerce.customer-context', 'resourceId', v_request_id,\n      'resourceType', 'commerce.customer-context.purchase-approval-request', 'tenantId', p_tenant_id),\n    'proposalRevisionRef', v_proposal_row.proposal_snapshot->'proposalRevisionRef',\n    'hierarchyRef', v_hierarchy_row.hierarchy_snapshot->'hierarchyRef', 'hierarchyRevision', v_hierarchy_row.revision,\n    'levels', v_levels, 'currentLevelOrder', 1, 'status', 'PENDING',\n    'capturedAt', v_operation_at, 'rerouteReason', NULL\n  );\n  v_request := jsonb_build_object(\n    'requestRef', v_route->'requestRef', 'proposal', v_proposal_row.proposal_snapshot, 'route', v_route,\n    'status', 'PENDING', 'submittedAt', v_operation_at,\n    'expiresAt', to_jsonb(v_proposal_row.expires_at), 'idempotencyKey', v_idempotency, 'requestRevision', 1,\n    'consumedAt', NULL, 'committedOrderRef', NULL, 'consumptionCommitmentId', NULL,\n    'decisionBundleHash', NULL, 'decisionBundleVersion', NULL, 'lastDecisionRef', NULL\n  );\n  INSERT INTO approval_routes (\n    tenant_id, legal_entity_id, route_resource_id, request_resource_id, proposal_revision_resource_id,\n    hierarchy_resource_id, hierarchy_revision, idempotency_key, route_snapshot, current_level_order,\n    status, captured_at, action_invocation_id, actor_principal_id, reason\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, v_route_id, v_request_id, v_proposal_id,\n    v_hierarchy_row.hierarchy_resource_id, v_hierarchy_row.revision, v_idempotency, v_route, 1, 'PENDING',\n    v_operation_at,\n    NULLIF(p_payload->>'actionInvocationId', '')::uuid,\n    (p_payload->>'actorPrincipalId')::uuid, 'SUBMIT'\n  ) ON CONFLICT (tenant_id, legal_entity_id, route_resource_id) DO NOTHING;\n  INSERT INTO purchase_approval_requests (\n    tenant_id, legal_entity_id, request_resource_id, proposal_revision_resource_id, route_resource_id,\n    request_revision, request_snapshot, status, idempotency_key, submitted_at, expires_at,\n    action_invocation_id, actor_principal_id, reason\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, v_request_id, v_proposal_id, v_route_id, 1, v_request, 'PENDING', v_idempotency,\n    v_operation_at,\n    v_proposal_row.expires_at,\n    NULLIF(p_payload->>'actionInvocationId', '')::uuid,\n    (p_payload->>'actorPrincipalId')::uuid, 'SUBMIT'"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts",
+          "symbol": "purchasingApprovalCurrentnessServicesForScope",
+          "lines": "150-197",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts#L150-L197",
+          "quote": "export const purchasingApprovalCurrentnessServicesForScope = (\n  transaction: PurchasingApprovalTransaction,\n  scope: OperationalScope,\n) => {\n  const { legalEntityId, trustedStorefrontId } = scope;\n  return Effect.all(\n    {\n      currentness: Effect.all(\n        {\n          contextAccess: ContextAccess,\n          currentnessFactory: PurchaseApprovalCurrentnessFactory,\n          evaluationSourceFactory: PurchaseLimitEvaluationSourceFactory,\n          purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPort,\n        },\n        { concurrency: 4 },\n      ).pipe(\n        Effect.flatMap(({ contextAccess, currentnessFactory, evaluationSourceFactory, purchaseLimitCurrentness }) =>\n          legalEntityId === undefined || trustedStorefrontId === undefined\n            ? Effect.void\n            : evaluationSourceFactory.make(transaction, scope).pipe(\n                Effect.mapError(purchaseApprovalEvaluationUnavailable),\n                Effect.map((evaluationSource) =>\n                  currentnessFactory.make(\n                    transaction,\n                    { ...scope, legalEntityId, trustedStorefrontId },\n                    contextAccess,\n                    purchaseLimitCurrentness,\n                    evaluationSource,\n                  ),\n                ),\n              ),\n        ),\n      ),\n      workflow: purchasingApprovalWorkflowForScope(transaction, scope),\n    },\n    { concurrency: 2 },\n  ).pipe(\n    Effect.flatMap(({ currentness, workflow }) =>\n      currentness === undefined\n        ? Effect.fail(\n            new OperationContextUnavailable({\n              code: 'operation_context_unavailable',\n              reason: 'Current Purchasing Approval evidence requires trusted owner scope',\n            }),\n          )\n        : Effect.succeed({ currentness, workflow } satisfies PurchasingApprovalCurrentnessServices),\n    ),\n  );"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts",
+          "symbol": "handleRevalidatePurchaseApproval",
+          "lines": "53-84",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts#L53-L84",
+          "quote": "const handleRevalidatePurchaseApproval = Effect.fn('RevalidatePurchaseApprovalAction.handle')(function* handle(\n  payload: RevalidatePurchaseApprovalPayload,\n  context: ActionHandlerContext<DomainEvents, RevalidatePurchaseApprovalServices>,\n) {\n  if (!trustedPurchasingContext(payload.counterpartyRef, payload.storefrontId, context.scope)) {\n    return yield* new RevalidatePurchaseApprovalRejected({\n      code: 'PERMISSION_DENIED',\n      reason: 'Revalidation scope must match trusted Counterparty Storefront context',\n      retryable: false,\n    });\n  }\n  const { trustedStorefrontId } = context.scope;\n  const { legalEntityId } = context.scope;\n  if (trustedStorefrontId === undefined || legalEntityId === undefined) {\n    return yield* new RevalidatePurchaseApprovalRejected({\n      code: 'PERMISSION_DENIED',\n      reason: 'Revalidation requires trusted Legal Entity and Storefront scope',\n      retryable: false,\n    });\n  }\n  const trustedPayload = yield* context.services.currentness.resolveRevalidation({\n    claimed: payload,\n    scope: {\n      legalEntityId,\n      principalId: context.scope.principalId,\n      storefrontId: trustedStorefrontId,\n      tenantId: context.scope.tenantId,\n    },\n  });\n  const workflow = context.services.workflow.forActionInvocation(context.actionInvocationId);\n  const result = yield* workflow.revalidate(trustedPayload);\n  yield* Effect.all("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+          "symbol": "evaluationSourceFactoryForCurrentness",
+          "lines": "1159-1186",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts#L1159-L1186",
+          "quote": "const evaluationSourceFactoryForCurrentness = (\n  // eslint-disable-next-line effect-native/no-dependency-parameters -- The layer yields this Context service before closing it into the transaction factory; expires: 2027-09-09.\n  currentness: PurchaseLimitEvaluationCurrentnessPortService,\n): PurchaseLimitEvaluationSourceFactoryContract => ({\n  make: <Transaction>(transaction: Transaction, scope: OperationalScope) => {\n    if (scope.legalEntityId === undefined || scope.trustedStorefrontId === undefined) {\n      return Effect.fail(\n        dependencyUnavailableFromCause(\n          'commerce.customer-context.purchase-limit-operational-scope',\n          'Purchase Limit evaluation requires trusted Selling Legal Entity and Storefront scope',\n        ),\n      );\n    }\n    // eslint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Core invokes owner factories only with its branded, scope-installed transaction; expires: 2027-03-31.\n    const scopedTransaction = transaction as ScopedTransactionExecutor;\n    return Effect.succeed(\n      purchaseLimitEvaluationSourceForTransaction(\n        scopedTransaction,\n        {\n          ...scope,\n          legalEntityId: scope.legalEntityId,\n          trustedStorefrontId: scope.trustedStorefrontId,\n        },\n        currentness,\n      ),\n    );\n  },\n});"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+          "symbol": "durable currentness boundary",
+          "lines": "1224-1262",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts#L1224-L1262",
+          "quote": "/**\n * The checked-in proposal snapshot is an owner record, but it is not a currentness oracle for\n * Cart, Storefront, or Customer Commerce Policy. Until those owners supply a transaction-bound\n * adapter, the production layer is deliberately fail-closed rather than promoting its persisted\n * external source vector as fresh evidence. A deployment can replace this layer with the real\n * owner adapter without changing Action or SQL boundaries.\n */\nconst durablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  forTransaction: () => ({\n    resolveCandidate: () =>\n      Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n    resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n  }),\n  resolveCandidate: () =>\n    Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n  resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n});\n\nconst unavailablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  resolveCurrent: () =>\n    Effect.fail(\n      dependencyUnavailableFromCause(\n        EVALUATION_CURRENTNESS_DEPENDENCY,\n        'Current Purchase Proposal, profile, Storefront, and Customer Commerce Policy owners are not configured',\n      ),\n    ),\n});\n\n// eslint-disable-next-line no-unused-vars -- Retain the fail-closed Layer that keeps its private unavailable currentness factory structurally connected.\nconst purchaseLimitEvaluationCurrentnessUnavailableLayer = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  unavailablePurchaseLimitEvaluationCurrentness(),\n);\n\n/** Real transaction-bound Currentness adapter for approval-trigger evaluation. */\nexport const purchaseLimitEvaluationCurrentnessLive = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  durablePurchaseLimitEvaluationCurrentness(),\n);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "production runtime composition",
+          "lines": "687-703",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L687-L703",
+          "quote": ");\n/**\n * Deployment composition seam. External owner ports and the enrollment owner preparation authority\n * remain visible requirements here.\n */\nconst actionRuntimeAwaitingOwnerPreparation = enrollmentAwareActionRuntimeLive.pipe(\n  Layer.provideMerge(productionOwnerRuntimeServicesLive),\n  Layer.provideMerge(productionOwnerAuthorizationOverlayLive),\n  Layer.provideMerge(productionPurchaseLimitCurrentnessLive),\n  Layer.provideMerge(purchaseApprovalCurrentnessFactoryLive),\n  Layer.provide(DatabaseConfigLive),\n);\n/** Deployment composition seam. External owner ports remain visible requirements here. */\nconst commerceCustomerContextActionRuntime = actionRuntimeAwaitingOwnerPreparation.pipe(\n  Layer.provide(deploymentEnrollmentOwnerPreparationLive.pipe(Layer.provide(DatabaseConfigLive))),\n);\n/** Deployment composition seam. External owner ports remain visible requirements here. */"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+          "symbol": "RevalidatePurchaseApprovalInputSchema",
+          "lines": "353-376",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts#L353-L376",
+          "quote": "export const RevalidatePurchaseApprovalInputSchema = Schema.Struct({\n  buyerPermission: BuyerPermissionSchema,\n  checkedAt: instant,\n  commitmentCorrelationId: CommitmentCorrelationIdSchema,\n  counterpartyRef: CoreSearchResourceRefSchema,\n  decisionBundleHash: sha256,\n  decisionBundleVersion: DecisionBundleVersionSchema,\n  decisionRef: ApprovalDecisionRefSchema,\n  expectedProposalHash: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),\n  hierarchyRef: ApprovalHierarchyRefSchema,\n  idempotencyKey: IdempotencyKeySchema,\n  profileState: ProfileStateSchema,\n  proposalRevisionRef: PurchaseProposalRevisionRefSchema,\n  requestRef: PurchaseApprovalRequestRefSchema,\n  routeCurrent: Schema.Boolean,\n  routeRef: ApprovalRouteRefSchema,\n  sourceRevisions: Schema.Array(Schema.Struct({ revision, source: shortText })).check(\n    Schema.isMinLength(1),\n    Schema.isMaxLength(100),\n  ),\n  storefrontId: StorefrontIdSchema,\n  validUntil: instant,\n});\nexport type RevalidatePurchaseApprovalInput = typeof RevalidatePurchaseApprovalInputSchema.Type;"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/db/scoped-routine.ts",
+          "symbol": "resolveInvocationValues / invocationStatement",
+          "lines": "312-401",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-routine.ts#L312-L401",
+          "quote": "      ),\n    );\n  }\n  const values: unknown[] = [];\n  let inputIndex = 0;\n  for (const parameter of routine.parameters) {\n    if (parameter.source === 'tenantId') {\n      values.push(scope.tenantId);\n    } else if (parameter.source === 'legalEntityId') {\n      if (scope.legalEntityId === undefined) {\n        return Effect.fail(\n          invocationError(\n            routine,\n            'scoped_routine_scope_missing',\n            'The scoped routine requires a verified legal entity',\n          ),\n        );\n      }\n      values.push(scope.legalEntityId);\n    } else {\n      values.push(inputValues[inputIndex]);\n      inputIndex += 1;\n    }\n  }\n  return Effect.succeed(Object.freeze(values));\n};\n\nconst invocationStatement = (\n  routine: ScopedRoutineDefinition,\n  values: readonly unknown[],\n): Result.Result<SQL, PgTypes.CodecError> =>\n  Result.map(\n    Result.all(\n      routine.parameters.map((parameter, index): Result.Result<unknown, PgTypes.CodecError> => {\n        const value = values[index];\n        const binding = parameterTypeBindings[parameter.type];\n        if (value === null) {\n          return Result.succeed(value);\n        }\n        if (binding.elementOid === undefined) {\n          return Result.succeed(binding.json === true ? PgTypes.jsonb(value) : value);\n        }\n        return Array.isArray(value) && (binding.json === true || value.length === 0)\n          ? PgTypes.array(value, binding.elementOid)\n          : Result.succeed(value);\n      }),\n    ),\n    (bound) => {\n      /**\n       * A bare array interpolated into a Drizzle template becomes a parenthesised value list —\n       * `($1, $2)` — which is an `IN` list, not an array literal, so every array-typed owner\n       * parameter would be cast as `($1)::text[]` and refused by PostgreSQL as an invalid text\n       * representation. Binding it explicitly keeps one placeholder per declared parameter, and\n       * the driver encodes the array itself.\n       */\n      const parameters = routine.parameters.map(\n        (parameter, index) => sql`${sql.param(bound[index])}::${parameterTypeBindings[parameter.type].cast}`,\n      );\n      const separator = sql.raw(', ');\n      return sql`select * from ${sql.identifier(routine.schema)}.${sql.identifier(routine.name)}(${sql.join(parameters, separator)})`;\n    },\n  );\n\n/** Internal live adapter used only while Core owns the active transaction. */\nexport const scopedRoutineInvokerFromTransaction = (\n  execute: ScopedRoutineSqlExecution,\n  scope: ScopedRoutineScope,\n): ScopedRoutineInvoker => ({\n  invoke: <\n    RowSchema extends Schema.ConstraintDecoder<object>,\n    const Parameters extends readonly ScopedRoutineParameter[],\n  >(\n    routine: ScopedRoutineDefinition<RowSchema, Parameters>,\n    inputValues: ScopedRoutineInputValues<Parameters>,\n  ): Effect.Effect<readonly RowSchema['Type'][], ScopedRoutineInvocationError> => {\n    if (!Schema.is(AnyScopedRoutineDefinitionSchema)(routine)) {\n      return Effect.fail(invalidDeclarationError());\n    }\n    return resolveInvocationValues(routine, inputValues, scope).pipe(\n      Effect.flatMap((values) =>\n        Result.match(invocationStatement(routine, values), {\n          onFailure: () =>\n            Effect.fail(\n              invocationError(\n                routine,\n                'scoped_routine_arguments_invalid',\n                'The scoped routine arguments do not match its declared signature',\n              ),\n            ),\n          onSuccess: Effect.succeed,"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/resources/purchase-approval-request.ts",
+          "symbol": "PurchaseApprovalRequestRefSchema",
+          "lines": "1-36",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/resources/purchase-approval-request.ts#L1-L36",
+          "quote": "// @generated by OntOS Codesmith Resource v1\n// @ontos-resource-owner commerce.customer-context\n// @ontos-resource-slug purchase-approval-request\nimport type { OntosResourceType } from '@app/core-runtime';\nimport { Schema } from 'effect';\n\nconst ResourceIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(\n  Schema.brand('ResourceId'),\n  Schema.decodeTo(Schema.String),\n);\nconst TenantIdSchema = Schema.String.check(Schema.isUUID()).pipe(\n  Schema.brand('TenantId'),\n  Schema.decodeTo(Schema.String),\n);\n\nexport const PurchaseApprovalRequestRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('commerce.customer-context'),\n  resourceId: ResourceIdSchema,\n  resourceType: Schema.Literal('commerce.customer-context.purchase-approval-request'),\n  tenantId: TenantIdSchema,\n});\nexport type PurchaseApprovalRequestRef = typeof PurchaseApprovalRequestRefSchema.Type;\n\nexport const purchaseApprovalRequestResourceDescriptor = {\n  capabilities: {\n    graphVisible: false,\n    linkable: false,\n    mediaAttachable: false,\n    searchable: false,\n    timelineVisible: false,\n  },\n  description: 'Purchase Approval Request resource.',\n  key: 'commerce.customer-context.purchase-approval-request',\n  label: 'Purchase Approval Request',\n  owningModuleId: 'commerce.customer-context',\n} as const satisfies OntosResourceType;"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/tests/unit/purchase-approval-currentness-persistence.test.ts",
+          "symbol": "submission only unit currentness fixture",
+          "lines": "159-236",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/purchase-approval-currentness-persistence.test.ts#L159-L236",
+          "quote": "    if (routine.routineKey !== 'purchase-approval.read-current-proposal') {\n      return Effect.never;\n    }\n    return Schema.decodeUnknownEffect(routine.resultSchema)({\n      result: {\n        proposal: Schema.encodeSync(PurchaseProposalRevisionSchema)(proposal),\n        sourceRevisions,\n      },\n    }).pipe(\n      Effect.map((row) => [row]),\n      Effect.mapError(\n        () =>\n          new ScopedRoutineInvocationError({\n            code: 'scoped_routine_result_invalid',\n            constraint: Option.none(),\n            ownerModuleKey: routine.ownerModuleKey,\n            postgresCode: Option.none(),\n            reason: 'The test routine row did not satisfy its declared schema',\n            routineKey: routine.routineKey,\n          }),\n      ),\n    );\n  },\n});\n\nconst contextAccess: ContextAccessService = {\n  businessPermissions: ({ targets }) =>\n    Effect.succeed(targets.map(({ permission }) => ({ decision: 'allowed' as const, key: permission }))),\n  legalEntities: () => Effect.succeed([]),\n  modules: () => Effect.succeed([]),\n  resources: () => Effect.succeed([]),\n  tenants: () => Effect.succeed([]),\n};\n\nconst purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService = {\n  resolveCurrent: () => Effect.never,\n};\n\nit.effect('rejects a mismatched tenant target before invoking the Core owner access routine', () =>\n  Effect.gen(function* rejectMismatchedTenantTarget() {\n    const routineKeys: string[] = [];\n    const factory = yield* PurchaseApprovalCurrentnessFactory;\n    const service = factory.make(\n      makeRoutineInvoker(routineKeys),\n      mismatchedScope,\n      contextAccess,\n      purchaseLimitCurrentness,\n      { loadCurrent: () => Effect.die('unused after mismatched tenant rejection') },\n    );\n    if (service.resolveSubmission === undefined) {\n      return yield* Effect.die('The currentness fixture must expose submission validation');\n    }\n    const claimed = Schema.decodeUnknownSync(SubmitPurchaseApprovalRequestInputSchema)({\n      counterpartyRef,\n      idempotencyKey: 'submission-1',\n      proposalRevision: proposal.revision,\n      proposalRevisionRef: proposal.proposalRevisionRef,\n      requestExpiresAt: expiresAtText,\n      storefrontId,\n    });\n    const failure = yield* Effect.flip(\n      service.resolveSubmission({\n        claimed,\n        scope: {\n          legalEntityId: mismatchedScope.legalEntityId,\n          principalId: mismatchedScope.principalId,\n          storefrontId,\n          tenantId: mismatchedScope.tenantId,\n        },\n      }),\n    );\n\n    expect(failure.code).toBe('PERMISSION_DENIED');\n    expect(failure.reason).toBe('The claimed submission target does not match the owner-current proposal');\n    expect(routineKeys.filter((routineKey) => routineKey.startsWith('counterparty-access.'))).toEqual([]);\n    return yield* Effect.void;\n  }).pipe(Effect.provide(purchaseApprovalCurrentnessFactoryLive)),\n);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/tests/unit/purchasing-approval-action-evidence.test.ts",
+          "symbol": "currentness test double",
+          "lines": "377-382",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/purchasing-approval-action-evidence.test.ts#L377-L382",
+          "quote": "  // These two methods model the transaction-bound owner adapter used by submit/revalidate.\n  // The action evidence test intentionally supplies already validated fixtures; production\n  // composition never installs this test adapter.\n  resolveRevalidation: ({ claimed }) => Effect.succeed(claimed),\n  resolveSubmission: ({ claimed }) => Effect.succeed(claimed),\n};"
+        },
+        {
+          "kind": "documentation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "docs/contexts/commerce/CONTEXT.md",
+          "symbol": "Purchasing Approval / Approval Revalidation",
+          "lines": "800-813",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L800-L813",
+          "quote": "**Purchasing Approval** — Domain owning Purchase Approval Requests, Approval Hierarchies, Approval\nRoutes, levels, assignments, decisions, expiry, supersession, and revalidation. It does not own\nCounterparty Approver Permission, Purchase Limits, Cart, Pricing, or Order. An approved request\nauthorizes only the exact proposal revision to attempt final Order acceptance.\n\n**Approval Revalidation** — Check that an approved Purchase Proposal Revision still matches the Cart\nand Current acceptance inputs. A material change to Purchasing Subject, Buyer, Catalog Selection,\nQuantity, proposed price/discount/fee/tax, currency, Payment Term, Invoice Recipient, Delivery\nDestination, Purchase Value or applicable approval policy supersedes approval and requires a new\nrevision and route. Owner-attested non-material source changes may retain approval, not fabricate\nunchanged evidence hashes. When produced for one exact Order Commitment Attempt, the revalidation is\nan attempt-bound proof in that Attempt's Order Commitment Proof Set rather than part of the Bundle\nhash that identified the Attempt.\n"
+        },
+        {
+          "kind": "documentation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/docs/architecture/DATA_ACCESS.md",
+          "symbol": "scoped routine contract",
+          "lines": "1-25",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md#L1-L25",
+          "quote": "# Governed Data Access and Operation Scope\n\nThis contract governs every public or business read and write. It complements the entrypoint `tenant`/`system` scope with an independent legal-entity scope and makes CoreSDK the only owner of trusted operation context, transaction creation, and durable access evidence.\n\n## OperationalScope\n\n`OperationalScope` is immutable, server-only Core runtime state. Core constructs it from an\nauthenticated Shell session or a verified audience-scoped gateway assertion. Browser payloads and\nidentity headers never establish tenant, principal, auth-binding, legal-entity, or Storefront\nidentity. The scope contains only revalidated tenant, principal, optional auth binding, optional\nlegal entity, optional gateway-verified Storefront identity, authentication metadata, correlation\nID, and optional trace ID; it is never persisted as generic JSON or exposed through browser-safe\ncontracts. Storefront scope requires a selected legal entity and may be used only when it survives\naudience-bound assertion verification and single-use redemption; a business payload can name an\nauthorization target but can never promote that target into trusted Storefront scope.\n\nEvery descriptor declares both dimensions explicitly:\n\n- entrypoint scope `tenant` or `system` controls tenant module-state gating;\n- legal-entity scope `required`, `optional`, or `forbidden` controls whether a selected legal entity must be present, is validated when present, or must be absent.\n\nTenant scope does not imply legal-entity scope. Omitted, malformed, stale, inactive, cross-tenant, denied, conditional, or indeterminate context fails closed before module state, permission, Policy, owner service factory, or private handler resolution. Definite authentication/context failures are typed separately from retryable database or authorization unavailability.\n\nCore rechecks the active tenant and principal, verifies an optional auth binding is active and belongs to that tenant/principal, verifies an optional legal entity is active and belongs to the tenant, and checks the principal's legal-entity access. System/background operations must use an explicit system entrypoint and `forbidden` legal-entity scope unless their approved descriptor and runtime contract state otherwise; they are not reachable through business handler capabilities.\n"
+        },
+        {
+          "kind": "documentation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "docs/adr/0016-independently-deployable-microverticals.md",
+          "symbol": "Accepted MicroVertical ownership",
+          "lines": "1-21",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0016-independently-deployable-microverticals.md#L1-L21",
+          "quote": "# ADR-0016: MicroVerticals preserve independent deployment seams\n\nStatus: Accepted. Supersedes ADR-0001 and ADR-0002, and supersedes the deployment and registration\nassumptions in ADR-0008.\n\n## Context\n\nOntOS originally described V0 as one jointly deployed TypeScript modular monolith. The implementation evolved to a stricter boundary: a MicroVertical owns one complete business capability and can be built, deployed, addressed, migrated, operated, and rolled back independently. Keeping the old classification as current guidance would permit private imports, shared repositories, cross-module transactions, and centralized executable registration that the app-local contract now forbids.\n\nThe architecture must retain simple co-location where it is operationally useful without making placement an implementation dependency or weakening module ownership.\n\n## Decision\n\nEvery OntOS Foundational Module and Business Module is delivered as one independently deployable MicroVertical. The deployment `appId` and business `moduleId` remain distinct identities. Co-location is a Deployment Topology choice only; moving a MicroVertical between a shared host and a separate process or host must require deployment configuration or Adapter selection, not consuming business-logic changes.\n\nExecutable registrations, Actions, Policies, migrations, handlers, workers, repositories, routes, search implementations, and report implementations remain private to the owning deployment. Shell/Core and other modules must not import another deployment's manifest source, runtime registration, private code, database, repository, or transaction.\n\nShell/Core discovers only allowlisted, serialized deployment contracts and invokes governed structured entrypoints. Synchronous module communication uses the provider's published contract-derived typed client. Asynchronous communication uses published Outbox schemas and Core-owned delivery mechanics. No cross-module call may create a shared business transaction or synchronous dual write.\n\nAuthentication context, authorization, module-state and dependency-closure checks, typed failures, correlation, and contract validation apply at the same seam whether an Adapter executes locally or over a network. Co-location never implies trust. A dependency or deployment failure degrades only affected entrypoint closures, does not cascade persisted module state, and must leave unrelated healthy closures operable.\n"
+        },
+        {
+          "kind": "documentation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "docs/adr/0019-explicit-action-authorization.md",
+          "symbol": "Accepted authorization",
+          "lines": "1-21",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L1-L21",
+          "quote": "# ADR-0019: Action authorization is explicit and fail-closed\n\nStatus: Accepted.\n\nScope: Action authorization. [Issue #173](https://github.com/TechsioCZ/ontos/issues/173)\ntracks wider protected-entrypoint implementation and readiness;\n[issue #369](https://github.com/TechsioCZ/ontos/issues/369) owns the separate production-promotion\napproval gate.\n\nEvery Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime."
+        },
+        {
+          "kind": "issue",
+          "issue": 317,
+          "url": "https://github.com/TechsioCZ/ontos/issues/317",
+          "updated_at": "2026-10-06T10:12:50Z",
+          "fetched_at": "2026-10-13T13:28:22.691812+00:00",
+          "quote": "## Canonical purpose\n\n`Purchasing Approval` owns the workflow that reviews one immutable `Purchase Proposal Revision` after `Purchase Limit Evaluation` returns `Approval Required` or another explicit Customer Commerce Policy requires approval.\n\nIt does not own Counterparty Buyer or Counterparty Approver Permissions, Purchase Limits, Cart, Pricing, Inventory, Availability, Payment, Order, Communications, or the final commitment boundary. It coordinates an explicit approval request and preserves exactly what was reviewed and decided.\n\n"
+        },
+        {
+          "kind": "issue",
+          "issue": 317,
+          "url": "https://github.com/TechsioCZ/ontos/issues/317",
+          "updated_at": "2026-10-06T10:12:50Z",
+          "fetched_at": "2026-10-13T13:28:22.691812+00:00",
+          "quote": "<!-- execution-status-park:start -->\n## Execution status — PARK\n\n**Why parked:** Purchasing Approval is a known Launch capability, but it belongs to Roadmap P2 and roadmap step 32. Its specification may remain as the accepted future contract, but the capability is intentionally not active for implementation now.\n\n**Resume with:** Current #253 roadmap — step 32, Purchasing Limits + Purchasing Approval integration (#263 / #317).\n\n**Existing upstream contract:** #263 Purchasing Limits owns the Current Purchase Limit Evaluation and the `Approval Required` outcome; #333 Customer Commerce Policy owns typed approval-related policy inputs; Cart/Checkout and the owning Catalog, Pricing, TAX, Availability/Inventory, Payment, identity and Permission capabilities retain authority over their own facts and evidence. This tree consumes those public contracts later and must not duplicate or redefine them.\n\n**When resumed:** implement the Purchasing Approval-owned workflow and its children: immutable proposal revisions, requests, hierarchy/route resolution, Decisions, expiry/reroute semantics, single-use consumption and Approval Revalidation, with explicit public handoff to the later #329 Order Commitment Gate.\n\n**Do not now:**\n- implement Purchasing Approval runtime, persistence, workers, APIs or UI;\n- add runtime dependencies in upstream owners merely to prepare this parked capability;\n- create provisional/dummy Approval APIs or reinterpret upstream owner facts as Approval-owned facts;\n- implement #329 Order Commitment, Order orchestration, Payment, Inventory, TAX or Communications inside this tree;\n- treat `planning`, detailed body text, GOLD/history, or apparent technical readiness as activation.\n\n**Activation:** only after explicit product-owner/HITL activation of current #253 roadmap step 32 Purchasing Approval and execution-status label change from `status:park`.\n"
+        },
+        {
+          "kind": "issue",
+          "issue": 319,
+          "url": "https://github.com/TechsioCZ/ontos/issues/319",
+          "updated_at": "2026-10-01T08:45:47Z",
+          "fetched_at": "2026-10-13T13:28:22.692386+00:00",
+          "quote": "## Creation rules\n\n1. One request targets exactly one immutable Purchase Proposal Revision.\n2. Creation requires a Current Counterparty Buyer Permission, a Current `Approval Required` or other explicit approval-policy result, and one valid persisted Approval Route.\n3. If route resolution fails, the caller receives a typed configuration result; the request is not presented as successfully submitted.\n4. At most one active request exists for one proposal revision. Repeated submission with the same business/idempotency identity returns the existing request.\n5. A different proposal or request hash under the same idempotency identity conflicts.\n6. Request creation does not reserve stock, guarantee price/Availability, authorize Payment, or create an Order unless separate owner contracts explicitly do so.\n\n## State semantics\n\n1. `PENDING` permits Decisions only at the Current Approval Level under #321.\n2. `APPROVED` means all required levels completed for the exact revision. It authorizes only an attempt through Approval Revalidation and Order Commitment Gate.\n3. `RETURNED` requires the Buyer to create a new proposal revision; the reviewed revision and Decision history remain immutable.\n4. `REJECTED` terminates the request without an Order. Any later submission uses a new proposal revision/request.\n5. `CANCELLED` records explicit authorized withdrawal before Order commit.\n6. `EXPIRED` records that request/route/approval validity ended before Order commit.\n7. `SUPERSEDED` records a material proposal/policy change or replacement request.\n8. `CONSUMED` is terminal and records the one committed Order ResourceRef for the exact approved revision.\n9. A request in any terminal state cannot accept a new Decision.\n10. Historical Decisions and Actor attribution never change after Current Permission, hierarchy, profile, or policy changes.\n\n"
+        },
+        {
+          "kind": "issue",
+          "issue": 323,
+          "url": "https://github.com/TechsioCZ/ontos/issues/323",
+          "updated_at": "2026-10-06T10:12:54Z",
+          "fetched_at": "2026-10-13T13:28:22.693733+00:00",
+          "quote": "## Purpose and authority\n\nProve that a Current approved Purchase Approval Request can support the exact Purchase Proposal Revision and final purchase presented to #329. Approval consumes owner-issued decisions and does not become their System of Record or edit the proposal to make it pass.\n\n#318 owns the immutable proposal; #330 owns the final Bundle; #479 owns the Catalog evidence contract; #943/#944 define final TAX materiality and determination. #329–#331 are downstream planning contracts, not authority to override these owner semantics. This issue remains planning; no execution-status or PARK activation is implied.\n\n## Two distinct phases under the same Approval owner\n\n### 1. Pre-Bundle compatibility\n\nBefore final Bundle creation, evaluate whether the exact approved proposal can support the exact frozen submission candidate and its already finalized owner meanings, including final TAX for that submission's Order Commitment Time.\n\nInputs identify the approved request/proposal/hash, exact candidate/submission and old/new owner-issued meaning/materiality evidence. **A final Bundle hash, Order Commitment Attempt and attempt-bound commitment correlation are not prerequisites.**\n\nThis check:\n\n- determines preserved approved meaning, material change requiring new proposal/reapproval, or an explicit invalid/indeterminate condition;\n- preserves exact candidate/proposal/evidence binding;\n- does not issue an attempt-bound `APPROVAL_VALID` proof;\n- does not reserve, exclusively bind or consume approval;\n- does not guarantee that Current Permission, request lifecycle or other acceptance conditions will still hold later.\n\n### 2. Attempt-bound Approval Revalidation\n\nOnly after #330 Bundle and the #329 Attempt exist, issue the real final revalidation proof for the exact Bundle hash/version + Attempt/commitment correlation. Recheck Current request/profile/Permission/policy conditions at the actual trusted use time and establish exclusive binding under the commitment owner.\n\nThe proof belongs to the Order Commitment Proof Set, never the pre-attempt Bundle hash. Pre-Bundle compatibility alone cannot authorize commit or bypass single-use/expiry/concurrency checks. Checking that the final Bundle contains the assessed Tax result and exact materiality evidence does not recompute TAX from Current rules.\n\nNo provisional/dummy Bundle hash or synthetic Attempt may be fabricated to run phase 1 through phase 2's API.\n\n## Preconditions\n\nThe request is APPROVED, not consumed, cancelled, expired or superseded, and references the exact approved proposal. Purchasing Subject, Buyer, Counterparty, Selling Legal Entity, Storefront and Customer Configuration match approved scope. Required levels were completed under recorded hierarchy/route versions. No other Order consumed the approval; no competing unresolved commitment has an active binding to it.\n\nMaterial inputs satisfy their owning contracts for the specific phase. Final Launch TAX is frozen under #944; it is not subject to a later Current-Tax refresh. Other required Current permissions/lifecycle/owner proofs remain mandatory at their actual validation boundary.\n\n"
+        },
+        {
+          "kind": "issue",
+          "issue": 323,
+          "url": "https://github.com/TechsioCZ/ontos/issues/323",
+          "updated_at": "2026-10-06T10:12:54Z",
+          "fetched_at": "2026-10-13T13:28:22.693733+00:00",
+          "quote": "## Implementation handoff — existing main contract\n\n`app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts` currently exposes `RevalidatePurchaseApprovalInputSchema` requiring `decisionBundleHash`, `decisionBundleVersion` and `commitmentCorrelationId`. Retain that exact final-binding seam; add or refactor a separately typed pre-Bundle compatibility operation inside the same Approval owner rather than supplying dummy values or weakening final requirements.\n\nPreserve `expectedProposalHash` as the approved-proposal binding, not a substitute for final Bundle hash. Preserve the Order-owned consume/reconciliation seam requiring exact proposal/Bundle/commitment and proven Order reference. This is required implementation work, not a claim that the runtime already supports both phases. Closed owner issues remain read-only.\n\n"
+        },
+        {
+          "kind": "issue_comment",
+          "issue": 253,
+          "url": "https://github.com/TechsioCZ/ontos/issues/253#issuecomment-5661414584",
+          "updated_at": "2026-10-07T08:32:33Z",
+          "fetched_at": "2026-10-13T13:28:22.691220+00:00",
+          "quote": "# Current Commerce capability sequence\n\n> **This comment supersedes the sequencing and delivery-order information currently written in the body of #253.**\n>\n> Use this comment as the current planning sequence going forward. The issue body remains useful as a capability catalog and historical planning context, but where its ordering differs from this comment, **this comment is authoritative for sequence**.\n\nThe numbers below are roadmap sequence numbers only. They do not declare parent/child relationships, deployment boundaries, or one-to-one Module Contract Identities.\n\n\n## Execution-status la"
+        }
+      ],
+      "expected": "Při validním trusted scope a existujícím approved requestu má currentness owner přečíst request/proposal/route/decision snapshots podle exact request identity. Další currentness/authorization/materiality kontroly mohou vrátit typed failure; samotná správná request identity nemá být změnou reprezentace zavržena před lookupem.",
+      "scenario": "Valid-scope call existující revalidate Action nebo factory service s claimed.requestRef jako platným ResourceRef pro owner-held request. Nevyžaduje chybný caller payload, změnu scope ani souběh. Předpokládá již persisted request a povolený Core vstup; nevyslovuje, že nový request lze vytvořit s current default external ports nebo že Order handoff je aktivní.",
+      "code_behavior": {
+        "ODVOZENO Z KÓDU": "resolveRevalidation 573 extrahuje resourceId:string. invokeCurrentnessSnapshot 127 vytvoří JSON {requestRef:string}. Core scoped-routine resolveInvocationValues injektuje tenant/legal entity a uchová input; PgTypes.jsonb jej binduje beze změny shape. SQL 79 získá z JSON stringu klíč resourceId jako NULL. Podmínka 83 vyvolá pa_scope (42501) v 84–85 před SELECT request snapshots. Adapter mapCurrentnessError v 128 převádí invoker failure na CURRENT_STATE_INDETERMINATE retryable=true. Handler neprovede workflow.revalidate ani navazující current-owner snapshots/facts.",
+        "PODMÍNĚNÁ PREDIKCE": "Při dosažení této service/routine dvojice v databázi odpovídající pinned migrations vrátí i správná request identity CURRENT_STATE_INDETERMINATE před owner snapshot lookupem. Nebyl proveden runtime test, stage pozorování ani incident proof."
+      },
+      "impact": "Konkrétní existing revalidation seam nemůže z platné request identity získat snapshot. Dosažená revalidation skončí fail-closed retryable unavailable a nemůže vydat Approval Revalidation evidence; opakování stejného valid inputu změnu shape neřeší. Není doložený bypass, nesprávné schválení, write/data loss ani univerzální živá dostupnost Approval.",
+      "inter_stage_importance": "Owner-held approved request → Current Approval Revalidation → pozdější Order Commitment proof handoff. Blokace vzniká ještě před profile, Permission, Cart/Storefront/policy currentness a final workflow mutation; upstream owner runtime absence sama není nález.",
+      "severity": "medium",
+      "severity_rationale": "Deterministická blokace jedné již implementované owner-local service/routine hranice pro valid identity. Dopad je fail-closed dostupnost/correctness, ne eskalace oprávnění. PARK execution gate, neprokázaná produkční aktivace a chybějící external owner integrations snižují závěr o reálném současném provozním dopadu.",
+      "confidence": {
+        "static_mismatch": "vysoká",
+        "conditional_runtime_prediction": "vysoká při uvedených předpokladech",
+        "current_production_impact": "nedoložený"
+      },
+      "existing_remediation": "PR #618 remediation kontrahuje Later currency/FX/Guest Claim scope a opravuje další CCC hranice, ale není pro tento mismatch remediation. PR #870 identity changes nemění tento SQL payload. Jediná SQL definice této read routine je migration 20260909160000; pozdější SQL overlays ji nepřepisují. Fresh rozhodující comments #317/#319/#322/#323/#345 jsou prázdné, žádná popsaná oprava. #323 implementation handoff je plánované rozdělení fází, ne tvrzení o funkční runtime opravě.",
+      "counterevidence_and_limits": [
+        "PARK #317/#323 a future #329 boundary: žádné tvrzení o chybějící aktivaci ani požadavek rozpracovat future scope.",
+        "Default durablePurchaseLimitEvaluationCurrentness 1231–1239 úmyslně fail-closed pro external candidate/current facts; tudíž nový proposal/submission se může zastavit dříve a není důkaz univerzální live Approval failure.",
+        "Upstream evaluationSourceFactory.make 1163–1185 při valid trusted scope pouze vyrobí service, nevolá external resolveCurrent. action-support 169–178 proto vyrábí Approval factory a handler může dojít do vadného snapshot lookupu i když default external facts zůstávají unavailable.",
+        "Přímý workflow.revalidate payload encoding používá veřejné celé schema a je odlišná cesta. Tato analýza jej neoznačuje za postižený tímto read payload mismatch.",
+        "Existing currentness persistence unit test prověřuje pouze resolveSubmission s mismatched tenant; nevaliduje revalidation SQL input. Action evidence test resolveRevalidation vrací fixture claimed přímo. Database security catalog prověřuje routine identity/security, ne lookup payload.",
+        "GH search approval/currentness vrací více než 100 results, uložena první bounded stránka; negativní remediation závěr není exhaustivní pro všechna repo issues/PR. Prověřeny fresh PR #618/#870 + relevantní bodies/comments a úplná pinned SQL symbol search.",
+        "Statická analýza bez testů. Host mise/dependencies chybí; DB/provider izolace není doložena. Žádný live DB či HTTP run."
+      ],
+      "search_scope": {
+        "repo": "all SQL files under pinned checkout for exact routine symbol; CCC TS persistence/actions/shared/api/tests for currentness/factory wiring; Core scoped-routine binding",
+        "both_endpoints": "TypeScript adapter + routine declarations + SQL definition/overlays + Core value binder + request producer/schema",
+        "dedup": "canonical findings.json/coverage.json a continuation/continuation-2 balíky; dřívější admitted-code-snapshots obsahují SQL jako expiry evidence, žádný finding této requestRef shape závady. DOWN-APPROVAL-EXPIRY-01 je jiná mechanika. APRSEC-01 patří primárnímu workeru; tento záznam je independent verdict, ne další canonical ID."
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Purchasing Approval",
+      "contract": "exact request identity mezi Currentness service a owner-held snapshot SQL",
+      "provider": "read_current_purchase_approval_revalidation SQL",
+      "consumer": "purchaseApprovalCurrentnessFactoryLive.resolveRevalidation",
+      "issue_branches": [
+        253,
+        317,
+        319,
+        323
+      ],
+      "status": "prověřeno",
+      "verification": "Staticky sledován claimed ResourceRef → resourceId string → JSON payload → Core binder → SQL extraction/null guard → typed failure; žádný overlay",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts",
+        "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "app/packages/core-runtime/src/db/scoped-routine.ts",
+        "app/verticals/commerce-customer-context/shared/resources/purchase-approval-request.ts"
+      ],
+      "limits": "Runtime test neproveden; provider migrace a dosah valid-scope call jsou předpoklady runtime predikce",
+      "checked_no_findings": false,
+      "candidate": "APRSEC-01"
+    },
+    {
+      "domain": "Purchasing Approval",
+      "contract": "runtime factory composition a fail-closed upstream currentness",
+      "provider": "PurchaseLimitEvaluationSourceFactory / default PurchaseLimitEvaluationCurrentnessPort",
+      "consumer": "purchasingApprovalCurrentnessServicesForScope + handleRevalidatePurchaseApproval",
+      "issue_branches": [
+        317,
+        323,
+        263,
+        329
+      ],
+      "status": "prověřeno",
+      "verification": "Factory.make při valid scope jen tvoří source service; snapshot lookup předchází external read. Default external ports unavailable jsou dokumentovaná boundary, ne nález absence implementace",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+        "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts"
+      ],
+      "limits": "Neprokázána live aktivace, nová request creation při default integrations ani Order runtime; future phase-two implementation mimo rozsah",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Purchasing Approval",
+      "contract": "accepted future dvoufázový Approval-to-Order handoff",
+      "provider": "future Purchasing Approval owner",
+      "#comment": "boundary only",
+      "consumer": "future #329/#330/#331",
+      "issue_branches": [
+        253,
+        317,
+        323,
+        329,
+        330,
+        331
+      ],
+      "status": "mimo rozsah",
+      "verification": "Fresh #323 uznává main schema a výslovně rozlišuje pre-Bundle a Attempt-bound fázi; roadmap/PARK zachovány. Chybějící dvoufázový runtime neoznačen jako finding",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "docs/contexts/commerce/CONTEXT.md"
+      ],
+      "limits": "Future PARK boundary pouze definována bez rozpracování",
+      "checked_no_findings": true
+    }
+  ],
+  "source_records": [
+    {
+      "path": "continuation-3/aci/issues-253-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/253/comments",
+      "fetched_at": "2026-10-13T13:28:22.691220+00:00",
+      "updated_at": [
+        "2026-10-07T08:32:33Z",
+        "2026-10-05T14:13:11Z"
+      ],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-253.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/253",
+      "fetched_at": "2026-10-13T13:28:22.690611+00:00",
+      "updated_at": "2026-10-07T08:32:33Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-317-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/317/comments",
+      "fetched_at": "2026-10-13T13:28:22.692117+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-317.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/317",
+      "fetched_at": "2026-10-13T13:28:22.691812+00:00",
+      "updated_at": "2026-10-06T10:12:50Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-319-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/319/comments",
+      "fetched_at": "2026-10-13T13:28:22.692791+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-319.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/319",
+      "fetched_at": "2026-10-13T13:28:22.692386+00:00",
+      "updated_at": "2026-10-01T08:45:47Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-322-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/322/comments",
+      "fetched_at": "2026-10-13T13:28:22.693408+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-322.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/322",
+      "fetched_at": "2026-10-13T13:28:22.693096+00:00",
+      "updated_at": "2026-10-01T08:45:59Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-323-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/323/comments",
+      "fetched_at": "2026-10-13T13:28:22.694128+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-323.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/323",
+      "fetched_at": "2026-10-13T13:28:22.693733+00:00",
+      "updated_at": "2026-10-06T10:12:54Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-345-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/345/comments",
+      "fetched_at": "2026-10-13T13:28:22.694823+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-345.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/345",
+      "fetched_at": "2026-10-13T13:28:22.694454+00:00",
+      "updated_at": "2026-10-01T08:46:07Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-618-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/618/comments",
+      "fetched_at": "2026-10-13T13:29:48.709489+00:00",
+      "updated_at": [
+        "2026-09-09T21:48:18Z",
+        "2026-09-13T15:00:37Z"
+      ],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/issues-870-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/870/comments",
+      "fetched_at": "2026-10-13T13:29:48.710753+00:00",
+      "updated_at": [
+        "2026-09-18T07:55:10Z",
+        "2026-09-17T23:31:44Z",
+        "2026-09-19T08:12:29Z",
+        "2026-09-18T09:35:23Z",
+        "2026-09-19T06:20:46Z"
+      ],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/pulls-618-comments.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618/comments",
+      "fetched_at": "2026-10-13T13:29:48.708563+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/pulls-618-reviews.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618/reviews",
+      "fetched_at": "2026-10-13T13:29:48.708816+00:00",
+      "updated_at": [],
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/pulls-618.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618",
+      "fetched_at": "2026-10-13T13:28:22.695113+00:00",
+      "updated_at": "2026-09-13T15:10:21Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/pulls-870.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/870",
+      "fetched_at": "2026-10-13T13:28:22.695580+00:00",
+      "updated_at": "2026-09-19T08:17:36Z",
+      "kind": "github_readonly"
+    },
+    {
+      "path": "continuation-3/aci/search-approval.json",
+      "url": "https://api.github.com/search/issues?q=repo%3ATechsioCZ%2Fontos%20approval",
+      "fetched_at": "2026-10-13T13:29:48.717947+00:00",
+      "updated_at": null,
+      "kind": "search"
+    },
+    {
+      "path": "continuation-3/aci/search-currentness.json",
+      "url": "https://api.github.com/search/issues?q=repo%3ATechsioCZ%2Fontos%20currentness",
+      "fetched_at": "2026-10-13T13:29:48.727137+00:00",
+      "updated_at": null,
+      "kind": "search"
+    }
+  ],
+  "tests": [
+    {
+      "status": "nespuštěno",
+      "reason": "Mise/dependencies a DB/provider izolace nejsou doloženy; pouze četba existing test source",
+      "examined": [
+        "app/verticals/commerce-customer-context/tests/unit/purchase-approval-currentness-persistence.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/purchasing-approval-action-evidence.test.ts"
+      ]
+    }
+  ],
+  "unresolved": [
+    "Live/stage aktivační stav a existence approved request records neověřeny.",
+    "Remediation existence mimo bounded GH search/relevantní PR sources neověřena."
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "candidate": "APRSEC-01",
+      "result": "Potvrzena deterministic shape neshoda; counterhypothesis factory.make unavailable zamítnuta pro valid scope, protože unavailable external read probíhá později. Universal live failure claim zamítnut."
+    }
+  ],
+  "assumptions": [
+    "Pinned SQL migrations popisují provider pro podmíněný scénář.",
+    "Scénář používá existující owner-held request a valid trusted Core vstup; netvrdí novou request creation ani live aktivaci."
+  ],
+  "changed_constants": [],
+  "read_scope": [
+    "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+    "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+    "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+    "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts",
+    "app/verticals/commerce-customer-context/src/actions/revalidate-purchase-approval.action.ts",
+    "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+    "app/verticals/commerce-customer-context/api/index.ts",
+    "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+    "app/packages/core-runtime/src/db/scoped-routine.ts",
+    "app/verticals/commerce-customer-context/shared/resources/purchase-approval-request.ts",
+    "app/verticals/commerce-customer-context/tests/unit/purchase-approval-currentness-persistence.test.ts",
+    "app/verticals/commerce-customer-context/tests/unit/purchasing-approval-action-evidence.test.ts",
+    "docs/contexts/commerce/CONTEXT.md",
+    "app/docs/architecture/DATA_ACCESS.md",
+    "docs/adr/0016-independently-deployable-microverticals.md",
+    "docs/adr/0019-explicit-action-authorization.md",
+    "CONTEXT-MAP.md",
+    "docs/adr/README.md",
+    "app/docs/architecture/ACTIONS.md",
+    "docs/adr/0004-postgres-canonical-neo4j-projection.md",
+    "/tmp/ontos-audit-zcm2o889/ontos/AGENTS.md",
+    "/tmp/ontos-audit-zcm2o889/ontos/app/AGENTS.md",
+    "/tmp/ontos-audit-zcm2o889/ontos/docs/README.md",
+    "/tmp/ontos-audit-zcm2o889/ontos/app/README.md"
+  ],
+  "dedup_sources": [
+    "continuation/final-comments-176.json",
+    "continuation/inventory-reservation.json",
+    "continuation/core-action-sources.json",
+    "continuation/payment-comments-1149.json",
+    "continuation/outbox-independent-evidence.json",
+    "continuation/inventory-decisive-source-text.json",
+    "continuation/payment-comments-1158.json",
+    "continuation/outbox-root-reviewed-candidate.json",
+    "continuation/payment-comments-1151.json",
+    "continuation/composition-latest-prs-current.json",
+    "continuation/inventory-comments-854.json",
+    "continuation/core-action-review.json",
+    "continuation/core-action-doc-candidate.json",
+    "continuation/payment-comments-1159.json",
+    "continuation/inventory-comments-847.json",
+    "continuation/payment-comments-1153.json",
+    "continuation/composition-action-doc-verdict.json",
+    "continuation/prs-recheck.json",
+    "continuation/inventory-comments-843.json",
+    "continuation/roadmap-comments-recheck.json",
+    "continuation/root-inventory-evidence-check.json",
+    "continuation/final-comments-374.json",
+    "continuation/inv-independent-pr889-comments.json",
+    "continuation/composition-tree-374-current.json",
+    "continuation/inventory-comments-849.json",
+    "continuation/inventory-comments-859.json",
+    "continuation/inventory-comments-840.json",
+    "continuation/payment-comments-1150.json",
+    "continuation/assigned-findings.json",
+    "continuation/final-comments-846.json",
+    "continuation/core-outbox.json",
+    "continuation/inventory-comments-848.json",
+    "continuation/payment-comments-1154.json",
+    "continuation/payment-evidence.json",
+    "continuation/root-fan-in.json",
+    "continuation/outbox-independent-sources.json",
+    "continuation/summary.json",
+    "continuation/payment-comments-1155.json",
+    "continuation/inventory-comments-842.json",
+    "continuation/inventory-comments-846.json",
+    "continuation/inventory-release-independent.json",
+    "continuation/inventory-comments-839.json",
+    "continuation/inventory-code-evidence.json",
+    "continuation/payment-comments-1157.json",
+    "continuation/composition-comments-1074-current.json",
+    "continuation/inv-independent-issue846-current.json",
+    "continuation/plan.json",
+    "continuation/inventory-reviewed-source-snapshots.json",
+    "continuation/composition-comments-1094-current.json",
+    "continuation/inventory-comments-850.json",
+    "continuation/inventory-release-independent-search.json",
+    "continuation/composition-comments-374-current.json",
+    "continuation/issues-recheck.json",
+    "continuation/payment-comments-1147.json",
+    "continuation/accepted-code-snapshots.json",
+    "continuation/composition-source-snapshot.json",
+    "continuation/outbox-independent.json",
+    "continuation/inventory-protection-replay-independent.json",
+    "continuation/inventory-comments-844.json",
+    "continuation/final-comments-845.json",
+    "continuation/inv-independent-pr889-reviews.json",
+    "continuation/payment-adapter.json",
+    "continuation/payment-comments-1148.json",
+    "continuation/inventory-comments-841.json",
+    "continuation/final-source-recheck.json",
+    "continuation/inventory-comments-882.json",
+    "continuation/inventory-issue-bodies.json",
+    "continuation/inventory-comments-845.json",
+    "continuation/payment-comments-1152.json",
+    "continuation/outbox-independent-comments-176.json",
+    "continuation/composition-authority.json",
+    "continuation/payment-source-records.json",
+    "continuation/temporal-baseline.json",
+    "continuation/composition-comments-368-current.json",
+    "continuation/inventory-pr889-current.json",
+    "continuation/payment-comments-1156.json",
+    "continuation-2/admitted-records.json",
+    "continuation-2/root-quote-comments-783.json",
+    "continuation-2/fee-time-independent.json",
+    "continuation-2/catalog-selection-handoffs.json",
+    "continuation-2/party-match-independent.json",
+    "continuation-2/availability-decision.json",
+    "continuation-2/root-quote-comments-788.json",
+    "continuation-2/root-progress.json",
+    "continuation-2/downstream-handoffs.json",
+    "continuation-2/normalization-contract.json",
+    "continuation-2/catalog-component-independent.json",
+    "continuation-2/artifact-validation.json",
+    "continuation-2/root-quotation-code-snapshots.json",
+    "continuation-2/authorization-lifecycle.json",
+    "continuation-2/root-quote-comments-807.json",
+    "continuation-2/root-quote-comments-795.json",
+    "continuation-2/root-quote-comments-782.json",
+    "continuation-2/assortment-decision.json",
+    "continuation-2/temporal-start.json",
+    "continuation-2/issues-start.json",
+    "continuation-2/root-quote-comments-785.json",
+    "continuation-2/root-quotation-guarantees.json",
+    "continuation-2/code-line-range-validation.json",
+    "continuation-2/root-quote-issues.json",
+    "continuation-2/approval-expiry-independent.json",
+    "continuation-2/availability-decision-evidence.json",
+    "continuation-2/tax-commercial-handoffs.json",
+    "continuation-2/fan-in-progress.json",
+    "continuation-2/admission-draft-review.json",
+    "continuation-2/availability-decision-search-scope.json",
+    "continuation-2/auth-session-recovery.json",
+    "continuation-2/promotion-basis-independent.json",
+    "continuation-2/root-snapshot-validation.json",
+    "continuation-2/legal-entity-independent.json",
+    "continuation-2/summary.json",
+    "continuation-2/root-quote-comments-789.json",
+    "continuation-2/party-guest-independent.json",
+    "continuation-2/party-guest.json",
+    "continuation-2/permission-preflight-independent.json",
+    "continuation-2/tax-breakdown-independent.json",
+    "continuation-2/pricing-calculation.json",
+    "continuation-2/party-correction-root-independent.json",
+    "continuation-2/party-identity.json",
+    "continuation-2/admitted-code-snapshots.json",
+    "continuation-2/plan.json",
+    "continuation-2/root-quote-comments-797.json",
+    "continuation-2/root-quote-comments-809.json",
+    "continuation-2/commerce-policy-lifecycle.json",
+    "continuation-2/authorization-lifecycle-evidence.json",
+    "continuation-2/downstream-evidence.json",
+    "continuation-2/root-quote-comments-784.json",
+    "continuation-2/symmy-handoffs.json",
+    "continuation-2/downstream-validation.json",
+    "continuation-2/root-quote-comments-802.json",
+    "continuation-2/prs-start.json",
+    "continuation-2/qa-resolution.json",
+    "continuation-2/source-registry-path-validation.json",
+    "continuation-2/migration-written-handoffs.json",
+    "continuation-2/assortment-evidence.json",
+    "continuation-2/phase2-admission-qa.json",
+    "continuation-2/promotion-handoffs.json",
+    "continuation-2/availability-unusable-independent.json",
+    "continuation-2/price-group-future-independent.json",
+    "findings.json",
+    "coverage.json"
+  ],
+  "tree_evidence": {
+    "source": "sources/tree-317.json",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/317/sub_issues",
+    "fetched_at": "2026-10-13T10:51:56.009865+00:00",
+    "actual_children": [
+      320,
+      323,
+      318,
+      322,
+      345,
+      321,
+      319
+    ],
+    "note": "Cross refs #263/#329 nejsou REST root children."
+  }
+}

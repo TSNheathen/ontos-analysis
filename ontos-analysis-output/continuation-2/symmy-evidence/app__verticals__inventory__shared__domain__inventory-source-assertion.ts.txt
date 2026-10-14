@@ -1,0 +1,206 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/inventory/shared/domain/inventory-source-assertion.ts
+
+00001 import type { Effect as EffectType, Option } from 'effect';
+00002 import { DateTime, Schema } from 'effect';
+00003 
+00004 import { CustomerConfigurationIdSchema } from '../inventory-launch-scope.ts';
+00005 import { ExternalStockCorrelationRefSchema } from '../resources/external-stock-correlation.ts';
+00006 import { StockItemRefSchema } from '../resources/stock-item.ts';
+00007 import { StockLocationRefSchema } from '../resources/stock-location.ts';
+00008 import { StockPositionRefSchema } from '../resources/stock-position.ts';
+00009 import { ExternalStockKeySchema, InventoryBackendOriginSchema } from './external-stock-correlation.ts';
+00010 import { InventoryBackendConfigurationSchema } from './inventory-backend-configuration.ts';
+00011 import { PhysicalStockEffectIdSchema } from './physical-stock-effect.ts';
+00012 import { StockQuantitySchema } from './stock-position.ts';
+00013 import type { InventorySourceAssertionRejected } from './inventory-source-assertion-rejected.ts';
+00014 import type { InventorySourceAssertionUnavailable } from './inventory-source-assertion-unavailable.ts';
+00015 
+00016 const boundedText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(300));
+00017 const instant = Schema.toEncoded(Schema.DateTimeUtcFromString);
+00018 const uuid = Schema.String.check(Schema.isUUID());
+00019 
+00020 export const InventorySourceAssertionIdSchema = uuid.pipe(Schema.brand('InventorySourceAssertionId'));
+00021 export type InventorySourceAssertionId = typeof InventorySourceAssertionIdSchema.Type;
+00022 
+00023 export const sourceAssertionBusinessTimeAtOrAfterSelection = (
+00024   businessObservedAt: string,
+00025   selectedAt: string,
+00026 ): boolean =>
+00027   DateTime.toEpochMillis(DateTime.makeUnsafe(businessObservedAt)) >=
+00028   DateTime.toEpochMillis(DateTime.makeUnsafe(selectedAt));
+00029 
+00030 export const SourceRevisionOrderingEvidenceSchema = Schema.TaggedStruct('SOURCE_REVISION', {
+00031   revision: boundedText,
+00032 });
+00033 export const OwnerOrderKeyEvidenceSchema = Schema.TaggedStruct('OWNER_ORDER_KEY', { key: boundedText });
+00034 export const InventorySourceOrderingEvidenceSchema = Schema.Union([
+00035   SourceRevisionOrderingEvidenceSchema,
+00036   OwnerOrderKeyEvidenceSchema,
+00037 ]);
+00038 export type InventorySourceOrderingEvidence = typeof InventorySourceOrderingEvidenceSchema.Type;
+00039 
+00040 export const SourceCoverageRelationSchema = Schema.Literals(['INCLUDES', 'EXCLUDES', 'PREDATES', 'UNKNOWN']);
+00041 
+00042 /** Owner evidence binds one assertion to one already-known authoritative physical effect. */
+00043 export const SourceCoverageEvidenceSchema = Schema.Struct({
+00044   assertionId: InventorySourceAssertionIdSchema,
+00045   effectId: PhysicalStockEffectIdSchema,
+00046   ownerEvidenceRef: boundedText,
+00047   relation: SourceCoverageRelationSchema,
+00048 });
+00049 export type SourceCoverageEvidence = typeof SourceCoverageEvidenceSchema.Type;
+00050 
+00051 const sourceAssertionCommon = {
+00052   assertionId: InventorySourceAssertionIdSchema,
+00053   businessObservedAt: instant,
+00054   coverage: Schema.Array(SourceCoverageEvidenceSchema),
+00055   customerConfigurationId: CustomerConfigurationIdSchema,
+00056   factMeaning: Schema.Literal('ABSOLUTE_PHYSICAL_ON_HAND'),
+00057   issuer: InventoryBackendOriginSchema,
+00058   itemExternalKey: ExternalStockKeySchema,
+00059   locationExternalKey: ExternalStockKeySchema,
+00060   orderingEvidence: InventorySourceOrderingEvidenceSchema,
+00061   ownerEvidenceRef: boundedText,
+00062   positionRef: StockPositionRefSchema,
+00063   quantity: StockQuantitySchema,
+00064   receivedAt: instant,
+00065   sourceReference: boundedText,
+00066 } as const;
+00067 
+00068 const proposalInvariant = (proposal: {
+00069   readonly assertionId: InventorySourceAssertionId;
+00070   readonly coverage: readonly SourceCoverageEvidence[];
+00071   readonly customerConfigurationId: string;
+00072   readonly issuer: { readonly backendId: string; readonly backendKind: string };
+00073   readonly itemExternalKey: typeof ExternalStockKeySchema.Type;
+00074   readonly locationExternalKey: typeof ExternalStockKeySchema.Type;
+00075   readonly positionRef: typeof StockPositionRefSchema.Type;
+00076   readonly quantity: typeof StockQuantitySchema.Type;
+00077 }): string | undefined => {
+00078   if (proposal.issuer.backendKind !== 'external_business_system') {
+00079     return 'Inventory Source Assertions must retain an External Business System issuer';
+00080   }
+00081   if (
+00082     proposal.itemExternalKey.identifierKind !== 'ITEM' ||
+00083     proposal.locationExternalKey.identifierKind !== 'LOCATION'
+00084   ) {
+00085     return 'Source assertion correlations must use exact Item and Location identifier kinds';
+00086   }
+00087   const keys = [proposal.itemExternalKey, proposal.locationExternalKey];
+00088   if (
+00089     keys.some(
+00090       (key) =>
+00091         key.tenantId !== proposal.positionRef.tenantId ||
+00092         key.tenantId !== proposal.quantity.unitRef.tenantId ||
+00093         key.customerConfigurationId !== proposal.customerConfigurationId ||
+00094         key.issuer.backendId !== proposal.issuer.backendId ||
+00095         key.issuer.backendKind !== proposal.issuer.backendKind,
+00096     )
+00097   ) {
+00098     return 'Source assertion issuer, Customer Configuration, Position, Unit, and correlation keys must share one exact scope';
+00099   }
+00100   let coverageError: string | undefined;
+00101   if (proposal.coverage.some((coverage) => coverage.assertionId !== proposal.assertionId)) {
+00102     coverageError = 'Source Coverage Evidence must bind the exact source assertion identity';
+00103   } else if (new Set(proposal.coverage.map(({ effectId }) => effectId)).size !== proposal.coverage.length) {
+00104     coverageError = 'Source Coverage Evidence must be unique for each exact physical effect';
+00105   }
+00106   return coverageError;
+00107 };
+00108 
+00109 export const InventorySourceAssertionProposalSchema = Schema.Struct(sourceAssertionCommon).check(
+00110   Schema.makeFilter(proposalInvariant),
+00111 );
+00112 export type InventorySourceAssertionProposal = typeof InventorySourceAssertionProposalSchema.Type;
+00113 
+00114 export const InventorySourceAssertionSchema = Schema.Struct({
+00115   ...sourceAssertionCommon,
+00116   authorityConfiguration: InventoryBackendConfigurationSchema,
+00117   issuerAuthority: Schema.Literals(['SELECTED_BACKEND', 'HISTORICAL_PRE_CUTOVER_ISSUER']),
+00118   itemCorrelationRef: ExternalStockCorrelationRefSchema,
+00119   locationCorrelationRef: ExternalStockCorrelationRefSchema,
+00120   stockItemRef: StockItemRefSchema,
+00121   stockLocationRef: StockLocationRefSchema,
+00122 }).check(
+00123   Schema.makeFilter((assertion) => {
+00124     const proposalError = proposalInvariant(assertion);
+00125     if (proposalError !== undefined) {
+00126       return proposalError;
+00127     }
+00128     if (
+00129       assertion.authorityConfiguration.tenantId !== assertion.positionRef.tenantId ||
+00130       assertion.authorityConfiguration.customerConfigurationId !== assertion.customerConfigurationId
+00131     ) {
+00132       return 'Source assertion authority configuration must belong to the exact Tenant and Customer Configuration';
+00133     }
+00134     const selectedIssuer =
+00135       assertion.authorityConfiguration.selection.backend === assertion.issuer.backendKind &&
+00136       assertion.authorityConfiguration.selection.backendId === assertion.issuer.backendId &&
+00137       sourceAssertionBusinessTimeAtOrAfterSelection(
+00138         assertion.businessObservedAt,
+00139         assertion.authorityConfiguration.selectedAt,
+00140       );
+00141     if (
+00142       (assertion.issuerAuthority === 'SELECTED_BACKEND' && !selectedIssuer) ||
+00143       (assertion.issuerAuthority === 'HISTORICAL_PRE_CUTOVER_ISSUER' && selectedIssuer)
+00144     ) {
+00145       return 'Source assertion issuer authority must match the evaluated backend configuration evidence';
+00146     }
+00147     const { tenantId } = assertion.positionRef;
+00148     return assertion.itemCorrelationRef.tenantId === tenantId &&
+00149       assertion.locationCorrelationRef.tenantId === tenantId &&
+00150       assertion.stockItemRef.tenantId === tenantId &&
+00151       assertion.stockLocationRef.tenantId === tenantId
+00152       ? undefined
+00153       : 'Resolved assertion correlations and stock scope must share one Tenant';
+00154   }),
+00155 );
+00156 export type InventorySourceAssertion = typeof InventorySourceAssertionSchema.Type;
+00157 
+00158 const evaluationCommon = {
+00159   assertion: InventorySourceAssertionSchema,
+00160   postEffectOnHand: Schema.toEncoded(Schema.OptionFromNullOr(StockQuantitySchema)),
+00161   reconciliationRequired: Schema.Boolean,
+00162 } as const;
+00163 
+00164 export const DeterminateInventorySourceAssertionEvaluationSchema = Schema.TaggedStruct('DETERMINATE', {
+00165   ...evaluationCommon,
+00166   postEffectOnHand: StockQuantitySchema,
+00167   reconciliationRequired: Schema.Literal(false),
+00168 });
+00169 export const HistoricalInventorySourceAssertionEvaluationSchema = Schema.TaggedStruct('HISTORICAL', {
+00170   ...evaluationCommon,
+00171   postEffectOnHand: Schema.Null,
+00172   reason: Schema.Literals(['ISSUER_OUTSIDE_SELECTED_BACKEND', 'MATERIAL_EFFECT_EXCLUDED_OR_PREDATED']),
+00173   reconciliationRequired: Schema.Literal(false),
+00174 });
+00175 export const IndeterminateInventorySourceAssertionEvaluationSchema = Schema.TaggedStruct('INDETERMINATE', {
+00176   ...evaluationCommon,
+00177   materialEffectIds: Schema.Array(PhysicalStockEffectIdSchema),
+00178   postEffectOnHand: Schema.Null,
+00179   reason: Schema.Literals(['MATERIAL_EFFECT_COVERAGE_MISSING', 'MATERIAL_EFFECT_COVERAGE_UNKNOWN']),
+00180   reconciliationRequired: Schema.Literal(true),
+00181 });
+00182 export const InventorySourceAssertionEvaluationSchema = Schema.Union([
+00183   DeterminateInventorySourceAssertionEvaluationSchema,
+00184   HistoricalInventorySourceAssertionEvaluationSchema,
+00185   IndeterminateInventorySourceAssertionEvaluationSchema,
+00186 ]);
+00187 export type InventorySourceAssertionEvaluation = typeof InventorySourceAssertionEvaluationSchema.Type;
+00188 
+00189 export type InventorySourceAssertionPersistenceError =
+00190   | InventorySourceAssertionRejected
+00191   | InventorySourceAssertionUnavailable;
+00192 
+00193 export interface InventorySourceAssertionPersistence {
+00194   readonly append: (
+00195     assertion: InventorySourceAssertion,
+00196   ) => EffectType.Effect<InventorySourceAssertion, InventorySourceAssertionPersistenceError>;
+00197   readonly findById: (
+00198     assertionId: InventorySourceAssertionId,
+00199   ) => EffectType.Effect<Option.Option<InventorySourceAssertion>, InventorySourceAssertionPersistenceError>;
+00200 }
+00201 
+00202 export { InventorySourceAssertionRejected } from './inventory-source-assertion-rejected.ts';
+00203 export { InventorySourceAssertionUnavailable } from './inventory-source-assertion-unavailable.ts';

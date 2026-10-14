@@ -1,0 +1,306 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/tests/unit/assortment-owner-currentness-v1.test.ts
+1: import { DateTime, Effect, Option, Schema } from 'effect';
+2: import { expect, it } from 'effect-rstest';
+3: 
+4: import {
+5:   AssortmentProductClassificationV1RequestSchema,
+6:   AssortmentProductClassificationV1ResponseSchema,
+7: } from '../../shared/apis/assortment-product-classification-v1.ts';
+8: import type { AssortmentProductClassificationFactsV1Schema } from '../../shared/apis/assortment-product-classification-v1.ts';
+9: import {
+10:   AssortmentSetCompositionV1RequestSchema,
+11:   AssortmentSetCompositionV1ResponseSchema,
+12: } from '../../shared/apis/assortment-set-composition-v1.ts';
+13: import { AssortmentSelectionAssessmentV1RequestSchema } from '../../shared/apis/assortment-selection-assessment-v1.ts';
+14: import { CatalogSelectionSchema } from '../../shared/domain/catalog-selection-evidence.ts';
+15: import { SetCompositionRevisionSchema } from '../../shared/domain/set-composition.ts';
+16: import { CategoryPersistenceUnavailable } from '../../src/persistence/category-persistence.ts';
+17: import type { AssortmentProductClassificationV1Source } from '../../src/persistence/assortment-product-classification-v1.ts';
+18: import { observeOrVerifyAssortmentProductClassificationV1 } from '../../src/persistence/assortment-product-classification-v1.ts';
+19: import type { AssortmentSetCompositionV1Source } from '../../src/persistence/assortment-set-composition-v1.ts';
+20: import { observeOrVerifyAssortmentSetCompositionV1 } from '../../src/persistence/assortment-set-composition-v1.ts';
+21: import { SetCompositionPersistenceUnavailable } from '../../src/persistence/set-composition-persistence.ts';
+22: 
+23: const tenantId = '11111111-1111-4111-8111-111111111111';
+24: const id = (tail: string) => `00000000-0000-4000-8000-${tail.padStart(12, '0')}`;
+25: const productRef = {
+26:   moduleId: 'commerce.catalog',
+27:   resourceId: id('1'),
+28:   resourceType: 'commerce.catalog.product',
+29:   tenantId,
+30: } as const;
+31: const variantRef = {
+32:   moduleId: 'commerce.catalog',
+33:   resourceId: id('2'),
+34:   resourceType: 'commerce.catalog.variant',
+35:   tenantId,
+36: } as const;
+37: const compositionRef = {
+38:   moduleId: 'commerce.catalog',
+39:   resourceId: id('3'),
+40:   resourceType: 'commerce.catalog.set-composition',
+41:   tenantId,
+42: } as const;
+43: const unitRef = {
+44:   moduleId: 'commerce.catalog',
+45:   resourceId: id('4'),
+46:   resourceType: 'commerce.catalog.product-unit',
+47:   tenantId,
+48: } as const;
+49: const selection = Schema.decodeUnknownSync(CatalogSelectionSchema)({ productRef, variantRef });
+50: const firstComponentSelection = Schema.decodeUnknownSync(CatalogSelectionSchema)({
+51:   productRef: { ...productRef, resourceId: id('10') },
+52:   variantRef: { ...variantRef, resourceId: id('11') },
+53: });
+54: const secondComponentSelection = Schema.decodeUnknownSync(CatalogSelectionSchema)({
+55:   productRef: { ...productRef, resourceId: id('12') },
+56:   variantRef: { ...variantRef, resourceId: id('13') },
+57: });
+58: const composition = (
+59:   revision: number,
+60:   components: readonly unknown[] = [
+61:     {
+62:       componentId: id('20'),
+63:       quantity: { amount: '1', unitRef },
+64:       selection: firstComponentSelection,
+65:     },
+66:     {
+67:       componentId: id('21'),
+68:       quantity: { amount: '2', unitRef },
+69:       selection: secondComponentSelection,
+70:     },
+71:   ],
+72: ) => {
+73:   const base = {
+74:     components,
+75:     productRef,
+76:     provenance: {
+77:       changeKind: revision === 1 ? 'INITIAL' : 'MATERIAL_CHANGE',
+78:       evidenceRefs: ['record:composition'],
+79:       reason: 'Recorded Set composition',
+80:     },
+81:     reference: { resourceRef: compositionRef, revision },
+82:     variantRef,
+83:   };
+84:   const revisionInput =
+85:     revision === 1 ? base : { ...base, predecessor: { resourceRef: compositionRef, revision: revision - 1 } };
+86:   return Schema.decodeUnknownSync(SetCompositionRevisionSchema)(revisionInput);
+87: };
+88: 
+89: const categoryRef = {
+90:   moduleId: 'commerce.catalog',
+91:   resourceId: id('30'),
+92:   resourceType: 'commerce.catalog.product-category',
+93:   tenantId,
+94: } as const;
+95: const effectiveAt = DateTime.fromDateUnsafe(new Date('2026-09-28T12:00:00.000Z'));
+96: const laterEffectiveAt = DateTime.fromDateUnsafe(new Date('2026-09-28T13:00:00.000Z'));
+97: 
+98: it.effect('proves an exact Set component revision and returns STALE after composition replacement', () =>
+99:   Effect.gen(function* setCompositionReplacement() {
+100:     interface MockCurrentComposition {
+101:       currentRevision: number;
+102:       effectiveFrom: Date;
+103:       revision: typeof SetCompositionRevisionSchema.Type;
+104:     }
+105:     const current: MockCurrentComposition = {
+106:       currentRevision: 1,
+107:       effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+108:       revision: composition(1),
+109:     };
+110:     const source: AssortmentSetCompositionV1Source = {
+111:       observe: () => Effect.succeed(Option.some(current)),
+112:     };
+113:     const observed = yield* observeOrVerifyAssortmentSetCompositionV1(
+114:       { compositionRef, effectiveAt, operation: 'OBSERVE', productRef, variantRef },
+115:       tenantId,
+116:       source,
+117:     );
+118:     expect(observed).toMatchObject({
+119:       observation: {
+120:         completeness: {
+121:           ownerRevision: 'current:1;composition:1',
+122:           scope: { kind: 'EXACT_PREDICATE' },
+123:         },
+124:         composition: { components: [{ componentId: id('20') }, { componentId: id('21') }], reference: { revision: 1 } },
+125:       },
+126:       operation: 'OBSERVE',
+127:     });
+128:     expect(() => Schema.encodeSync(AssortmentSetCompositionV1ResponseSchema)(observed)).not.toThrow();
+129: 
+130:     if (observed.operation !== 'OBSERVE') {
+131:       throw new Error('Expected initial Set observation');
+132:     }
+133:     const originalObservation = observed.observation;
+134:     const unchanged = yield* observeOrVerifyAssortmentSetCompositionV1(
+135:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+136:       tenantId,
+137:       source,
+138:     );
+139:     expect(unchanged).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'CURRENT' });
+140:     const wrongTime = yield* observeOrVerifyAssortmentSetCompositionV1(
+141:       { effectiveAt: laterEffectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+142:       tenantId,
+143:       source,
+144:     );
+145:     expect(wrongTime).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'STALE' });
+146: 
+147:     current.currentRevision = 2;
+148:     const originalComponents = composition(1).components;
+149:     const reorderedComponents: (typeof originalComponents)[number][] = [];
+150:     for (const component of originalComponents) {
+151:       reorderedComponents.unshift(component);
+152:     }
+153:     current.revision = composition(2, reorderedComponents);
+154:     const reorderedRevision = yield* observeOrVerifyAssortmentSetCompositionV1(
+155:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+156:       tenantId,
+157:       source,
+158:     );
+159:     expect(reorderedRevision).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'STALE' });
+160: 
+161:     current.currentRevision = 3;
+162:     current.revision = composition(3, [
+163:       ...composition(1).components,
+164:       {
+165:         componentId: id('22'),
+166:         quantity: { amount: '1', unitRef },
+167:         selection: firstComponentSelection,
+168:       },
+169:     ]);
+170:     const stale = yield* observeOrVerifyAssortmentSetCompositionV1(
+171:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+172:       tenantId,
+173:       source,
+174:     );
+175:     expect(stale).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'STALE' });
+176: 
+177:     const unavailableSource: AssortmentSetCompositionV1Source = {
+178:       observe: () =>
+179:         Effect.fail(
+180:           new SetCompositionPersistenceUnavailable({
+181:             code: 'set_composition_persistence_unavailable',
+182:             reason: 'Owner completeness fence unavailable',
+183:           }),
+184:         ),
+185:     };
+186:     const unavailable = yield* observeOrVerifyAssortmentSetCompositionV1(
+187:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+188:       tenantId,
+189:       unavailableSource,
+190:     );
+191:     expect(unavailable).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'UNAVAILABLE' });
+192:   }),
+193: );
+194: 
+195: it.effect('proves an empty classification set and detects a later matching assignment', () =>
+196:   Effect.gen(function* classificationInsertion() {
+197:     let current: typeof AssortmentProductClassificationFactsV1Schema.Type = {
+198:       ancestors: [],
+199:       directCategories: [],
+200:       revision: { assignments: 0, hierarchy: 0 },
+201:     };
+202:     const source: AssortmentProductClassificationV1Source = {
+203:       read: () => Effect.succeed(Option.some(current)),
+204:     };
+205:     const observed = yield* observeOrVerifyAssortmentProductClassificationV1(
+206:       { effectiveAt, operation: 'OBSERVE', productRef },
+207:       tenantId,
+208:       source,
+209:     );
+210:     expect(observed).toMatchObject({
+211:       observation: {
+212:         completeness: {
+213:           ownerRevision: 'assignments:0;hierarchy:0',
+214:           scope: {
+215:             declaredScopeRef: `tenant-category-classification:${tenantId}`,
+216:             kind: 'SAFELY_BROADER_SCOPE',
+217:           },
+218:         },
+219:         facts: { ancestors: [], directCategories: [], revision: { assignments: 0, hierarchy: 0 } },
+220:       },
+221:       operation: 'OBSERVE',
+222:     });
+223:     expect(() => Schema.encodeSync(AssortmentProductClassificationV1ResponseSchema)(observed)).not.toThrow();
+224:     if (observed.operation !== 'OBSERVE') {
+225:       throw new Error('Expected empty Product classification observation');
+226:     }
+227:     const originalObservation = observed.observation;
+228:     const unchanged = yield* observeOrVerifyAssortmentProductClassificationV1(
+229:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+230:       tenantId,
+231:       source,
+232:     );
+233:     expect(unchanged).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'CURRENT' });
+234:     const wrongTime = yield* observeOrVerifyAssortmentProductClassificationV1(
+235:       { effectiveAt: laterEffectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+236:       tenantId,
+237:       source,
+238:     );
+239:     expect(wrongTime).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'STALE' });
+240: 
+241:     current = {
+242:       ...current,
+243:       directCategories: [categoryRef],
+244:       revision: { assignments: 1, hierarchy: 0 },
+245:     };
+246:     const stale = yield* observeOrVerifyAssortmentProductClassificationV1(
+247:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+248:       tenantId,
+249:       source,
+250:     );
+251:     expect(stale).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'STALE' });
+252: 
+253:     const unavailableSource: AssortmentProductClassificationV1Source = {
+254:       read: () =>
+255:         Effect.fail(
+256:           new CategoryPersistenceUnavailable({
+257:             code: 'category_persistence_unavailable',
+258:             reason: 'Owner completeness fence unavailable',
+259:           }),
+260:         ),
+261:     };
+262:     const unavailable = yield* observeOrVerifyAssortmentProductClassificationV1(
+263:       { effectiveAt, observation: originalObservation, operation: 'VERIFY_CURRENT' },
+264:       tenantId,
+265:       unavailableSource,
+266:     );
+267:     expect(unavailable).toMatchObject({ operation: 'VERIFY_CURRENT', status: 'UNAVAILABLE' });
+268:   }),
+269: );
+270: 
+271: it.effect('publishes all three Catalog owner contracts through the deployed client barrel', () =>
+272:   Effect.gen(function* publicClients() {
+273:     const client = yield* Effect.promise(() => import('@app/catalog/api/client'));
+274:     expect(client.executeAssortmentSelectionAssessmentV1).toBeTypeOf('function');
+275:     expect(client.executeAssortmentSetCompositionV1).toBeTypeOf('function');
+276:     expect(client.executeAssortmentProductClassificationV1).toBeTypeOf('function');
+277:   }),
+278: );
+279: 
+280: it('requires the published single-payload request envelope for each discriminated owner operation', () => {
+281:   const classificationRequest = {
+282:     request: { effectiveAt: '2026-09-28T12:00:00.000Z', operation: 'OBSERVE', productRef },
+283:   };
+284:   const setCompositionRequest = {
+285:     request: {
+286:       compositionRef,
+287:       effectiveAt: '2026-09-28T12:00:00.000Z',
+288:       operation: 'OBSERVE',
+289:       productRef,
+290:       variantRef,
+291:     },
+292:   };
+293:   const selectionAssessmentRequest = { request: { operation: 'ASSESS', selection } };
+294:   expect(() =>
+295:     Schema.decodeUnknownSync(AssortmentProductClassificationV1RequestSchema)(classificationRequest),
+296:   ).not.toThrow();
+297:   expect(() => Schema.decodeUnknownSync(AssortmentSetCompositionV1RequestSchema)(setCompositionRequest)).not.toThrow();
+298:   expect(() =>
+299:     Schema.decodeUnknownSync(AssortmentSelectionAssessmentV1RequestSchema)(selectionAssessmentRequest),
+300:   ).not.toThrow();
+301:   expect(() =>
+302:     Schema.decodeUnknownSync(AssortmentProductClassificationV1RequestSchema)(classificationRequest.request),
+303:   ).toThrow();
+304: });

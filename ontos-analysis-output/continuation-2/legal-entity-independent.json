@@ -1,0 +1,436 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "completed_at": "2026-10-13T12:39:07.389282+00:00",
+  "task": "Nezávislé ověření legal-entity fallback",
+  "verdict": "ambiguous",
+  "findings": [
+    {
+      "candidate_id": "LE-INDEPENDENT-DOC-01",
+      "title": "Pravidlo fail-closed pro uloženou Legal Entity je v rozporu s historicky schváleným singleton auto-selection",
+      "summary": "Automatické nahrazení neplatného nenulového saved ID jinou jedinou autorizovanou entitou je staticky potvrzené. Není doloženo, že jde o nechtěný runtime defect: původní specifikace singleton auto-select výslovně povoluje, ale současný implementační dokument bez výjimky tvrdí fail-closed stale selections.",
+      "type": "potvrzený dokumentační/kontraktní rozpor; původní runtime-defect kandidát ambiguous",
+      "scope": {
+        "domains": [
+          "Shell staff Authentication",
+          "Core Legal Entity context",
+          "MicroVertical gateway identity"
+        ],
+        "provider": "app/apps/shell-super-app/api/auth/legal-entity-selection.ts",
+        "consumer": [
+          "app/apps/shell-super-app/api/auth/service.ts",
+          "app/apps/shell-super-app/api/index.ts",
+          "app/packages/shared-contracts/src/operation-gateway.ts",
+          "app/packages/core-runtime/src/operations/context.ts"
+        ],
+        "issues": [
+          94
+        ],
+        "issue_relation": "#94 je samostatné reconcile rozhodnutí Tenant selection; není LE singleton leaf ani prokázaný child #253. PR #138/#310 jsou provenance cross refs, ne children."
+      },
+      "history": "Completed Shell spec L132/L161/L324 stanovuje auto-selection jediného authorized entity a výslovně zakazuje fallback jen při několika volbách. Done isolation spec L292 zachovává one/many/zero chování. git log -S + show původního 3979b2dcd potvrzuje, že singleton fallback i „newly denied selections fail closed“ prose existovaly od téhož počátečního commitu (2026-08-07). Není tedy doložena pozdější scoped změna/supersession. #94 a rozhodující comment 5453265141 řeší přesnou Tenant selection a Tenant switch LE clearing, ne zákaz singleton LE fallback. Issue state closed/labels status:now nevypovídají o úplnosti LE contractu.",
+      "conflicting_assertions": [
+        {
+          "authority": "current implementation owner dle docs/README.md",
+          "path": "app/docs/architecture/MICROVERTICALS.md",
+          "lines": "107",
+          "quote": "Tenant changes clear the legal entity; stale, cross-tenant, inactive, or newly denied selections fail closed."
+        },
+        {
+          "authority": "historická completed specification, pouze provenance",
+          "path": "app/specs/feature-complete-shell-runtime-composition.md",
+          "lines": "161",
+          "quote": "Clear/reject stale selections without silently selecting a different entity when several choices exist."
+        },
+        {
+          "authority": "historická completed clarification",
+          "path": "app/specs/feature-complete-shell-runtime-composition.md",
+          "lines": "324",
+          "quote": "The conservative default is to auto-select when exactly one entity is available and require selection when several are available without a valid saved value."
+        },
+        {
+          "authority": "Accepted ADR-0014, scope je Tenant nikoli LE",
+          "path": "docs/adr/0014-authenticated-principal-session.md",
+          "lines": "7",
+          "quote": "an invalid non-null selection fails closed without falling back to another Tenant."
+        }
+      ],
+      "evidence": [
+        {
+          "path": "app/apps/shell-super-app/api/auth/legal-entity-selection.ts",
+          "symbol": "resolveAuthorizedLegalEntities",
+          "lines": "34-75",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/legal-entity-selection.ts#L34-L75",
+          "quote": "34: export const resolveAuthorizedLegalEntities = Effect.fn('LegalEntitySelection.resolveAuthorizedLegalEntities')(\n35:   function* resolveAuthorizedLegalEntitiesEffect(input: {\n36:     readonly principalId: string;\n37:     readonly savedLegalEntityId?: string;\n38:     readonly tenantId: string;\n39:   }): Effect.fn.Return<\n40:     LegalEntitySelectionResolution,\n41:     LegalEntitySelectionUnavailableError,\n42:     ContextAccess | LegalEntityContext\n43:   > {\n44:     const legalEntityContext = yield* LegalEntityContext;\n45:     const contextAccess = yield* ContextAccess;\n46:     const candidates = yield* legalEntityContext\n47:       .listActiveForTenant(input.tenantId)\n48:       .pipe(Effect.mapError((failureCause) => new LegalEntitySelectionUnavailableErrorValue({ failureCause })));\n49:     const decisions = yield* contextAccess.legalEntities({\n50:       legalEntityIds: candidates.map(({ legalEntityId }) => legalEntityId),\n51:       principalId: input.principalId,\n52:       tenantId: input.tenantId,\n53:     });\n54:     if (decisions.length !== candidates.length || decisions.some(({ decision }) => decision === 'unavailable')) {\n55:       return yield* new LegalEntitySelectionUnavailableErrorValue();\n56:     }\n57:     const byId = new Map(candidates.map((candidate) => [candidate.legalEntityId, candidate]));\n58:     const available = decisions.flatMap(({ decision, key }) => {\n59:       const candidate = byId.get(key);\n60:       return decision === 'allowed' && candidate !== undefined ? [candidate] : [];\n61:     });\n62:     if (available.length === 0) {\n63:       return { available: [], state: 'access_blocked' } as const;\n64:     }\n65:     const saved =\n66:       input.savedLegalEntityId === undefined\n67:         ? undefined\n68:         : available.find(({ legalEntityId }) => legalEntityId === input.savedLegalEntityId);\n69:     if (saved !== undefined) {\n70:       return { available, selected: saved, state: 'selected' } as const;\n71:     }\n72:     const only = available.length === 1 ? available[0] : undefined;\n73:     return only === undefined\n74:       ? ({ available, state: 'selection_required' } as const)\n75:       : ({ available, selected: only, state: 'selected' } as const);"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/legal-entity-selection.ts",
+          "symbol": "validateAuthorizedLegalEntity",
+          "lines": "79-115",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/legal-entity-selection.ts#L79-L115",
+          "quote": "79: export const validateAuthorizedLegalEntity = Effect.fn('LegalEntitySelection.validateAuthorizedLegalEntity')(\n80:   function* validateAuthorizedLegalEntityEffect(input: {\n81:     readonly legalEntityId: string;\n82:     readonly principalId: string;\n83:     readonly tenantId: string;\n84:   }): Effect.fn.Return<\n85:     SafeLegalEntity,\n86:     LegalEntitySelectionForbiddenError | LegalEntitySelectionUnavailableError,\n87:     ContextAccess | LegalEntityContext\n88:   > {\n89:     const legalEntityContext = yield* LegalEntityContext;\n90:     const contextAccess = yield* ContextAccess;\n91:     const failForbiddenSelection = () => Effect.fail(new LegalEntitySelectionForbiddenErrorValue());\n92:     const failUnavailableSelection = (failureCause: LegalEntityContextUnavailableError) =>\n93:       Effect.fail(new LegalEntitySelectionUnavailableErrorValue({ failureCause }));\n94:     const candidate = yield* legalEntityContext.validateSelection(input.tenantId, input.legalEntityId).pipe(\n95:       Effect.catchTags({\n96:         LegalEntityContextAmbiguousError: failForbiddenSelection,\n97:         LegalEntityContextInactiveError: failForbiddenSelection,\n98:         LegalEntityContextInvalidError: failForbiddenSelection,\n99:         LegalEntityContextMissingError: failForbiddenSelection,\n100:         LegalEntityContextUnavailableError: failUnavailableSelection,\n101:       }),\n102:     );\n103:     const [decision, ...unexpected] = yield* contextAccess.legalEntities({\n104:       legalEntityIds: [candidate.legalEntityId],\n105:       principalId: input.principalId,\n106:       tenantId: input.tenantId,\n107:     });\n108:     if (unexpected.length > 0 || decision === undefined || decision.decision === 'unavailable') {\n109:       return yield* new LegalEntitySelectionUnavailableErrorValue();\n110:     }\n111:     if (decision.key !== candidate.legalEntityId || decision.decision !== 'allowed') {\n112:       return yield* new LegalEntitySelectionForbiddenErrorValue();\n113:     }\n114:     return candidate;\n115:   },"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/service.ts",
+          "symbol": "readResolvedSession",
+          "lines": "717-735",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/service.ts#L717-L735",
+          "quote": "717:           return resolvedIdentity.pipe(\n718:             observeAuthenticationPhase('session.principal', requestHeaders),\n719:             Effect.map(({ identity, principal }) =>\n720:               withOptionalProperty(\n721:                 {\n722:                   identity,\n723:                   principal,\n724:                 },\n725:                 Predicate.isString(response.session.activeLegalEntityId),\n726:                 'savedLegalEntityId',\n727:                 response.session.activeLegalEntityId,\n728:                 {\n729:                   selectedTenantId,\n730:                   setCookieHeaders: setCookieHeaders(result.headers),\n731:                   state: 'authenticated' as const,\n732:                   userId: response.user.id,\n733:                 },\n734:               ),\n735:             ),"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/service.ts",
+          "symbol": "resolveContext",
+          "lines": "776-865",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/service.ts#L776-L865",
+          "quote": "776:   const resolveContext: ResolveAuthenticatedContext = Effect.fn('AuthenticationService.resolveContext')(\n777:     function* resolveContextEffect(resolved: AuthenticatedResolvedSession, requestHeaders: Headers) {\n778:       const selection = yield* resolveAuthorizedLegalEntities(\n779:         withOptionalProperty(\n780:           {\n781:             principalId: resolved.identity.principalId,\n782:           },\n783:           resolved.savedLegalEntityId !== undefined,\n784:           'savedLegalEntityId',\n785:           resolved.savedLegalEntityId,\n786:           {\n787:             tenantId: resolved.identity.tenantId,\n788:           },\n789:         ),\n790:       ).pipe(\n791:         Effect.mapError((selectionFailure) => {\n792:           void selectionFailure;\n793:           return unavailable('legal_entity_selection_unavailable');\n794:         }),\n795:         observeAuthenticationPhase('session.legal-entities', requestHeaders),\n796:       );\n797:       const clearInvalidSavedSelection = Effect.gen(function* clearInvalidSavedSelectionEffect() {\n798:         if (resolved.savedLegalEntityId === undefined) {\n799:           return resolved.setCookieHeaders;\n800:         }\n801:         const updated = yield* Effect.suspend(() =>\n802:           runSessionUpdate(\n803:             requestHeaders,\n804:             auth.api.updateSession({\n805:               body: { activeLegalEntityId: null },\n806:               headers: requestHeaders,\n807:               returnHeaders: true,\n808:             }),\n809:           ),\n810:         );\n811:         return [...resolved.setCookieHeaders, ...setCookieHeaders(updated.headers)];\n812:       });\n813:       if (selection.state === 'access_blocked') {\n814:         return {\n815:           availableLegalEntities: [],\n816:           identity: resolved.identity,\n817:           principal: resolved.principal,\n818:           setCookieHeaders: yield* clearInvalidSavedSelection,\n819:           state: 'access_blocked',\n820:         };\n821:       }\n822:       if (selection.state === 'selection_required') {\n823:         return {\n824:           availableLegalEntities: selection.available,\n825:           identity: resolved.identity,\n826:           principal: resolved.principal,\n827:           setCookieHeaders: yield* clearInvalidSavedSelection,\n828:           state: 'selection_required',\n829:         };\n830:       }\n831:       const identity: SafeAuthenticatedIdentity = {\n832:         ...resolved.identity,\n833:         legalEntityId: selection.selected.legalEntityId,\n834:         legalName: selection.selected.legalName,\n835:       };\n836:       const principal: TrustedPrincipalContext = Object.freeze({\n837:         ...resolved.principal,\n838:         legalEntityId: selection.selected.legalEntityId,\n839:       });\n840:       if (resolved.savedLegalEntityId === selection.selected.legalEntityId) {\n841:         return {\n842:           availableLegalEntities: selection.available,\n843:           identity,\n844:           principal,\n845:           setCookieHeaders: resolved.setCookieHeaders,\n846:           state: 'authenticated',\n847:         };\n848:       }\n849:       const updated = yield* Effect.suspend(() =>\n850:         runSessionUpdate(\n851:           requestHeaders,\n852:           auth.api.updateSession({\n853:             body: { activeLegalEntityId: selection.selected.legalEntityId },\n854:             headers: requestHeaders,\n855:             returnHeaders: true,\n856:           }),\n857:         ),\n858:       );\n859:       return {\n860:         availableLegalEntities: selection.available,\n861:         identity,\n862:         principal,\n863:         setCookieHeaders: [...resolved.setCookieHeaders, ...setCookieHeaders(updated.headers)],\n864:         state: 'authenticated',\n865:       };"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/service.ts",
+          "symbol": "switchLegalEntity / switchTenant",
+          "lines": "988-1056",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/service.ts#L988-L1056",
+          "quote": "988:     switchLegalEntity: (legalEntityId, requestHeaders) =>\n989:       authenticatedSession(requestHeaders).pipe(\n990:         Effect.flatMap((resolved) =>\n991:           validateAuthorizedLegalEntity({\n992:             legalEntityId,\n993:             principalId: resolved.identity.principalId,\n994:             tenantId: resolved.identity.tenantId,\n995:           }).pipe(\n996:             Effect.mapError(mapLegalEntitySelectionError),\n997:             observeAuthenticationPhase('legal-entity-switch.validate', requestHeaders),\n998:             Effect.flatMap((selected) =>\n999:               selected.legalEntityId === resolved.savedLegalEntityId\n1000:                 ? Effect.succeed({\n1001:                     selectedLegalEntityId: selected.legalEntityId,\n1002:                     setCookieHeaders: resolved.setCookieHeaders,\n1003:                   })\n1004:                 : Effect.suspend(() =>\n1005:                     runSessionUpdate(\n1006:                       requestHeaders,\n1007:                       auth.api.updateSession({\n1008:                         body: { activeLegalEntityId: selected.legalEntityId },\n1009:                         headers: requestHeaders,\n1010:                         returnHeaders: true,\n1011:                       }),\n1012:                     ),\n1013:                   ).pipe(\n1014:                     Effect.map((updated) => ({\n1015:                       selectedLegalEntityId: selected.legalEntityId,\n1016:                       setCookieHeaders: [...resolved.setCookieHeaders, ...setCookieHeaders(updated.headers)],\n1017:                     })),\n1018:                   ),\n1019:             ),\n1020:           ),\n1021:         ),\n1022:       ),\n1023:     switchTenant: (tenantId, requestHeaders) =>\n1024:       authenticatedSession(requestHeaders).pipe(\n1025:         Effect.flatMap((resolved) =>\n1026:           resolver.resolveBetterAuthUserForTenant(resolved.userId, tenantId).pipe(\n1027:             Effect.mapError(mapTenantSwitchResolverError),\n1028:             observeAuthenticationPhase('tenant-switch.principal', requestHeaders),\n1029:             Effect.flatMap(() =>\n1030:               tenantId === resolved.selectedTenantId\n1031:                 ? Effect.succeed({\n1032:                     selectedTenantId: tenantId,\n1033:                     setCookieHeaders: resolved.setCookieHeaders,\n1034:                   })\n1035:                 : Effect.suspend(() =>\n1036:                     runSessionUpdate(\n1037:                       requestHeaders,\n1038:                       auth.api.updateSession({\n1039:                         body: {\n1040:                           activeLegalEntityId: null,\n1041:                           activeTenantId: tenantId,\n1042:                         },\n1043:                         headers: requestHeaders,\n1044:                         returnHeaders: true,\n1045:                       }),\n1046:                     ),\n1047:                   ).pipe(\n1048:                     Effect.map((updated) => ({\n1049:                       selectedTenantId: tenantId,\n1050:                       setCookieHeaders: [...resolved.setCookieHeaders, ...setCookieHeaders(updated.headers)],\n1051:                     })),\n1052:                   ),\n1053:             ),\n1054:           ),\n1055:         ),\n1056:       ),"
+        },
+        {
+          "path": "app/docs/architecture/MICROVERTICALS.md",
+          "symbol": "Staff Authentication Boundary",
+          "lines": "107-113",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MICROVERTICALS.md#L107-L113",
+          "quote": "107: Authenticated Shell composition also requires exactly one active, tenant-owned, authorized legal entity persisted on that session. Tenant changes clear the legal entity; stale, cross-tenant, inactive, or newly denied selections fail closed. Browser switch payloads contain only the requested ID. The Shell assertion includes the revalidated legal-entity ID, while every receiver authorizes module/resource/Action access independently.\n108: \n109: ### Shell-user Action identity\n110: \n111: For a Shell-authenticated user calling an Action owned by an independently deployed MicroVertical, the Shell resolves the current Better Auth session and issues one short-lived, audience-scoped EdDSA assertion. The Shell alone owns the private Ed25519 signing JWK. The receiving BFF receives only a public JWKS and independently verifies the signature, protected header, issuer, exact topology app ID audience, times, version, subject consistency, and trusted principal schema for every request.\n112: \n113: The assertion is authentication context, not authorization. It contains only the safe `TrustedPrincipalContext` fields and never contains credentials, cookies, session tokens, display data, Action keys, permissions, Policy decisions, or business payload. After verification, Core's Action runtime still performs the Action-specific SpiceDB permission check and executable Policy evaluation. Co-location with the Shell never bypasses this boundary."
+        },
+        {
+          "path": "app/specs/feature-complete-shell-runtime-composition.md",
+          "symbol": "historická specifikace selection",
+          "lines": "128-132",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-complete-shell-runtime-composition.md#L128-L132",
+          "quote": "128: - [ ] Add `packages/core-runtime/src/auth/legal-entity-context.ts` as an Effect service that lists active legal entities belonging to the selected tenant and validates one exact selection. Compose it with authorization in Step 3 so a database row alone never grants access.\n129: - [ ] Define deterministic safe view values containing only `legalEntityId` and `legalName`; reject inactive, cross-tenant, missing, duplicated, malformed, or indeterminate records with declared typed errors.\n130: - [ ] Add unit and database integration tests beside the service for zero/one/many entities, stable ordering, tenant isolation, suspended/archived entities, and database unavailability.\n131: - [ ] Extend `SafeAuthenticatedIdentity` and the Shell session model with a required selected legal entity for authenticated Shell composition. Add `activeLegalEntityId` to `apps/shell-super-app/api/auth/db/schema.ts`, run `mise exec -- pnpm db:generate`, inspect the generated migration, and update schema/catalog/upgrade tests before using the column.\n132: - [ ] Preserve exactly one selection: automatically select the only authorized entity; when multiple authorized entities have no valid saved selection, return a typed selection-required Shell state; never silently continue with an invalid entity. A tenant switch clears/revalidates the entity before any new composition is returned."
+        },
+        {
+          "path": "app/specs/feature-complete-shell-runtime-composition.md",
+          "symbol": "historická specifikace stale selection",
+          "lines": "159-164",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-complete-shell-runtime-composition.md#L159-L164",
+          "quote": "159: - [ ] Add exact Effect schemas and Shell BFF endpoints in `apps/shell-super-app/shared/api.ts` for listing available legal entities and switching the selected entity. Selection is Shell-owned authentication context, not a business Action.\n160: - [ ] Resolve candidate rows through `LegalEntityContext` and filter them through `ContextAccess` before returning them. Never accept tenant, principal, authorization result, or trusted context from browser input; the switch payload contains only the requested legal-entity ID.\n161: - [ ] Persist a validated selection on the current BetterAuth session. On login/current-session resolution, return authenticated composition only when the saved entity remains active, belongs to the active tenant, and is authorized. Clear/reject stale selections without silently selecting a different entity when several choices exist.\n162: - [ ] Include `legalEntityId` in `SafeAuthenticatedIdentity`, the canonical `TrustedPrincipalContext`, Shell gateway assertion claims, and exact audience verifier tests. Keep credentials, cookies, session tokens, permissions, and business payloads out of the assertion.\n163: - [ ] Map missing/invalid selection to a safe selection-required state, definite access denial to `403`, capability unavailability to retryable `503`, and unexpected defects to declared safe `500` after logging the full Effect cause.\n164: - [ ] Add unit, integration, migration, gateway issuer/verifier, and browser tests for one/many/no accessible entities, keyboard selection, stale context, cross-tenant selection, authorization loss, tenant-switch invalidation, retry, and full document reload."
+        },
+        {
+          "path": "app/specs/feature-complete-shell-runtime-composition.md",
+          "symbol": "historická clarification",
+          "lines": "321-324",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-complete-shell-runtime-composition.md#L321-L324",
+          "quote": "321: - This specification supersedes `specs/feature-module-aware-shell-composition.md` for implementation planning. Do not implement both plans independently; this plan retains its valid guarded-composition work, changes definite permission denial to hidden navigation, and adds the required legal-entity context.\n322: - The plan targets only the current `develop` branch and was researched with a clean worktree on 2026-08-07.\n323: - “Exactly one legal entity” means one concrete active authorized `legalEntityId` for ordinary authenticated Shell work. Tenant-wide aggregate behavior requires a future explicitly scoped and authorized entrypoint; it is not represented by an “All” selector.\n324: - The conservative default is to auto-select when exactly one entity is available and require selection when several are available without a valid saved value. This is an implementation detail, not an unresolved architecture decision."
+        },
+        {
+          "path": "app/specs/feature-coresdk-tenant-legal-entity-isolation.md",
+          "symbol": "historická preservation",
+          "lines": "292-292",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-coresdk-tenant-legal-entity-isolation.md#L292-L292",
+          "quote": "292: - The existing Shell `activeLegalEntityId` behavior is retained: one authorized entity auto-selects, several require selection, tenant switching clears it, and every request revalidates it."
+        },
+        {
+          "path": "app/apps/shell-super-app/api/index.ts",
+          "symbol": "gatewayContextGroupLive",
+          "lines": "1642-1665",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/index.ts#L1642-L1665",
+          "quote": "1642: const gatewayContextGroupLive = HttpApiBuilder.group(ShellAuthenticationApi, 'gatewayContext', (handlers) =>\n1643:   handlers\n1644:     .handle('issueGatewayContext', ({ payload, request }) =>\n1645:       Effect.gen(function* issueGatewayContextHandler() {\n1646:         yield* requireGatewayRelease(payload.compositionRevision);\n1647:         const authentication = yield* AuthenticationService;\n1648:         const sessionResult = yield* authentication\n1649:           .resolveShellContext(requestHeaders(request.headers))\n1650:           .pipe(Effect.catch((error) => pipe(error, gatewayAuthenticationProblem, failGatewayProblem)));\n1651:         yield* forwardSetCookieHeaders(sessionResult.setCookieHeaders);\n1652:         if (sessionResult.state !== 'authenticated') {\n1653:           return yield* failGatewayProblem(gatewayAuthenticationRequiredProblem());\n1654:         }\n1655:         if (payload.legalEntityId !== undefined && payload.legalEntityId !== sessionResult.principal.legalEntityId) {\n1656:           return yield* failGatewayProblem(gatewayForbiddenProblem());\n1657:         }\n1658: \n1659:         return yield* issueGatewayContextAssertion({\n1660:           audience: payload.audience,\n1661:           compositionRevision: payload.compositionRevision,\n1662:           principal: sessionResult.principal,\n1663:         }).pipe(\n1664:           Effect.tapError((error) => logGatewayIssuerFailure('session', request, error)),\n1665:           Effect.catch((error) => pipe(error, gatewayIssuerProblem, failGatewayProblem)),"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/gateway-issuer.ts",
+          "symbol": "GatewayIssuer.issue",
+          "lines": "190-195",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/gateway-issuer.ts#L190-L195",
+          "quote": "190:   const issue = Effect.fn('GatewayIssuer.issue')(function* issueGatewayAssertion<Principal>(\n191:     input: IssueGatewayAssertionInput<Principal>,\n192:   ) {\n193:     const principal = yield* Schema.decodeUnknownEffect(GatewayTrustedPrincipalContextSchema, {\n194:       onExcessProperty: 'error',\n195:     })(input.principal).pipe(Effect.mapError((failureCause) => unavailable('principal', failureCause)));"
+        },
+        {
+          "path": "app/apps/shell-super-app/api/auth/gateway-issuer.ts",
+          "symbol": "SignJWT principal",
+          "lines": "228-235",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/gateway-issuer.ts#L228-L235",
+          "quote": "228:     const signer = new SignJWT({\n229:       compositionRevision: admission.revision,\n230:       principal,\n231:       targetBuildMarker,\n232:       ver:\n233:         principal.authenticationNamespaceId === undefined\n234:           ? GATEWAY_ASSERTION_VERSION\n235:           : EXTERNAL_GATEWAY_ASSERTION_VERSION,"
+        },
+        {
+          "path": "app/packages/core-runtime/src/auth/legal-entity-context.ts",
+          "symbol": "classifyActiveLegalEntities",
+          "lines": "75-87",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/legal-entity-context.ts#L75-L87",
+          "quote": "75: export const classifyActiveLegalEntities = (\n76:   records: readonly LegalEntityContextRecord[],\n77:   tenantId: string,\n78: ): Effect.Effect<readonly SafeLegalEntity[], LegalEntityContextInvalidError | LegalEntityContextAmbiguousError> =>\n79:   validateRecords(records, tenantId).pipe(\n80:     Effect.map((validated) =>\n81:       validated\n82:         .flatMap(({ legalEntityId, legalName, status }) => (status === 'active' ? [{ legalEntityId, legalName }] : []))\n83:         .toSorted(\n84:           (left, right) =>\n85:             compareText(left.legalName, right.legalName) || compareText(left.legalEntityId, right.legalEntityId),\n86:         ),\n87:     ),"
+        },
+        {
+          "path": "app/packages/core-runtime/src/auth/legal-entity-context.ts",
+          "symbol": "legalEntityContextRepositoryFromDatabase",
+          "lines": "160-174",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/legal-entity-context.ts#L160-L174",
+          "quote": "160:   load: (tenantId, legalEntityId) =>\n161:     database.executor\n162:       .select({\n163:         legalEntityId: legalEntities.legalEntityId,\n164:         legalName: legalEntities.legalName,\n165:         status: legalEntities.status,\n166:         tenantId: legalEntities.tenantId,\n167:       })\n168:       .from(legalEntities)\n169:       .where(\n170:         and(\n171:           eq(legalEntities.tenantId, tenantId),\n172:           ...(legalEntityId === undefined ? [] : [eq(legalEntities.legalEntityId, legalEntityId)]),\n173:         ),\n174:       )"
+        },
+        {
+          "path": "app/packages/core-runtime/src/operations/context.ts",
+          "symbol": "validateLegalEntity",
+          "lines": "317-350",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L317-L350",
+          "quote": "317: const validateLegalEntity = Effect.fn('OperationalScopeResolver.validateLegalEntity')(\n318:   function* validateLegalEntityEffect(\n319:     contextAccess: LegalEntityScopeAccess,\n320:     principal: TrustedPrincipalContext,\n321:     persisted: PersistedScopeRecord,\n322:   ) {\n323:     if (principal.legalEntityId === undefined) {\n324:       return yield* Effect.void;\n325:     }\n326:     if (persisted.legalEntityStatus !== 'active' || persisted.legalEntityTenantId !== principal.tenantId) {\n327:       return yield* new OperationContextDenied({\n328:         code: 'operation_context_denied',\n329:         reason: 'The selected legal entity is unavailable in this tenant',\n330:       });\n331:     }\n332: \n333:     const [decision] = yield* contextAccess.legalEntities({\n334:       legalEntityIds: [principal.legalEntityId],\n335:       principalId: principal.principalId,\n336:       tenantId: principal.tenantId,\n337:     });\n338:     if (decision?.decision === 'denied') {\n339:       return yield* new OperationContextDenied({\n340:         code: 'operation_context_denied',\n341:         reason: 'The principal cannot access the selected legal entity',\n342:       });\n343:     }\n344:     if (decision?.decision !== 'allowed') {\n345:       return yield* new OperationContextUnavailable({\n346:         code: 'operation_context_unavailable',\n347:         reason: 'Legal-entity authorization is temporarily unavailable',\n348:       });\n349:     }\n350:     return yield* Effect.void;"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "prepareTrustedInputAndContext",
+          "lines": "1181-1207",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1181-L1207",
+          "quote": "1181:     const prepareTrustedInputAndContext = Effect.fn('ActionRuntime.prepareTrustedInputAndContext')(\n1182:       function* prepareTrustedInputAndContextEffect() {\n1183:         const payload = yield* decodeActionPayload(input.registration.descriptor.payloadSchema, input.payload);\n1184:         notifyStage('payload_decoded');\n1185: \n1186:         const principal = yield* validatePrincipal(input.principal, input.registration, payload);\n1187:         const transport = yield* validateTransport(input.transport);\n1188:         const scope = yield* operationalScopeResolver.resolve(\n1189:           withOptionalProperty(\n1190:             withOptionalProperty(\n1191:               {\n1192:                 correlationId: transport.correlationId,\n1193:                 legalEntityScope: input.registration.descriptor.legalEntityScope,\n1194:                 principal,\n1195:               },\n1196:               transport.traceId !== undefined,\n1197:               'traceId',\n1198:               transport.traceId,\n1199:               {},\n1200:             ),\n1201:             input.audience !== undefined,\n1202:             'audience',\n1203:             input.audience,\n1204:             {},\n1205:           ),\n1206:         );\n1207:         notifyStage('trusted_context_validated');"
+        },
+        {
+          "path": "app/packages/shared-contracts/src/gateway-context.ts",
+          "symbol": "GatewayContextRequestSchema",
+          "lines": "128-133",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/shared-contracts/src/gateway-context.ts#L128-L133",
+          "quote": "128: export const GatewayContextRequestSchema = Schema.Struct({\n129:   audience: GatewayAudienceSchema,\n130:   compositionRevision,\n131:   legalEntityId: Schema.optionalKey(LegalEntityIdSchema),\n132: });\n133: export type GatewayContextRequest = typeof GatewayContextRequestSchema.Encoded;"
+        },
+        {
+          "path": "app/packages/shared-contracts/src/operation-gateway.ts",
+          "symbol": "makeOperationGatewayWithIssuer",
+          "lines": "29-52",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/shared-contracts/src/operation-gateway.ts#L29-L52",
+          "quote": "29: const makeOperationGatewayWithIssuer = <Audience extends string, IssuerFailure>(\n30:   audience: Audience,\n31:   issuer: OperationGatewayIssuer<Audience, IssuerFailure>,\n32: ): OperationGateway<IssuerFailure> => ({\n33:   invoke: <Success, AttemptFailure>(\n34:     attempt: OperationGatewayAttempt<Success, AttemptFailure>,\n35:     options: GatewayContextClientOptions = {},\n36:   ) =>\n37:     getDocumentCompositionRevision().pipe(\n38:       Effect.flatMap((documentRevision) =>\n39:         issuer({ audience, compositionRevision: documentRevision }, options).pipe(\n40:           Effect.flatMap(Schema.decodeUnknownEffect(GatewayContextResponseSchema, { onExcessProperty: 'error' })),\n41:           Effect.flatMap(\n42:             ({\n43:               apiBaseUrl,\n44:               compositionRevision,\n45:               token,\n46:             }): Effect.Effect<Success, AttemptFailure | DocumentCompositionRevisionError> => {\n47:               if (compositionRevision !== documentRevision) {\n48:                 return Effect.fail(new DocumentCompositionRevisionError({ reason: 'revision-mismatch' }));\n49:               }\n50:               const authorization = Redacted.make(`Bearer ${token}`);\n51:               return attempt(Redacted.value(authorization), { apiBaseUrl, compositionRevision });\n52:             },"
+        },
+        {
+          "path": "app/apps/shell-super-app/tests/unit/legal-entity-selection.test.ts",
+          "symbol": "existing unit test: absent singleton + valid saved",
+          "lines": "57-85",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/tests/unit/legal-entity-selection.test.ts#L57-L85",
+          "quote": "57: it.effect('auto-selects the only authorized entity and preserves an exact saved choice', () =>\n58:   Effect.gen(function* verifyCase1() {\n59:     const only = yield* provideSelectionServices(\n60:       resolveAuthorizedLegalEntities({ principalId, tenantId }),\n61:       context(),\n62:       access({ [alpha.legalEntityId]: 'allowed' }),\n63:     );\n64:     expect(only).toEqual({\n65:       available: [alpha],\n66:       selected: alpha,\n67:       state: 'selected',\n68:     });\n69:     const saved = yield* provideSelectionServices(\n70:       resolveAuthorizedLegalEntities({\n71:         principalId,\n72:         savedLegalEntityId: beta.legalEntityId,\n73:         tenantId,\n74:       }),\n75:       context(),\n76:       access({\n77:         [alpha.legalEntityId]: 'allowed',\n78:         [beta.legalEntityId]: 'allowed',\n79:       }),\n80:     );\n81:     expect(saved).toEqual({\n82:       available: [alpha, beta],\n83:       selected: beta,\n84:       state: 'selected',\n85:     });"
+        }
+      ],
+      "issue_urls": [
+        "https://github.com/TechsioCZ/ontos/issues/94",
+        "https://github.com/TechsioCZ/ontos/issues/94#issuecomment-5453265141",
+        "https://github.com/TechsioCZ/ontos/pull/138",
+        "https://github.com/TechsioCZ/ontos/pull/310"
+      ],
+      "expected_behavior": "Současný MICROVERTICALS text při doslovném čtení vyžaduje, aby stale non-null LE nevedla k authenticated composition pod jinou entitou. Bootstrap absent selection je odlišný případ a povolený singleton auto-select jej pokrývá. Historické scoped zadání naproti tomu dovoluje singleton auto-select i bez platné saved choice. Očekávaná runtime sémantika není jednoznačně určena napříč těmito zdroji; není správné vydávat historickou completed spec za current guardrail ani ji ignorovat při posouzení úmyslu.",
+      "scenario": "Session má activeTenantId T a activeLegalEntityId A. A je od posledního requestu inactive/removed/denied nebo není v T. V T je přesně jedna jiná active allowed LE B. resolveShellContext provede list+permission filter: A nenalezne, B zůstane jediná. Při úspěšném session update vrátí authenticated pod B. Explicitní switchLegalEntity(A) by byl naopak odmítnut.",
+      "actual_behavior": {
+        "ODVOZENO_Z_KODU": "Provider L65–75 sjednotí saved absent a saved nenalezený; singleton vždy vybere B. Consumer L831–839 vloží B do SafeAuthenticatedIdentity a TrustedPrincipalContext; L849–865 uloží B do session a vrátí authenticated. Gateway index L1649–1663 při neomezeném payloadu podepíše principal B. Shared OperationGateway L39 běžně posílá jen audience a compositionRevision, nikoli expected legalEntityId. Explicitní payload.legalEntityId=A gateway L1655–1656 odmítne, ale až po resolveContext/session update.",
+        "PODMÍNĚNÁ_PREDIKCE": "Pokud je povolená následná Action/read pro B a payload nemá vlastní exact A scope guard, následná operace může běžet v B místo dříve zvoleného A. Není doložen konkrétní business write, browser stale UX ani exploit; resource/Action authorization a receiver scope checks zůstávají účinné."
+      },
+      "impact": "Potvrzený dopad: kontraktní dokument nedává přesné pravidlo pro stale singleton case a auditoři/runtime consumers mohou očekávat fail-closed místo změny scope. Podmíněný runtime dopad je nevyžádaná změna company context na jinou, již autorizovanou LE. Neprokazuje neoprávněný přístup, cross-tenant leakage nebo libovolné client-trusted ID.",
+      "interstage_importance": "Shell context je vstup každého audience-scoped assertion a následných governed operations napříč MicroVerticals. Runtime receiver zná jen již přepsané B, nikoli historické saved A, takže samotná revalidation B nerozliší bootstrap od stale fallbacku. Toto není nová roadmap capability a netvrdí úplnost auditovaného root tree.",
+      "severity": "nízká pro potvrzený dokumentační rozpor; střední potenciální scope-correctness riziko pouze podmíněně, bez potvrzeného runtime defectu",
+      "confidence": {
+        "code_path": "vysoká",
+        "documentation_mismatch": "vysoká",
+        "unintended_runtime_defect": "nízká až střední kvůli explicitnímu původnímu singleton pravidlu"
+      },
+      "existing_remediation": "V pinned SHA žádná změna rozlišující non-null stale od absent singleton selection. Existující strict switchLegalEntity validation, selected tenant fail-closed, Tenant switch clearing a Core receiver revalidation jsou účinná omezení jiných rizik, ne výslovné sjednocení sporného singleton pravidla. Nové PR/source searches ani #94 comments v omezeném rozsahu neukázaly LE-specific supersession. Remote current main nebyl používán jako baseline.",
+      "counterevidence": [
+        "Historical complete spec L132/L161/L324 a done isolation L292 explicitně zachovávají singleton auto-selection.",
+        "Current prose je ve stejném počátečním commit jako fallback; absence pozdějšího behavior change oslabuje runtime regression tvrzení.",
+        "Bootstrap s savedLegalEntityId absent legitimně auto-selects singleton; existující unit L57–85 ověřuje právě absent singleton a valid saved choice, nikoli invalid saved singleton.",
+        "LegalEntityContext list je tenant-filtered a active-only; ContextAccess vybírá only allowed.",
+        "Explicitní switch exact invalid entity vrací forbidden; explicitní gateway requested LE mismatch je forbidden.",
+        "Core OperationalScopeResolver znovu revaliduje current entity same-tenant active+allowed, ActionRuntime jej volá před privátním handlerem.",
+        "ADR-0014 strict non-null fail-closed je pro Tenant selection; nelze automaticky přenést jeho normu na LE bez dalšího scoped rozhodnutí."
+      ],
+      "limits": [
+        "Statická analýza bez runtime testů a bez PoC.",
+        "Současné GitHub metadata byla načtena 2026-10-13, některá updated_at je po baseline; nepředstavují automatickou normu pro pinned SHA.",
+        "Hledání bylo omezeno na místní relevantní code+history, původní snapshot issues/PRs, nové issue-title/body searches a #94/#138/#310 comments. Není tvrzena úplná prověrka všech GitHub diskusí.",
+        "Konkrétní business Action s nesouladem A/B payload nebyla reprodukována ani prokázána.",
+        "Pouze read-only checkout; bez .env, bez dependencies install, bez oprav, nových testů a bez GitHub mutací."
+      ],
+      "independent_review": {
+        "verdict": "ambiguous",
+        "confirmed": "singleton fallback a přepis session/trusted principal; dokumentační rozpor",
+        "rejected": "tvrzení, že se volí neautorizovaná/cross-tenant entita nebo že je prokázaný privilege escalation",
+        "ambiguous": "zda runtime porušuje skutečně schválené singleton pravidlo"
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "contract": "staff saved LE selection → selected session → gateway principal → Core action scope",
+      "provider": "app/apps/shell-super-app/api/auth/legal-entity-selection.ts",
+      "consumer": [
+        "app/apps/shell-super-app/api/auth/service.ts",
+        "app/apps/shell-super-app/api/index.ts",
+        "app/packages/shared-contracts/src/operation-gateway.ts",
+        "app/packages/core-runtime/src/operations/context.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts"
+      ],
+      "issue_branches": [
+        "#94 standalone Tenant decision; LE singleton scope nemá v načtených sources doloženou leaf issue"
+      ],
+      "files_checked": [
+        "app/apps/shell-super-app/api/auth/legal-entity-selection.ts",
+        "app/apps/shell-super-app/api/auth/service.ts",
+        "app/docs/architecture/MICROVERTICALS.md",
+        "app/specs/feature-complete-shell-runtime-composition.md",
+        "app/specs/feature-coresdk-tenant-legal-entity-isolation.md",
+        "app/apps/shell-super-app/api/index.ts",
+        "app/apps/shell-super-app/api/auth/gateway-issuer.ts",
+        "app/packages/core-runtime/src/auth/legal-entity-context.ts",
+        "app/packages/core-runtime/src/operations/context.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/shared-contracts/src/gateway-context.ts",
+        "app/packages/shared-contracts/src/operation-gateway.ts",
+        "app/apps/shell-super-app/tests/unit/legal-entity-selection.test.ts",
+        "docs/adr/0014-authenticated-principal-session.md",
+        "docs/adr/0016-independently-deployable-microverticals.md",
+        "docs/adr/0019-explicit-action-authorization.md",
+        "docs/adr/0005-betterauth-spicedb-policy-layer.md",
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "docs/README.md",
+        "app/README.md",
+        "docs/contexts/ontos/CONTEXT.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/docs/architecture/DATA_ACCESS.md"
+      ],
+      "search_scope": "Narrow exact symbol search ve všech app *.ts/*.tsx/*.md mimo env/dependencies; posouzení pouze relevantních provider/consumer souborů; git log -S/show historického initial commit; původní canonical reports načteny pro deduplikaci.",
+      "type": "statická obousměrná provider-consumer + provenance",
+      "checked_no_findings": [
+        "cross-tenant nebo unauthorized entity fallback nebyl potvrzen",
+        "explicitní browser switch ID nepotvrzuje obcházení exact validation",
+        "#94 Tenant-selection fix není LE-singleton supersession"
+      ],
+      "limits": [
+        "Statická analýza bez runtime testů a bez PoC.",
+        "Současné GitHub metadata byla načtena 2026-10-13, některá updated_at je po baseline; nepředstavují automatickou normu pro pinned SHA.",
+        "Hledání bylo omezeno na místní relevantní code+history, původní snapshot issues/PRs, nové issue-title/body searches a #94/#138/#310 comments. Není tvrzena úplná prověrka všech GitHub diskusí.",
+        "Konkrétní business Action s nesouladem A/B payload nebyla reprodukována ani prokázána.",
+        "Pouze read-only checkout; bez .env, bez dependencies install, bez oprav, nových testů a bez GitHub mutací."
+      ]
+    }
+  ],
+  "source_records": [
+    {
+      "path": "continuation-2/sources/legal-entity-independent/issue-94.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/search-composition.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/issue-138.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/pr-310-comments.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/issue-94-comments.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/search-body.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/composition-commit-prs.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/issue-138-comments.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/search-title.json",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00",
+      "kind": "nový read-only GitHub snapshot",
+      "updated_at": "v jednotlivých položkách",
+      "personal_profiles": "neuloženy"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/initial-selection.ts.txt",
+      "sha": "3979b2dcd68932c9dddf0fe35419e6e6cf6e76bd",
+      "kind": "git show exact historical source",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00"
+    },
+    {
+      "path": "continuation-2/sources/legal-entity-independent/initial-microverticals.md.txt",
+      "sha": "3979b2dcd68932c9dddf0fe35419e6e6cf6e76bd",
+      "kind": "git show exact historical guidance",
+      "fetched_at": "2026-10-13T12:39:07.389282+00:00"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not_run",
+      "reason": "mise chybí, dependencies nejsou připraveny; nebyl prokázán supported isolated runtime. Bez nových testů/PoC. Existující unit test byl pouze čten."
+    }
+  ],
+  "unresolved": [
+    {
+      "candidate_id": "LE-INDEPENDENT-RUNTIME-01",
+      "status": "ambiguous",
+      "question": "Je jediná autorizovaná LE fallback povolen i pro nenulový stale saved ID? Původní specification ano, current prose bez výjimky fail-closed. Není doložena scoped supersession."
+    }
+  ],
+  "suspicions": [
+    {
+      "candidate_id": "LE-INDEPENDENT-RUNTIME-01",
+      "claim": "Unsolicited company-context change může ovlivnit následující operaci, pokud nemá exact expected LE guard.",
+      "classification": "PODMÍNĚNÁ PREDIKCE",
+      "limits": "Žádný konkrétní business write či UX scénář runtime nebyl ověřen."
+    }
+  ],
+  "resolved": [
+    {
+      "claim": "Provider nikdy nepřepne neplatný saved ID na jiný singleton.",
+      "verdict": "rejected",
+      "evidence": "legal-entity-selection.ts:65–75, service.ts:831–865"
+    },
+    {
+      "claim": "Fallback je doložená privilege escalation nebo cross-tenant leakage.",
+      "verdict": "rejected v prověřeném toku",
+      "evidence": "Core list tenant+active filter, allowed access, receiving scope revalidation"
+    },
+    {
+      "claim": "MICROVERTICALS.md:109 na pinned SHA obsahuje fail-closed LE větu.",
+      "verdict": "upravené místo důkazu",
+      "evidence": "Na pinned SHA řádek 107; na initial commit věta pokrývá 107–110."
+    }
+  ]
+}

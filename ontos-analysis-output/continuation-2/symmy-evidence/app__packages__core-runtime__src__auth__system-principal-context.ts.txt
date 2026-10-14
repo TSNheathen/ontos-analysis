@@ -1,0 +1,181 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/packages/core-runtime/src/auth/system-principal-context.ts
+
+00001 import { and, eq } from 'drizzle-orm';
+00002 import { Duration, Effect, Option, Schema } from 'effect';
+00003 
+00004 import { TrustedPrincipalContextSchema } from '../actions/principal-context.ts';
+00005 import type { TrustedPrincipalContext } from '../actions/principal-context.ts';
+00006 import { principals, tenants } from '../db/schema.ts';
+00007 import type { CoreDatabaseExecutor } from '../db/types.ts';
+00008 import { SystemPrincipalContextDeniedError } from './system-principal-context-denied-error.ts';
+00009 import { SystemPrincipalContextInvalidError } from './system-principal-context-invalid-error.ts';
+00010 import { trustResolvedSystemPrincipalContext } from './system-principal-context-provenance.ts';
+00011 import { SystemPrincipalContextUnavailableError } from './system-principal-context-unavailable-error.ts';
+00012 import { SystemWorkloadRegistrationInvalidError } from './system-workload-registration-invalid-error.ts';
+00013 
+00014 export { SystemPrincipalContextDeniedError } from './system-principal-context-denied-error.ts';
+00015 export { SystemPrincipalContextInvalidError } from './system-principal-context-invalid-error.ts';
+00016 export { SystemPrincipalContextUnavailableError } from './system-principal-context-unavailable-error.ts';
+00017 
+00018 export type SystemPrincipalContextError =
+00019   | SystemPrincipalContextDeniedError
+00020   | SystemPrincipalContextInvalidError
+00021   | SystemPrincipalContextUnavailableError;
+00022 
+00023 const registrationProvenance = Symbol('SystemWorkloadRegistration');
+00024 
+00025 export interface SystemWorkloadRegistration {
+00026   readonly allowServicePrincipal: boolean;
+00027   readonly jobKey: string;
+00028   readonly [registrationProvenance]?: true;
+00029 }
+00030 const safePart = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/u;
+00031 
+00032 const rejectInvalidSystemWorkloadRegistration = (): never => {
+00033   const failure = new SystemWorkloadRegistrationInvalidError({
+00034     code: 'system_workload_registration_invalid',
+00035     message: 'System workload job key is invalid',
+00036   });
+00037   Object.setPrototypeOf(failure, TypeError.prototype);
+00038   throw failure;
+00039 };
+00040 
+00041 export const registerSystemWorkload = (input: {
+00042   readonly allowServicePrincipal?: boolean;
+00043   readonly jobKey: string;
+00044 }): SystemWorkloadRegistration => {
+00045   if (!safePart.test(input.jobKey)) {
+00046     return rejectInvalidSystemWorkloadRegistration();
+00047   }
+00048   const registration: SystemWorkloadRegistration = {
+00049     allowServicePrincipal: input.allowServicePrincipal === true,
+00050     jobKey: input.jobKey,
+00051   };
+00052   Object.defineProperty(registration, registrationProvenance, { value: true });
+00053   return Object.freeze(registration);
+00054 };
+00055 
+00056 interface SystemPrincipalContextRecord {
+00057   readonly kind: (typeof principals.$inferSelect)['kind'];
+00058   readonly principalStatus: (typeof principals.$inferSelect)['status'];
+00059   readonly tenantStatus: (typeof tenants.$inferSelect)['status'];
+00060 }
+00061 
+00062 type SystemPrincipalContextRepositoryLoadResult = Effect.Effect<
+00063   Option.Option<SystemPrincipalContextRecord>,
+00064   SystemPrincipalContextUnavailableError
+00065 >;
+00066 
+00067 interface SystemPrincipalContextRecordReader<Result extends SystemPrincipalContextRepositoryLoadResult> {
+00068   readonly load: (input: { readonly principalId: string; readonly tenantId: string }) => Result;
+00069 }
+00070 
+00071 const unavailable = (cause?: unknown): SystemPrincipalContextUnavailableError =>
+00072   new SystemPrincipalContextUnavailableError({
+00073     cause,
+00074     code: 'system_principal_context_unavailable',
+00075     reason: 'The system principal could not be revalidated',
+00076   });
+00077 
+00078 const DATABASE_OPERATION_TIMEOUT = Duration.seconds(30);
+00079 
+00080 const loadSystemPrincipalContextRecord = <Result extends SystemPrincipalContextRepositoryLoadResult>(
+00081   repository: SystemPrincipalContextRecordReader<Result>,
+00082   input: { readonly principalId: string; readonly tenantId: string },
+00083 ): Effect.Effect<Option.Option<SystemPrincipalContextRecord>, SystemPrincipalContextUnavailableError> =>
+00084   repository.load(input);
+00085 
+00086 const systemPrincipalContextRepositoryFromDatabase = (database: {
+00087   readonly executor: Pick<CoreDatabaseExecutor, 'select'>;
+00088 }) => ({
+00089   load: (input: { readonly principalId: string; readonly tenantId: string }) =>
+00090     database.executor
+00091       .select({
+00092         kind: principals.kind,
+00093         principalStatus: principals.status,
+00094         tenantStatus: tenants.status,
+00095       })
+00096       .from(principals)
+00097       .innerJoin(tenants, eq(tenants.tenantId, principals.tenantId))
+00098       .where(and(eq(principals.tenantId, input.tenantId), eq(principals.principalId, input.principalId)))
+00099       .limit(1)
+00100       .pipe(
+00101         Effect.mapError(unavailable),
+00102         Effect.map(([loaded]) => Option.fromNullishOr(loaded)),
+00103         Effect.timeoutOrElse({
+00104           duration: DATABASE_OPERATION_TIMEOUT,
+00105           orElse: () => Effect.fail(unavailable()),
+00106         }),
+00107       ),
+00108 });
+00109 
+00110 const isEligibleSystemPrincipal = (
+00111   record: SystemPrincipalContextRecord,
+00112   registration: SystemWorkloadRegistration,
+00113 ): boolean => {
+00114   const kindAllowed = record.kind === 'system' || (registration.allowServicePrincipal && record.kind === 'service');
+00115   return record.principalStatus === 'active' && record.tenantStatus === 'active' && kindAllowed;
+00116 };
+00117 
+00118 export const systemPrincipalContextResolverFromRepository = <Result extends SystemPrincipalContextRepositoryLoadResult>(
+00119   repository: SystemPrincipalContextRecordReader<Result>,
+00120 ) => ({
+00121   resolve: Effect.fn('systemPrincipalContextResolverFromRepository.resolve')(
+00122     function* resolveSystemPrincipalContext(input: {
+00123       readonly principalId: string;
+00124       readonly registration: SystemWorkloadRegistration;
+00125       readonly runReference: string;
+00126       readonly tenantId: string;
+00127     }): Effect.fn.Return<TrustedPrincipalContext, SystemPrincipalContextError> {
+00128       if (
+00129         input.registration[registrationProvenance] !== true ||
+00130         !safePart.test(input.runReference) ||
+00131         !Schema.is(Schema.String.check(Schema.isUUID()))(input.tenantId) ||
+00132         !Schema.is(Schema.String.check(Schema.isUUID()))(input.principalId)
+00133       ) {
+00134         return yield* new SystemPrincipalContextInvalidError({
+00135           code: 'system_principal_context_invalid',
+00136           reason: 'The trusted system workload registration is invalid',
+00137         });
+00138       }
+00139       const maybeRecord = yield* loadSystemPrincipalContextRecord(repository, {
+00140         principalId: input.principalId,
+00141         tenantId: input.tenantId,
+00142       });
+00143       if (Option.isNone(maybeRecord)) {
+00144         return yield* new SystemPrincipalContextDeniedError({
+00145           code: 'system_principal_context_denied',
+00146           reason: 'The configured system principal is not active and eligible in this tenant',
+00147         });
+00148       }
+00149       const record = maybeRecord.value;
+00150       if (!isEligibleSystemPrincipal(record, input.registration)) {
+00151         return yield* new SystemPrincipalContextDeniedError({
+00152           code: 'system_principal_context_denied',
+00153           reason: 'The configured system principal is not active and eligible in this tenant',
+00154         });
+00155       }
+00156       const context = yield* Schema.decodeEffect(TrustedPrincipalContextSchema)({
+00157         authContextRef: `job:${input.registration.jobKey}:run:${input.runReference}`,
+00158         authMethod: 'system',
+00159         principalId: input.principalId,
+00160         tenantId: input.tenantId,
+00161       }).pipe(
+00162         Effect.mapError(
+00163           (cause) =>
+00164             new SystemPrincipalContextInvalidError({
+00165               cause,
+00166               code: 'system_principal_context_invalid',
+00167               reason: 'The trusted system workload registration is invalid',
+00168             }),
+00169         ),
+00170       );
+00171       return trustResolvedSystemPrincipalContext(Object.freeze(context));
+00172     },
+00173   ),
+00174 });
+00175 
+00176 export const makeSystemPrincipalContextResolver = (database: {
+00177   readonly executor: Pick<CoreDatabaseExecutor, 'select'>;
+00178 }) => systemPrincipalContextResolverFromRepository(systemPrincipalContextRepositoryFromDatabase(database));

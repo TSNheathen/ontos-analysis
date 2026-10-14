@@ -1,0 +1,104 @@
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { Effect } from 'effect';
+3: 
+4: import type {
+5:   CartOpenSelectionPopulationEvidence,
+6:   CartOpenSelectionPopulationPort,
+7:   CartOpenSelectionPopulationUnavailable,
+8:   CartOpenSelectionReference,
+9:   CatalogSelectionEvidenceReader,
+10: } from '../../shared/domain/catalog-open-selection-population.ts';
+11: import { readCartOpenSelectionPopulation } from '../../shared/domain/catalog-open-selection-population.ts';
+12: import type { CatalogSelectionEvidence } from '../../shared/domain/catalog-selection-evidence.ts';
+13: import type { CatalogSelectionPurpose } from '../../shared/domain/catalog-selection-purpose.ts';
+14: import { catalogSelectionEvidenceForScope } from './catalog-selection-evidence-service.ts';
+15: 
+16: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+17: 
+18: export type CatalogOpenSelectionImpact =
+19:   | { readonly evidence: readonly CatalogSelectionEvidence[]; readonly kind: 'PROVEN' }
+20:   | { readonly kind: 'NOT_PROVEN'; readonly reason: string }
+21:   | { readonly kind: 'POPULATION_UNAVAILABLE'; readonly reason: string };
+22: 
+23: export interface CatalogOpenSelectionSnapshotRequest {
+24:   /** Only Cart open selections Catalog judges to be affected by the change under review. */
+25:   readonly affected?: (reference: CartOpenSelectionReference) => boolean;
+26:   readonly assess: CatalogSelectionEvidenceReader['assess'];
+27:   readonly purpose: CatalogSelectionPurpose;
+28:   readonly snapshot: CartOpenSelectionPopulationEvidence;
+29: }
+30: 
+31: /**
+32:  * Assess every affected open selection of one already-read Cart population through the #479
+33:  * evidence service. Any non-VALID Catalog decision is `NOT_PROVEN`; only a complete population
+34:  * whose affected selections are all Current-VALID is `PROVEN`. An empty but owner-confirmed
+35:  * population proves only that there is nothing to preserve.
+36:  */
+37: export const assessCatalogOpenSelectionSnapshot = Effect.fn('CatalogSelectionOpenPopulation.assessSnapshot')(
+38:   function* assessOpenSelectionSnapshot(input: CatalogOpenSelectionSnapshotRequest) {
+39:     const { affected, assess, purpose, snapshot } = input;
+40:     const references = snapshot.selections.filter(affected ?? (() => true));
+41:     const decisions = yield* Effect.forEach(
+42:       references,
+43:       (reference) =>
+44:         assess({ purpose, selection: reference.selection }).pipe(
+45:           Effect.map((result) => ({ decision: result.evidence, selectionId: reference.selectionId })),
+46:         ),
+47:       { concurrency: 1 },
+48:     );
+49:     const blocked = decisions.find(({ decision }) => !('status' in decision) || decision.status !== 'VALID');
+50:     if (blocked !== undefined) {
+51:       return {
+52:         kind: 'NOT_PROVEN',
+53:         reason: `An affected open selection has no Current-VALID Catalog evidence (${blocked.selectionId})`,
+54:       } as const;
+55:     }
+56:     return {
+57:       evidence: decisions.flatMap(({ decision }) => ('status' in decision ? [decision] : [])),
+58:       kind: 'PROVEN',
+59:     } as const;
+60:   },
+61: );
+62: 
+63: export interface CatalogOpenSelectionImpactRequest {
+64:   readonly affected?: (reference: CartOpenSelectionReference) => boolean;
+65:   readonly population?: CartOpenSelectionPopulationPort | undefined;
+66:   readonly purpose: CatalogSelectionPurpose;
+67:   readonly tenantId: string;
+68: }
+69: 
+70: /**
+71:  * Read the injected Cart owner population, then assess its affected selections. An absent port is
+72:  * `POPULATION_UNAVAILABLE`; a failing owner read propagates as the typed Cart owner error and is
+73:  * never treated as an empty population.
+74:  */
+75: export const assessCatalogOpenSelectionImpact = Effect.fn('CatalogSelectionOpenPopulation.assessImpact')(
+76:   function* assessOpenSelectionImpact(
+77:     input: CatalogOpenSelectionImpactRequest & { readonly assess: CatalogSelectionEvidenceReader['assess'] },
+78:   ): Effect.fn.Return<CatalogOpenSelectionImpact, CartOpenSelectionPopulationUnavailable> {
+79:     if (input.population === undefined) {
+80:       return {
+81:         kind: 'POPULATION_UNAVAILABLE',
+82:         reason: 'Owner-confirmed Cart/checkout open-selection population is unavailable',
+83:       };
+84:     }
+85:     const snapshot = yield* readCartOpenSelectionPopulation(input.population, input.tenantId);
+86:     return yield* assessCatalogOpenSelectionSnapshot({ ...input, snapshot });
+87:   },
+88: );
+89: 
+90: /** Production binding of the #479 evidence service; the caller supplies only the owner population. */
+91: export const catalogSelectionOpenPopulationImpactForScope = (
+92:   transaction: ScopedTransaction,
+93:   scope: OperationalScope,
+94:   population?: CartOpenSelectionPopulationPort,
+95:   assess?: CatalogSelectionEvidenceReader['assess'],
+96: ) => ({
+97:   assess: (input: Omit<CatalogOpenSelectionImpactRequest, 'assess' | 'tenantId'>) =>
+98:     assessCatalogOpenSelectionImpact({
+99:       ...input,
+100:       assess: assess ?? ((request) => catalogSelectionEvidenceForScope(transaction, scope).assess(request)),
+101:       population,
+102:       tenantId: scope.tenantId,
+103:     }),
+104: });

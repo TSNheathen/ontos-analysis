@@ -1,0 +1,419 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/tests/unit/commitment-confirmation.test.ts
+1: import { expect, it } from 'effect-rstest';
+2: import { DateTime, Effect, Exit, Schema } from 'effect';
+3: 
+4: import {
+5:   assortmentCommitmentConfirmationMatchesExactScope,
+6:   AssortmentCommitmentConfirmationPayloadSchema,
+7:   AssortmentCommitmentConfirmationResultSchema,
+8:   isAssortmentCommitmentConfirmationValidAt,
+9: } from '../../shared/domain/commitment-confirmation.ts';
+10: import {
+11:   AssortmentCandidateSchema,
+12:   AssortmentOwnerResourceRefSchema,
+13:   AssortmentPurchaseConstituentSchema,
+14:   AssortmentSetCompletenessEvidenceSchema,
+15: } from '../../shared/domain/decision-contracts.ts';
+16: import type { AssortmentCandidate } from '../../shared/domain/decision-contracts.ts';
+17: import type { AssortmentCommitmentConfirmationResult } from '../../shared/domain/commitment-confirmation.ts';
+18: import { AssortmentSuccessfulAttemptDecisionEvidenceSchema } from '../../shared/domain/decision-evidence.ts';
+19: import { AssortmentOrdinaryResolutionInputSchema } from '../../shared/domain/ordinary-resolution.ts';
+20: import {
+21:   makeAssortmentCommitmentConfirmationService,
+22:   validateAssortmentCommitmentConfirmation,
+23: } from '../../src/services/assortment-commitment-confirmation.service.ts';
+24: import type {
+25:   AssortmentCommitmentConfirmationEvaluationPort,
+26:   AssortmentCommitmentConfirmationRepository,
+27: } from '../../src/services/assortment-commitment-confirmation.service.ts';
+28: 
+29: const tenantId = '018f8b4e-35a2-7b51-8d56-91a4f37d6a11';
+30: const ref = (moduleId: string, resourceType: string, resourceId: string, nextTenantId = tenantId) =>
+31:   Schema.decodeUnknownSync(AssortmentOwnerResourceRefSchema)({
+32:     moduleId,
+33:     resourceId,
+34:     resourceType,
+35:     tenantId: nextTenantId,
+36:   });
+37: 
+38: // Future consumer owners define these types; Assortment treats both references as opaque.
+39: const attemptRef = ref('example.consumer', 'example.consumer.attempt', 'attempt-1');
+40: const meaningRef = ref('example.consumer', 'example.consumer.prospective-purchase-meaning', 'meaning-1');
+41: const productRef = ref('catalog.owner', 'catalog.product', 'product-1');
+42: const variantRef = ref('catalog.owner', 'catalog.variant', 'variant-1');
+43: const candidate = Schema.decodeUnknownSync(AssortmentCandidateSchema)({
+44:   audience: { kind: 'SHARED' },
+45:   bindingRef: ref('commerce.assortment', 'commerce.assortment.applicability-binding', 'binding-1'),
+46:   commercialScope: {
+47:     channelRef: ref('commerce.channel', 'commerce.channel.channel', 'web'),
+48:     sellingLegalEntityRef: ref('commerce.legal-entity', 'commerce.legal-entity.selling-legal-entity', 'sle-1'),
+49:   },
+50:   decisionPurpose: 'PURCHASE',
+51:   effect: 'ALLOW',
+52:   ruleRevision: {
+53:     ownerModuleId: 'commerce.assortment',
+54:     revision: 'r1',
+55:     sourceRef: ref('commerce.assortment', 'commerce.assortment.rule-revision', 'revision-1'),
+56:   },
+57:   selector: { kind: 'VARIANT', variantRef },
+58:   stableRuleRef: ref('commerce.assortment', 'commerce.assortment.stable-rule', 'rule-1'),
+59: });
+60: const constituent = Schema.decodeUnknownSync(AssortmentPurchaseConstituentSchema)({
+61:   catalogSelection: { configuration: { kind: 'NONE' }, productRef, variantKind: 'ATOMIC', variantRef },
+62:   role: 'TOP_LEVEL',
+63: });
+64: const decisionEvidenceRef = {
+65:   evidenceRef: ref('commerce.assortment', 'commerce.assortment.decision-evidence', 'evidence-1'),
+66:   ownerModuleId: 'commerce.assortment',
+67: };
+68: const payload = Schema.decodeUnknownSync(AssortmentCommitmentConfirmationPayloadSchema)({
+69:   attemptRef,
+70:   candidate,
+71:   constituent,
+72:   decisionEvidenceRef,
+73:   prospectivePurchaseMeaningRef: meaningRef,
+74: });
+75: const issuedAt = Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)('2026-09-24T10:00:00.000Z');
+76: const expiresAt = Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)('2026-09-24T10:00:30.000Z');
+77: const confirmation = Schema.decodeUnknownSync(AssortmentCommitmentConfirmationResultSchema)({
+78:   ...payload,
+79:   confirmationRef: ref('commerce.assortment', 'commerce.assortment.commitment-confirmation', 'confirmation-1'),
+80:   expiresAt: '2026-09-24T10:00:30.000Z',
+81:   issuedAt: '2026-09-24T10:00:00.000Z',
+82: });
+83: 
+84: const confirmationScope = {
+85:   authMethod: 'session' as const,
+86:   correlationId: 'confirmation-correlation',
+87:   legalEntityId: 'sle-1',
+88:   principalId: 'principal-1',
+89:   tenantId,
+90: };
+91: 
+92: const makeAuthoritativeEvaluation = (
+93:   stale = false,
+94:   candidateSet?: readonly AssortmentCandidate[],
+95: ): AssortmentCommitmentConfirmationEvaluationPort => ({
+96:   evaluate: (requestedPayload, _scope, now) => {
+97:     const candidates = candidateSet ?? [requestedPayload.candidate];
+98:     const operationTime = DateTime.formatIso(now);
+99:     const subject = {
+100:       guestEvidence: {
+101:         evidenceRef: ref('commerce.gateway', 'commerce.gateway.guest-evidence', 'guest-1'),
+102:         ownerModuleId: 'commerce.gateway',
+103:       },
+104:       kind: 'GUEST_PURCHASE_CONTEXT' as const,
+105:     };
+106:     const trustedContext = {
+107:       channelRef: ref('commerce.channel', 'commerce.channel.channel', 'web'),
+108:       operationTime,
+109:       sellingLegalEntityRef: ref('commerce.legal-entity', 'commerce.legal-entity.selling-legal-entity', 'sle-1'),
+110:       tenantId,
+111:     };
+112:     const commercialScope = {
+113:       channelRef: trustedContext.channelRef,
+114:       sellingLegalEntityRef: trustedContext.sellingLegalEntityRef,
+115:     };
+116:     const proof = (resourceId: string) => ({
+117:       evidenceRef: ref('commerce.assortment', 'commerce.assortment.evidence', resourceId),
+118:       ownerModuleId: 'commerce.assortment',
+119:     });
+120:     const factCurrentness = candidates.flatMap((candidateItem, index) => [
+121:       {
+122:         factRef: candidateItem.bindingRef,
+123:         proof: proof(`binding-proof-${index}`),
+124:         state: stale ? ('STALE' as const) : ('CURRENT' as const),
+125:       },
+126:       {
+127:         factRef: candidateItem.ruleRevision.sourceRef,
+128:         proof: proof(`revision-proof-${index}`),
+129:         state: stale ? ('STALE' as const) : ('CURRENT' as const),
+130:       },
+131:     ]);
+132:     const completenessEvidence = Schema.decodeUnknownSync(AssortmentSetCompletenessEvidenceSchema)({
+133:       predicate: 'all current Candidate-producing bindings and immutable revisions for this exact decision',
+134:       proof: proof('candidate-set-proof'),
+135:       scope: 'commerce.assortment.ordinary-candidates',
+136:       state: stale ? 'STALE' : 'COMPLETE',
+137:     });
+138:     const ordinaryInput = Schema.decodeUnknownSync(AssortmentOrdinaryResolutionInputSchema)({
+139:       candidates,
+140:       completeness: {
+141:         evidence: completenessEvidence,
+142:         scope: {
+143:           commercialScope,
+144:           decisionPurpose: 'PURCHASE',
+145:           kind: 'ORDINARY_CANDIDATES',
+146:           operationTime,
+147:           subject,
+148:           target: { kind: 'CATALOG_SELECTION', selection: requestedPayload.constituent.catalogSelection },
+149:           tenantId,
+150:         },
+151:       },
+152:       decisionPurpose: 'PURCHASE',
+153:       factCurrentness,
+154:       subject,
+155:       target: { kind: 'CATALOG_SELECTION', selection: requestedPayload.constituent.catalogSelection },
+156:       tenantId,
+157:       trustedContext,
+158:     });
+159:     const attemptEvidence = Schema.decodeUnknownSync(AssortmentSuccessfulAttemptDecisionEvidenceSchema)({
+160:       decision: {
+161:         evidence: {
+162:           candidates,
+163:           factCurrentness,
+164:           operationTime,
+165:           setCompleteness: [completenessEvidence],
+166:           subject,
+167:           target: { kind: 'CATALOG_SELECTION', selection: requestedPayload.constituent.catalogSelection },
+168:           trustedContext,
+169:         },
+170:         outcome: 'ELIGIBLE',
+171:       },
+172:       request: {
+173:         constituent: requestedPayload.constituent,
+174:         decisionPurpose: 'PURCHASE',
+175:         subject,
+176:         trustedContext,
+177:       },
+178:     });
+179:     return Effect.succeed({
+180:       attemptEvidence,
+181:       attemptRef: requestedPayload.attemptRef,
+182:       candidate: requestedPayload.candidate,
+183:       constituent: requestedPayload.constituent,
+184:       decisionEvidenceRef: requestedPayload.decisionEvidenceRef,
+185:       ordinaryInput,
+186:       prospectivePurchaseMeaningRef: requestedPayload.prospectivePurchaseMeaningRef,
+187:     });
+188:   },
+189: });
+190: 
+191: const makeInMemoryRepository = () => {
+192:   const persisted: AssortmentCommitmentConfirmationResult[] = [];
+193:   const repository: AssortmentCommitmentConfirmationRepository = {
+194:     persist: (_payload, result) =>
+195:       Effect.sync(() => {
+196:         persisted.push(result);
+197:         return result;
+198:       }),
+199:   };
+200:   return { persisted, repository };
+201: };
+202: 
+203: it('binds a proof to the exact Attempt, Bundle meaning, constituent and Candidate', () => {
+204:   expect(assortmentCommitmentConfirmationMatchesExactScope(confirmation, payload, issuedAt)).toBe(true);
+205:   expect(
+206:     assortmentCommitmentConfirmationMatchesExactScope(
+207:       confirmation,
+208:       { ...payload, attemptRef: ref('example.consumer', 'example.consumer.attempt', 'attempt-2') },
+209:       issuedAt,
+210:     ),
+211:   ).toBe(false);
+212:   expect(
+213:     assortmentCommitmentConfirmationMatchesExactScope(
+214:       confirmation,
+215:       {
+216:         ...payload,
+217:         prospectivePurchaseMeaningRef: ref(
+218:           'example.consumer',
+219:           'example.consumer.prospective-purchase-meaning',
+220:           'meaning-2',
+221:         ),
+222:       },
+223:       issuedAt,
+224:     ),
+225:   ).toBe(false);
+226:   expect(
+227:     assortmentCommitmentConfirmationMatchesExactScope(
+228:       confirmation,
+229:       {
+230:         ...payload,
+231:         candidate: Schema.decodeUnknownSync(AssortmentCandidateSchema)({
+232:           ...candidate,
+233:           selector: { kind: 'VARIANT', variantRef: ref('catalog.owner', 'catalog.variant', 'variant-2') },
+234:         }),
+235:       },
+236:       issuedAt,
+237:     ),
+238:   ).toBe(false);
+239:   expect(
+240:     assortmentCommitmentConfirmationMatchesExactScope(
+241:       confirmation,
+242:       {
+243:         ...payload,
+244:         constituent: Schema.decodeUnknownSync(AssortmentPurchaseConstituentSchema)({
+245:           ...constituent,
+246:           catalogSelection: {
+247:             ...constituent.catalogSelection,
+248:             variantRef: ref('catalog.owner', 'catalog.variant', 'variant-2'),
+249:           },
+250:         }),
+251:       },
+252:       issuedAt,
+253:     ),
+254:   ).toBe(false);
+255: });
+256: 
+257: it.effect('uses the immutable half-open validity interval', () =>
+258:   Effect.gen(function* halfOpenValidity() {
+259:     expect(isAssortmentCommitmentConfirmationValidAt(confirmation, issuedAt)).toBe(true);
+260:     expect(isAssortmentCommitmentConfirmationValidAt(confirmation, expiresAt)).toBe(false);
+261:     const expired = yield* Effect.exit(validateAssortmentCommitmentConfirmation(confirmation, payload, expiresAt));
+262:     expect(Exit.isFailure(expired)).toBe(true);
+263:   }),
+264: );
+265: 
+266: it.effect('rejects validation before issuance as invalid and permits overlapping proofs', () =>
+267:   Effect.gen(function* beforeIssuance() {
+268:     const beforeIssued = yield* Effect.exit(
+269:       validateAssortmentCommitmentConfirmation(
+270:         confirmation,
+271:         payload,
+272:         Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)('2026-09-24T09:59:59.999Z'),
+273:       ),
+274:     );
+275:     expect(Exit.isFailure(beforeIssued)).toBe(true);
+276: 
+277:     const overlapping = Schema.decodeUnknownSync(AssortmentCommitmentConfirmationResultSchema)({
+278:       ...payload,
+279:       confirmationRef: ref('commerce.assortment', 'commerce.assortment.commitment-confirmation', 'confirmation-2'),
+280:       expiresAt: '2026-09-24T10:00:31.000Z',
+281:       issuedAt: '2026-09-24T10:00:01.000Z',
+282:     });
+283:     expect(
+284:       assortmentCommitmentConfirmationMatchesExactScope(
+285:         overlapping,
+286:         payload,
+287:         Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)('2026-09-24T10:00:01.000Z'),
+288:       ),
+289:     ).toBe(true);
+290:   }),
+291: );
+292: 
+293: it.effect('issues a selected maximal proof, renews it with overlap, and does not revalidate old evidence', () =>
+294:   Effect.gen(function* issueAndRenew() {
+295:     const firstRepository = makeInMemoryRepository();
+296:     const service = makeAssortmentCommitmentConfirmationService(
+297:       confirmationScope,
+298:       makeAuthoritativeEvaluation(),
+299:       firstRepository.repository,
+300:     );
+301:     const metadata = { actionInvocationId: 'invocation-1', actorPrincipalId: 'principal-1' };
+302:     const first = yield* service.issue(payload, metadata);
+303:     expect(firstRepository.persisted).toHaveLength(1);
+304:     expect(first.candidate).toEqual(payload.candidate);
+305: 
+306:     const secondRepository = makeInMemoryRepository();
+307:     const renewed = yield* makeAssortmentCommitmentConfirmationService(
+308:       confirmationScope,
+309:       makeAuthoritativeEvaluation(),
+310:       secondRepository.repository,
+311:     ).issue(payload, { actionInvocationId: 'invocation-2', actorPrincipalId: 'principal-1' });
+312:     expect(renewed.confirmationRef.resourceId).not.toBe(first.confirmationRef.resourceId);
+313:     expect(DateTime.toEpochMillis(renewed.issuedAt)).toBeGreaterThanOrEqual(DateTime.toEpochMillis(first.issuedAt));
+314:     expect(DateTime.toEpochMillis(renewed.issuedAt)).toBeLessThan(DateTime.toEpochMillis(first.expiresAt));
+315: 
+316:     const stillValid = yield* validateAssortmentCommitmentConfirmation(first, payload, first.issuedAt);
+317:     expect(stillValid.confirmationRef.resourceId).toBe(first.confirmationRef.resourceId);
+318:     const renewedAtFirst = yield* validateAssortmentCommitmentConfirmation(first, payload, renewed.issuedAt);
+319:     const renewedAtRenewal = yield* validateAssortmentCommitmentConfirmation(renewed, payload, renewed.issuedAt);
+320:     expect(renewedAtFirst.confirmationRef.resourceId).toBe(first.confirmationRef.resourceId);
+321:     expect(renewedAtRenewal.confirmationRef.resourceId).toBe(renewed.confirmationRef.resourceId);
+322:   }),
+323: );
+324: 
+325: it.effect('rejects a valid ALLOW candidate that is present but not maximal', () =>
+326:   Effect.gen(function* rejectNonMaximal() {
+327:     const broadCandidate = Schema.decodeUnknownSync(AssortmentCandidateSchema)({
+328:       ...candidate,
+329:       bindingRef: ref('commerce.assortment', 'commerce.assortment.applicability-binding', 'binding-broad'),
+330:       ruleRevision: {
+331:         ...candidate.ruleRevision,
+332:         revision: 'r-broad',
+333:         sourceRef: ref('commerce.assortment', 'commerce.assortment.rule-revision', 'revision-broad'),
+334:       },
+335:       selector: { kind: 'ALL' },
+336:     });
+337:     const broadPayload = Schema.decodeUnknownSync(AssortmentCommitmentConfirmationPayloadSchema)({
+338:       ...payload,
+339:       candidate: broadCandidate,
+340:     });
+341:     const failed = yield* Effect.exit(
+342:       makeAssortmentCommitmentConfirmationService(
+343:         confirmationScope,
+344:         makeAuthoritativeEvaluation(false, [broadCandidate, candidate]),
+345:         makeInMemoryRepository().repository,
+346:       ).issue(broadPayload, { actionInvocationId: 'invocation-non-maximal', actorPrincipalId: 'principal-1' }),
+347:     );
+348:     expect(Exit.isFailure(failed)).toBe(true);
+349:   }),
+350: );
+351: 
+352: it.effect('rejects stale positive evidence and fails closed without an evaluator', () =>
+353:   Effect.gen(function* rejectStaleAndUnavailable() {
+354:     const staleRepository = makeInMemoryRepository();
+355:     const staleExit = yield* Effect.exit(
+356:       makeAssortmentCommitmentConfirmationService(
+357:         confirmationScope,
+358:         makeAuthoritativeEvaluation(true),
+359:         staleRepository.repository,
+360:       ).issue(payload, { actionInvocationId: 'invocation-stale', actorPrincipalId: 'principal-1' }),
+361:     );
+362:     expect(Exit.isFailure(staleExit)).toBe(true);
+363:     expect(staleRepository.persisted).toHaveLength(0);
+364: 
+365:     const unavailableExit = yield* Effect.exit(
+366:       makeAssortmentCommitmentConfirmationService(confirmationScope).issue(payload, {
+367:         actionInvocationId: 'invocation-unavailable',
+368:         actorPrincipalId: 'principal-1',
+369:       }),
+370:     );
+371:     expect(Exit.isFailure(unavailableExit)).toBe(true);
+372:   }),
+373: );
+374: 
+375: it.effect('issues a required-component proof only for its own exact selection and role', () =>
+376:   Effect.gen(function* confirmsExactComponent() {
+377:     const componentPayload = {
+378:       ...payload,
+379:       constituent: { ...payload.constituent, role: 'REQUIRED_COMPONENT' as const },
+380:     };
+381:     const { persisted, repository } = makeInMemoryRepository();
+382:     const service = makeAssortmentCommitmentConfirmationService(
+383:       confirmationScope,
+384:       makeAuthoritativeEvaluation(),
+385:       repository,
+386:     );
+387:     const result = yield* service.issue(componentPayload, {
+388:       actionInvocationId: 'component-issue-1',
+389:       actorPrincipalId: confirmationScope.principalId,
+390:     });
+391:     expect(result.constituent.role).toBe('REQUIRED_COMPONENT');
+392:     expect(persisted).toHaveLength(1);
+393:     expect(
+394:       assortmentCommitmentConfirmationMatchesExactScope(
+395:         result,
+396:         { ...componentPayload, constituent: payload.constituent },
+397:         result.issuedAt,
+398:       ),
+399:     ).toBe(false);
+400:     const wrongRoleEvaluation: AssortmentCommitmentConfirmationEvaluationPort = {
+401:       evaluate: (requested, scope, now) =>
+402:         makeAuthoritativeEvaluation().evaluate(
+403:           { ...requested, constituent: { ...requested.constituent, role: 'TOP_LEVEL' } },
+404:           scope,
+405:           now,
+406:         ),
+407:     };
+408:     const refused = yield* Effect.exit(
+409:       makeAssortmentCommitmentConfirmationService(confirmationScope, wrongRoleEvaluation, repository).issue(
+410:         componentPayload,
+411:         { actionInvocationId: 'component-issue-2', actorPrincipalId: confirmationScope.principalId },
+412:       ),
+413:     );
+414:     expect(Exit.isFailure(refused)).toBe(true);
+415:     expect(persisted).toHaveLength(1);
+416:   }),
+417: );

@@ -1,0 +1,132 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/partial-result.ts
+1: import { Effect, Schema } from 'effect';
+2: 
+3: import {
+4:   AssortmentDiscoveryDisclosureContextSchema,
+5:   AssortmentDiscoveryInclusionDecisionSchema,
+6:   AssortmentPartialDiscoveryResultSchema,
+7: } from './disclosure-contracts.ts';
+8: import { CatalogProductRefSchema } from './decision-contracts.ts';
+9: import type {
+10:   AssortmentDiscoveryDisclosureContext,
+11:   AssortmentDiscoveryInclusionDecision,
+12:   AssortmentPartialDiscoveryResult,
+13: } from './disclosure-contracts.ts';
+14: import type { CatalogProductRef } from './decision-contracts.ts';
+15: 
+16: const contextEquivalence = Schema.toEquivalence(AssortmentDiscoveryDisclosureContextSchema);
+17: 
+18: const compareText = (left: string, right: string): number => {
+19:   if (left < right) {
+20:     return -1;
+21:   }
+22:   if (left > right) {
+23:     return 1;
+24:   }
+25:   return 0;
+26: };
+27: 
+28: const compareProductRefs = (left: CatalogProductRef, right: CatalogProductRef): number => {
+29:   const tenant = compareText(left.tenantId, right.tenantId);
+30:   if (tenant !== 0) {
+31:     return tenant;
+32:   }
+33:   const module = compareText(left.moduleId, right.moduleId);
+34:   if (module !== 0) {
+35:     return module;
+36:   }
+37:   const resourceType = compareText(left.resourceType, right.resourceType);
+38:   if (resourceType !== 0) {
+39:     return resourceType;
+40:   }
+41:   return compareText(left.resourceId, right.resourceId);
+42: };
+43: 
+44: const sameProductRef = (left: CatalogProductRef, right: CatalogProductRef): boolean =>
+45:   compareProductRefs(left, right) === 0;
+46: 
+47: const sortedUniqueProductRefs = (productRefs: readonly CatalogProductRef[]): CatalogProductRef[] => {
+48:   const sorted = productRefs.toSorted(compareProductRefs);
+49:   return sorted.filter((productRef, index) => {
+50:     if (index === 0) {
+51:       return true;
+52:     }
+53:     const previous = sorted[index - 1];
+54:     return previous !== undefined && !sameProductRef(productRef, previous);
+55:   });
+56: };
+57: 
+58: export class AssortmentPartialResultContextMismatchError extends Schema.TaggedError<AssortmentPartialResultContextMismatchError>()(
+59:   'AssortmentPartialResultContextMismatchError',
+60:   {
+61:     code: Schema.Literal('DISCOVERY_CONTEXT_MISMATCH'),
+62:   },
+63: ) {}
+64: 
+65: export type AssortmentDiscoveryDecisionBatch = Readonly<{
+66:   readonly context: AssortmentDiscoveryDisclosureContext;
+67:   readonly decisions: readonly AssortmentDiscoveryInclusionDecision[];
+68: }>;
+69: 
+70: /**
+71:  * Accumulate only disclosure-safe Product inclusions. A known OMIT (including
+72:  * one with invalidated coverage or no coverage because inclusion was
+73:  * unverifiable) makes the result Partial, while every INCLUDE is retained.
+74:  * No decision is an empty/non-authoritative result, not proof of completeness.
+75:  */
+76: export const accumulateAssortmentDiscoveryDecisions = Effect.fn('AssortmentDiscovery.accumulatePartial')(
+77:   function* accumulateAssortmentDiscoveryDecisions(input: AssortmentDiscoveryDecisionBatch) {
+78:     const context = yield* Schema.decodeEffect(Schema.toType(AssortmentDiscoveryDisclosureContextSchema))(
+79:       input.context,
+80:     );
+81:     const decisions = yield* Effect.forEach(
+82:       input.decisions,
+83:       (decision) => Schema.decodeEffect(Schema.toType(AssortmentDiscoveryInclusionDecisionSchema))(decision),
+84:       { concurrency: 1 },
+85:     );
+86: 
+87:     if (decisions.some((decision) => !contextEquivalence(context, decision.context))) {
+88:       return yield* new AssortmentPartialResultContextMismatchError({ code: 'DISCOVERY_CONTEXT_MISMATCH' });
+89:     }
+90: 
+91:     const knownOmission = decisions.some((decision) => decision.decision === 'OMIT');
+92:     const partialResult = knownOmission
+93:       ? yield* Schema.decodeEffect(Schema.toType(AssortmentPartialDiscoveryResultSchema))({
+94:           context,
+95:           includedProductRefs: sortedUniqueProductRefs(
+96:             decisions.flatMap((decision) => (decision.decision === 'INCLUDE' ? [decision.productRef] : [])),
+97:           ),
+98:           knownOmission: true,
+99:         })
+100:       : undefined;
+101:     return partialResult;
+102:   },
+103: );
+104: 
+105: /** Public discovery output contains only safely includable Product refs. */
+106: export const AssortmentSafeDiscoveryProjectionSchema = Schema.Struct({
+107:   includedProductRefs: Schema.Array(CatalogProductRefSchema),
+108: }).check(
+109:   Schema.makeFilter((projection) => {
+110:     const sorted = sortedUniqueProductRefs(projection.includedProductRefs);
+111:     return sorted.length === projection.includedProductRefs.length &&
+112:       sorted.every((productRef, index) => {
+113:         const actual = projection.includedProductRefs[index];
+114:         return actual !== undefined && sameProductRef(productRef, actual);
+115:       })
+116:       ? undefined
+117:       : 'Safe discovery Product refs must be deterministically sorted and unique';
+118:   }),
+119: );
+120: export type AssortmentSafeDiscoveryProjection = typeof AssortmentSafeDiscoveryProjectionSchema.Type;
+121: 
+122: /**
+123:  * Encode the public shape by construction. Internal context, proof, Partial,
+124:  * omission, and policy metadata are never copied into the public projection.
+125:  */
+126: export const encodeAssortmentSafeDiscoveryProjection = (
+127:   result: AssortmentPartialDiscoveryResult,
+128: ): AssortmentSafeDiscoveryProjection => ({
+129:   includedProductRefs: sortedUniqueProductRefs(result.includedProductRefs),
+130: });

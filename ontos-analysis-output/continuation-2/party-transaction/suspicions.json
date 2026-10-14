@@ -1,0 +1,69 @@
+[
+  {
+    "candidate_id": "PARTY-TXN-MIXED-02",
+    "title": "V jednom Candidate mohou opakované assertion stejného identifieru v různém verification pořadí ztratit strong claim",
+    "status": "bounded-suspicion",
+    "classification": "ODVOZENO Z KÓDU (row acceptance); PODMÍNĚNÁ PREDIKCE (dopad na pozdější flow)",
+    "scope": "Nový Create, první assertion ICO=X UNVERIFIED, druhý stejný ICO=X VERIFIED; nikoli historical existing-Party upgrade repaired in #865.",
+    "observations": [
+      "PartyCandidateSchema officialIdentifiers array max20 nemá filter uniqueness/canonical-key equivalence. Strong qualifyingCandidateClaims vidí VERIFIED druhý item a pod žádným ownerem dovolí create.",
+      "Created větev jde původním pořadím identifiers a volá addOfficialIdentifierRecord, nikoli acceptMatchingOfficialIdentifierRecord. První weak item vytvoří UNVERIFIED row bez claimu; druhý item nalezne stejný canonical key a vrátí row před verification/claim insert.",
+      "Existující Party upgrade cesta opravená v #865 používá acceptMatchingOfficialIdentifierRecord; tato nová-Party duplicate-in-one-request větev ji nepoužívá.",
+      "Core transaction a lock tomu nebrání, jde o in-transaction order."
+    ],
+    "evidence": [
+      {
+        "kind": "code",
+        "path": "app/verticals/party-registry/shared/domain/identity-contracts.ts",
+        "symbol": "PartyCandidateSchema",
+        "lines": "60-72",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/identity-contracts.ts#L60-L72",
+        "quote": "\nexport const PartyCandidateSchema = Schema.Struct({\n  displayName: Schema.optionalKey(PartyDisplayNameSchema),\n  evidenceRefs: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))).check(\n    Schema.isMaxLength(100),\n  ),\n  officialIdentifiers: Schema.Array(OfficialIdentifierInputSchema).check(Schema.isMaxLength(20)),\n  partyType: PartyTypeSchema,\n  provenance: ProvenanceSchema,\n  subjectEvidence: Schema.optionalKey(PartySubjectEvidenceListSchema),\n  validFrom: IsoTimestampSchema,\n});\nexport type PartyCandidate = typeof PartyCandidateSchema.Type;",
+        "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__shared__domain__identity-contracts.ts.txt"
+      },
+      {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+        "symbol": "createOrMatchParty normalized array and qualifying strong",
+        "lines": "886-896",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L886-L896",
+        "quote": "    });\n  }\n  yield* requirePartySubjectEvidence(input.candidate);\n  const operation = input.operation ?? 'CREATE';\n  const identifiers = input.candidate.officialIdentifiers.map(normalizeOfficialIdentifier);\n  const strong = qualifyingCandidateClaims(input.candidate);\n  const fingerprint = candidateFingerprint(input.candidate);\n  if (strong.length === 0) {\n    const eligibility = decideAtomicCreateWithoutStrongIdentifier(\n      input.candidate,\n      input.createWithoutStrongIdentifierReviewed === true,",
+        "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+      },
+      {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+        "symbol": "new Party sequential identifier acceptance",
+        "lines": "925-950",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L925-L950",
+        "quote": "      return yield* recordAmbiguousCreate(transaction, input, weakPartyIds);\n    }\n  }\n  const party = yield* insertPartyRecord(transaction, input.tenantId, input.candidate, {\n    actionInvocationId: input.actionInvocationId,\n    policyVersion: MATCH_RULE_VERSION,\n    principalId: input.principalId,\n  });\n  yield* Effect.forEach(\n    identifiers,\n    (identifier) =>\n      addOfficialIdentifierRecord(transaction, input.tenantId, party.partyRef.resourceId, identifier, {\n        actionInvocationId: input.actionInvocationId,\n        externalEvidence: input.candidate.provenance.externalEvidence,\n        matchRuleVersion: MATCH_RULE_VERSION,\n        partyType: input.candidate.partyType,\n        principalId: input.principalId,\n        provenanceMethod: input.candidate.provenance.method,\n        provenanceSource: input.candidate.provenance.source,\n        validFrom: encodedCandidateInstant(input.candidate.validFrom),\n      }),\n    { concurrency: 1, discard: true },\n  );\n  const decision = yield* persistDecision(transaction, {\n    actionInvocationId: input.actionInvocationId,\n    candidate: input.candidate,",
+        "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+      },
+      {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+        "symbol": "addOfficialIdentifierRecord early idempotent return before claim",
+        "lines": "205-257",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L205-L257",
+        "quote": "export const addOfficialIdentifierRecord = Effect.fn(\n  'PartyOfficialIdentifierPersistenceService.addOfficialIdentifierRecord',\n)(function* addIdentifier(\n  transaction: Pick<PartyTransaction, 'insert' | 'select'>,\n  tenantId: string,\n  partyId: string,\n  identifier: NormalizedOfficialIdentifier,\n  input: MatchingIdentifierAcceptanceInput,\n) {\n  const existing = yield* findCurrentMatchingIdentifier(transaction, tenantId, partyId, identifier, false);\n  if (existing !== undefined) {\n    return existing;\n  }\n  const now = yield* DateTime.nowAsDate;\n  const externalEvidence =\n    input.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(input.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [record] = yield* transaction\n    .insert(partyOfficialIdentifiers)\n    .values({\n      acceptedByActionInvocationId: input.actionInvocationId,\n      acceptedByPrincipalId: input.principalId,\n      externalEvidence,\n      identifierTypeKey: identifier.identifierType,\n      namespace: identifier.namespace,\n      normalizedValue: identifier.normalizedValue,\n      partyId,\n      policyVersion: 'party-official-identifier.v1',\n      provenanceMethod: input.provenanceMethod,\n      provenanceSource: input.provenanceSource,\n      tenantId,\n      validFrom: instantAsDate(input.validFrom),\n      verificationState: identifier.verification,\n      verifiedAt: identifier.verification === 'VERIFIED' ? now : null,\n      verifiedByPrincipalId: identifier.verification === 'VERIFIED' ? input.principalId : null,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (record === undefined) {\n    return yield* unavailable();\n  }\n  if (qualifiesForExclusiveClaim(identifier, input.partyType, input.matchRuleVersion)) {\n    yield* transaction\n      .insert(partyIdentifierClaims)\n      .values({\n        identifierTypeKey: identifier.identifierType,\n        namespace: identifier.namespace,\n        normalizedValue: identifier.normalizedValue,\n        officialIdentifierId: record.officialIdentifierId,\n        partyId,",
+        "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+      },
+      {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+        "symbol": "acceptMatchingOfficialIdentifierRecord upgrade path",
+        "lines": "308-337",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L308-L337",
+        "quote": " *\n * Add is intentionally idempotent, but matching acceptance has one additional legal transition:\n * a current same-Party UNVERIFIED assertion may become VERIFIED and acquire its exclusive claim.\n * The caller holds deterministic tenant and claim-key locks before invoking this operation; this\n * function locks and rechecks the current assertion so the result is safe on every path.\n */\nexport const acceptMatchingOfficialIdentifierRecord = Effect.fn(\n  'PartyOfficialIdentifierPersistenceService.acceptMatchingOfficialIdentifierRecord',\n)(function* acceptMatchingIdentifier(\n  transaction: Pick<PartyTransaction, 'select' | 'insert' | 'update'>,\n  tenantId: string,\n  partyId: string,\n  identifier: NormalizedOfficialIdentifier,\n  input: MatchingIdentifierAcceptanceInput,\n) {\n  const existing = yield* findCurrentMatchingIdentifier(transaction, tenantId, partyId, identifier, true);\n\n  if (existing === undefined) {\n    const record = yield* addOfficialIdentifierRecord(transaction, tenantId, partyId, identifier, input);\n    return MatchingOfficialIdentifierAcceptance.added({ record });\n  }\n\n  // Matching never silently downgrades an accepted assertion. Only the explicit weak -> verified\n  // upgrade is a transition owned by this invocation; identical or rejected evidence is reused.\n  if (existing.verificationState !== 'UNVERIFIED' || identifier.verification !== 'VERIFIED') {\n    return MatchingOfficialIdentifierAcceptance.reused({ record: existing });\n  }\n  const candidate: NormalizedOfficialIdentifier = { ...identifier, verification: 'VERIFIED' };\n  const { claimEligible, claimOwner, conflict } = yield* resolveVerificationClaim(\n    transaction,",
+        "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+      }
+    ],
+    "limits": "Nezařazeno jako hotový finding: zvláštní mixed duplicate input potřebuje product-policy rozhodnutí o ekvivalenci/conflicting verification evidence; nevydávám za bezpečnostní bypass ani existující incident. Bez testu/PoC. Parent může ponechat v podezřeních nebo odmítnout pro nízkou mezietapovou váhu.",
+    "existing_remediation": "PR865 skutečně opravuje existing current same-Party UNVERIFIED upgrade během matched/reviewed flow; to není popsaný new-Party array-order input."
+  }
+]

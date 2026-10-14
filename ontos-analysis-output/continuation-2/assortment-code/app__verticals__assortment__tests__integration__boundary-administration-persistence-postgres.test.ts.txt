@@ -1,0 +1,489 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts
+1: import { randomUUID } from 'node:crypto';
+2: import { eq, sql } from 'drizzle-orm';
+3: import { DateTime, Effect, Exit, Schema } from 'effect';
+4: import { expect, it } from 'effect-rstest';
+5: import type { OperationalScope, ScopedTransactionExecutor } from '@app/core-runtime';
+6: import { installOperationalScope } from '../../../../packages/core-runtime/src/db/scoped-transaction.ts';
+7: import { coreRelations } from '../../../../packages/core-runtime/src/db/schema.ts';
+8: import {
+9:   makeTestDatabaseFromClient,
+10:   testDatabaseClients,
+11: } from '../../../../packages/core-runtime/tests/support/database.ts';
+12: import type { TestDatabaseFromClient } from '../../../../packages/core-runtime/tests/support/database.ts';
+13: import {
+14:   CreateClosedAssortmentBoundaryPayloadSchema,
+15:   ReplaceClosedAssortmentBoundaryPayloadSchema,
+16: } from '../../shared/actions/boundary-administration.ts';
+17: import type { CreateClosedAssortmentBoundaryPayload } from '../../shared/actions/boundary-administration.ts';
+18: import {
+19:   AssortmentBoundaryResolutionInputSchema,
+20:   resolveAssortmentBoundary,
+21: } from '../../shared/domain/boundary-resolution.ts';
+22: import {
+23:   admissionSetEntries,
+24:   admissionSets,
+25:   assortmentRelations,
+26:   closedBoundaries,
+27:   closedBoundaryEndFacts,
+28:   collectionRevisions,
+29: } from '../../src/database/schema.ts';
+30: import { boundaryMeaningFingerprint } from '../../src/actions/boundary-administration-support.ts';
+31: import {
+32:   boundaryAdministrationPersistenceForScope,
+33:   boundaryRef,
+34: } from '../../src/services/boundary-administration.service.ts';
+35: 
+36: type OwnerDatabase = TestDatabaseFromClient<typeof coreRelations>;
+37: interface PersistedBoundaryLifecycleFixture {
+38:   effectiveFrom: string;
+39:   effectiveTo?: string;
+40: }
+41: type BoundaryFixture = Readonly<{ database: OwnerDatabase; scope: OperationalScope & { legalEntityId: string } }>;
+42: const t0 = DateTime.makeUnsafe('2030-01-01T00:00:00.000Z');
+43: const t1 = DateTime.makeUnsafe('2030-02-01T00:00:00.000Z');
+44: const t2 = DateTime.makeUnsafe('2030-03-01T00:00:00.000Z');
+45: const t3 = DateTime.makeUnsafe('2030-04-01T00:00:00.000Z');
+46: const BoundaryIdSchema = Schema.String.pipe(Schema.brand('BoundaryId'));
+47: const successSchema = Schema.Struct({ boundaryId: BoundaryIdSchema, created: Schema.Boolean });
+48: const replacementSuccessSchema = Schema.Struct({ createdBoundaryId: BoundaryIdSchema, replaced: Schema.Boolean });
+49: const overlap = { conflict: 'CONCURRENT_OVERLAP', kind: 'conflict' };
+50: 
+51: const runScoped = <Value>(
+52:   fixture: BoundaryFixture,
+53:   operation: (transaction: ScopedTransactionExecutor) => Effect.Effect<Value, unknown>,
+54: ) =>
+55:   fixture.database.transaction((transaction) =>
+56:     Effect.gen(function* runBoundaryOperation() {
+57:       const scoped = yield* installOperationalScope(transaction, fixture.scope);
+58:       return yield* operation(scoped);
+59:     }),
+60:   );
+61: 
+62: const cleanupFixture = (admin: TestDatabaseFromClient<typeof assortmentRelations>, scope: OperationalScope) =>
+63:   admin.transaction((transaction) =>
+64:     Effect.gen(function* cleanup() {
+65:       yield* transaction.execute(sql`set local session_replication_role = 'replica'`, 'objects');
+66:       yield* transaction.delete(admissionSetEntries).where(eq(admissionSetEntries.tenantId, scope.tenantId));
+67:       yield* transaction.delete(admissionSets).where(eq(admissionSets.tenantId, scope.tenantId));
+68:       yield* transaction.delete(collectionRevisions).where(eq(collectionRevisions.tenantId, scope.tenantId));
+69:       yield* transaction.delete(closedBoundaryEndFacts).where(eq(closedBoundaryEndFacts.tenantId, scope.tenantId));
+70:       yield* transaction.delete(closedBoundaries).where(eq(closedBoundaries.tenantId, scope.tenantId));
+71:     }),
+72:   );
+73: 
+74: const withFixture = <Value>(run: (fixture: BoundaryFixture) => Effect.Effect<Value, unknown>) =>
+75:   Effect.scoped(
+76:     Effect.gen(function* boundaryFixture() {
+77:       const { admin: client } = yield* testDatabaseClients;
+78:       const database = yield* makeTestDatabaseFromClient(client, coreRelations);
+79:       const admin = yield* makeTestDatabaseFromClient(client, assortmentRelations);
+80:       const scope = {
+81:         authContextRef: `better-auth-session:${randomUUID()}`,
+82:         authMethod: 'session' as const,
+83:         correlationId: randomUUID(),
+84:         legalEntityId: randomUUID(),
+85:         principalId: randomUUID(),
+86:         tenantId: randomUUID(),
+87:       } satisfies OperationalScope;
+88:       yield* Effect.addFinalizer(() => cleanupFixture(admin, scope).pipe(Effect.orDie));
+89:       return yield* run({ database, scope });
+90:     }),
+91:   );
+92: 
+93: const payload = (
+94:   fixture: BoundaryFixture,
+95:   market: string | null,
+96:   storefront: string | null,
+97:   at = t0,
+98:   subjectId = 'profile-1',
+99: ) => {
+100:   const { scope } = fixture;
+101:   const ref = (moduleId: string, resourceType: string, resourceId: string) => ({
+102:     moduleId,
+103:     resourceId,
+104:     resourceType,
+105:     tenantId: scope.tenantId,
+106:   });
+107:   interface CommercialScopeFixture {
+108:     channelRef: ReturnType<typeof ref>;
+109:     commerceMarketRef?: ReturnType<typeof ref>;
+110:     sellingLegalEntityRef: ReturnType<typeof ref>;
+111:     storefrontRef?: ReturnType<typeof ref>;
+112:   }
+113:   const commercialScope: CommercialScopeFixture = {
+114:     channelRef: ref('commerce.channel', 'commerce.channel.channel', 'channel-1'),
+115:     sellingLegalEntityRef: ref('party.registry', 'party.registry.legal-entity', scope.legalEntityId),
+116:   };
+117:   if (market !== null) {
+118:     commercialScope.commerceMarketRef = ref('commerce.market', 'commerce.market.market', market);
+119:   }
+120:   if (storefront !== null) {
+121:     commercialScope.storefrontRef = ref('commerce.storefront', 'commerce.storefront.application', storefront);
+122:   }
+123:   return Schema.decodeUnknownSync(CreateClosedAssortmentBoundaryPayloadSchema)({
+124:     admissionSet: { entries: [] },
+125:     commercialScope,
+126:     decisionPurpose: 'PURCHASE',
+127:     effectiveFrom: DateTime.formatIso(at),
+128:     provenanceRef: 'boundary-acceptance',
+129:     reason: 'Prove complete resulting Boundary state',
+130:     subject: {
+131:       kind: 'RETAIL_CUSTOMER_PROFILE',
+132:       profileRef: ref('commerce.customer-context', 'commerce.customer-context.retail-customer-profile', subjectId),
+133:     },
+134:   });
+135: };
+136: const common = (fixture: BoundaryFixture, invocationId = randomUUID()) => ({
+137:   actionInvocationId: invocationId,
+138:   actorPrincipalId: fixture.scope.principalId,
+139:   legalEntityId: fixture.scope.legalEntityId,
+140:   tenantId: fixture.scope.tenantId,
+141: });
+142: const create = (fixture: BoundaryFixture, input: CreateClosedAssortmentBoundaryPayload, invocationId = randomUUID()) =>
+143:   runScoped(fixture, (tx) =>
+144:     boundaryAdministrationPersistenceForScope(tx, fixture.scope).create({ ...input, ...common(fixture, invocationId) }),
+145:   );
+146: const created = (fixture: BoundaryFixture, input: CreateClosedAssortmentBoundaryPayload) =>
+147:   create(fixture, input).pipe(Effect.flatMap(Schema.decodeUnknownEffect(successSchema)));
+148: const end = (
+149:   fixture: BoundaryFixture,
+150:   id: string,
+151:   input: CreateClosedAssortmentBoundaryPayload,
+152:   at: DateTime.Utc,
+153:   invocationId = randomUUID(),
+154: ) =>
+155:   runScoped(fixture, (tx) =>
+156:     boundaryAdministrationPersistenceForScope(tx, fixture.scope).end({
+157:       ...common(fixture, invocationId),
+158:       boundaryRef: boundaryRef(fixture.scope.tenantId, id),
+159:       effectiveAt: at,
+160:       expectedBasisFingerprint: boundaryMeaningFingerprint(input),
+161:       provenanceRef: input.provenanceRef,
+162:       reason: input.reason,
+163:     }),
+164:   );
+165: const replacement = (
+166:   fixture: BoundaryFixture,
+167:   id: string,
+168:   old: CreateClosedAssortmentBoundaryPayload,
+169:   next: CreateClosedAssortmentBoundaryPayload,
+170: ) =>
+171:   Schema.decodeUnknownSync(ReplaceClosedAssortmentBoundaryPayloadSchema)({
+172:     effectiveAt: DateTime.formatIso(next.effectiveFrom),
+173:     existingBoundaryRef: boundaryRef(fixture.scope.tenantId, id),
+174:     expectedExistingBasisFingerprint: boundaryMeaningFingerprint(old),
+175:     proposedAdmissionSet: next.admissionSet,
+176:     proposedCommercialScope: next.commercialScope,
+177:     proposedDecisionPurpose: next.decisionPurpose,
+178:     proposedEffectiveFrom: DateTime.formatIso(next.effectiveFrom),
+179:     proposedSubject: next.subject,
+180:     provenanceRef: next.provenanceRef,
+181:     reason: next.reason,
+182:   });
+183: const replace = (fixture: BoundaryFixture, input: ReturnType<typeof replacement>, invocationId = randomUUID()) =>
+184:   runScoped(fixture, (tx) =>
+185:     boundaryAdministrationPersistenceForScope(tx, fixture.scope).replace({
+186:       ...input,
+187:       ...common(fixture, invocationId),
+188:     }),
+189:   );
+190: const endsFor = (fixture: BoundaryFixture) =>
+191:   runScoped(fixture, (tx) =>
+192:     tx.select().from(closedBoundaryEndFacts).where(eq(closedBoundaryEndFacts.tenantId, fixture.scope.tenantId)),
+193:   );
+194: 
+195: it.live(
+196:   'persists covered crossing scopes, rejects exposed End, and atomically replaces the covering aggregate',
+197:   () =>
+198:     withFixture((fixture) =>
+199:       Effect.gen(function* coveredCrossing() {
+200:         const aInput = payload(fixture, 'cz', null);
+201:         const cInput = payload(fixture, 'cz', 'x');
+202:         const bInput = payload(fixture, null, 'x');
+203:         const a = yield* created(fixture, aInput);
+204:         const c = yield* created(fixture, cInput);
+205:         const b = yield* created(fixture, bInput);
+206:         expect(yield* create(fixture, cInput)).toEqual(overlap);
+207:         expect(yield* end(fixture, c.boundaryId, cInput, t1)).toEqual(overlap);
+208:         expect(yield* endsFor(fixture)).toHaveLength(0);
+209:         const next = { ...payload(fixture, 'cz', 'x', t1), admissionSet: { entries: [{ kind: 'ALL' as const }] } };
+210:         const intent = replacement(fixture, c.boundaryId, cInput, next);
+211:         const invocation = randomUUID();
+212:         const result = yield* replace(fixture, intent, invocation).pipe(
+213:           Effect.flatMap(Schema.decodeUnknownEffect(replacementSuccessSchema)),
+214:         );
+215:         expect(result.replaced).toBe(true);
+216:         expect(yield* replace(fixture, intent, invocation)).toEqual({
+217:           createdBoundaryId: result.createdBoundaryId,
+218:           replaced: false,
+219:         });
+220:         expect(yield* replace(fixture, { ...intent, reason: 'changed' }, invocation)).toEqual({
+221:           conflict: 'IDEMPOTENCY_REUSED',
+222:           kind: 'conflict',
+223:         });
+224:         const moveAway = replacement(fixture, result.createdBoundaryId, next, payload(fixture, 'sk', 'y', t2));
+225:         expect(yield* replace(fixture, moveAway)).toEqual(overlap);
+226:         expect(yield* endsFor(fixture)).toHaveLength(1);
+227:         const rows = yield* runScoped(fixture, (tx) =>
+228:           tx.select().from(closedBoundaries).where(eq(closedBoundaries.tenantId, fixture.scope.tenantId)),
+229:         );
+230:         expect(rows).toHaveLength(4);
+231:         const endFacts = yield* endsFor(fixture);
+232:         const meanings = new Map<string, CreateClosedAssortmentBoundaryPayload>([
+233:           [a.boundaryId, aInput],
+234:           [b.boundaryId, bInput],
+235:           [c.boundaryId, cInput],
+236:           [result.createdBoundaryId, next],
+237:         ]);
+238:         const persisted = rows.map((row) => {
+239:           const meaning = meanings.get(row.closedBoundaryId) ?? next;
+240:           const endFact = endFacts.find((fact) => fact.closedBoundaryId === row.closedBoundaryId);
+241:           const lifecycle: PersistedBoundaryLifecycleFixture = {
+242:             effectiveFrom: DateTime.formatIso(DateTime.makeUnsafe(row.effectiveFrom)),
+243:           };
+244:           if (endFact !== undefined) {
+245:             lifecycle.effectiveTo = DateTime.formatIso(DateTime.makeUnsafe(endFact.effectiveAt));
+246:           }
+247:           return {
+248:             ...lifecycle,
+249:             admissionSet: meaning.admissionSet.entries,
+250:             boundaryRef: boundaryRef(fixture.scope.tenantId, row.closedBoundaryId),
+251:             commercialScope: meaning.commercialScope,
+252:             decisionPurpose: row.purpose,
+253:             subject: meaning.subject,
+254:           };
+255:         });
+256:         const resolveCell = (market: string, storefront: string) => {
+257:           const { commercialScope } = payload(fixture, market, storefront);
+258:           const operationTime = DateTime.formatIso(t1);
+259:           const { tenantId } = fixture.scope;
+260:           const catalogRef = (resourceType: string, resourceId: string) => ({
+261:             moduleId: 'commerce.catalog',
+262:             resourceId,
+263:             resourceType,
+264:             tenantId,
+265:           });
+266:           return resolveAssortmentBoundary(
+267:             Schema.decodeUnknownSync(AssortmentBoundaryResolutionInputSchema)({
+268:               boundaries: persisted,
+269:               completeness: {
+270:                 evidence: {
+271:                   predicate: 'complete persisted Boundary fixture',
+272:                   proof: {
+273:                     evidenceRef: {
+274:                       ...boundaryRef(tenantId, 'fixture-proof'),
+275:                       resourceType: 'commerce.assortment.collection-proof',
+276:                     },
+277:                     ownerModuleId: 'commerce.assortment',
+278:                   },
+279:                   scope: 'fixture Boundary scope',
+280:                   state: 'COMPLETE',
+281:                 },
+282:                 scope: {
+283:                   commercialScope,
+284:                   decisionPurpose: 'PURCHASE',
+285:                   kind: 'APPLICABLE_CLOSED_BOUNDARIES',
+286:                   operationTime,
+287:                   subject: aInput.subject,
+288:                   tenantId,
+289:                 },
+290:               },
+291:               decisionPurpose: 'PURCHASE',
+292:               subject: aInput.subject,
+293:               target: {
+294:                 kind: 'CATALOG_SELECTION',
+295:                 selection: {
+296:                   configuration: { kind: 'NONE' },
+297:                   productRef: catalogRef('commerce.catalog.product', 'product-1'),
+298:                   variantKind: 'ATOMIC',
+299:                   variantRef: catalogRef('commerce.catalog.variant', 'variant-1'),
+300:                 },
+301:               },
+302:               tenantId,
+303:               trustedContext: { ...commercialScope, operationTime, tenantId },
+304:             }),
+305:           );
+306:         };
+307:         expect(resolveCell('cz', 'x')).toMatchObject({
+308:           admitted: true,
+309:           boundary: { boundaryRef: { resourceId: result.createdBoundaryId } },
+310:           kind: 'UNIQUE_MAXIMAL_BOUNDARY',
+311:         });
+312:         expect(resolveCell('cz', 'y')).toMatchObject({
+313:           admitted: false,
+314:           boundary: { boundaryRef: { resourceId: a.boundaryId } },
+315:           kind: 'UNIQUE_MAXIMAL_BOUNDARY',
+316:         });
+317:         expect(resolveCell('sk', 'x')).toMatchObject({
+318:           admitted: false,
+319:           boundary: { boundaryRef: { resourceId: b.boundaryId } },
+320:           kind: 'UNIQUE_MAXIMAL_BOUNDARY',
+321:         });
+322:         expect(resolveCell('sk', 'y')).toMatchObject({ kind: 'NO_APPLICABLE_BOUNDARY' });
+323:         expect(yield* end(fixture, a.boundaryId, aInput, t2)).toEqual({ ended: true });
+324:         expect(yield* end(fixture, result.createdBoundaryId, next, t3)).toEqual({ ended: true });
+325:         expect(yield* end(fixture, b.boundaryId, bInput, t3)).toEqual({ ended: true });
+326:       }),
+327:     ),
+328:   30_000,
+329: );
+330: 
+331: it.live(
+332:   'validates future coverage gaps and adjacent half-open lifecycle segments',
+333:   () =>
+334:     withFixture((fixture) =>
+335:       Effect.gen(function* futureCoverage() {
+336:         const aInput = payload(fixture, 'cz', null);
+337:         const cInput = payload(fixture, 'cz', 'x');
+338:         yield* created(fixture, aInput);
+339:         const c = yield* created(fixture, cInput);
+340:         expect(yield* end(fixture, c.boundaryId, cInput, t2)).toEqual({ ended: true });
+341:         const bInput = payload(fixture, null, 'x', t1);
+342:         expect(yield* create(fixture, bInput)).toEqual(overlap);
+343:         const gapInput = payload(fixture, 'cz', 'x', t3);
+344:         yield* created(fixture, gapInput);
+345:         expect(yield* create(fixture, bInput)).toEqual(overlap);
+346:         yield* created(fixture, payload(fixture, null, 'x', t3));
+347:         const adjacentA = payload(fixture, 'cz', null, t0, 'adjacent-profile');
+348:         const adjacentC = payload(fixture, 'cz', 'x', t0, 'adjacent-profile');
+349:         yield* created(fixture, adjacentA);
+350:         const oldCover = yield* created(fixture, adjacentC);
+351:         expect(yield* end(fixture, oldCover.boundaryId, adjacentC, t2)).toEqual({ ended: true });
+352:         const bridgeInput = payload(fixture, 'cz', 'x', t2, 'adjacent-profile');
+353:         const newCover = yield* created(fixture, bridgeInput);
+354:         const adjacentB = payload(fixture, null, 'x', t1, 'adjacent-profile');
+355:         const b = yield* created(fixture, adjacentB);
+356:         expect(yield* create(fixture, payload(fixture, 'cz', null, t3, 'adjacent-profile'))).toEqual(overlap);
+357:         expect(yield* end(fixture, newCover.boundaryId, bridgeInput, t3)).toEqual(overlap);
+358:         expect(yield* end(fixture, b.boundaryId, adjacentB, t3)).toEqual({ ended: true });
+359:         expect(yield* end(fixture, newCover.boundaryId, bridgeInput, t3)).toEqual({ ended: true });
+360:         yield* created(fixture, payload(fixture, 'cz', null, t1, 'disjoint-profile'));
+361:         yield* created(fixture, payload(fixture, 'sk', null, t1, 'disjoint-profile'));
+362:         yield* created(fixture, payload(fixture, 'cz', 'x', t1, 'disjoint-profile'));
+363:         yield* created(fixture, payload(fixture, 'sk', 'y', t1, 'disjoint-profile'));
+364:       }),
+365:     ),
+366:   30_000,
+367: );
+368: 
+369: it.live(
+370:   'serializes conflicting Creates and different replacement intents without duplicate lifecycle facts',
+371:   () =>
+372:     withFixture((fixture) =>
+373:       Effect.gen(function* concurrentChanges() {
+374:         const results = yield* Effect.all(
+375:           [create(fixture, payload(fixture, 'cz', null)), create(fixture, payload(fixture, null, 'x'))],
+376:           { concurrency: 2 },
+377:         );
+378:         expect(results.filter((result) => 'created' in result && result.created)).toHaveLength(1);
+379:         expect(results.filter((result) => 'kind' in result && result.kind === 'conflict')).toHaveLength(1);
+380:         const old = payload(fixture, 'sk', 'y', t0, 'other-profile');
+381:         const oldResult = yield* created(fixture, old);
+382:         const next = payload(fixture, 'sk', 'y', t1, 'other-profile');
+383:         const intent = replacement(fixture, oldResult.boundaryId, old, next);
+384:         const replacements = yield* Effect.all(
+385:           [replace(fixture, intent), replace(fixture, { ...intent, reason: 'different intent' })],
+386:           { concurrency: 2 },
+387:         );
+388:         expect(replacements.filter((result) => 'replaced' in result && result.replaced)).toHaveLength(1);
+389:         expect(replacements.filter((result) => 'kind' in result && result.kind === 'conflict')).toHaveLength(1);
+390:         expect(yield* endsFor(fixture)).toHaveLength(1);
+391:         const replayOld = payload(fixture, 'cz', 'y', t0, 'replay-profile');
+392:         const replayBoundary = yield* created(fixture, replayOld);
+393:         const replayIntent = replacement(
+394:           fixture,
+395:           replayBoundary.boundaryId,
+396:           replayOld,
+397:           payload(fixture, 'cz', 'y', t1, 'replay-profile'),
+398:         );
+399:         const invocation = randomUUID();
+400:         const exactReplays = yield* Effect.all(
+401:           [replace(fixture, replayIntent, invocation), replace(fixture, replayIntent, invocation)],
+402:           { concurrency: 2 },
+403:         );
+404:         expect(exactReplays.filter((result) => 'replaced' in result && result.replaced)).toHaveLength(1);
+405:         expect(exactReplays.filter((result) => 'replaced' in result && !result.replaced)).toHaveLength(1);
+406:         const replayIds = exactReplays.flatMap((result) =>
+407:           'createdBoundaryId' in result ? [result.createdBoundaryId] : [],
+408:         );
+409:         expect(new Set(replayIds).size).toBe(1);
+410:         const racingOld = payload(fixture, null, null, t0, 'end-replace-profile');
+411:         const racingBoundary = yield* created(fixture, racingOld);
+412:         const races = yield* Effect.all(
+413:           [
+414:             end(fixture, racingBoundary.boundaryId, racingOld, t1),
+415:             replace(
+416:               fixture,
+417:               replacement(
+418:                 fixture,
+419:                 racingBoundary.boundaryId,
+420:                 racingOld,
+421:                 payload(fixture, null, null, t1, 'end-replace-profile'),
+422:               ),
+423:             ),
+424:           ],
+425:           { concurrency: 2 },
+426:         );
+427:         expect(
+428:           races.filter((result) => ('ended' in result && result.ended) || ('replaced' in result && result.replaced)),
+429:         ).toHaveLength(1);
+430:         expect(
+431:           races.filter((result) => 'kind' in result && result.kind === 'conflict' && result.conflict === 'LIFECYCLE'),
+432:         ).toHaveLength(1);
+433:         expect(
+434:           (yield* endsFor(fixture)).filter((row) => row.closedBoundaryId === racingBoundary.boundaryId),
+435:         ).toHaveLength(1);
+436:       }),
+437:     ),
+438:   30_000,
+439: );
+440: 
+441: it.live(
+442:   'locks both subject groups in one order and rolls back an End when replacement storage fails',
+443:   () =>
+444:     withFixture((fixture) =>
+445:       Effect.gen(function* orderedLocksAndRollback() {
+446:         const leftInput = payload(fixture, 'cz', 'x', t0, 'left-profile');
+447:         const rightInput = payload(fixture, 'sk', 'y', t0, 'right-profile');
+448:         const left = yield* created(fixture, leftInput);
+449:         const right = yield* created(fixture, rightInput);
+450:         const moves = yield* Effect.all(
+451:           [
+452:             replace(
+453:               fixture,
+454:               replacement(fixture, left.boundaryId, leftInput, payload(fixture, 'cz', 'x', t1, 'right-profile')),
+455:             ),
+456:             replace(
+457:               fixture,
+458:               replacement(fixture, right.boundaryId, rightInput, payload(fixture, 'sk', 'y', t1, 'left-profile')),
+459:             ),
+460:           ],
+461:           { concurrency: 2 },
+462:         );
+463:         expect(moves.every((result) => 'replaced' in result && result.replaced)).toBe(true);
+464:         const rollbackInput = payload(fixture, null, null, t0, 'rollback-profile');
+465:         const rollback = yield* created(fixture, rollbackInput);
+466:         const valid = replacement(
+467:           fixture,
+468:           rollback.boundaryId,
+469:           rollbackInput,
+470:           payload(fixture, null, null, t1, 'rollback-profile'),
+471:         );
+472:         const invalidChannel = { ...valid.proposedCommercialScope.channelRef };
+473:         Object.defineProperty(invalidChannel, 'resourceId', { value: ' invalid-padding ' });
+474:         const failure = yield* Effect.exit(
+475:           replace(fixture, {
+476:             ...valid,
+477:             proposedCommercialScope: { ...valid.proposedCommercialScope, channelRef: invalidChannel },
+478:           }),
+479:         );
+480:         expect(Exit.isFailure(failure)).toBe(true);
+481:         const ends = yield* endsFor(fixture);
+482:         expect(ends.some((row) => row.closedBoundaryId === rollback.boundaryId)).toBe(false);
+483:         expect(yield* replace(fixture, valid)).toMatchObject({ replaced: true });
+484:       }),
+485:     ),
+486:   30_000,
+487: );

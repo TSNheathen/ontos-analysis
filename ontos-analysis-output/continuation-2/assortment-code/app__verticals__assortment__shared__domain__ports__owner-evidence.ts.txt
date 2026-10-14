@@ -1,0 +1,400 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/ports/owner-evidence.ts
+1: import { EffectiveCustomerGroupMembershipSetV1ResponseSchema } from '@app/commerce-customer-context/api/effective-customer-group-membership-set-v1';
+2: import { Context, Effect, Layer, Schema } from 'effect';
+3: 
+4: import {
+5:   AssortmentCatalogSelectionSchema,
+6:   AssortmentDecisionSubjectSchema,
+7:   AssortmentEvidenceReferenceSchema,
+8:   AssortmentFactCurrentnessEvidenceSchema,
+9:   AssortmentOwnerResourceRefSchema,
+10:   AssortmentTenantIdSchema,
+11:   AssortmentSetCompletenessEvidenceSchema,
+12:   AssortmentSetPurchaseCompositionSchema,
+13:   AssortmentDependencyFailureError,
+14: } from '../decision-contracts.ts';
+15: import type {
+16:   AssortmentDecisionSubject,
+17:   AssortmentGuestPurchaseContext,
+18:   AssortmentOwnerModuleId,
+19:   AssortmentTrustedCommerceContext,
+20: } from '../decision-contracts.ts';
+21: 
+22: const NonEmptyTextSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));
+23: 
+24: /** Retains the native owner witness in the existing completeness scope field. */
+25: export const AssortmentCommerceMembershipPredicate =
+26:   'commerce.customer-context.customer-group-memberships.effective.v1';
+27: export const AssortmentCommerceMembershipScopeTokenSchema = Schema.Struct({
+28:   legalEntityId: EffectiveCustomerGroupMembershipSetV1ResponseSchema.fields.legalEntityId,
+29:   proof: EffectiveCustomerGroupMembershipSetV1ResponseSchema.fields.proof,
+30:   version: Schema.Literal(1),
+31: });
+32: export const AssortmentCommerceMembershipScopeTokenJsonSchema = Schema.fromJsonString(
+33:   AssortmentCommerceMembershipScopeTokenSchema,
+34: );
+35: 
+36: const TenantIdSchema = AssortmentTenantIdSchema;
+37: const CustomerContextModuleId = 'commerce.customer-context';
+38: const InstantSchema = Schema.DateTimeUtcFromString;
+39: const NullableInstantSchema = Schema.Union([Schema.Null, InstantSchema]);
+40: const CommerceCustomerProfileRefSchema = AssortmentOwnerResourceRefSchema.check(
+41:   Schema.makeFilter((reference) =>
+42:     reference.moduleId === CustomerContextModuleId &&
+43:     (reference.resourceType === `${CustomerContextModuleId}.retail-customer-profile` ||
+44:       reference.resourceType === `${CustomerContextModuleId}.counterparty-purchasing-profile`)
+45:       ? undefined
+46:       : 'reference must be a Commerce Customer Profile',
+47:   ),
+48: );
+49: 
+50: const sameTenant = (tenantId: string, references: readonly { readonly tenantId: string }[]): boolean =>
+51:   references.every((reference) => reference.tenantId === tenantId);
+52: 
+53: const tenantMismatch = (message: string) => message;
+54: 
+55: const AssortmentOwnerFailureSchema = Schema.Union([AssortmentDependencyFailureError]);
+56: export type AssortmentOwnerFailure = typeof AssortmentOwnerFailureSchema.Type;
+57: 
+58: export const AssortmentTrustedCommerceContextRequestSchema = Schema.Struct({
+59:   trustedContextRef: AssortmentOwnerResourceRefSchema,
+60: });
+61: export type AssortmentTrustedCommerceContextRequest = typeof AssortmentTrustedCommerceContextRequestSchema.Type;
+62: 
+63: export const AssortmentGuestPurchaseContextRequestSchema = Schema.Struct({
+64:   guestEvidence: AssortmentEvidenceReferenceSchema,
+65:   tenantId: TenantIdSchema,
+66: }).check(
+67:   Schema.makeFilter((request) =>
+68:     request.guestEvidence.evidenceRef.tenantId === request.tenantId
+69:       ? undefined
+70:       : tenantMismatch('Guest context evidence must belong to the requested tenant'),
+71:   ),
+72: );
+73: export type AssortmentGuestPurchaseContextRequest = typeof AssortmentGuestPurchaseContextRequestSchema.Type;
+74: 
+75: export const AssortmentSubjectResolutionRequestSchema = Schema.Struct({
+76:   subject: AssortmentDecisionSubjectSchema,
+77:   tenantId: TenantIdSchema,
+78: }).check(
+79:   Schema.makeFilter((request) => {
+80:     let subjectReference;
+81:     if (request.subject.kind === 'GUEST_PURCHASE_CONTEXT') {
+82:       subjectReference = request.subject.guestEvidence.evidenceRef;
+83:     } else if (request.subject.subject.kind === 'RETAIL_CUSTOMER_PROFILE') {
+84:       subjectReference = request.subject.subject.profileRef;
+85:     } else {
+86:       subjectReference = request.subject.subject.counterpartyRef;
+87:     }
+88:     return subjectReference.tenantId === request.tenantId
+89:       ? undefined
+90:       : tenantMismatch('subject references must belong to the requested tenant');
+91:   }),
+92: );
+93: export type AssortmentSubjectResolutionRequest = typeof AssortmentSubjectResolutionRequestSchema.Type;
+94: 
+95: export const AssortmentCustomerGroupMembershipSchema = Schema.Struct({
+96:   effectiveFrom: InstantSchema,
+97:   effectiveTo: NullableInstantSchema,
+98:   groupRef: AssortmentOwnerResourceRefSchema.check(
+99:     Schema.makeFilter((reference) =>
+100:       reference.moduleId === CustomerContextModuleId &&
+101:       reference.resourceType === `${CustomerContextModuleId}.customer-group`
+102:         ? undefined
+103:         : 'membership group must be a Commerce Customer Group reference',
+104:     ),
+105:   ),
+106:   membershipRef: AssortmentOwnerResourceRefSchema.check(
+107:     Schema.makeFilter((reference) =>
+108:       reference.moduleId === CustomerContextModuleId &&
+109:       reference.resourceType === `${CustomerContextModuleId}.customer-group-membership`
+110:         ? undefined
+111:         : 'membershipRef must be a Commerce Customer Group Membership reference',
+112:     ),
+113:   ),
+114:   profileRef: CommerceCustomerProfileRefSchema,
+115:   revision: NonEmptyTextSchema,
+116:   state: Schema.Literals(['VALID', 'CANCELLED']),
+117: }).check(
+118:   Schema.makeFilter((membership) =>
+119:     membership.effectiveTo === null || membership.effectiveTo > membership.effectiveFrom
+120:       ? undefined
+121:       : [{ issue: 'membership effectiveTo must be later than effectiveFrom', path: ['effectiveTo'] }],
+122:   ),
+123: );
+124: export type AssortmentCustomerGroupMembership = typeof AssortmentCustomerGroupMembershipSchema.Type;
+125: 
+126: export const AssortmentCustomerGroupMembershipSetSchema = Schema.Struct({
+127:   asOf: InstantSchema,
+128:   completeness: AssortmentSetCompletenessEvidenceSchema,
+129:   items: Schema.Array(AssortmentCustomerGroupMembershipSchema),
+130:   profileRef: AssortmentOwnerResourceRefSchema,
+131: }).check(
+132:   Schema.makeFilter((set) => {
+133:     const issues: Schema.FilterIssue[] = [];
+134:     for (const item of set.items) {
+135:       if (
+136:         item.profileRef.resourceId !== set.profileRef.resourceId ||
+137:         item.profileRef.resourceType !== set.profileRef.resourceType
+138:       ) {
+139:         issues.push({ issue: 'Membership profile must match the requested profile', path: ['items'] });
+140:       }
+141:       if (
+142:         item.state === 'VALID' &&
+143:         (item.effectiveFrom > set.asOf || (item.effectiveTo !== null && set.asOf >= item.effectiveTo))
+144:       ) {
+145:         issues.push({ issue: 'VALID membership must contain asOf in its half-open effective period', path: ['items'] });
+146:       }
+147:     }
+148:     const references = [
+149:       set.profileRef,
+150:       ...set.items.flatMap((item) => [item.groupRef, item.membershipRef, item.profileRef]),
+151:       set.completeness.proof.evidenceRef,
+152:       ...(set.completeness.proof.sourceRevision === undefined ? [] : [set.completeness.proof.sourceRevision.sourceRef]),
+153:     ];
+154:     if (!sameTenant(set.profileRef.tenantId, references)) {
+155:       issues.push({ issue: tenantMismatch('Customer Group Membership evidence must share one tenant'), path: [] });
+156:     }
+157:     return issues;
+158:   }),
+159: );
+160: export type AssortmentCustomerGroupMembershipSet = typeof AssortmentCustomerGroupMembershipSetSchema.Type;
+161: 
+162: export const AssortmentCustomerGroupMembershipRequestSchema = Schema.Struct({
+163:   asOf: InstantSchema,
+164:   profileRef: CommerceCustomerProfileRefSchema,
+165:   tenantId: TenantIdSchema,
+166: }).check(
+167:   Schema.makeFilter((request) =>
+168:     request.profileRef.tenantId === request.tenantId
+169:       ? undefined
+170:       : tenantMismatch('Customer Group Membership profile must belong to the requested tenant'),
+171:   ),
+172: );
+173: export type AssortmentCustomerGroupMembershipRequest = typeof AssortmentCustomerGroupMembershipRequestSchema.Type;
+174: 
+175: export const AssortmentCatalogSelectionRequestSchema = Schema.Struct({
+176:   selection: AssortmentCatalogSelectionSchema,
+177:   tenantId: TenantIdSchema,
+178: }).check(
+179:   Schema.makeFilter((request) =>
+180:     request.selection.productRef.tenantId === request.tenantId
+181:       ? undefined
+182:       : tenantMismatch('Catalog Selection must belong to the requested tenant'),
+183:   ),
+184: );
+185: export type AssortmentCatalogSelectionRequest = typeof AssortmentCatalogSelectionRequestSchema.Type;
+186: 
+187: export const AssortmentCatalogSelectionResolutionSchema = Schema.Struct({
+188:   selection: AssortmentCatalogSelectionSchema,
+189:   source: AssortmentEvidenceReferenceSchema,
+190: }).check(
+191:   Schema.makeFilter((resolution) =>
+192:     resolution.selection.productRef.tenantId === resolution.source.evidenceRef.tenantId
+193:       ? undefined
+194:       : tenantMismatch('Catalog Selection resolution evidence must share one tenant'),
+195:   ),
+196: );
+197: export type AssortmentCatalogSelectionResolution = typeof AssortmentCatalogSelectionResolutionSchema.Type;
+198: 
+199: export const AssortmentSetCompositionRequestSchema = Schema.Struct({
+200:   selection: AssortmentCatalogSelectionSchema,
+201:   tenantId: TenantIdSchema,
+202: }).check(
+203:   Schema.makeFilter((request) =>
+204:     request.selection.variantKind === 'SET' && request.selection.productRef.tenantId === request.tenantId
+205:       ? undefined
+206:       : tenantMismatch('Set Composition requests require one tenant-scoped SET selection'),
+207:   ),
+208: );
+209: export type AssortmentSetCompositionRequest = typeof AssortmentSetCompositionRequestSchema.Type;
+210: 
+211: export const AssortmentSetCompositionResolutionSchema = Schema.Struct({
+212:   composition: AssortmentSetPurchaseCompositionSchema,
+213:   source: AssortmentEvidenceReferenceSchema,
+214: }).check(
+215:   Schema.makeFilter((resolution) =>
+216:     resolution.composition.setCompositionRevision.sourceRef.tenantId === resolution.source.evidenceRef.tenantId
+217:       ? undefined
+218:       : tenantMismatch('Set Composition resolution evidence must share one tenant'),
+219:   ),
+220: );
+221: export type AssortmentSetCompositionResolution = typeof AssortmentSetCompositionResolutionSchema.Type;
+222: 
+223: export const AssortmentCategoryAncestrySchema = Schema.Struct({
+224:   ancestors: Schema.Array(AssortmentOwnerResourceRefSchema),
+225:   categoryRef: AssortmentOwnerResourceRefSchema,
+226: });
+227: export type AssortmentCategoryAncestry = typeof AssortmentCategoryAncestrySchema.Type;
+228: 
+229: export const AssortmentCategoryClassificationRequestSchema = Schema.Struct({
+230:   productRef: AssortmentOwnerResourceRefSchema,
+231:   tenantId: TenantIdSchema,
+232:   trustedAt: InstantSchema,
+233: }).check(
+234:   Schema.makeFilter((request) =>
+235:     request.productRef.tenantId === request.tenantId
+236:       ? undefined
+237:       : tenantMismatch('Category classification must belong to the requested tenant'),
+238:   ),
+239: );
+240: export type AssortmentCategoryClassificationRequest = typeof AssortmentCategoryClassificationRequestSchema.Type;
+241: 
+242: export const AssortmentCategoryClassificationSchema = Schema.Struct({
+243:   ancestries: Schema.Array(AssortmentCategoryAncestrySchema),
+244:   classifications: Schema.Array(AssortmentOwnerResourceRefSchema),
+245:   completeness: AssortmentSetCompletenessEvidenceSchema,
+246:   currentness: Schema.Array(AssortmentFactCurrentnessEvidenceSchema),
+247:   productRef: AssortmentOwnerResourceRefSchema,
+248: }).check(
+249:   Schema.makeFilter((classification) => {
+250:     const references = [
+251:       classification.productRef,
+252:       ...classification.classifications,
+253:       ...classification.ancestries.flatMap((ancestry) => [ancestry.categoryRef, ...ancestry.ancestors]),
+254:       ...classification.currentness.flatMap((evidence) => [
+255:         evidence.factRef,
+256:         evidence.proof.evidenceRef,
+257:         ...(evidence.proof.sourceRevision === undefined ? [] : [evidence.proof.sourceRevision.sourceRef]),
+258:       ]),
+259:       classification.completeness.proof.evidenceRef,
+260:       ...(classification.completeness.proof.sourceRevision === undefined
+261:         ? []
+262:         : [classification.completeness.proof.sourceRevision.sourceRef]),
+263:     ];
+264:     return sameTenant(classification.productRef.tenantId, references)
+265:       ? undefined
+266:       : tenantMismatch('Category classification evidence must share one tenant');
+267:   }),
+268: );
+269: export type AssortmentCategoryClassification = typeof AssortmentCategoryClassificationSchema.Type;
+270: 
+271: export const AssortmentFactCurrentnessRequestSchema = Schema.Struct({
+272:   factRef: AssortmentOwnerResourceRefSchema,
+273:   observedAt: InstantSchema,
+274:   tenantId: TenantIdSchema,
+275: }).check(
+276:   Schema.makeFilter((request) =>
+277:     request.factRef.tenantId === request.tenantId
+278:       ? undefined
+279:       : tenantMismatch('Fact Currentness must belong to the requested tenant'),
+280:   ),
+281: );
+282: export type AssortmentFactCurrentnessRequest = typeof AssortmentFactCurrentnessRequestSchema.Type;
+283: 
+284: export const AssortmentFactCurrentnessResultSchema = Schema.Struct({
+285:   evidence: AssortmentFactCurrentnessEvidenceSchema,
+286:   observedAt: InstantSchema,
+287: }).check(
+288:   Schema.makeFilter((result) =>
+289:     result.evidence.factRef.tenantId === result.evidence.proof.evidenceRef.tenantId
+290:       ? undefined
+291:       : tenantMismatch('Fact Currentness evidence must share one tenant'),
+292:   ),
+293: );
+294: export type AssortmentFactCurrentnessResult = typeof AssortmentFactCurrentnessResultSchema.Type;
+295: 
+296: export const AssortmentSetCompletenessRequestSchema = Schema.Struct({
+297:   asOf: InstantSchema,
+298:   predicate: NonEmptyTextSchema,
+299:   scope: NonEmptyTextSchema,
+300:   scopeRef: AssortmentOwnerResourceRefSchema,
+301:   tenantId: TenantIdSchema,
+302: }).check(
+303:   Schema.makeFilter((request) =>
+304:     request.scopeRef.tenantId === request.tenantId
+305:       ? undefined
+306:       : tenantMismatch('Set completeness scope must belong to the requested tenant'),
+307:   ),
+308: );
+309: export type AssortmentSetCompletenessRequest = typeof AssortmentSetCompletenessRequestSchema.Type;
+310: 
+311: export const AssortmentSetCompletenessResultSchema = Schema.Struct({
+312:   evidence: AssortmentSetCompletenessEvidenceSchema,
+313: }).check(
+314:   Schema.makeFilter((result) => {
+315:     const references = [
+316:       result.evidence.proof.evidenceRef,
+317:       ...(result.evidence.proof.sourceRevision === undefined ? [] : [result.evidence.proof.sourceRevision.sourceRef]),
+318:     ];
+319:     return sameTenant(result.evidence.proof.evidenceRef.tenantId, references)
+320:       ? undefined
+321:       : tenantMismatch('Set completeness evidence must share one tenant');
+322:   }),
+323: );
+324: export type AssortmentSetCompletenessResult = typeof AssortmentSetCompletenessResultSchema.Type;
+325: 
+326: export interface AssortmentOwnerEvidencePort {
+327:   readonly resolveCatalogSelection: (
+328:     request: AssortmentCatalogSelectionRequest,
+329:   ) => Effect.Effect<AssortmentCatalogSelectionResolution, AssortmentOwnerFailure>;
+330:   readonly resolveCategoryClassification: (
+331:     request: AssortmentCategoryClassificationRequest,
+332:   ) => Effect.Effect<AssortmentCategoryClassification, AssortmentOwnerFailure>;
+333:   readonly resolveCustomerGroupMemberships: (
+334:     request: AssortmentCustomerGroupMembershipRequest,
+335:   ) => Effect.Effect<AssortmentCustomerGroupMembershipSet, AssortmentOwnerFailure>;
+336:   readonly resolveGuestPurchaseContext: (
+337:     request: AssortmentGuestPurchaseContextRequest,
+338:   ) => Effect.Effect<AssortmentGuestPurchaseContext, AssortmentOwnerFailure>;
+339:   readonly resolveSetComposition: (
+340:     request: AssortmentSetCompositionRequest,
+341:   ) => Effect.Effect<AssortmentSetCompositionResolution, AssortmentOwnerFailure>;
+342:   readonly resolveSubject: (
+343:     request: AssortmentSubjectResolutionRequest,
+344:   ) => Effect.Effect<AssortmentDecisionSubject, AssortmentOwnerFailure>;
+345:   readonly resolveTrustedCommerceContext: (
+346:     request: AssortmentTrustedCommerceContextRequest,
+347:   ) => Effect.Effect<AssortmentTrustedCommerceContext, AssortmentOwnerFailure>;
+348:   readonly verifyFactCurrentness: (
+349:     request: AssortmentFactCurrentnessRequest,
+350:   ) => Effect.Effect<AssortmentFactCurrentnessResult, AssortmentOwnerFailure>;
+351:   readonly verifySetCompleteness: (
+352:     request: AssortmentSetCompletenessRequest,
+353:   ) => Effect.Effect<AssortmentSetCompletenessResult, AssortmentOwnerFailure>;
+354: }
+355: 
+356: export class AssortmentOwnerEvidence extends Context.Service<AssortmentOwnerEvidence, AssortmentOwnerEvidencePort>()(
+357:   '@app/assortment/shared/domain/ports/owner-evidence/AssortmentOwnerEvidence',
+358: ) {}
+359: 
+360: const unavailable = (ownerModuleId: AssortmentOwnerModuleId, capability: string) =>
+361:   Effect.fail(
+362:     new AssortmentDependencyFailureError({
+363:       code: 'DEPENDENCY_FAILURE',
+364:       ownerModuleId,
+365:       retryable: true,
+366:       safeReasonCode: 'DEPENDENCY_UNAVAILABLE',
+367:     }),
+368:   ).pipe(Effect.annotateLogs({ capability }));
+369: 
+370: const subjectOwnerModuleId = (subject: AssortmentDecisionSubject) => {
+371:   if (subject.kind === 'GUEST_PURCHASE_CONTEXT') {
+372:     return subject.guestEvidence.evidenceRef.moduleId;
+373:   }
+374:   if (subject.subject.kind === 'RETAIL_CUSTOMER_PROFILE') {
+375:     return subject.subject.profileRef.moduleId;
+376:   }
+377:   return subject.subject.counterpartyRef.moduleId;
+378: };
+379: 
+380: export const makeUnavailableAssortmentOwnerEvidencePort = (): AssortmentOwnerEvidencePort => ({
+381:   resolveCatalogSelection: (request) => unavailable(request.selection.productRef.moduleId, 'catalog.selection'),
+382:   resolveCategoryClassification: (request) =>
+383:     unavailable(request.productRef.moduleId, 'catalog.category-classification'),
+384:   resolveCustomerGroupMemberships: (request) => unavailable(request.profileRef.moduleId, 'customer.group-memberships'),
+385:   resolveGuestPurchaseContext: (request) =>
+386:     unavailable(request.guestEvidence.evidenceRef.moduleId, 'commerce.guest-context'),
+387:   resolveSetComposition: (request) => unavailable(request.selection.productRef.moduleId, 'catalog.set-composition'),
+388:   resolveSubject: (request) => unavailable(subjectOwnerModuleId(request.subject), 'commerce.subject'),
+389:   resolveTrustedCommerceContext: (request) =>
+390:     unavailable(request.trustedContextRef.moduleId, 'commerce.trusted-context'),
+391:   verifyFactCurrentness: (request) => unavailable(request.factRef.moduleId, 'owner.fact-currentness'),
+392:   verifySetCompleteness: (request) => unavailable(request.scopeRef.moduleId, 'owner.set-completeness'),
+393: });
+394: 
+395: export const AssortmentOwnerEvidenceUnavailableLive = Layer.succeed(
+396:   AssortmentOwnerEvidence,
+397:   makeUnavailableAssortmentOwnerEvidencePort(),
+398: );

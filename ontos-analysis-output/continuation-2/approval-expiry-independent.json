@@ -1,0 +1,579 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "completed_at": "2026-10-13T12:53:56.293075+00:00",
+  "verdict": "CONFIRMED_STATIC_CONDITIONAL: candidate mechanicky potvrzen, scénář zpřesněn na pre-handler tenant lock; bez live incident claim",
+  "findings": [
+    {
+      "candidate_id": "APPROVAL-EXPIRY-INDEPENDENT-01",
+      "title": "Approval Decision může po čekání na zámek přijmout request, jehož expiresAt již uplynulo",
+      "type": "existující implementace vs přijatý future contract; currentness/časová hranice pod zámkem",
+      "scope": {
+        "owner": "commerce.customer-context",
+        "consumer": "decide Purchase Approval Action / governed HTTP endpoint",
+        "provider": "decide_purchase_approval_request PostgreSQL routine",
+        "baseline_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "issue_branches": [
+          253,
+          317,
+          319,
+          322,
+          323,
+          345
+        ],
+        "execution_gate": "#317 a #322 status:park; roadmap step 32, bez rozšíření implementačního scope"
+      },
+      "history": "Čerstvé issue bodies #317/#319/#322/#323/#345 jsou shodné s původním snapshotem, comments jsou prázdné. Roadmap comment 5661414584 superseduje pořadí root #253 a nechává Purchasing Approval PARK. Kód a public endpoint již na baseline existují. git log pro rozhodující migration obsahuje jediný commit 55c53375667286003938d4ae369f7bb36819ccfa (implement commerce customer context); pozdější SQL overlays nenahrazují decide routine. Status issue není důkaz implementace ani produkční aktivace.",
+      "conflicting_assertions": [
+        "#322 vyžaduje request PENDING a non-expired exact proposal revision; concurrent Decisions se serializují a první valid committed transition vítězí.",
+        "#345: A request cannot receive a new Approval Decision after its expiry boundary.",
+        "decide SQL porovnává now() s expires_at až po SELECT FOR UPDATE. now() zůstává start-time celé transakce i po čekání; recordedAt používá tentýž start-time.",
+        "Core trustedTransactionTime explicitně čte immutable transaction start. To potvrzuje existující mechaniku, ale v přečtených Accepted ADR, ACTIONS, DATA_ACCESS, kontextech a rozhodujících issue bodies/comments nebyla nalezena schválená výjimka umožňující Decision po expiry na základě start-time."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "decide_purchase_approval_request",
+          "lines": "597-675",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L597-L675",
+          "quote": "CREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"decide_purchase_approval_request\"(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_payload jsonb\n)\nRETURNS TABLE(result jsonb)\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = pg_catalog, commerce_customer_context\nSET row_security = on\nAS $$\nDECLARE\n  v_request_row purchase_approval_requests%ROWTYPE;\n  v_prior approval_decisions%ROWTYPE;\n  v_route jsonb;\n  v_proposal jsonb;\n  v_levels jsonb;\n  v_next integer;\n  v_current_level integer;\n  v_status text;\n  v_decision_ref jsonb;\n  v_decision jsonb;\n  v_decision_bundle_hash text;\n  v_next_request jsonb;\n  v_kind text := p_payload->>'decision';\n  v_request_id text := p_payload->'requestRef'->>'resourceId';\n  v_idempotency text := p_payload->>'idempotencyKey';\n  v_operation_at timestamptz := now();\nBEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid THEN\n    RAISE EXCEPTION 'verified operation scope does not match routine scope' USING ERRCODE = '42501', CONSTRAINT = 'pa_scope';\n  END IF;\n  IF v_kind IN ('RETURN', 'REJECT') AND NULLIF(btrim(p_payload->>'reason'), '') IS NULL THEN\n    RAISE EXCEPTION 'return and reject decisions require a non-empty reason' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_decision_reason_required';\n  END IF;\n  SELECT * INTO v_prior FROM approval_decisions\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND idempotency_key = v_idempotency;\n  IF FOUND THEN\n    IF v_prior.request_resource_id IS DISTINCT FROM v_request_id\n       OR v_prior.proposal_revision_resource_id IS DISTINCT FROM p_payload->'proposalRevisionRef'->>'resourceId'\n       OR v_prior.decision IS DISTINCT FROM p_payload->>'decision'\n       OR v_prior.decision_snapshot->'actor' IS DISTINCT FROM p_payload->'actor'\n       OR v_prior.decision_snapshot->>'reason' IS DISTINCT FROM p_payload->>'reason' THEN\n      RAISE EXCEPTION 'approval decision idempotency conflict' USING ERRCODE = '23505', CONSTRAINT = 'pa_decision_idem';\n    END IF;\n    SELECT request_snapshot INTO v_next_request FROM purchase_approval_requests\n     WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND request_resource_id = v_prior.request_resource_id;\n    IF NOT FOUND THEN\n      RAISE EXCEPTION 'approval decision request snapshot is unavailable' USING ERRCODE = '40001', CONSTRAINT = 'pa_request_snapshot_missing';\n    END IF;\n    IF p_payload->'counterpartyRef'->>'moduleId' IS DISTINCT FROM v_next_request->'proposal'->'identity'->'counterpartyRef'->>'moduleId'\n       OR p_payload->'counterpartyRef'->>'resourceType' IS DISTINCT FROM v_next_request->'proposal'->'identity'->'counterpartyRef'->>'resourceType'\n       OR p_payload->'counterpartyRef'->>'tenantId' IS DISTINCT FROM v_next_request->'proposal'->'identity'->'counterpartyRef'->>'tenantId'\n       OR p_payload->'counterpartyRef'->>'resourceId' IS DISTINCT FROM v_next_request->'proposal'->'identity'->'counterpartyRef'->>'resourceId'\n       OR p_payload->>'storefrontId' IS DISTINCT FROM v_next_request->'proposal'->'context'->>'storefrontId' THEN\n      RAISE EXCEPTION 'approval decision target scope does not match the persisted proposal' USING ERRCODE = '42501', CONSTRAINT = 'pa_target_mismatch';\n    END IF;\n    RETURN QUERY SELECT jsonb_build_object('outcome', 'ALREADY_RECORDED', 'decision', v_prior.decision_snapshot, 'request', v_next_request);\n    RETURN;\n  END IF;\n  IF v_kind NOT IN ('APPROVE', 'RETURN', 'REJECT')\n     OR p_payload->'actor'->>'tenantId' IS DISTINCT FROM p_tenant_id::text\n     OR p_payload->'actor'->>'principalId' IS DISTINCT FROM p_payload->>'actorPrincipalId' THEN\n    RAISE EXCEPTION 'approval decision actor or kind is invalid' USING ERRCODE = '42501', CONSTRAINT = 'pa_decision_actor';\n  END IF;\n  SELECT * INTO v_request_row FROM purchase_approval_requests\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND request_resource_id = v_request_id FOR UPDATE;\n  IF NOT FOUND THEN RAISE EXCEPTION 'approval request is unavailable' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_not_pending'; END IF;\n  IF v_request_row.request_revision <> (p_payload->>'expectedRequestRevision')::integer\n     OR v_request_row.proposal_revision_resource_id <> (p_payload->'proposalRevisionRef'->>'resourceId')\n     OR v_request_row.request_snapshot->'proposal'->'proposalRevisionRef' IS DISTINCT FROM p_payload->'proposalRevisionRef'\n     OR v_request_row.status <> 'PENDING'\n     OR (v_request_row.request_snapshot->'route'->>'status') <> 'PENDING'\n     OR now() >= v_request_row.expires_at THEN\n    RAISE EXCEPTION 'approval request CAS or currentness check failed' USING ERRCODE = '40001', CONSTRAINT = 'pa_request_cas';\n  END IF;\n  v_route := v_request_row.request_snapshot->'route';\n  v_proposal := v_request_row.request_snapshot->'proposal';"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "decide_purchase_approval_request: persistence",
+          "lines": "700-758",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L700-L758",
+          "quote": "  v_status := CASE WHEN v_kind = 'RETURN' THEN 'RETURNED' WHEN v_kind = 'REJECT' THEN 'REJECTED' ELSE 'PENDING' END;\n  IF v_kind = 'APPROVE' THEN\n    SELECT min((level->>'order')::integer) INTO v_next FROM jsonb_array_elements(v_route->'levels') AS levels(level)\n      WHERE (level->>'order')::integer > v_current_level AND level->>'completedBy' IS NULL;\n    SELECT jsonb_agg(\n      CASE WHEN (level->>'order')::integer = v_current_level\n        THEN level || jsonb_build_object('completedBy', p_payload->'actor', 'completedAt', v_operation_at)\n        ELSE level END ORDER BY (level->>'order')::integer\n    ) INTO v_levels FROM jsonb_array_elements(v_route->'levels') AS levels(level);\n    v_status := CASE WHEN v_next IS NULL THEN 'APPROVED' ELSE 'PENDING' END;\n    v_route := v_route || jsonb_build_object('levels', v_levels, 'currentLevelOrder', COALESCE(v_next, (v_route->>'currentLevelOrder')::integer), 'status', v_status);\n  END IF;\n  v_decision_ref := jsonb_build_object('moduleId', 'commerce.customer-context', 'resourceId', 'approval-decision:' || v_request_id || ':' || (v_request_row.request_revision + 1), 'resourceType', 'commerce.customer-context.approval-decision', 'tenantId', p_tenant_id);\n  v_decision_bundle_hash := encode(sha256(convert_to(jsonb_build_object(\n    'requestRef', v_request_row.request_snapshot->'requestRef',\n    'proposalRevisionRef', v_proposal->'proposalRevisionRef',\n    'hierarchyRef', v_route->'hierarchyRef',\n    'hierarchyRevision', v_route->>'hierarchyRevision',\n    'routeRef', v_route->'routeRef',\n    'route', v_route,\n    'decisionRef', v_decision_ref,\n    'requestRevision', v_request_row.request_revision + 1\n  )::text, 'UTF8')), 'hex');\n  v_decision := jsonb_build_object('decisionRef', v_decision_ref, 'requestRef', v_request_row.request_snapshot->'requestRef', 'proposalRevisionRef', v_proposal->'proposalRevisionRef', 'actor', p_payload->'actor', 'kind', v_kind, 'levelOrder', v_current_level, 'reason', p_payload->'reason', 'recordedAt', v_operation_at, 'requestRevision', v_request_row.request_revision + 1, 'routeRef', v_route->'routeRef', 'hierarchyRef', v_route->'hierarchyRef', 'hierarchyRevision', (v_route->>'hierarchyRevision')::integer, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1', 'idempotencyKey', v_idempotency);\n  v_next_request := v_request_row.request_snapshot || jsonb_build_object('route', v_route, 'status', v_status, 'requestRevision', v_request_row.request_revision + 1, 'lastDecisionRef', v_decision_ref, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1');\n  IF v_kind IN ('RETURN', 'REJECT') THEN\n    -- A returned or rejected request closes the immutable proposal lineage.\n    -- The next attempt must create a new proposal revision; leaving the\n    -- proposal CURRENT would let the deterministic request id be submitted\n    -- again after its terminal request status no longer participates in the\n    -- active-request uniqueness index.\n    v_next_request := v_next_request || jsonb_build_object(\n      'proposal', v_proposal || jsonb_build_object('state', 'SUPERSEDED'),\n      'requiresNewProposal', true\n    );\n    UPDATE purchase_proposal_revisions\n       SET state = 'SUPERSEDED',\n           proposal_snapshot = proposal_snapshot || jsonb_build_object('state', 'SUPERSEDED')\n     WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n       AND proposal_revision_resource_id = v_proposal->'proposalRevisionRef'->>'resourceId'\n       AND revision = (v_proposal->>'revision')::integer\n       AND state = 'CURRENT';\n    IF NOT FOUND THEN\n      RAISE EXCEPTION 'approval proposal lineage changed before terminal decision' USING ERRCODE = '40001', CONSTRAINT = 'pa_proposal_material';\n    END IF;\n  END IF;\n  UPDATE purchase_approval_requests SET request_revision = request_revision + 1, request_snapshot = v_next_request, status = v_status, last_decision_resource_id = v_decision_ref->>'resourceId'\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND request_resource_id = v_request_id AND request_revision = (p_payload->>'expectedRequestRevision')::integer;\n  IF NOT FOUND THEN RAISE EXCEPTION 'approval request CAS lost' USING ERRCODE = '40001', CONSTRAINT = 'pa_request_cas'; END IF;\n  INSERT INTO approval_decisions (\n    tenant_id, legal_entity_id, decision_resource_id, request_resource_id, proposal_revision_resource_id,\n    decision, level_order, reason, request_revision, idempotency_key, decision_snapshot,\n    action_invocation_id, actor_principal_id\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, v_decision_ref->>'resourceId', v_request_id, v_proposal->'proposalRevisionRef'->>'resourceId',\n    v_kind, (v_decision->>'levelOrder')::integer, NULLIF(p_payload->>'reason', ''), v_request_row.request_revision + 1, v_idempotency,\n    v_decision, NULLIF(p_payload->>'actionInvocationId', '')::uuid, (p_payload->'actor'->>'principalId')::uuid\n  );\n  RETURN QUERY SELECT jsonb_build_object('outcome', 'DECISION_RECORDED', 'decision', v_decision, 'request', v_next_request);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+          "symbol": "revalidate_purchase_approval",
+          "lines": "1318-1345",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L1318-L1345",
+          "quote": "         AND h.effective_from <= v_now\n         AND (h.effective_to IS NULL OR v_now < h.effective_to)\n    )\n    AND (v_request_snapshot->>'expiresAt')::timestamptz > v_now\n    INTO v_route_current;\n  -- checkedAt/validUntil are owner evidence supplied by the caller, but the routine's\n  -- server clock is authoritative for accepting and replaying that evidence.\n  v_now := clock_timestamp();\n  v_status := CASE WHEN v_request_row.status = 'CONSUMED' THEN 'ALREADY_CONSUMED' ELSE 'APPROVAL_VALID' END;\n  v_checked_at := v_now;\n  IF p_payload->>'checkedAt' IS NULL\n     OR p_payload->>'validUntil' IS NULL\n     OR (p_payload->>'checkedAt')::timestamptz > v_now\n     OR (p_payload->>'validUntil')::timestamptz <= v_now\n     OR (p_payload->>'validUntil')::timestamptz <= (p_payload->>'checkedAt')::timestamptz THEN\n    RAISE EXCEPTION 'approval revalidation evidence is outside the trusted validity window' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_revalidation_expired';\n  END IF;\n  IF v_status = 'APPROVAL_VALID' THEN\n    IF p_payload->>'buyerPermission' <> 'ALLOWED' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_buyer_denied';\n    END IF;\n    IF v_profile_state <> 'ACTIVE' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_profile_inactive';\n    END IF;\n    IF NOT v_route_current THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_policy_route';\n    END IF;\n    v_valid_until := LEAST("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+          "symbol": "handle / service factory",
+          "lines": "53-69",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts#L53-L69",
+          "quote": "const handleDecidePurchaseApprovalRequest = Effect.fn('DecidePurchaseApprovalRequestAction.handle')(function* handle(\n  payload: DecidePurchaseApprovalRequestPayload,\n  context: ActionHandlerContext<DomainEvents, DecidePurchaseApprovalRequestServices>,\n) {\n  if (!trustedPurchasingContext(payload.counterpartyRef, payload.storefrontId, context.scope)) {\n    return yield* new DecidePurchaseApprovalRequestRejected({\n      code: 'PERMISSION_DENIED',\n      reason: 'Decision scope must match trusted Counterparty Storefront context',\n      retryable: false,\n    });\n  }\n  const { actor: _untrustedActor, ...command } = payload;\n  const workflow = context.services.workflow.forActionInvocation(context.actionInvocationId);\n  const result = yield* workflow.decide({\n    ...command,\n    actor: { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n  });"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+          "symbol": "defineAction",
+          "lines": "122-161",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts#L122-L161",
+          "quote": "export const decidePurchaseApprovalRequestAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.customer-context.decide-purchase-approval-request.access.v1',\n    },\n    actionKey: 'commerce.customer-context.decide-purchase-approval-request',\n    auditEvidenceSchema: DecidePurchaseApprovalRequestAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    businessPermission: defineActionBusinessPermission((payload: DecidePurchaseApprovalRequestPayload, scope) =>\n      purchasingApprovalPermissionTarget({\n        counterpartyRef: payload.counterpartyRef,\n        permission: 'counterparty.approval.decide',\n        scope,\n        storefrontId: payload.storefrontId,\n      }),\n    ),\n    domainErrorSchema: DecidePurchaseApprovalRequestRejected,\n    domainEvents: {\n      'commerce.customer-context.approval-decision-recorded.v1': ApprovalDecisionRecordedEventSchema,\n    },\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.customer-context.decide-purchase-approval-request',\n      moduleKey: MODULE_KEY,\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    payloadSchema: DecidePurchaseApprovalRequestPayloadSchema,\n    policies: [purchasingApprovalPolicy],\n    resultSchema: DecidePurchaseApprovalRequestResultSchema,\n    schemaVersion: '1',\n  },\n  handleDecidePurchaseApprovalRequest,\n  (transaction, scope) =>\n    purchasingApprovalWorkflowForScope(transaction, scope).pipe(Effect.map((workflow) => ({ workflow }))),\n);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+          "symbol": "makeWorkflow.decide",
+          "lines": "601-614",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts#L601-L614",
+          "quote": "  const decide = Effect.fn('makeWorkflow.decide')(function* decideEffect(input: DecidePurchaseApprovalRequestInput) {\n    const actor = { ...input.actor, principalId: scope.principalId, tenantId: scope.tenantId };\n    const encoded = yield* encodeJson(DecidePurchaseApprovalRequestInputSchema, {\n      ...input,\n      actor,\n    });\n    return yield* invokeRoutine(\n      transaction,\n      scope,\n      decideRoutine,\n      withOwnerMetadata(encoded, scope, actionInvocationId),\n      DecidePurchaseApprovalRequestResultSchema,\n    );\n  });"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+          "symbol": "evaluateDecision / rule list",
+          "lines": "199-209",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts#L199-L209",
+          "quote": "const evaluateDecision: PolicyRule = (payload) => {\n  const { decision } = payload;\n  if (decision === 'RETURN' || decision === 'REJECT') {\n    if (!nonEmptyText(payload['reason'])) {\n      return deny('decision_reason_required', 'Return and reject decisions require a bounded reason');\n    }\n  } else if (decision !== undefined && decision !== 'APPROVE') {\n    return deny('decision_kind_invalid', 'Approval decisions must be APPROVE, RETURN, or REJECT');\n  }\n  // oxlint-disable-next-line unicorn/no-useless-undefined -- Policy success is represented explicitly by an absent denial.\n  return undefined;"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+          "symbol": "purchasingApprovalRules",
+          "lines": "250-280",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts#L250-L280",
+          "quote": "const purchasingApprovalRules = [\n  evaluateMutationScope,\n  evaluateProposalSnapshot,\n  evaluateHierarchySnapshot,\n  evaluateRevisionBindings,\n  evaluateDecision,\n  evaluateOwnerDerivedState,\n  evaluateOrderTarget,\n] as const satisfies readonly PolicyRule[];\n\n// oxlint-disable-next-line anti-slop/no-unknown-parameters -- The framework policy boundary supplies unparsed evidence, which this evaluator rejects fail-closed with owner denial codes.\nconst evaluatePurchasingApprovalPolicy = (payload: unknown) => {\n  if (!isRecord(payload)) {\n    return deny('policy_evidence_missing', 'Purchasing Approval policy evidence is missing');\n  }\n\n  for (const evaluateRule of purchasingApprovalRules) {\n    const denial = evaluateRule(payload);\n    if (denial !== undefined) {\n      return denial;\n    }\n  }\n\n  return Effect.void;\n};\n\nexport const purchasingApprovalPolicy = defineMicroverticalPolicy<unknown, 'commerce.customer-context'>({\n  evaluate: ({ payload }) => evaluatePurchasingApprovalPolicy(payload),\n  owningModuleKey: 'commerce.customer-context',\n  policyKey: 'commerce.customer-context.purchasing-approval.v1',\n});"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "executeTransaction",
+          "lines": "1790-1866",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1790-L1866",
+          "quote": "        > = Effect.fn('ActionRuntime.transaction')(function* executeTransaction(drizzleTransaction: CoreTransaction) {\n          yield* lockCompositionAuthority(drizzleTransaction, admittedCompositionRevision, 'write').pipe(\n            Effect.mapError((cause) =>\n              createActionTransactionErrorWithCause(\n                {\n                  code: 'action_transaction_failed',\n                  reason: 'The approved Application Composition no longer admits owner writes',\n                },\n                cause,\n              ),\n            ),\n          );\n          notifyStage('composition_authority_locked');\n          const lockedInvocation = yield* repository\n            .lockInvocation(drizzleTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('invocation_locked');\n          yield* verifyInvocation(\n            lockedInvocation,\n            requestHash,\n            repository.loadRecordedRejection(drizzleTransaction, lockedInvocation.actionInvocationId),\n          );\n\n          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/module-state-gate.ts",
+          "symbol": "recheckWrite",
+          "lines": "258-282",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-state-gate.ts#L258-L282",
+          "quote": "  recheckWrite: (transaction, tenantId, entrypoint) => {\n    const recheck = Effect.gen(function* recheckWriteEffect() {\n      const tenantRows = yield* transaction\n        .select({ tenantId: tenants.tenantId })\n        .from(tenants)\n        .where(eq(tenants.tenantId, tenantId))\n        .for('update')\n        .pipe(Effect.mapError(unavailable));\n      if (tenantRows[0] === undefined) {\n        return yield* unavailable();\n      }\n      const rows = yield* transaction\n        .select({ state: tenantModuleStates.state })\n        .from(tenantModuleStates)\n        .where(and(eq(tenantModuleStates.tenantId, tenantId), eq(tenantModuleStates.moduleKey, entrypoint.moduleKey)))\n        .pipe(Effect.mapError(unavailable));\n      const state =\n        rows[0] === undefined\n          ? null\n          : yield* Schema.decodeUnknownEffect(TenantModuleStateSchema)(rows[0].state).pipe(\n              Effect.mapError(unavailable),\n            );\n      if (decideModuleStateAccess(state, 'write') === 'deny') {\n        return yield* denied();\n      }"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/operations/transaction-time.ts",
+          "symbol": "trustedTransactionTime",
+          "lines": "17-30",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/transaction-time.ts#L17-L30",
+          "quote": "/** Reads PostgreSQL's immutable start time for this open transaction. */\nexport const trustedTransactionTime = (transaction: CoreTransaction) =>\n  transaction\n    .execute<{ readonly operation_at: Date }>(sql`select transaction_timestamp() as operation_at`, 'objects')\n    .pipe(\n      Effect.mapError(transactionTimeUnavailable),\n      Effect.flatMap((rows) => {\n        const [row] = rows;\n        if (row === undefined || !Predicate.isDate(row.operation_at) || !Number.isFinite(row.operation_at.getTime())) {\n          return Effect.fail(transactionTimeUnavailable());\n        }\n        return Effect.succeed(DateTime.fromDateUnsafe(row.operation_at));\n      }),\n    );"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "production live registration",
+          "lines": "865-875",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L865-L875",
+          "quote": "    customerGroupMembersReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerPaymentTermEntitlementReadReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerPriceGroupAssignmentReadReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerPriceGroupResolutionReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerProfileReadReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerProfileTradingGateReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    customerRecordVisibilityReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    decidePurchaseApprovalRequestActionApiLive.pipe(GovernedReadLayer.provide(governedActionRuntimeLive)),\n    deliveryDestinationResolutionReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    effectiveCustomerGroupMembershipSetV1ReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),\n    effectiveCustomerGroupMembershipsReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive)),"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/decide-purchase-approval-request-action-server.ts",
+          "symbol": "execute",
+          "lines": "31-56",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/decide-purchase-approval-request-action-server.ts#L31-L56",
+          "quote": "    const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n      Effect.mapError(decidePurchaseApprovalRequestActionProblem.invalid),\n    );\n    const decoded = yield* Schema.decodeEffect(decidePurchaseApprovalRequestAction.descriptor.payloadSchema)(\n      payload,\n    ).pipe(Effect.mapError(decidePurchaseApprovalRequestActionProblem.invalid));\n    return yield* runActionHttp({\n      endpointHeaders,\n      internalProblem: decidePurchaseApprovalRequestActionProblem.internal,\n      invalidCorrelationProblem: decidePurchaseApprovalRequestActionProblem.invalid,\n      mapError: mapDecidePurchaseApprovalRequestActionProblem,\n      payload: decoded,\n      registration: decidePurchaseApprovalRequestAction,\n      requestHeaders: {\n        authorization: Redacted.make(request.headers['authorization']),\n        'x-correlation-id': correlationId,\n      },\n    });\n  },\n);\n\nexport const decidePurchaseApprovalRequestActionApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'decidePurchaseApprovalRequestAction',\n  (handlers) => handlers.handle('execute', ({ payload, request }) => execute(payload, request)),\n).pipe(Layer.provide(decidePurchaseApprovalRequestActionSchemaErrorLive));"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+          "symbol": "DecidePurchaseApprovalRequestInputSchema",
+          "lines": "322-340",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts#L322-L340",
+          "quote": "export const DecidePurchaseApprovalRequestInputSchema = Schema.Struct({\n  actor: PrincipalRefSchema,\n  counterpartyRef: CoreSearchResourceRefSchema,\n  decidedAt: instant,\n  decision: ApprovalDecisionKindSchema,\n  expectedRequestRevision: positiveInteger,\n  idempotencyKey: IdempotencyKeySchema,\n  proposalRevisionRef: PurchaseProposalRevisionRefSchema,\n  reason: Schema.Union([text, Schema.Null]),\n  requestRef: PurchaseApprovalRequestRefSchema,\n  storefrontId: StorefrontIdSchema,\n}).check(\n  Schema.makeFilter(({ decision, reason }) =>\n    (decision === 'RETURN' || decision === 'REJECT') && (reason === null || reason.trim().length === 0)\n      ? 'Return and reject decisions require a non-empty reason'\n      : undefined,\n  ),\n);\nexport type DecidePurchaseApprovalRequestInput = typeof DecidePurchaseApprovalRequestInputSchema.Type;"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+          "symbol": "approvalDecisionReadiness",
+          "lines": "628-640",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts#L628-L640",
+          "quote": "const approvalDecisionReadiness = (input: ApprovalDecisionInput): ApprovalDecisionReadiness => {\n  if (input.request.status !== 'PENDING' || input.request.route.status !== 'PENDING') {\n    return { _tag: 'REQUEST_NOT_PENDING' };\n  }\n  if (DateTime.toEpochMillis(input.now) >= DateTime.toEpochMillis(input.request.expiresAt)) {\n    return { _tag: 'REQUEST_EXPIRED' };\n  }\n  const current = approvalRouteCurrentLevel(input.request.route);\n  if (current === undefined) {\n    return { _tag: 'ALREADY_COMPLETED' };\n  }\n  if (!approvalRouteAllows(input.request.route, input.actor)) {\n    return { _tag: 'NOT_ROUTE_ELIGIBLE' };"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts",
+          "symbol": "external ports",
+          "lines": "60-89",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts#L60-L89",
+          "quote": "/** Proof delivery is an explicit after-commit deployment integration; absence fails closed. */\nconst unavailableCounterpartyInvitationProofDeliveryLive = Layer.succeed(\n  CounterpartyInvitationProofDelivery,\n  unavailableCounterpartyInvitationProofDelivery(),\n);\n\nconst unavailablePurchaseCurrencyPurchasingContextPortLive = Layer.succeed(\n  PurchaseCurrencyPurchasingContextPort,\n  unavailablePurchaseCurrencyPurchasingContextPort(),\n);\nconst unavailableHistoryActionOwners = unavailableHistoryActionOwnerPorts();\nconst unavailableRepeatCartOwnerLive = Layer.succeed(RepeatCartOwner, unavailableHistoryActionOwners.carts);\n\n/**\n * Production owner composition. External owner issuers are server-owned gateway credentials;\n * their configuration layers fail closed when a deployment has not supplied the corresponding\n * secret or gateway URL. They are intentionally composed next to the other external owner ports\n * so no request/session credential can be substituted by a caller.\n */\nexport const commerceCustomerContextProductionExternalPortsLive = Layer.mergeAll(\n  unavailableCounterpartyInvitationProofDeliveryLive,\n  unavailablePurchaseCurrencyPurchasingContextPortLive,\n  purchaseCurrencyPricingGatewayCredentialLive,\n  paymentTermCatalogGatewayCredentialLive,\n  priceGroupCatalogGatewayCredentialLive,\n  catalogQuantityGatewayCredentialLive,\n  unavailableRepeatCartOwnerLive,\n  applicationCompositionMarketReferenceOwnerDeploymentStateAuthorityLive,\n  pricingPurchaseContextOwnerAuthorityUnavailableLive,\n);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+          "symbol": "checkCounterpartyTarget",
+          "lines": "114-138",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts#L114-L138",
+          "quote": "const checkCounterpartyTarget = (\n  transaction: ScopedTransactionExecutor,\n  target: Extract<OwnerAuthorizationTarget, { readonly kind: 'business_permission' }>,\n  scope: OwnerAuthorizationInput['scope'],\n): Effect.Effect<OwnerAuthorizationDecision> =>\n  decodeCounterpartyTarget(target, scope).pipe(\n    Effect.flatMap((decoded) => {\n      if (Option.isNone(decoded) || scope.legalEntityId === undefined) {\n        return Effect.succeed('unavailable' as const);\n      }\n      return lockingCurrentOwnerAccessForTransaction(transaction, {\n        legalEntityId: scope.legalEntityId,\n        tenantId: scope.tenantId,\n      })({\n        counterpartyRef: decoded.value.counterpartyRef,\n        legalEntityId: scope.legalEntityId,\n        permission: decoded.value.permission,\n        principal: decoded.value.principal,\n        scope: decoded.value.permissionScope,\n      }).pipe(\n        Effect.map(ownerDecision),\n        Effect.orElseSucceed(() => 'unavailable' as const),\n      );\n    }),\n  );"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/322",
+          "updated_at": "2026-10-01T08:45:59Z",
+          "fetched_at": "2026-10-13T12:48:55.272671+00:00",
+          "quote": "request state `PENDING` and non-expired/non-superseded exact proposal revision;",
+          "source_path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-322.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/322",
+          "updated_at": "2026-10-01T08:45:59Z",
+          "fetched_at": "2026-10-13T12:48:55.272671+00:00",
+          "quote": "Alternative Approvers deciding concurrently serialize on the request/Current level. The first valid committed transition wins",
+          "source_path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-322.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/345",
+          "updated_at": "2026-10-01T08:46:07Z",
+          "fetched_at": "2026-10-13T12:48:55.273498+00:00",
+          "quote": "A request cannot receive a new Approval Decision after its expiry boundary.",
+          "source_path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-345.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/323",
+          "updated_at": "2026-10-06T10:12:54Z",
+          "fetched_at": "2026-10-13T12:48:55.273081+00:00",
+          "quote": "Use actual trusted operation/check time for these Current/lifecycle conditions.",
+          "source_path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-323.json"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+          "symbol": "ownerOwnedPurchaseApprovalCurrentnessPorts",
+          "lines": "1220-1264",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts#L1220-L1264",
+          "quote": "    );\n  },\n});\n\n/**\n * The checked-in proposal snapshot is an owner record, but it is not a currentness oracle for\n * Cart, Storefront, or Customer Commerce Policy. Until those owners supply a transaction-bound\n * adapter, the production layer is deliberately fail-closed rather than promoting its persisted\n * external source vector as fresh evidence. A deployment can replace this layer with the real\n * owner adapter without changing Action or SQL boundaries.\n */\nconst durablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  forTransaction: () => ({\n    resolveCandidate: () =>\n      Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n    resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n  }),\n  resolveCandidate: () =>\n    Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n  resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n});\n\nconst unavailablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  resolveCurrent: () =>\n    Effect.fail(\n      dependencyUnavailableFromCause(\n        EVALUATION_CURRENTNESS_DEPENDENCY,\n        'Current Purchase Proposal, profile, Storefront, and Customer Commerce Policy owners are not configured',\n      ),\n    ),\n});\n\n// eslint-disable-next-line no-unused-vars -- Retain the fail-closed Layer that keeps its private unavailable currentness factory structurally connected.\nconst purchaseLimitEvaluationCurrentnessUnavailableLayer = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  unavailablePurchaseLimitEvaluationCurrentness(),\n);\n\n/** Real transaction-bound Currentness adapter for approval-trigger evaluation. */\nexport const purchaseLimitEvaluationCurrentnessLive = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  durablePurchaseLimitEvaluationCurrentness(),\n);\n\n/** Real owner composition over scoped persistence, explicit Currentness, and published FX. */"
+        }
+      ],
+      "expected_behavior": "Nová Decision nesmí být platně zaznamenána po expiry boundary exact requestu; idempotentní replay již zaznamenané Decision je samostatný povolený případ. Posouzení non-expired musí obstát na skutečné serializované hranici rozhodnutí.",
+      "scenario": "PODMÍNĚNÁ PREDIKCE: existuje exact PENDING request s expiresAt=E, platná Current Approver Permission a eligible current level. Nová Action s novým idempotency key otevře transakci v T0<E; čeká na Core tenant FOR UPDATE zámek držený jinou write Action stejného tenant, která tento request nezmění. Po uvolnění v T1>=E pokračuje owner authorization a handler. CAS/status/route stále souhlasí; SQL now()=T0 neoznačí expiry a vloží Decision. Alternativně totéž při request-row lock wait bez změny requestu. Není tvrzena změna kódu ani provedené reprodukční volání.",
+      "code_behavior": {
+        "ODVOZENO Z KÓDU": "Public HTTP endpoint je v api/index.ts registrován; handler používá trusted actor a workflow.decide, provider encode+invoke nemá expiry precheck. Policy kontroluje scope, revision a reason, nikoli fresh time/request expiry. Core otevřená transakce zamyká composition, Invocation a tenant před owner handlerem. Tenant FOR UPDATE serializuje běžné write Actions stejného tenant; proto prostý scénář dvou současných Decisions čekajících až na request row není nejpřesnější veřejný scénář. SQL rozhodující check zůstává transaction now() a ve stejném routine jsou následné status update a Decision insert. Přehled všech baseline SQL neobsahuje druhou definici/overlay decide.",
+        "PODMÍNĚNÁ PREDIKCE": "Pokud čekání přejde E, nezmění revision/status a ostatní gates dovolí operaci, může být nová Decision durable commitnuta po E se start-time recordedAt. To neprokazuje existenci requestu/aktivního endpointu v běžícím deploymentu ani live incident."
+      },
+      "impact": "V podmíněně dosažitelném workflow lze ukončit level/posunout request do APPROVED, RETURNED či REJECTED po definované deadline. recordedAt může zdánlivě ukazovat pre-expiry čas. APPROVED samo o sobě nevytváří Order ani neobchází pozdější Revalidation.",
+      "inter_stage_importance": "Ohraničený risk v existujícím, ale PARK approval runtime při budoucí aktivaci step 32. Revalidation/Order Commitment step 34 má vlastní aktuální čas a gating; nález není důkaz selhání Order ani upstream TAX/Pricing readiness.",
+      "severity_and_confidence": {
+        "severity": "medium / podmíněný latentní workflow correctness defect",
+        "confidence": "high pro statický mechanismus; medium pro dosažitelnost v reálné kompozici",
+        "rationale": "Existují endpoint/factory/SQL obě strany, explicitní zákaz late Decision a obecný lock wait. Default currentness fail-closed a PARK status omezují běžnou dosažitelnost."
+      },
+      "existing_remediation": "Na baseline nebyl nalezen nový decide SQL overlay ani owner fresh-time gate. Revalidate v témže migration používá clock_timestamp (1113,1325), jde o jinou operaci, nikoli opravu decide. Původní a continuation PR metadata prohledána bounded podle approval/expiry témat; neobsahují doloženou nápravu tohoto decide chování. Remote main de3e8ca nebyl použit jako baseline ani pro důkaz opravy.",
+      "counterevidence_and_limits": [
+        "Core operation time je záměrně immutable start-time (operations/transaction-time.ts:17–20). Samotné použití now() tedy není univerzálně chyba. Konflikt je úzce s explicitní non-expired/after-expiry Decision hranicí #322/#345; v prozkoumaném authority set nebyla nalezena její schválená transaction-start výjimka.",
+        "Default purchaseLimitEvaluationCurrentnessLive používá durablePurchaseLimitEvaluationCurrentness, který resolveCandidate/resolveCurrent vždy failuje (purchase-limit-persistence.ts:1224–1261). Běžný trigger/submit/proposal currentness flow může skončit unavailable a nový approval request nevznikne. Samotné decide services používají jen purchasingApprovalWorkflowForScope a nejsou na currentness factory závislé. Existující/migrované nebo skutečně nakonfigurované requesty nebyly na hostu ověřeny.",
+        "Permission overlay je fresh owner check a fail-closed; není zde tvrzen authorization bypass. Jiná současná Decision/reroute mění revision/status a může operaci zastavit CAS; proto scénář předpokládá holder bez takové změny.",
+        "SQL replay ALREADY_RECORDED smí vrátit již committed Decision a není scope nálezu. Revalidation používá server wall clock; pozdější denial při consumption může omezit downstream dopad.",
+        "#317/#322/#345 jsou PARK, nejsou aktivovaná delivery práce. Nebyla rozpracována chybějící expiry worker implementace; absence workeru není samostatný nález.",
+        "Žádné runtime/product tests, nové testy, PoC ani instalace. Statická analýza omezená na vyjmenovaný kontrakt, dokumenty a source snapshots; žádné .env ani živý deployment. Není úplnost celého approval stromu."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "contract": "Nová Approval Decision musí být non-expired při serializovaném transition",
+      "both_ends": {
+        "consumer": [
+          "app/verticals/commerce-customer-context/api/decide-purchase-approval-request-action-server.ts",
+          "app/verticals/commerce-customer-context/api/index.ts",
+          "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+          "app/verticals/commerce-customer-context/shared/actions/decide-purchase-approval-request.ts",
+          "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts"
+        ],
+        "provider": [
+          "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+          "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+          "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql"
+        ]
+      },
+      "issue_branches": [
+        317,
+        319,
+        322,
+        345
+      ],
+      "type": "statický obousměrný call chain + full SQL symbol/overlay search",
+      "files": [
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+        "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+        "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+        "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+        "app/verticals/commerce-customer-context/src/policies/purchasing-approval.policy.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/modules/module-state-gate.ts",
+        "app/packages/core-runtime/src/operations/transaction-time.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/api/decide-purchase-approval-request-action-server.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+        "app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts"
+      ],
+      "limits": "PARK scope; reachability conditional; bez běžícího deploymentu",
+      "result": "candidate potvrzen se zpřesněním čekání na tenant lock"
+    },
+    {
+      "contract": "Currentness unavailable není globální decide gate",
+      "both_ends": {
+        "consumer": [
+          "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+          "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts"
+        ],
+        "provider": [
+          "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+          "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts",
+          "app/verticals/commerce-customer-context/api/index.ts"
+        ]
+      },
+      "issue_branches": [
+        317,
+        322,
+        323
+      ],
+      "type": "composition + services comparison",
+      "limits": "Neověřena aktivní deployment konfigurace ani existence requests",
+      "result": "checked-no-findings: unavailable se uplatní na upstream source flow, ne na vlastní decide factory; omezující counterevidence"
+    },
+    {
+      "contract": "Explicitně schválené transaction-start semantics pro Decision expiry",
+      "both_ends": {
+        "consumer": [
+          "app/packages/core-runtime/src/actions/runtime.ts"
+        ],
+        "provider": [
+          "app/packages/core-runtime/src/operations/transaction-time.ts"
+        ]
+      },
+      "issue_branches": [
+        253,
+        317,
+        322,
+        323,
+        345
+      ],
+      "files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "docs/README.md",
+        "app/README.md",
+        "CONTEXT-MAP.md",
+        "docs/adr/README.md",
+        "docs/contexts/commerce/CONTEXT.md",
+        "docs/contexts/ontos/CONTEXT.md",
+        "docs/adr/0003-action-driven-core-evented-side-effects.md",
+        "docs/adr/0005-betterauth-spicedb-policy-layer.md",
+        "docs/adr/0019-explicit-action-authorization.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/docs/architecture/DATABASE.md",
+        "app/docs/architecture/DATA_ACCESS.md"
+      ],
+      "type": "focused authority search, exact issue bodies/comments",
+      "limits": "Nenalezené vyjádření není důkaz neexistence mimo bounded read set",
+      "result": "Code explicitně transaction start; accepted authority exception pro expiry nenalezena"
+    },
+    {
+      "contract": "Known fix/supersession a skuteční children",
+      "issue_branches": [
+        253,
+        317,
+        319,
+        322,
+        323,
+        345
+      ],
+      "files": [
+        "sources/tree-317.json",
+        "sources/prs.json",
+        "continuation-2/prs-start.json",
+        "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/sql-history.txt"
+      ],
+      "type": "baseline full SQL search + git path history + bounded PR metadata + REST tree",
+      "result": "Žádný decide overlay na baseline. Tree317 actual children 320/323/318/322/345/321/319. Roadmap superseduje jen pořadí; všechny zůstávají PARK.",
+      "limits": "PR snapshots omezené; netvrzen kompletní GitHub search"
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/253",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-253.json",
+      "fetched_at": "2026-10-13T12:48:55.269705+00:00",
+      "updated_at": "2026-10-07T08:32:33Z",
+      "state": "open",
+      "labels": [
+        "planning"
+      ],
+      "comments_count": 2,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/317",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-317.json",
+      "fetched_at": "2026-10-13T12:48:55.271824+00:00",
+      "updated_at": "2026-10-06T10:12:50Z",
+      "state": "open",
+      "labels": [
+        "planning",
+        "status:park"
+      ],
+      "comments_count": 0,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/319",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-319.json",
+      "fetched_at": "2026-10-13T12:48:55.272276+00:00",
+      "updated_at": "2026-10-01T08:45:47Z",
+      "state": "open",
+      "labels": [
+        "planning",
+        "status:park"
+      ],
+      "comments_count": 0,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/322",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-322.json",
+      "fetched_at": "2026-10-13T12:48:55.272671+00:00",
+      "updated_at": "2026-10-01T08:45:59Z",
+      "state": "open",
+      "labels": [
+        "planning",
+        "status:park"
+      ],
+      "comments_count": 0,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/323",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-323.json",
+      "fetched_at": "2026-10-13T12:48:55.273081+00:00",
+      "updated_at": "2026-10-06T10:12:54Z",
+      "state": "open",
+      "labels": [
+        "planning",
+        "status:park"
+      ],
+      "comments_count": 0,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "github_issue_and_comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/345",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/approval-expiry-sources/issue-345.json",
+      "fetched_at": "2026-10-13T12:48:55.273498+00:00",
+      "updated_at": "2026-10-01T08:46:07Z",
+      "state": "open",
+      "labels": [
+        "planning",
+        "status:park"
+      ],
+      "comments_count": 0,
+      "snapshot_comparison": "body shodné s původním sources/issues.json"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "app/AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "app/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "CONTEXT-MAP.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/adr/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/adr/0005-betterauth-spicedb-policy-layer.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "app/docs/architecture/ACTIONS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "app/docs/architecture/DATABASE.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    },
+    {
+      "kind": "baseline_document",
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "authority": "otázka a concern podle docs/README.md; Accepted ADR status podle indexu"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not_run",
+      "reason": "Mise chybí, dependencies nepřipravené, supported isolated runtime není doložen; audit zákaz nových testů/PoC. Přečteny pouze existující approval unit test zdroje.",
+      "static_test_limits": "Existující unit testy ukazují doménové expiry/revalidation a mapping; není to reálný DB lock timing důkaz."
+    }
+  ],
+  "unresolved": [
+    "Skutečná produkční aktivace, existence requestů a owner-adapter deployment náhrada nejsou doloženy.",
+    "Neověřená kompletní PR historie mimo omezené snapshoty."
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "question": "Může unavailable currentness úplně blokovat decide?",
+      "answer": "Ne jako vlastní decide gate; omezuje zdrojové vytvoření/submission. Samotný decide má workflow-only factory."
+    },
+    {
+      "question": "Je veřejné čekání dvou Decisions na request row nejsilnější scénář?",
+      "answer": "Ne, Core tenant lock serializuje Actions dříve. Holder nezměňující request přesto protáhne transakci přes expiry; request CAS zůstane validní."
+    },
+    {
+      "question": "Existuje baseline SQL override?",
+      "answer": "Ne, ve všech baseline SQL jediná decide definice; pozdější migrace mění tabulkové constraints, ne expiry check."
+    }
+  ],
+  "assumptions": [
+    "PostgreSQL now() odpovídá transaction_timestamp a lock wait nemění tento čas.",
+    "Scénář vyžaduje již dosažitelný PENDING request a povolené gates."
+  ],
+  "constants_changed": [],
+  "product_files_changed": false
+}

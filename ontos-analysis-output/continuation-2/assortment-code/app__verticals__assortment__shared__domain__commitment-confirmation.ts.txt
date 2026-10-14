@@ -1,0 +1,176 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/commitment-confirmation.ts
+1: import { DateTime, Schema } from 'effect';
+2: import type { Effect } from 'effect';
+3: 
+4: import {
+5:   AssortmentCandidateSchema,
+6:   AssortmentEvidenceReferenceSchema,
+7:   AssortmentOwnerResourceRefSchema,
+8:   AssortmentPurchaseConstituentSchema,
+9: } from './decision-contracts.ts';
+10: import type { AssortmentCandidate } from './decision-contracts.ts';
+11: import type { AssortmentCommitmentConfirmationError as CommitmentConfirmationError } from './commitment-confirmation-errors/index.ts';
+12: 
+13: export {
+14:   AssortmentCommitmentConfirmationErrorSchema,
+15:   AssortmentCommitmentConfirmationExpired,
+16:   AssortmentCommitmentConfirmationInvalid,
+17:   AssortmentCommitmentConfirmationScopeMismatch,
+18:   AssortmentCommitmentConfirmationUnavailable,
+19: } from './commitment-confirmation-errors/index.ts';
+20: export type { AssortmentCommitmentConfirmationError } from './commitment-confirmation-errors/index.ts';
+21: 
+22: const InstantSchema = Schema.DateTimeUtcFromString;
+23: const AssortmentModuleId = 'commerce.assortment' as const;
+24: const ConfirmationResourceType = 'commerce.assortment.commitment-confirmation' as const;
+25: 
+26: const AssortmentCommitmentConfirmationRefSchema = AssortmentOwnerResourceRefSchema.check(
+27:   Schema.makeFilter((reference) =>
+28:     reference.moduleId === AssortmentModuleId && reference.resourceType === ConfirmationResourceType
+29:       ? true
+30:       : 'confirmation reference must be owned by Assortment',
+31:   ),
+32: );
+33: 
+34: const candidateReferences = (candidate: AssortmentCandidate) => [
+35:   candidate.bindingRef,
+36:   candidate.commercialScope.channelRef,
+37:   candidate.commercialScope.sellingLegalEntityRef,
+38:   ...(candidate.commercialScope.commerceMarketRef === undefined ? [] : [candidate.commercialScope.commerceMarketRef]),
+39:   ...(candidate.commercialScope.storefrontRef === undefined ? [] : [candidate.commercialScope.storefrontRef]),
+40:   candidate.ruleRevision.sourceRef,
+41:   ...(candidate.stableRuleRef === undefined ? [] : [candidate.stableRuleRef]),
+42:   ...(candidate.audience.kind === 'COMMERCE_CUSTOMER_GROUP' ? [candidate.audience.groupRef] : []),
+43:   ...(candidate.audience.kind === 'SUBJECT'
+44:     ? [
+45:         candidate.audience.subject.kind === 'COUNTERPARTY'
+46:           ? candidate.audience.subject.counterpartyRef
+47:           : candidate.audience.subject.profileRef,
+48:       ]
+49:     : []),
+50:   ...(candidate.selector.kind === 'PRODUCT' ? [candidate.selector.productRef] : []),
+51:   ...(candidate.selector.kind === 'VARIANT' ? [candidate.selector.variantRef] : []),
+52:   ...(candidate.selector.kind === 'CATEGORY' ? [candidate.selector.categoryRef] : []),
+53:   ...(candidate.selector.kind === 'PACKAGE_OPTION' ? [candidate.selector.packageOptionRef] : []),
+54: ];
+55: 
+56: const AssortmentPurchaseAllowCandidateSchema = AssortmentCandidateSchema.check(
+57:   Schema.makeFilter((candidate) => {
+58:     if (candidate.decisionPurpose !== 'PURCHASE' || candidate.effect !== 'ALLOW') {
+59:       return 'confirmation candidate must be a PURCHASE ALLOW candidate';
+60:     }
+61:     const { tenantId } = candidate.commercialScope.sellingLegalEntityRef;
+62:     return candidateReferences(candidate).every((reference) => reference.tenantId === tenantId)
+63:       ? true
+64:       : 'candidate references must share the commercial-scope tenant';
+65:   }),
+66: );
+67: 
+68: const AssortmentDecisionEvidenceReferenceSchema = AssortmentEvidenceReferenceSchema.check(
+69:   Schema.makeFilter((reference) =>
+70:     reference.ownerModuleId === AssortmentModuleId &&
+71:     reference.evidenceRef.moduleId === AssortmentModuleId &&
+72:     reference.evidenceRef.resourceType === 'commerce.assortment.decision-evidence'
+73:       ? true
+74:       : 'confirmation must reference immutable Assortment Decision Evidence',
+75:   ),
+76: );
+77: 
+78: export const AssortmentCommitmentConfirmationPayloadSchema = Schema.Struct({
+79:   attemptRef: AssortmentOwnerResourceRefSchema,
+80:   candidate: AssortmentPurchaseAllowCandidateSchema,
+81:   constituent: AssortmentPurchaseConstituentSchema,
+82:   decisionEvidenceRef: AssortmentDecisionEvidenceReferenceSchema,
+83:   prospectivePurchaseMeaningRef: AssortmentOwnerResourceRefSchema,
+84: }).check(
+85:   Schema.makeFilter((payload) => {
+86:     const { tenantId } = payload.attemptRef;
+87:     const refs = [
+88:       payload.prospectivePurchaseMeaningRef,
+89:       payload.constituent.catalogSelection.productRef,
+90:       payload.constituent.catalogSelection.variantRef,
+91:       payload.decisionEvidenceRef.evidenceRef,
+92:       ...(payload.decisionEvidenceRef.sourceRevision === undefined
+93:         ? []
+94:         : [payload.decisionEvidenceRef.sourceRevision.sourceRef]),
+95:     ];
+96:     return refs.every((reference) => reference.tenantId === tenantId) &&
+97:       payload.candidate.commercialScope.sellingLegalEntityRef.tenantId === tenantId
+98:       ? true
+99:       : 'confirmation references must use one tenant';
+100:   }),
+101: );
+102: export type AssortmentCommitmentConfirmationPayload = typeof AssortmentCommitmentConfirmationPayloadSchema.Type;
+103: 
+104: export const AssortmentCommitmentConfirmationResultSchema = Schema.Struct({
+105:   attemptRef: AssortmentOwnerResourceRefSchema,
+106:   candidate: AssortmentPurchaseAllowCandidateSchema,
+107:   confirmationRef: AssortmentCommitmentConfirmationRefSchema,
+108:   constituent: AssortmentPurchaseConstituentSchema,
+109:   decisionEvidenceRef: AssortmentDecisionEvidenceReferenceSchema,
+110:   expiresAt: InstantSchema,
+111:   issuedAt: InstantSchema,
+112:   prospectivePurchaseMeaningRef: AssortmentOwnerResourceRefSchema,
+113: }).check(
+114:   Schema.makeFilter((confirmation) => {
+115:     if (DateTime.toEpochMillis(confirmation.expiresAt) <= DateTime.toEpochMillis(confirmation.issuedAt)) {
+116:       return 'confirmation expiry must be after issuance';
+117:     }
+118:     if (DateTime.toEpochMillis(confirmation.expiresAt) - DateTime.toEpochMillis(confirmation.issuedAt) > 30_000) {
+119:       return 'confirmation validity may not exceed thirty seconds';
+120:     }
+121:     const { tenantId } = confirmation.attemptRef;
+122:     return confirmation.prospectivePurchaseMeaningRef.tenantId !== tenantId ||
+123:       confirmation.constituent.catalogSelection.productRef.tenantId !== tenantId ||
+124:       confirmation.decisionEvidenceRef.evidenceRef.tenantId !== tenantId ||
+125:       confirmation.candidate.commercialScope.sellingLegalEntityRef.tenantId !== tenantId ||
+126:       (confirmation.decisionEvidenceRef.sourceRevision !== undefined &&
+127:         confirmation.decisionEvidenceRef.sourceRevision.sourceRef.tenantId !== tenantId) ||
+128:       confirmation.confirmationRef.tenantId !== tenantId
+129:       ? 'confirmation references must use one tenant'
+130:       : true;
+131:   }),
+132: );
+133: export type AssortmentCommitmentConfirmationResult = typeof AssortmentCommitmentConfirmationResultSchema.Type;
+134: 
+135: const confirmationRefEquivalence = Schema.toEquivalence(AssortmentOwnerResourceRefSchema);
+136: const confirmationCandidateEquivalence = Schema.toEquivalence(AssortmentPurchaseAllowCandidateSchema);
+137: const confirmationConstituentEquivalence = Schema.toEquivalence(AssortmentPurchaseConstituentSchema);
+138: const confirmationEvidenceEquivalence = Schema.toEquivalence(AssortmentDecisionEvidenceReferenceSchema);
+139: 
+140: export const isAssortmentCommitmentConfirmationValidAt = (
+141:   confirmation: Pick<AssortmentCommitmentConfirmationResult, 'issuedAt' | 'expiresAt'>,
+142:   at: DateTime.Utc,
+143: ): boolean =>
+144:   DateTime.toEpochMillis(at) >= DateTime.toEpochMillis(confirmation.issuedAt) &&
+145:   DateTime.toEpochMillis(at) < DateTime.toEpochMillis(confirmation.expiresAt);
+146: 
+147: export const assortmentCommitmentConfirmationMatchesExactScope = (
+148:   confirmation: AssortmentCommitmentConfirmationResult,
+149:   expected: Pick<
+150:     AssortmentCommitmentConfirmationPayload,
+151:     'attemptRef' | 'candidate' | 'constituent' | 'decisionEvidenceRef' | 'prospectivePurchaseMeaningRef'
+152:   >,
+153:   at: DateTime.Utc,
+154: ): boolean =>
+155:   isAssortmentCommitmentConfirmationValidAt(confirmation, at) &&
+156:   confirmationRefEquivalence(confirmation.attemptRef, expected.attemptRef) &&
+157:   confirmationRefEquivalence(confirmation.prospectivePurchaseMeaningRef, expected.prospectivePurchaseMeaningRef) &&
+158:   confirmationCandidateEquivalence(confirmation.candidate, expected.candidate) &&
+159:   confirmationConstituentEquivalence(confirmation.constituent, expected.constituent) &&
+160:   confirmationEvidenceEquivalence(confirmation.decisionEvidenceRef, expected.decisionEvidenceRef);
+161: 
+162: export const commitmentConfirmationRef = (tenantId: string, resourceId: string) => ({
+163:   moduleId: AssortmentModuleId,
+164:   resourceId,
+165:   resourceType: ConfirmationResourceType,
+166:   tenantId,
+167: });
+168: 
+169: export interface AssortmentCommitmentConfirmationIssuer {
+170:   readonly issue: (
+171:     payload: AssortmentCommitmentConfirmationPayload,
+172:     metadata: Readonly<{ readonly actionInvocationId: string; readonly actorPrincipalId: string }>,
+173:   ) => Effect.Effect<AssortmentCommitmentConfirmationResult, CommitmentConfirmationError>;
+174: }

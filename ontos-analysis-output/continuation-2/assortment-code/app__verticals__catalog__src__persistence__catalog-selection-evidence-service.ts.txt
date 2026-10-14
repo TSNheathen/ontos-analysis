@@ -1,0 +1,237 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/src/persistence/catalog-selection-evidence-service.ts
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { Effect } from 'effect';
+3: 
+4: import type { CatalogSelectionCurrentFacts } from '../../shared/domain/catalog-selection-assessment.ts';
+5: import { assessCatalogSelection } from '../../shared/domain/catalog-selection-assessment.ts';
+6: import type {
+7:   CatalogSelection,
+8:   CatalogSelectionBasisRole,
+9:   CatalogSelectionEvidence,
+10: } from '../../shared/domain/catalog-selection-evidence.ts';
+11: import type {
+12:   CatalogSelectionInjectedOwnerEvidence,
+13:   CatalogSelectionOwnerAssessmentResult,
+14:   CatalogSelectionUnverifiableOwnerEvidence,
+15: } from '../../shared/domain/catalog-selection-owner-contract.ts';
+16: import { catalogSelectionInjectedOwnerEvidenceResult } from '../../shared/domain/catalog-selection-owner-contract.ts';
+17: import type { CatalogSelectionPurpose } from '../../shared/domain/catalog-selection-purpose.ts';
+18: import { selectSmallestCompleteCatalogSelectionBasis } from '../../shared/domain/catalog-selection-purpose.ts';
+19: import type { CatalogSelectionValidityAttestation } from '../../shared/domain/catalog-selection-validity.ts';
+20: import {
+21:   catalogSelectionValidityAttestationFor,
+22:   catalogSelectionValidityCovers,
+23:   sameCatalogSelectionValiditySourceToken,
+24: } from '../../shared/domain/catalog-selection-validity.ts';
+25: import { catalogSelectionCurrentBasisForScope } from './catalog-selection-current-basis.ts';
+26: import type { CatalogPersistenceUnavailable } from './errors.ts';
+27: 
+28: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+29: 
+30: export interface CatalogSelectionEvidenceRequest {
+31:   /** Trusted instant the caller needs the assessment for; defaults to the owner read instant. */
+32:   readonly at?: CatalogSelectionEvidence['assessedAt'];
+33:   readonly purpose: CatalogSelectionPurpose;
+34:   readonly selection: CatalogSelection;
+35:   readonly validUntil?: CatalogSelectionEvidence['validUntil'];
+36: }
+37: 
+38: export interface CatalogSelectionEvidenceAssemblyInput {
+39:   readonly current: CatalogSelectionCurrentFacts;
+40:   readonly injectedOwnerEvidence?: CatalogSelectionInjectedOwnerEvidence | undefined;
+41:   readonly purpose: CatalogSelectionPurpose;
+42:   readonly requestedAt?: CatalogSelectionEvidence['assessedAt'] | undefined;
+43:   readonly selection: CatalogSelection;
+44:   readonly validUntil?: CatalogSelectionEvidence['validUntil'] | undefined;
+45: }
+46: 
+47: /**
+48:  * The single Catalog-owned assembly output. `evidence` is the owner decision; it never contains a
+49:  * foreign price, approval, availability, or transport payload. `ownerEvidence` preserves injected
+50:  * external-owner data for the exact request; it is never folded into the Catalog basis.
+51:  */
+52: export interface CatalogSelectionEvidenceAssembly {
+53:   readonly evidence: CatalogSelectionEvidence;
+54:   readonly missingRoles: readonly CatalogSelectionBasisRole[];
+55:   readonly ownerEvidence?: CatalogSelectionInjectedOwnerEvidence | CatalogSelectionUnverifiableOwnerEvidence;
+56:   readonly validity?: CatalogSelectionValidityAttestation;
+57: }
+58: 
+59: export interface CatalogSelectionEvidenceServiceResult {
+60:   readonly evidence: CatalogSelectionOwnerAssessmentResult;
+61:   readonly missingRoles: readonly CatalogSelectionBasisRole[];
+62:   readonly ownerEvidence?: CatalogSelectionInjectedOwnerEvidence | CatalogSelectionUnverifiableOwnerEvidence;
+63:   readonly validity?: CatalogSelectionValidityAttestation;
+64: }
+65: 
+66: const unavailableAssembly = (reason: string): CatalogSelectionEvidenceServiceResult => ({
+67:   evidence: { kind: 'UNAVAILABLE', reason },
+68:   missingRoles: [],
+69: });
+70: 
+71: interface CatalogSelectionEvidenceAssemblyDraft {
+72:   evidence: CatalogSelectionEvidence;
+73:   missingRoles: readonly CatalogSelectionBasisRole[];
+74:   ownerEvidence?: CatalogSelectionInjectedOwnerEvidence | CatalogSelectionUnverifiableOwnerEvidence;
+75:   validity?: CatalogSelectionValidityAttestation;
+76: }
+77: 
+78: export interface CatalogSelectionCurrentBasisReader {
+79:   readonly read: (input: {
+80:     readonly purpose: string;
+81:     readonly selection: CatalogSelection;
+82:   }) => Effect.Effect<CatalogSelectionCurrentFacts, CatalogPersistenceUnavailable>;
+83: }
+84: 
+85: /**
+86:  * Pure composition over one owner Current read: assess, then narrow to the smallest complete basis
+87:  * for the purpose. A VALID decision whose deciding roles are incomplete is downgraded to
+88:  * INDETERMINATE naming the missing roles; a materially proven INVALID is never masked. A validity
+89:  * attestation is minted only from the resulting fresh VALID decision and only while it covers the
+90:  * requested instant; a timestamp, cache, or event can never become the guarantee.
+91:  */
+92: export const assembleCatalogSelectionEvidence = (
+93:   input: CatalogSelectionEvidenceAssemblyInput,
+94: ): CatalogSelectionEvidenceAssembly => {
+95:   const { current, injectedOwnerEvidence, purpose, requestedAt, selection, validUntil } = input;
+96:   const assessed = assessCatalogSelection({ assessedAt: current.assessedAt, current, purpose, selection });
+97:   const minimalisation = selectSmallestCompleteCatalogSelectionBasis({ basis: assessed.basis, purpose, selection });
+98: 
+99:   let evidence: CatalogSelectionEvidence = assessed;
+100:   if (minimalisation.status === 'COMPLETE') {
+101:     evidence = { ...assessed, basis: minimalisation.basis };
+102:   } else if (assessed.status === 'VALID') {
+103:     evidence = {
+104:       assessedAt: assessed.assessedAt,
+105:       basis: assessed.basis,
+106:       purpose,
+107:       reason: `Smallest complete Catalog basis is missing deciding roles: ${minimalisation.missingRoles.join(', ')}`,
+108:       selection,
+109:       status: 'INDETERMINATE',
+110:     };
+111:   }
+112: 
+113:   const ownerEvidence =
+114:     injectedOwnerEvidence === undefined
+115:       ? undefined
+116:       : catalogSelectionInjectedOwnerEvidenceResult(
+117:           { owner: injectedOwnerEvidence.owner, purpose, selection },
+118:           injectedOwnerEvidence,
+119:         );
+120: 
+121:   const minted =
+122:     evidence.status === 'VALID' ? catalogSelectionValidityAttestationFor({ evidence, purpose, validUntil }) : undefined;
+123:   const at = requestedAt ?? current.assessedAt;
+124:   const validity =
+125:     minted !== undefined &&
+126:     catalogSelectionValidityCovers(minted, { at, purpose, selection, sourceToken: evidence.basis })
+127:       ? minted
+128:       : undefined;
+129: 
+130:   const assembly: CatalogSelectionEvidenceAssemblyDraft = {
+131:     evidence,
+132:     missingRoles: minimalisation.status === 'INCOMPLETE' ? minimalisation.missingRoles : [],
+133:   };
+134:   if (ownerEvidence !== undefined) {
+135:     assembly.ownerEvidence = ownerEvidence;
+136:   }
+137:   if (validity !== undefined) {
+138:     assembly.validity = validity;
+139:   }
+140:   return assembly;
+141: };
+142: 
+143: const samePreparedDecision = (
+144:   first: CatalogSelectionEvidenceAssembly,
+145:   revalidated: CatalogSelectionEvidenceAssembly,
+146: ): boolean => {
+147:   const firstEvidence = first.evidence;
+148:   const revalidatedEvidence = revalidated.evidence;
+149:   if (
+150:     firstEvidence.status !== revalidatedEvidence.status ||
+151:     !sameCatalogSelectionValiditySourceToken(firstEvidence.basis, revalidatedEvidence.basis) ||
+152:     firstEvidence.validUntil !== revalidatedEvidence.validUntil
+153:   ) {
+154:     return false;
+155:   }
+156:   if (firstEvidence.status === 'VALID') {
+157:     return revalidatedEvidence.status === 'VALID';
+158:   }
+159:   return revalidatedEvidence.status !== 'VALID' && firstEvidence.reason === revalidatedEvidence.reason;
+160: };
+161: 
+162: /**
+163:  * Prepare evidence from an owner reader and then re-read the exact source before release. The
+164:  * second assessment is released only when its decision and deciding token match the first read.
+165:  */
+166: export const catalogSelectionEvidenceFromCurrentReader = (
+167:   currentBasis: CatalogSelectionCurrentBasisReader,
+168:   injectedOwnerEvidence?: CatalogSelectionInjectedOwnerEvidence,
+169: ) => ({
+170:   assess: Effect.fn('CatalogSelectionEvidence.assess')(function* assess(
+171:     input: CatalogSelectionEvidenceRequest,
+172:   ): Effect.fn.Return<CatalogSelectionEvidenceServiceResult> {
+173:     const { at, purpose, selection, validUntil } = input;
+174:     return yield* Effect.gen(function* prepareAndRevalidate() {
+175:       const request = { purpose, selection };
+176:       const firstCurrent = yield* currentBasis.read(request);
+177:       const first = assembleCatalogSelectionEvidence({
+178:         current: firstCurrent,
+179:         injectedOwnerEvidence,
+180:         purpose,
+181:         requestedAt: at,
+182:         selection,
+183:         validUntil,
+184:       });
+185:       const revalidatedCurrent = yield* currentBasis.read(request);
+186:       const revalidated = assembleCatalogSelectionEvidence({
+187:         current: revalidatedCurrent,
+188:         injectedOwnerEvidence,
+189:         purpose,
+190:         requestedAt: at,
+191:         selection,
+192:         validUntil,
+193:       });
+194:       if (samePreparedDecision(first, revalidated)) {
+195:         return revalidated;
+196:       }
+197:       const changed: CatalogSelectionEvidence = {
+198:         assessedAt: revalidated.evidence.assessedAt,
+199:         basis: revalidated.evidence.basis,
+200:         purpose,
+201:         reason: 'Catalog Current source changed during evidence preparation; re-assessment is required',
+202:         selection,
+203:         status: 'INDETERMINATE',
+204:       };
+205:       const changedAssembly: CatalogSelectionEvidenceAssemblyDraft = {
+206:         evidence: changed,
+207:         missingRoles: revalidated.missingRoles,
+208:       };
+209:       if (revalidated.ownerEvidence !== undefined) {
+210:         changedAssembly.ownerEvidence = revalidated.ownerEvidence;
+211:       }
+212:       return changedAssembly;
+213:     }).pipe(
+214:       Effect.catchTag('CatalogPersistenceUnavailable', () =>
+215:         Effect.succeed(unavailableAssembly('Catalog Current basis is temporarily unavailable')),
+216:       ),
+217:     );
+218:   }),
+219: });
+220: 
+221: /**
+222:  * The one Catalog entry point for issuing selection evidence. It composes the owner Current read,
+223:  * the pure assessment, and the purpose minimalisation; it reads no foreign owner and treats no
+224:  * cache, event, or timestamp as validity. An unavailable owner read is a typed operational
+225:  * outcome, never a reused earlier VALID.
+226:  */
+227: export const catalogSelectionEvidenceForScope = (
+228:   transaction: ScopedTransaction,
+229:   scope: OperationalScope,
+230:   injectedOwnerEvidence?: CatalogSelectionInjectedOwnerEvidence,
+231: ) =>
+232:   catalogSelectionEvidenceFromCurrentReader(
+233:     catalogSelectionCurrentBasisForScope(transaction, scope),
+234:     injectedOwnerEvidence,
+235:   );

@@ -1,0 +1,1891 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "created_at": "2026-10-13T16:14:35.337105+00:00",
+  "package": "party-provider-current",
+  "status": "bounded-final",
+  "verdict": "0 nových potvrzených nálezů v8konkrétních statických řetězcích. Není whole-domain clean bill, runtime ani provider conformance.",
+  "findings": [],
+  "coverage": [
+    {
+      "coverage_id": "PARTY-C5-COV-01",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "ARES skutečný configured provider→governed lookup",
+      "issue_branches": [
+        179,
+        188,
+        244,
+        245
+      ],
+      "provider": "FetchHttpClient + AresSubjectServiceLive",
+      "consumer": "ARES governed Read/BFF",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: produkční Layer používá private přesný gov.cz subject endpoint; normalized eight-digit input před cache/HTTP. Provider ICO musí odpovídat query; bounded allowlist odhazuje raw excess properties. 404 je not_found; denial/throttle/timeout/unavailable nemění Party state. Governed lookup má tenant read_party_identity gate. Žádná evidence activation/provider dosažitelnosti.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/api/party-registry-production-layers.ts",
+          "symbol": "partyRegistryAresSubjectServiceLive",
+          "line_start": 60,
+          "line_end": 60,
+          "file_total_lines": 68,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-registry-production-layers.ts#L60-L60",
+          "quote": "export const partyRegistryAresSubjectServiceLive = AresSubjectServiceLive.pipe(Layer.provide(FetchHttpClient.layer));",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__party-registry-production-layers.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/api/index.ts",
+          "symbol": "aresLookupReadApiLive layer",
+          "line_start": 117,
+          "line_end": 126,
+          "file_total_lines": 184,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/index.ts#L117-L126",
+          "quote": "  const apiHandlersLive = Layer.mergeAll(\n    partyRegistryFoundationLive,\n    partyRegistryCommandsLive.pipe(Layer.provide(governedActionRuntimeLive)),\n    partyRegistryCommandRecoveryLive.pipe(Layer.provide(governedActionRuntimeLive)),\n    engagementProfileApiHandlersLive.pipe(Layer.provide(governedActionRuntimeLive)),\n    // <generated-governed-http-handler-layers>\n    aresLookupReadApiLive.pipe(GovernedReadLayer.provide(governedReadRuntimeLive), Layer.provide(aresSubjectService)),\n    counterpartiesReadApiLive.pipe(\n      GovernedReadLayer.provide(governedReadRuntimeLive),\n      Layer.provide(searchProjectionGateway),",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__index.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts",
+          "symbol": "provider constants",
+          "line_start": 14,
+          "line_end": 18,
+          "file_total_lines": 326,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts#L14-L18",
+          "quote": "const ARES_SUBJECT_BASE_URL = 'https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/';\nconst ARES_REQUEST_TIMEOUT = '3 seconds';\nconst ARES_SUCCESS_CACHE_TTL = '5 minutes';\nconst ARES_CACHE_CAPACITY = 256;\nconst ARES_MAX_CONCURRENCY = 4;",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__integrations__ares__ares-subject.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts",
+          "symbol": "decodeSubject query binding and normalized evidence",
+          "line_start": 208,
+          "line_end": 260,
+          "file_total_lines": 326,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts#L208-L260",
+          "quote": "const decodeSubject = (\n  response: HttpClientResponse.HttpClientResponse,\n  requestedIco: string,\n): Effect.Effect<CachedAresEvidence, Schema.Schema.Type<typeof AresSubjectResponseInvalid>> =>\n  HttpClientResponse.schemaBodyJson(AresRawSubjectSchema, {\n    onExcessProperty: 'ignore',\n  })(response).pipe(\n    Effect.mapError(responseInvalid),\n    Effect.flatMap((subject) => {\n      if (subject.ico !== requestedIco) {\n        return Effect.fail(responseInvalid());\n      }\n      return Effect.gen(function* mapAresEvidence() {\n        const observedAt = yield* DateTime.now;\n        const observedAtMillis = DateTime.toEpochMillis(observedAt);\n        const observedAtIso = DateTime.formatIso(observedAt);\n        const mappedAddress = Option.match(subject.sidlo, {\n          onNone: () => null,\n          onSome: (address) => ({\n            buildingNumber: asBoundedString(Option.getOrNull(address.cisloDomovni)),\n            countryCode: asCountryCode(Option.getOrNull(address.kodStatu)),\n            formatted: asBoundedString(Option.getOrNull(address.textovaAdresa)),\n            municipality: asBoundedString(Option.getOrNull(address.nazevObce)),\n            municipalityPart: asBoundedString(Option.getOrNull(address.nazevCastiObce)),\n            orientationNumber: asBoundedString(Option.getOrNull(address.cisloOrientacni)),\n            postalCode: asPostalCode(Option.getOrNull(address.psc)),\n            street: asBoundedString(Option.getOrNull(address.nazevUlice)),\n          }),\n        });\n        const address =\n          mappedAddress !== null && Object.values(mappedAddress).every((value) => value === null)\n            ? null\n            : mappedAddress;\n        const evidence = yield* Schema.decodeEffect(AresSubjectEvidenceSchema)({\n          cacheAgeSeconds: 0,\n          observedAt: observedAtIso,\n          provider: 'ares',\n          providerChangedOn: Option.getOrNull(subject.datumAktualizace),\n          providerRecordRef: asBoundedString(Option.getOrNull(subject.icoId)),\n          queryIco: requestedIco,\n          servedAt: observedAtIso,\n          status: 'FOUND',\n          subject: {\n            businessName: Option.getOrNull(subject.obchodniJmeno),\n            dic: Option.getOrNull(subject.dic),\n            dissolvedOn: Option.getOrNull(subject.datumZaniku),\n            establishedOn: Option.getOrNull(subject.datumVzniku),\n            ico: subject.ico,\n            legalFormCode: Option.getOrNull(subject.pravniForma),\n            registeredAddress: address,\n          },\n        }).pipe(Effect.mapError(responseInvalid));\n        return { evidence, observedAtMillis };",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__integrations__ares__ares-subject.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/ares-lookup.read.ts",
+          "symbol": "governed lookup factory + tenant permission",
+          "line_start": 112,
+          "line_end": 144,
+          "file_total_lines": 144,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/ares-lookup.read.ts#L112-L144",
+          "quote": "  );\n\nexport const aresLookupRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: aresLookupEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.api.ares-lookup.evidence.v1',\n    },\n    inputSchema: AresLookupRequestSchema,\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    permissionTarget: 'tenant',\n    policies: [],\n    readKey: 'party.registry.api.ares-lookup',\n    resultSchema: AresLookupResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<Services>) =>\n    context.services\n      .lookup({\n        correlationId: context.scope.correlationId,\n        ico: input.ico,\n      } satisfies AresSubjectLookup)\n      .pipe(\n        Effect.map((result) => ({ evidence: { resultCount: 1 }, result })),\n        // oxlint-disable-next-line promise/prefer-await-to-then -- Effect's typed catch combinator is not Promise chaining.\n        Effect.catch(mapAresFailure),\n      ),\n  () => AresSubjectService.pipe(Effect.map((service) => ({ lookup: service.subject }))),\n  () => ({ kind: 'tenant', permission: 'read_party_identity' }),\n);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__ares-lookup.read.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/245",
+          "quote": "Cached/starší evidence si zachovává skutečný freshness význam.",
+          "body_character_bounds": [
+            8913,
+            8975
+          ],
+          "updated_at": "2026-10-01T08:15:27Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-245-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-02",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Úspěšná cache→stáří původní confirmation i refreshed observation",
+      "issue_branches": [
+        188,
+        244,
+        245,
+        246
+      ],
+      "provider": "AresSubjectService cache/original observation",
+      "consumer": "applyAresObservation freshness gate",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: cache capacity256/TTL5min jen success, coalescing přes Effect Cache; semaphore4, timeout3s, retrymax2. Cache hit ponechá observedAt a vrací nové servedAt/cacheAgeSeconds. Coordinator používá trusted DateTime.now; original i refreshed observedAt musí být ≤300000ms, nové refresh neobnoví prošlou confirmation. Constants pouze čteny, nic neměněno.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts",
+          "symbol": "requestSubject + success cache and servedAt",
+          "line_start": 265,
+          "line_end": 326,
+          "file_total_lines": 326,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts#L265-L326",
+          "quote": "const requestSubject = (\n  httpClient: HttpClient.HttpClient,\n  ico: string,\n): Effect.Effect<CachedAresEvidence, AresSubjectError> => {\n  const url = new URL(encodeURIComponent(ico), ARES_SUBJECT_BASE_URL);\n  const request = HttpClientRequest.get(url, { acceptJson: true });\n  return httpClient.execute(request).pipe(\n    Effect.tapCause((cause) => Effect.logError('ARES subject request failed', Cause.pretty(cause))),\n    Effect.mapError(unavailable),\n    Effect.flatMap((response) =>\n      response.status === 200\n        ? decodeSubject(response, ico)\n        : Effect.andThen(\n            Effect.annotateLogs(Effect.logError('ARES subject request returned an upstream failure'), {\n              upstreamStatus: response.status,\n            }),\n            Effect.fail(classifyStatus(response.status)),\n          ),\n    ),\n    Effect.timeout(ARES_REQUEST_TIMEOUT),\n    Effect.catchIf(Cause.isTimeoutError, failTimedOut),\n  );\n};\n\nconst makeAresSubjectService = Effect.gen(function* makeAresSubjectServiceEffect() {\n  const httpClient = yield* HttpClient.HttpClient;\n  const concurrency = yield* Semaphore.make(ARES_MAX_CONCURRENCY);\n  const loadSubject = (ico: string) =>\n    concurrency.withPermit(\n      requestSubject(httpClient, ico).pipe(Effect.retry({ schedule: retrySchedule, while: isRetryable })),\n    );\n  const cache = yield* Cache.makeWith(loadSubject, {\n    capacity: ARES_CACHE_CAPACITY,\n    timeToLive: (exit) => (Exit.isSuccess(exit) ? ARES_SUCCESS_CACHE_TTL : 0),\n  });\n  return {\n    subject: (input) =>\n      Schema.decodeEffect(AresSubjectLookupIcoSchema)(input.ico).pipe(\n        Effect.mapError(invalidIco),\n        Effect.flatMap((ico) =>\n          Cache.get(cache, ico).pipe(\n            Effect.flatMap(({ evidence, observedAtMillis }) =>\n              DateTime.now.pipe(\n                Effect.map((servedAt) => ({\n                  ...evidence,\n                  cacheAgeSeconds: Math.max(\n                    0,\n                    Math.floor((DateTime.toEpochMillis(servedAt) - observedAtMillis) / 1000),\n                  ),\n                  servedAt,\n                })),\n              ),\n            ),\n          ),\n        ),\n        Effect.annotateLogs(aresSubjectLogAnnotations(input)),\n        Effect.withSpan('PartyRegistry.ARES.subject'),\n      ),\n  } satisfies AresSubjectServiceContract;\n});\n\nexport const AresSubjectServiceLive = Layer.effect(AresSubjectService, makeAresSubjectService);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__integrations__ares__ares-subject.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "observationIsStale / refreshedObservationChanged",
+          "line_start": 463,
+          "line_end": 494,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L463-L494",
+          "quote": "const observationIsStale = (\n  supplied: AresSubjectEvidence,\n  observation: AresSubjectEvidence,\n  decisionTime: DateTime.Utc,\n): boolean => {\n  const ageMillis = DateTime.toEpochMillis(decisionTime) - DateTime.toEpochMillis(observation.observedAt);\n  const suppliedAgeMillis = DateTime.toEpochMillis(decisionTime) - DateTime.toEpochMillis(supplied.observedAt);\n  return (\n    ageMillis < 0 ||\n    ageMillis > 300_000 ||\n    suppliedAgeMillis < 0 ||\n    suppliedAgeMillis > 300_000 ||\n    DateTime.toEpochMillis(supplied.servedAt) > DateTime.toEpochMillis(decisionTime)\n  );\n};\n\nconst refreshedObservationChanged = (\n  request: AresApplyRequest,\n  suppliedInput: typeof AresSubjectEvidenceSchema.Encoded,\n  observationInput: typeof AresSubjectEvidenceSchema.Encoded,\n  observation: AresSubjectEvidence,\n): boolean =>\n  suppliedInput.providerChangedOn !== observationInput.providerChangedOn ||\n  suppliedInput.queryIco !== observationInput.queryIco ||\n  request.selections.some((selection) => {\n    if (selection.route !== 'PARTY_CORRECTION') {\n      return !matchesObservation(selection, observation);\n    }\n    return selection.fact === 'BUSINESS_NAME'\n      ? suppliedInput.subject.businessName !== observationInput.subject.businessName\n      : suppliedInput.subject.ico !== observationInput.subject.ico;\n  });",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "governed refresh then stale refusal",
+          "line_start": 745,
+          "line_end": 811,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L745-L811",
+          "quote": "    const supplied = yield* validateRequest(request);\n    yield* validateSelectedValues(request, supplied);\n    const gateway = options.gateway ?? operationGateway;\n    const reads = options.reads ?? (yield* loadDefaultReads());\n    const clientOptions = options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl };\n    const loadedObservation = yield* gateway.invoke(\n      (authorization, { apiBaseUrl, compositionRevision }) =>\n        reads.observation({ ico: supplied.queryIco }, authorization, request.correlationId, {\n          ...clientOptions,\n          baseUrl: apiBaseUrl,\n          compositionRevision,\n        }),\n      options.gatewayContext,\n    );\n    const observation = yield* decodeReadObservation(loadedObservation).pipe(Effect.mapError(invalidObservation));\n    const [suppliedInput, observationInput] = yield* Effect.all(\n      [\n        Schema.encodeEffect(AresSubjectEvidenceSchema)(supplied),\n        Schema.encodeEffect(AresSubjectEvidenceSchema)(observation),\n      ],\n      { concurrency: 2 },\n    ).pipe(\n      Effect.mapError((error) => invalidSelection('ARES observation cannot be encoded for policy evaluation', error)),\n    );\n    const decisionTime = yield* DateTime.now;\n    const decisionEpochMillis = DateTime.toEpochMillis(decisionTime);\n    const decidedAt = DateTime.formatIso(decisionTime);\n    const { canonical, revision } = yield* loadCanonicalSnapshot(\n      request,\n      observation,\n      reads,\n      gateway,\n      options,\n      decidedAt,\n      decisionEpochMillis,\n      clientOptions,\n    );\n    const application = yield* Effect.try({\n      catch: (error) => invalidSelection('The trusted ARES evidence cannot be evaluated under the owner policy', error),\n      try: () =>\n        AresApplication.deriveAresEvidenceApplication({\n          canonical,\n          decidedAt,\n          evidence: observationInput,\n          selectedFacts: request.selections.map(({ fact }) => fact),\n          userConfirmed: request.userConfirmed,\n        }),\n    });\n    const correctionCandidates =\n      canonical === null ? [] : AresApplication.deriveAresCorrectionReviewHandoffs(application, canonical);\n    if (observationIsStale(supplied, observation, decisionTime)) {\n      return {\n        _tag: 'AresApplyDeferred' as const,\n        application: needsConfirmation(application, 'observation_not_fresh'),\n        completed: [] as const,\n        correctionCandidates: [],\n        skipped: [] as const,\n      };\n    }\n    if (refreshedObservationChanged(request, suppliedInput, observationInput, observation)) {\n      return {\n        _tag: 'AresApplyDeferred' as const,\n        application: needsConfirmation(application, 'refreshed_observation_changed'),\n        completed: [] as const,\n        correctionCandidates: [],\n        skipped: [],\n      };",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+          "symbol": "existing expired confirmation static counterevidence",
+          "line_start": 889,
+          "line_end": 911,
+          "file_total_lines": 933,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts#L889-L911",
+          "quote": "  aresIt.effect('fresh identical refresh cannot revive an expired original confirmation', () =>\n    Effect.gen(function* freshIdenticalRefreshCannotRevive() {\n      const calls: string[] = [];\n      const outcome = yield* applyAresObservation(\n        {\n          ...request,\n          observation: {\n            ...request.observation,\n            observedAt: '2026-09-03T09:59:00.000Z',\n            servedAt: '2026-09-03T10:00:00.000Z',\n          },\n        },\n        makeInvoker(calls),\n        { gateway, reads: makeReads() },\n      );\n      const deferred = Match.value(outcome).pipe(\n        Match.tag('AresApplyDeferred', (value) => value),\n        Match.orElse(() => expect.unreachable('Expected an expired confirmation to defer ARES application')),\n      );\n      expect(deferred.application.factDecisions[0]?.reasonCode).toBe('observation_not_fresh');\n      expect(deferred.correctionCandidates).toEqual([]);\n      expect(calls).toEqual([]);\n    }),",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__tests__unit__api-integration-ares-application.test.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/245",
+          "quote": "cache hit nesmí změnit její freshness význam.",
+          "body_character_bounds": [
+            8140,
+            8185
+          ],
+          "updated_at": "2026-10-01T08:15:27Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-245-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-03",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Current official/display name + ICO + ADDRESS facts→standard Actions a partial receipts",
+      "issue_branches": [
+        179,
+        188,
+        246
+      ],
+      "provider": "canonical governed Party/identifier/contact Reads + owner ARES policy",
+      "consumer": "explicit authenticated standard command client",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: coordinator znovu čte canonical facts; direct Party tenant/ref; active identifier validity; current REGISTERED purposes. Equality→NO_CHANGE, conflicts nejsou overwrite. Executable routes pouze name Update, ICO Add, Contact Add; target type a selected values binding. První failed fact zastaví další dispatch, completed subset a standard commit-resolution instruction zachovány. Original envelope servedAt jako logical decidedAt je výslovná current implementation norma, není runtime timestamp defect. User confirmation a šest decisions jsou scoped PR387/current-doc supersession starého body.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "matchesObservation",
+          "line_start": 304,
+          "line_end": 340,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L304-L340",
+          "quote": "const matchesObservation = (selection: ExecutableSelection, observation: AresSubjectEvidence): boolean => {\n  const { subject } = observation;\n  const businessName = Option.getOrNull(subject.businessName);\n  const registeredAddress = Option.getOrNull(subject.registeredAddress);\n  return Match.value(selection).pipe(\n    Match.when(\n      { route: 'PARTY_UPDATE' },\n      (selected) =>\n        businessName !== null &&\n        selected.payload.displayName === businessName &&\n        selected.payload.partyType === undefined,\n    ),\n    Match.when(\n      { route: 'IDENTIFIER_ADD' },\n      (selected) =>\n        selected.payload.identifier.identifierType === 'ICO' && selected.payload.identifier.value === subject.ico,\n    ),\n    Match.when(\n      { route: 'CONTACT_POINT_ADD' },\n      (selected) =>\n        selected.payload.contactPoint.type === 'ADDRESS' &&\n        registeredAddress !== null &&\n        selected.payload.contactPoint.purposes.length === 1 &&\n        selected.payload.contactPoint.purposes[0]?.purpose === 'REGISTERED' &&\n        selected.payload.contactPoint.purposes[0]?.registryContext?.jurisdiction === 'CZ' &&\n        selected.payload.contactPoint.purposes[0]?.registryContext?.registryKey === 'ARES' &&\n        AresApplication.aresRegisteredAddressMatches(registeredAddress, selected.payload.contactPoint.address),\n    ),\n    Match.exhaustive,\n  );\n};\n\nconst validateSelectedValues = (request: AresApplyRequest, observation: AresSubjectEvidence) =>\n  request.selections.some(\n    (selection) => selection.route !== 'PARTY_CORRECTION' && !matchesObservation(selection, observation),\n  )\n    ? Effect.fail(invalidSelection('Selected values do not match the confirmed observation'))",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "Current canonical snapshot",
+          "line_start": 633,
+          "line_end": 720,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L633-L720",
+          "quote": "    const [identifiers, contactPoints] = yield* Effect.all(\n      [\n        gateway.invoke(\n          (authorization, { apiBaseUrl, compositionRevision }) =>\n            reads.identifiers({ partyRef }, authorization, request.correlationId, {\n              ...clientOptions,\n              baseUrl: apiBaseUrl,\n              compositionRevision,\n            }),\n          options.gatewayContext,\n        ),\n        gateway.invoke(\n          (authorization, { apiBaseUrl, compositionRevision }) =>\n            reads.contactPoints(\n              { includeHistorical: false, partyRef, type: 'ADDRESS' },\n              authorization,\n              request.correlationId,\n              { ...clientOptions, baseUrl: apiBaseUrl, compositionRevision },\n            ),\n          options.gatewayContext,\n        ),\n      ],\n      { concurrency: 2 },\n    );\n    const activeIdentifiers = identifiers.items.filter(\n      (identifier) =>\n        identifier.state === 'ACTIVE' &&\n        identifier.validFrom <= decidedAt &&\n        (identifier.validTo === null || identifier.validTo > decidedAt),\n    );\n    const registeredAddresses = contactPoints.items.flatMap((point) =>\n      point.current &&\n      point.value.type === 'ADDRESS' &&\n      point.value.purposes.some((purpose) => purpose.current && purpose.purpose === 'REGISTERED')\n        ? [structuredAddress(point.value.address)]\n        : [],\n    );\n    const canonical: AresCanonicalSnapshot = {\n      archived: Option.isSome(party.archivedAt),\n      displayName: Option.getOrNull(party.displayName),\n      factEvidence: [\n        ...detail.currentFactAssertions.flatMap((assertion) =>\n          assertion.isCurrent &&\n          assertion.state === 'ACTIVE' &&\n          assertion.factKind === 'DISPLAY_NAME' &&\n          sameParty(assertion.partyRef, partyRef) &&\n          DateTime.toEpochMillis(assertion.validFrom) <= decisionEpochMillis &&\n          (Option.isNone(assertion.validTo) || DateTime.toEpochMillis(assertion.validTo.value) > decisionEpochMillis)\n            ? [\n                {\n                  assertionId: assertion.assertionId,\n                  externalEvidence: Option.getOrNull(assertion.externalEvidence),\n                  fact: 'BUSINESS_NAME' as const,\n                  validFrom: DateTime.formatIso(assertion.validFrom),\n                  value: assertion.value,\n                },\n              ]\n            : [],\n        ),\n        ...activeIdentifiers.flatMap((assertion) =>\n          assertion.identifierType === 'ICO' && sameParty(assertion.partyRef, partyRef)\n            ? [\n                {\n                  assertionId: assertion.officialIdentifierRef.resourceId,\n                  externalEvidence: assertion.externalEvidence ?? null,\n                  fact: 'ICO' as const,\n                  validFrom: assertion.validFrom,\n                  value: assertion.normalizedValue,\n                },\n              ]\n            : [],\n        ),\n      ],\n      icoValues: activeIdentifiers\n        .filter(({ identifierType }) => identifierType === 'ICO')\n        .map(({ normalizedValue }) => normalizedValue),\n      identityAmbiguous: activeIdentifiers.some(({ identifierType, normalizedValue, verification }) => {\n        const observedDic = Option.getOrNull(observation.subject.dic);\n        return (\n          identifierType === 'CZ_DIC' &&\n          verification === 'VERIFIED' &&\n          observedDic !== null &&\n          normalizedValue !== observedDic\n        );\n      }),\n      partyType: party.partyType,\n      registeredAddresses,\n    };",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "independent standard Action partial receipts",
+          "line_start": 829,
+          "line_end": 885,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L829-L885",
+          "quote": "    const execution = yield* Effect.reduce(\n      executable,\n      () => initial,\n      (state, selection) => {\n        if (state.partial !== null) {\n          return Effect.succeed(state);\n        }\n        const decision = application.factDecisions.find(({ fact }) => fact === selection.fact);\n        if (decision === undefined) {\n          return Effect.fail(invalidSelection('Selected fact has no owner decision'));\n        }\n        // Logical as-of time of the confirmed observation, stable across delivery retries.\n        // The standard Action records its trusted actual acceptance time independently.\n        const evidence = AresApplication.makeAresAppliedEvidence(\n          { ...application, decidedAt: supplied.servedAt, evidence: supplied },\n          decision,\n        );\n        return invokeSelection(selection, evidence, invoker, gateway, options.gatewayContext ?? {}, {\n          ...clientOptions,\n          correlationId: request.correlationId,\n          idempotencyKey: selection.idempotencyKey,\n        }).pipe(\n          Effect.result,\n          Effect.map((attempt): ExecutionState => {\n            if ('failure' in attempt) {\n              return {\n                completed: state.completed,\n                partial: {\n                  _tag: 'AresApplyPartiallyCompleted' as const,\n                  application,\n                  completed: state.completed,\n                  failed: {\n                    error: attempt.failure,\n                    fact: selection.fact,\n                    idempotencyKey: selection.idempotencyKey,\n                    recovery: 'RESOLVE_STANDARD_ACTION_BEFORE_RETRY' as const,\n                    route: selection.route,\n                  },\n                  skipped,\n                },\n              };\n            }\n            return {\n              completed: [...state.completed, attempt.success],\n              partial: null,\n            };\n          }),\n        );\n      },\n    );\n    return (\n      execution.partial ?? {\n        _tag: 'AresApplyCompleted' as const,\n        application,\n        completed: execution.completed,\n        skipped,\n      }",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "production command invoker",
+          "line_start": 891,
+          "line_end": 915,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L891-L915",
+          "quote": "export const applyAresObservation = (\n  request: AresApplyRequest,\n  options: AresApplyOptions = {},\n): Effect.Effect<\n  AresApplyOutcome<AresApplyCommandError>,\n  | AresApplySelectionInvalid\n  | AresApplyReadError\n  | GatewayContextClientError\n  | DocumentCompositionRevisionError\n  | Schema.SchemaError\n> =>\n  Effect.promise(() => import('./party-command-client.ts')).pipe(\n    Effect.orDie,\n    Effect.flatMap((commands) =>\n      applyAresObservationWithActions(\n        request,\n        {\n          addContactPoint: commands.addContactPointWithAuthorization,\n          addPartyOfficialIdentifier: commands.addPartyOfficialIdentifierWithAuthorization,\n          updateParty: commands.updatePartyWithAuthorization,\n        },\n        options,\n      ),\n    ),\n  );",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "authority",
+          "path": "app/docs/architecture/PARTY_REGISTRY.md",
+          "symbol": "six amended decisions/current external boundary",
+          "line_start": 479,
+          "line_end": 487,
+          "file_total_lines": 535,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L479-L487",
+          "quote": "The read side returns bounded normalized evidence with source and observed time. It does not mutate Party state. Applying evidence invokes Party Registry Actions fact by fact.\n\nSeptember V1 keeps six ARES decisions: PREFILL_ONLY, APPLY_ENRICHMENT, NO_CHANGE, NEEDS_CONFIRMATION, CORRECTION_CANDIDATE, IDENTITY_AMBIGUITY. Enrichment requires explicit user confirmation. A policy decision is not a committed receipt; each successful standard Action has its own receipt and failed multi-fact application stops with the completed subset.\n\nCanonical ARES application excludes Create. Candidate prefill returns proposed data for a separate explicit Matching/Create call, without manufacturing subject attestation. For historical-error suspicion, a governed current assertion may carry prior ARES provenance for the same ICO and same non-null provider revision, observed at or before the assertion's validFrom. A conflicting fresh observation on that unchanged revision can nominate the exact assertion for Correction review. A newer provider revision or a difference alone cannot. This bounded suspicion never proves error or executes Correction: a reviewer must establish the historical error through the existing Correction Action. Unsupported historical address correction stays review-only.\n\nInitial delivery may support read-only ARES lookup for ICO. Automatic conflict correction, merge, or bulk field overwrite is excluded.\n\nConnector Registry owns provider-issued record correlations. It does not own ICO, CZ_DIC, Party identity, or the accepted Party state.",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__docs__architecture__PARTY_REGISTRY.md.txt"
+        },
+        {
+          "kind": "authority",
+          "path": "app/docs/architecture/PARTY_REGISTRY.md",
+          "symbol": "original stable logical confirmation envelope",
+          "line_start": 535,
+          "line_end": 535,
+          "file_total_lines": 535,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L535-L535",
+          "quote": "ARES dispatch preserves the original confirmed observation and uses its `servedAt` as the logical as-of `decidedAt` in the command provenance envelope. This keeps the command payload and idempotency hash stable across delivery attempts; it is not the execution timestamp. Assertion `recordedAt` and Core invocation/audit time record actual acceptance. Both the original confirmation and refreshed observation must remain fresh; a new refresh cannot revive an expired confirmation. Failed or indeterminate receipts require standard commit resolution before retry.",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__docs__architecture__PARTY_REGISTRY.md.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/246",
+          "quote": "Apply outcome sám nesmí znamenat Party Merge.",
+          "body_character_bounds": [
+            6932,
+            6977
+          ],
+          "updated_at": "2026-10-01T08:15:30Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-246-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-04",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "REGISTERED context/provenance a Contact country→Add/Update acceptance",
+      "issue_branches": [
+        182,
+        206,
+        207,
+        212,
+        213,
+        246
+      ],
+      "provider": "Contact typed schema + normalizePhone/Address + REGISTERED evidence checks",
+      "consumer": "public contact Add/Update→owner persistence",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: ADDRESS vyžaduje two-letter country a alespoň dvě structural části, bez globálního CZ postal pattern; national PHONE má pouze approved CZ9digits, international E.164 shape. VERIFIED contact vyžaduje method/time/verifier. REGISTERED vyžaduje explicit nonGENERAL/nonZZ registry context, authoritative provenance + evidence ref; pod Party lockem owner odmítá druhý slot same context. ARES coordinator vyžaduje přesný CZ/ARES context + supported structured Czech evidence. Neprokázán obecný registry authority resolver; actor fields nehodnotím samy jako live provider proof.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/contact-point.ts",
+          "symbol": "phone country rules and structured address",
+          "line_start": 276,
+          "line_end": 326,
+          "file_total_lines": 414,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/contact-point.ts#L276-L326",
+          "quote": "export const normalizePhone = (rawValue: string, rawCountryCode?: string, rawExtension?: string): NormalizedPhone => {\n  const displayValue = rawValue.trim();\n  const countryCode = rawCountryCode?.trim().toUpperCase();\n  const digits = digitsOnly(displayValue);\n  const extension = rawExtension?.trim() ?? null;\n  assertPhoneParts(displayValue, countryCode, extension);\n  if (displayValue.startsWith('+')) {\n    if (!/^[1-9][0-9]{6,14}$/u.test(digits)) {\n      return invalidContactPoint('PHONE international form must contain 7 to 15 digits and start with 1 to 9');\n    }\n    return {\n      countryCode: countryCode ?? (digits.startsWith('420') ? 'CZ' : null),\n      displayValue,\n      extension,\n      lookupValue: `+${digits}`,\n    };\n  }\n  if (countryCode === undefined) {\n    return invalidContactPoint('National PHONE requires an explicit country context');\n  }\n  if (countryCode !== 'CZ' || digits.length !== 9) {\n    return invalidContactPoint('National PHONE has no approved normalization rule for this country');\n  }\n  return {\n    countryCode,\n    displayValue,\n    extension,\n    lookupValue: `+420${digits}`,\n  };\n};\n\nconst normalizedOptional = (value: string | undefined): null | string => value?.trim() || null;\n\nexport const normalizeAddress = (address: StructuredAddress): NormalizedAddress => {\n  const normalized = {\n    addressLine1: normalizedOptional(address.addressLine1),\n    addressLine2: normalizedOptional(address.addressLine2),\n    city: normalizedOptional(address.city),\n    countryCode: address.countryCode.trim().toUpperCase(),\n    postalCode: normalizedOptional(address.postalCode),\n    region: normalizedOptional(address.region),\n  };\n  if (\n    [normalized.addressLine1, normalized.addressLine2, normalized.city, normalized.postalCode].filter(\n      (part) => part !== null,\n    ).length < 2\n  ) {\n    return invalidContactPoint('ADDRESS must contain enough structure to identify a usable location');\n  }\n  return normalized;\n};",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__contact-point.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/contact-point.ts",
+          "symbol": "verification / REGISTERED purpose checks",
+          "line_start": 358,
+          "line_end": 414,
+          "file_total_lines": 414,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/contact-point.ts#L358-L414",
+          "quote": "export const assertVerificationRules = (verification: ContactPointVerification): void => {\n  if (\n    verification.state === 'VERIFIED' &&\n    (verification.method === undefined ||\n      verification.verifiedAt === undefined ||\n      verification.verifierReference === undefined)\n  ) {\n    return invalidContactPoint('VERIFIED contact channel requires method, time, and verifier provenance');\n  }\n};\n\nexport const normalizedAddressKey = (address: StructuredAddress): string => {\n  const normalized = normalizeAddress(address);\n  return [\n    normalized.countryCode,\n    normalized.region,\n    normalized.city,\n    normalized.postalCode,\n    normalized.addressLine1,\n    normalized.addressLine2,\n  ]\n    .map((part) => part?.toLocaleUpperCase('und') ?? '')\n    .join('|');\n};\n\nconst assertAddressPurposeAssignment = (\n  assignment: AddressPurposeAssignment,\n  provenance: ContactPointProvenance,\n): void => {\n  if (assignment.purpose === 'REGISTERED') {\n    if (\n      assignment.registryContext === undefined ||\n      assignment.registryContext.registryKey === 'GENERAL' ||\n      !/^[A-Za-z]{2}$/u.test(assignment.registryContext.jurisdiction) ||\n      assignment.registryContext.jurisdiction.toUpperCase() === 'ZZ' ||\n      !provenance.authoritative ||\n      provenance.evidenceReference === undefined\n    ) {\n      return invalidContactPoint('REGISTERED requires an explicit registry context and authoritative provenance');\n    }\n  } else if (assignment.registryContext !== undefined) {\n    return invalidContactPoint('Registry context belongs only to REGISTERED purpose');\n  }\n};\n\nexport const assertAddressPurposeRules = (\n  assignments: readonly AddressPurposeAssignment[],\n  provenance: ContactPointProvenance,\n): void => {\n  const purposeKeys = assignments.map(({ purpose }) => purpose);\n  if (new Set(purposeKeys).size !== purposeKeys.length) {\n    return invalidContactPoint('ADDRESS purposes must be unique on one Contact Point');\n  }\n  for (const assignment of assignments) {\n    assertAddressPurposeAssignment(assignment, provenance);\n  }\n};",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__contact-point.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+          "symbol": "public validation and accepting Principal",
+          "line_start": 74,
+          "line_end": 109,
+          "file_total_lines": 177,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-contact-point.action.ts#L74-L109",
+          "quote": "const validateAndNormalize = (payload: AddContactPointPayload) =>\n  Effect.try({\n    catch: (cause) =>\n      Object.assign(\n        new PartyContactPointInvalid({\n          code: 'party_contact_point_invalid',\n          reason: 'The Contact Point does not satisfy its type, purpose, or evidence rules',\n        }),\n        { cause },\n      ),\n    try: () => {\n      assertVerificationRules(payload.verification);\n      if (payload.contactPoint.type === 'ADDRESS') {\n        assertAddressPurposeRules(payload.contactPoint.purposes, payload.provenance);\n      }\n      normalizeContactPointInput(payload.contactPoint);\n      return payload;\n    },\n  });\n\nconst handleAddContactPoint = Effect.fn('AddContactPointAction.handleAddContactPoint')(function* addContactPoint(\n  payload: AddContactPointPayload,\n  context: ActionHandlerContext<\n    Readonly<{\n      'party.registry.contact-point-added.v1': typeof ContactPointAddedEventSchema;\n    }>,\n    Services\n  >,\n) {\n  const command = yield* validateAndNormalize(payload);\n  const contactPoint = yield* context.services.add({\n    ...command,\n    acceptedByActionInvocationId: context.actionInvocationId,\n    acceptedByPrincipalId: context.scope.principalId,\n    validFrom: DateTime.formatIso(command.validFrom),\n  });",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__add-contact-point.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "owner validation + Party lock",
+          "line_start": 545,
+          "line_end": 563,
+          "file_total_lines": 1484,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L545-L563",
+          "quote": "    const normalized = yield* Effect.try({\n      catch: (cause) =>\n        Object.assign(\n          new PartyContactPointInvalid({\n            code: 'party_contact_point_invalid',\n            reason: 'Contact Point value or evidence does not satisfy the closed type rules',\n          }),\n          { cause },\n        ),\n      try: () => {\n        assertVerificationRules(command.verification);\n        if (contactPoint.type === 'ADDRESS') {\n          assertAddressPurposeRules(contactPoint.purposes, command.provenance);\n        }\n        return normalizeContactPointInput(contactPoint);\n      },\n    });\n    const externalEvidence = yield* encodeExternalEvidence(command.provenance);\n    const [party] = yield* lockParty(transaction, scope.tenantId, command.partyRef.resourceId);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "REGISTERED occupied context refusal",
+          "line_start": 606,
+          "line_end": 624,
+          "file_total_lines": 1484,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L606-L624",
+          "quote": "    const preparePurpose = Effect.fn('PartyContactPointPersistenceService.preparePurpose')(function* preparePurpose(\n      assignment: AddressPurposeAssignment,\n    ) {\n      const rows = yield* loadPurposeScope(transaction, scope.tenantId, command.partyRef.resourceId, assignment, now);\n      if (assignment.purpose === 'REGISTERED' && rows[0] !== undefined) {\n        return yield* new PartyContactPointAlreadyExists({\n          code: 'party_contact_point_already_exists',\n          existingContactPointRef: contactPointRef(scope.tenantId, rows[0].contactPointId),\n          reason: 'An accepted REGISTERED address already occupies this registry context; end or correct it explicitly',\n        });\n      }\n      return { assignment, rows };\n    });\n    const preparedPurposes =\n      normalized.type === 'ADDRESS'\n        ? yield* Effect.forEach(normalized.purposes, preparePurpose, {\n            concurrency: 1,\n          })\n        : [];",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/213",
+          "quote": "V jednom registry/jurisdiction contextu existuje nejvýše jedna current `REGISTERED` address.",
+          "body_character_bounds": [
+            10963,
+            11055
+          ],
+          "updated_at": "2026-10-01T08:13:35Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-213-body.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/212",
+          "quote": "ADDRESS má povinný country context",
+          "body_character_bounds": [
+            26770,
+            26804
+          ],
+          "updated_at": "2026-10-01T08:13:33Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:tracking"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-212-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-05",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Identifier formal validation/verification→atomic strong claim qualification",
+      "issue_branches": [
+        181,
+        200,
+        246
+      ],
+      "provider": "closed ICO/CZ_DIC normalization + authenticated verification acceptance",
+      "consumer": "claim locks→current identifier history / ARES canonical facts",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: formal ICO checksum/padding se odlišuje od ARES exact8 transport input. Exclusive claim jen VERIFIED ORGANIZATION ve versioned rule. Explicit verification Update pod tenant/Party/assertion locks znovu kontroluje expected verification + collision; strong upgrade inserts claim a downgrade deletes claim. Actor Principal/time se doplní serverem. Samotný payload verification není zde doloženou provider autoritou ani authorization escalation, protože write vyžaduje manage_party_identity. Žádný new-key End závěr.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/identifier-contracts.ts",
+          "symbol": "formal validation vs claim qualification",
+          "line_start": 15,
+          "line_end": 76,
+          "file_total_lines": 99,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/identifier-contracts.ts#L15-L76",
+          "quote": "const isValidCzechIco = (value: string): boolean => {\n  if (!/^[0-9]{8}$/u.test(value)) {\n    return false;\n  }\n  const weights = [8, 7, 6, 5, 4, 3, 2] as const;\n  const sum = weights.reduce((total, weight, index) => total + Number(value[index]) * weight, 0);\n  return Number(value[7]) === (11 - (sum % 11)) % 10;\n};\n\nexport const OfficialIdentifierInputSchema = Schema.Struct({\n  identifierType: OfficialIdentifierTypeSchema,\n  namespace: Schema.optionalKey(Schema.Never),\n  value: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)),\n  verification: IdentifierVerificationSchema,\n}).check(\n  Schema.makeFilter((input) => {\n    const value = input.value.trim().toUpperCase();\n    if (input.identifierType === 'ICO') {\n      return /^[0-9]{1,8}$/u.test(value) && isValidCzechIco(value.padStart(8, '0'))\n        ? undefined\n        : 'invalid ICO format or checksum';\n    }\n    return /^CZ[0-9]{8,10}$/u.test(value) ? undefined : 'invalid CZ_DIC format';\n  }),\n);\nexport type OfficialIdentifierInput = typeof OfficialIdentifierInputSchema.Type;\n\nexport interface NormalizedOfficialIdentifier extends Omit<OfficialIdentifierInput, 'value' | 'namespace'> {\n  readonly namespace: 'CZ:DIC' | 'CZ:ICO';\n  readonly normalizedValue: string;\n}\n\nexport const normalizeOfficialIdentifier = (input: OfficialIdentifierInput): NormalizedOfficialIdentifier => {\n  const normalizedValue =\n    input.identifierType === 'ICO' ? input.value.trim().padStart(8, '0') : input.value.trim().toUpperCase();\n  return {\n    identifierType: input.identifierType,\n    namespace: input.identifierType === 'ICO' ? 'CZ:ICO' : 'CZ:DIC',\n    normalizedValue,\n    verification: input.verification,\n  };\n};\n\nexport const qualifiesForExclusiveClaim = (\n  identifier: NormalizedOfficialIdentifier,\n  partyType: 'ORGANIZATION' | 'PERSON' | 'UNRESOLVED',\n  matchRuleVersion: string,\n): boolean =>\n  matchRuleVersion === 'party-exact-claims.v1' &&\n  identifier.verification === 'VERIFIED' &&\n  partyType === 'ORGANIZATION';\n\nexport const qualifyingClaimKey = (\n  input: OfficialIdentifierInput,\n  partyType: 'ORGANIZATION' | 'PERSON' | 'UNRESOLVED',\n  matchRuleVersion: string,\n): string | undefined => {\n  const normalized = normalizeOfficialIdentifier(input);\n  return qualifiesForExclusiveClaim(normalized, partyType, matchRuleVersion)\n    ? [normalized.identifierType, normalized.namespace, normalized.normalizedValue].join('\\u0000')\n    : undefined;\n};",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__identifier-contracts.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts",
+          "symbol": "Add auth and bounded future validity",
+          "line_start": 130,
+          "line_end": 174,
+          "file_total_lines": 232,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts#L130-L174",
+          "quote": "      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.add-party-official-identifier',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: AddPartyOfficialIdentifierPayloadSchema,\n    policies: [],\n    resultSchema: AddPartyOfficialIdentifierResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handle,\n  (transaction, scope) =>\n    Effect.succeed({\n      add: Effect.fn('addPartyOfficialIdentifierAction.add')(function* add(\n        payload: AddPartyOfficialIdentifierPayload,\n        actionInvocationId: string,\n      ) {\n        const now = yield* DateTime.nowAsDate;\n        if (DateTime.toDateUtc(DateTime.makeUnsafe(payload.validFrom)) > now) {\n          return yield* new OfficialIdentifierInvalid({\n            code: 'party_official_identifier_invalid',\n            reason: 'Future identifier acceptance requires a scheduled lifecycle operation',\n          });\n        }\n        const partyResult = yield* lockOfficialIdentifierPartyRecord(\n          transaction,\n          scope.tenantId,\n          payload.partyRef.resourceId,\n        );\n        const party = yield* Match.value(partyResult).pipe(\n          Match.tag('not_found', () =>\n            Effect.fail(\n              new PartyNotFound({\n                code: 'party_not_found',\n                partyId: partyIdFromString(payload.partyRef.resourceId),\n                reason: 'The Party does not exist',\n              }),\n            ),",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__add-party-official-identifier.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+          "symbol": "verification CAS/claim owner resolution",
+          "line_start": 125,
+          "line_end": 166,
+          "file_total_lines": 594,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L125-L166",
+          "quote": "const verificationTargetChanged = (\n  current: typeof partyOfficialIdentifiers.$inferSelect,\n  expectedVerification: IdentifierVerification,\n) =>\n  current.state !== 'ACTIVE' ||\n  !current.isCurrent ||\n  current.validTo !== null ||\n  current.verificationState !== expectedVerification;\n\nconst resolveVerificationClaim = Effect.fn('PartyOfficialIdentifierPersistenceService.resolveVerificationClaim')(\n  function* resolveVerificationClaim(\n    transaction: Pick<PartyTransaction, 'select'>,\n    tenantId: string,\n    candidate: NormalizedOfficialIdentifier,\n    current: typeof partyOfficialIdentifiers.$inferSelect,\n    partyType: PartyType,\n    matchRuleVersion: string,\n  ) {\n    const claimEligible = qualifiesForExclusiveClaim(candidate, partyType, matchRuleVersion);\n    const previouslyClaimEligible = qualifiesForExclusiveClaim(\n      // SAFETY: the database CHECK constrains verification to this contract.\n      {\n        ...candidate,\n        verification: current.verificationState as IdentifierVerification,\n      },\n      partyType,\n      matchRuleVersion,\n    );\n    if (!claimEligible && !previouslyClaimEligible) {\n      return { claimEligible, claimOwner: undefined, conflict: false };\n    }\n    const [claim] = yield* lockAndResolveClaims(transaction, tenantId, [candidate]);\n    const claimOwner = claim?.partyId;\n    return {\n      claimEligible,\n      claimOwner,\n      conflict: claimEligible && claimOwner !== undefined && claimOwner !== current.partyId,\n    };\n  },\n);\n\ninterface MatchingIdentifierAcceptanceInput {",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+          "symbol": "verification write + claim insert/delete",
+          "line_start": 455,
+          "line_end": 543,
+          "file_total_lines": 594,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L455-L543",
+          "quote": "export const updateOfficialIdentifierVerificationRecord = Effect.fn(\n  'PartyOfficialIdentifierPersistenceService.updateOfficialIdentifierVerificationRecord',\n)(function* updateIdentifierVerification(\n  transaction: Pick<PartyTransaction, 'select' | 'insert' | 'update' | 'delete'>,\n  tenantId: string,\n  officialIdentifierId: string,\n  input: {\n    readonly expectedVerification: IdentifierVerification;\n    readonly matchRuleVersion: string;\n    readonly principalId: string;\n    readonly verification: IdentifierVerification;\n  },\n) {\n  const matchedTarget = yield* matchIdentifierWriteTarget(transaction, tenantId, officialIdentifierId);\n  if (!matchedTarget.matched) {\n    return matchedTarget.result;\n  }\n  const { current, party } = matchedTarget.result;\n  if (verificationTargetChanged(current, input.expectedVerification)) {\n    return { _tag: 'conflict' } as const;\n  }\n\n  const candidate: NormalizedOfficialIdentifier = {\n    // SAFETY: the database CHECK permits only supported identifier types.\n    identifierType: current.identifierTypeKey as NormalizedOfficialIdentifier['identifierType'],\n    // SAFETY: identifier writes derive namespace from the closed supported type catalog.\n    namespace: current.namespace as NormalizedOfficialIdentifier['namespace'],\n    normalizedValue: current.normalizedValue,\n    verification: input.verification,\n  };\n  const { claimEligible, claimOwner, conflict } = yield* resolveVerificationClaim(\n    transaction,\n    tenantId,\n    candidate,\n    current,\n    // SAFETY: the Party database CHECK constrains currentType to the PartyType union.\n    party.currentType as PartyType,\n    input.matchRuleVersion,\n  );\n  if (conflict) {\n    return { _tag: 'claim_conflict' } as const;\n  }\n\n  const now = yield* DateTime.nowAsDate;\n  const [updated] = yield* transaction\n    .update(partyOfficialIdentifiers)\n    .set({\n      verificationState: input.verification,\n      verifiedAt: input.verification === 'VERIFIED' ? now : null,\n      verifiedByPrincipalId: input.verification === 'VERIFIED' ? input.principalId : null,\n    })\n    .where(\n      and(\n        eq(partyOfficialIdentifiers.tenantId, tenantId),\n        eq(partyOfficialIdentifiers.officialIdentifierId, officialIdentifierId),\n      ),\n    )\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (updated === undefined) {\n    return yield* unavailable();\n  }\n\n  if (claimEligible && claimOwner === undefined) {\n    yield* transaction\n      .insert(partyIdentifierClaims)\n      .values({\n        identifierTypeKey: candidate.identifierType,\n        namespace: candidate.namespace,\n        normalizedValue: candidate.normalizedValue,\n        officialIdentifierId,\n        partyId: current.partyId,\n        tenantId,\n      })\n      .pipe(Effect.mapError(unavailable));\n  } else if (!claimEligible) {\n    yield* transaction\n      .delete(partyIdentifierClaims)\n      .where(\n        and(\n          eq(partyIdentifierClaims.tenantId, tenantId),\n          eq(partyIdentifierClaims.officialIdentifierId, officialIdentifierId),\n        ),\n      )\n      .pipe(Effect.mapError(unavailable));\n  }\n\n  return { _tag: 'found', previous: current, value: updated } as const;\n});",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts",
+          "symbol": "public service factory mapping",
+          "line_start": 190,
+          "line_end": 237,
+          "file_total_lines": 272,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts#L190-L237",
+          "quote": "    resultSchema: UpdatePartyOfficialIdentifierResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handleUpdatePartyOfficialIdentifier,\n  (transaction, scope) =>\n    Effect.succeed({\n      update: Effect.fn('updatePartyOfficialIdentifierAction.update')(function* update(\n        payload: UpdatePartyOfficialIdentifierPayload,\n      ) {\n        const result = yield* payload.change.type === 'END_VALIDITY'\n          ? endOfficialIdentifierRecord(\n              transaction,\n              scope.tenantId,\n              payload.officialIdentifierRef.resourceId,\n              DateTime.formatIso(payload.change.validTo),\n            )\n          : updateOfficialIdentifierVerificationRecord(\n              transaction,\n              scope.tenantId,\n              payload.officialIdentifierRef.resourceId,\n              {\n                expectedVerification: payload.change.expectedVerification,\n                matchRuleVersion: PARTY_EXACT_CLAIM_RULE_VERSION,\n                principalId: scope.principalId,\n                verification: payload.change.verification,\n              },\n            );\n        return yield* Match.value(result).pipe(\n          Match.tag('not_found', () =>\n            Effect.fail(\n              new PartyOfficialIdentifierNotFound({\n                code: 'party_official_identifier_not_found',\n                reason: 'The Official Identifier does not exist',\n              }),\n            ),\n          ),\n          Match.tag('conflict', () =>\n            Effect.fail(\n              new PartyOfficialIdentifierUpdateConflict({\n                code: 'party_official_identifier_update_conflict',\n                reason:\n                  'The identifier is not current, the Party is archived, verification changed concurrently, or the validity end is future or precedes its start',\n              }),\n            ),\n          ),\n          Match.tag('claim_conflict', () =>\n            Effect.fail(",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__update-party-official-identifier.action.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/200",
+          "quote": "Změna verification/provenance, která aktivuje nebo ruší exclusive claim, musí claim změnit atomicky a znovu provést collision check.",
+          "body_character_bounds": [
+            8712,
+            8844
+          ],
+          "updated_at": "2026-10-01T08:12:53Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-200-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-06",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Historical ARES suspicion→review-only exact assertion→Correction authority",
+      "issue_branches": [
+        187,
+        242,
+        243,
+        246
+      ],
+      "provider": "accepted same-provider-revision provenance + Current assertion",
+      "consumer": "ARES deferred review handoff; distinct standard correctPartyFact",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: historicalConflict potřebuje sameICO/same non-null providerChangedOn a accepted observation≤assertion.validFrom≤fresh observation; nominace právě jednoho Current conflicting assertion. Novější provider revision/ordinary difference není correction proof. PARTY_CORRECTION selection nikdy nespustí coordinator write; review permission zpřístupní bounded history, Correction je separate authenticated standard Action. Known0018 identifier replacement duplicity neřešena ani neduplikována.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/ares-application.ts",
+          "symbol": "historical accepted-revision nomination",
+          "line_start": 233,
+          "line_end": 289,
+          "file_total_lines": 521,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/ares-application.ts#L233-L289",
+          "quote": "const acceptedObservationMatches = (\n  accepted: AresAppliedEvidence,\n  evidence: AresSubjectEvidence,\n  validFrom: string,\n): boolean =>\n  (Option.isNone(accepted.providerRecordRef) ||\n    Option.isNone(evidence.providerRecordRef) ||\n    Option.getOrNull(accepted.providerRecordRef) === Option.getOrNull(evidence.providerRecordRef)) &&\n  DateTime.toEpochMillis(accepted.observedAt) <= epochMillisFromString(validFrom) &&\n  epochMillisFromString(validFrom) <= DateTime.toEpochMillis(evidence.observedAt);\n\nconst acceptedEvidenceConflicts = (\n  assertion: AresCanonicalFactEvidence,\n  evidence: AresSubjectEvidence,\n  fact: 'BUSINESS_NAME' | 'ICO',\n): boolean => {\n  const acceptedInput = assertion.externalEvidence;\n  const accepted =\n    acceptedInput === null || Schema.is(AresAppliedEvidenceSchema)(acceptedInput)\n      ? acceptedInput\n      : Result.getOrUndefined(Schema.decodeResult(AresAppliedEvidenceSchema)(acceptedInput));\n  return (\n    accepted !== null &&\n    accepted !== undefined &&\n    accepted.fact === fact &&\n    accepted.outcome === 'APPLY_ENRICHMENT' &&\n    accepted.queryIco === evidence.queryIco &&\n    Option.contains(accepted.providerChangedOn, Option.getOrThrow(evidence.providerChangedOn)) &&\n    acceptedObservationMatches(accepted, evidence, assertion.validFrom)\n  );\n};\n\nconst historicalConflict = (\n  canonical: AresCanonicalSnapshot,\n  evidence: AresSubjectEvidence,\n  fact: 'BUSINESS_NAME' | 'ICO',\n): AresCanonicalFactEvidence | undefined => {\n  const observedValue = fact === 'ICO' ? evidence.subject.ico : Option.getOrNull(evidence.subject.businessName);\n  if (\n    observedValue === null ||\n    Option.isNone(evidence.providerChangedOn) ||\n    (fact === 'BUSINESS_NAME' && !isSupportedBusinessName(observedValue))\n  ) {\n    return undefined;\n  }\n  const assertions = (canonical.factEvidence ?? []).filter(\n    (assertion) =>\n      assertion.fact === fact &&\n      (fact === 'BUSINESS_NAME'\n        ? normalizeText(assertion.value) === normalizeText(canonical.displayName)\n        : canonical.icoValues.includes(assertion.value)) &&\n      normalizeText(assertion.value) !== normalizeText(observedValue) &&\n      acceptedEvidenceConflicts(assertion, evidence, fact),\n  );\n  // Multiple current assertions are an unresolved conflict, never an arbitrary review target.\n  return assertions.length === 1 ? assertions[0] : undefined;\n};",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__ares-application.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/ares-application.ts",
+          "symbol": "exact review handoff",
+          "line_start": 497,
+          "line_end": 521,
+          "file_total_lines": 521,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/ares-application.ts#L497-L521",
+          "quote": "export const deriveAresCorrectionReviewHandoffs = (\n  application: AresEvidenceApplication,\n  canonical: AresCanonicalSnapshot,\n): readonly AresCorrectionReviewHandoff[] =>\n  application.factDecisions.flatMap((decision) => {\n    if (decision.outcome !== 'CORRECTION_CANDIDATE' || (decision.fact !== 'BUSINESS_NAME' && decision.fact !== 'ICO')) {\n      return [];\n    }\n    const assertion = historicalConflict(canonical, application.evidence, decision.fact);\n    const observedValue =\n      decision.fact === 'ICO'\n        ? application.evidence.subject.ico\n        : Option.getOrNull(application.evidence.subject.businessName);\n    return assertion === undefined || observedValue === null\n      ? []\n      : [\n          {\n            evidence: makeAresAppliedEvidence(application, decision),\n            fact: decision.fact,\n            observedValue,\n            reasonCode: 'unchanged_provider_revision_conflicts_with_accepted_assertion' as const,\n            targetAssertionId: assertion.assertionId,\n          },\n        ];\n  });",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__ares-application.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+          "symbol": "review-only Correction route",
+          "line_start": 525,
+          "line_end": 550,
+          "file_total_lines": 915,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts#L525-L550",
+          "quote": "    if (correctionTargetChanged(selection, correctionCandidates)) {\n      return {\n        executable,\n        skipped,\n        deferred: {\n          _tag: 'AresApplyDeferred' as const,\n          application: needsConfirmation(application, 'canonical_assertion_changed'),\n          completed: [] as const,\n          correctionCandidates: [],\n          skipped,\n        },\n      };\n    }\n    if (selection.route === 'PARTY_CORRECTION' || decision === undefined) {\n      return {\n        executable,\n        skipped,\n        deferred: {\n          _tag: 'AresApplyDeferred' as const,\n          application,\n          completed: [] as const,\n          correctionCandidates,\n          skipped,\n        },\n      };\n    }",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/party-detail.read.ts",
+          "symbol": "review-party-identity history authorization/factory",
+          "line_start": 107,
+          "line_end": 148,
+          "file_total_lines": 148,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-detail.read.ts#L107-L148",
+          "quote": "  moduleKey: 'party.registry',\n  role: 'api',\n});\n\nexport const partyDetailPermissionTarget = (input: PartyDetailRequest) => ({\n  kind: 'tenant' as const,\n  permission: input.includeFactHistory === true ? ('review_party_identity' as const) : ('read_party_identity' as const),\n});\n\nexport const partyDetailRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: partyDetailEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.api.party-detail.evidence.v1',\n    },\n    inputSchema: PartyDetailRequestSchema,\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    permissionTarget: 'tenant',\n    policies: [],\n    readKey: 'party.registry.api.party-detail',\n    resultSchema: PartyDetailResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<Services>) =>\n    readPartyDetailFromServices(\n      input.partyRef,\n      context.scope.tenantId,\n      context.services,\n      input.includeFactHistory,\n    ).pipe(Effect.map((result) => ({ evidence: { resultCount: 1 }, result }))),\n  (transaction, scope) =>\n    Effect.succeed({\n      facts: (partyId: string, includeFactHistory: boolean) =>\n        findPartyDetailAssertions(transaction, scope.tenantId, partyId, includeFactHistory),\n      find: (partyId: string) => findPartyRecord(transaction, scope.tenantId, partyId),\n      resolve: (partyId: string) => resolvePartyAlias(transaction, scope.tenantId, partyId),\n    }),\n  partyDetailPermissionTarget,\n);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__party-detail.read.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/correct-party-fact.action.ts",
+          "symbol": "separate governed Correction Action + Principal",
+          "line_start": 66,
+          "line_end": 105,
+          "file_total_lines": 105,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/correct-party-fact.action.ts#L66-L105",
+          "quote": "export const correctPartyFactAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.correct-party-fact.access.v1',\n    },\n    actionKey: 'party.registry.correct-party-fact',\n    auditProfile: 'sensitive',\n    domainErrorSchema: ErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.correct-party-fact',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: CorrectPartyFactPayloadSchema,\n    policies: [],\n    resultSchema: CorrectPartyFactResultSchema,\n    schemaVersion: '1',\n    tenantPermission: (payload) =>\n      payload.factKind === 'RELATIONSHIP' ? 'manage_party_relationships' : 'manage_party_identity',\n  },\n  handle,\n  (transaction, scope) =>\n    Effect.succeed({\n      correct: (payload: PartyCorrectionCommand, actionInvocationId: string) =>\n        correctPartyFactRecord(transaction, scope.tenantId, payload, {\n          actionInvocationId,\n          principalId: scope.principalId,\n        }),\n    }),\n);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__correct-party-fact.action.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/242",
+          "quote": "But nebylo potvrzeno, že current canonical assertion je chybná",
+          "body_character_bounds": [
+            15596,
+            15658
+          ],
+          "updated_at": "2026-10-01T08:15:20Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-242-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-07",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Current Contact historical correction→CCC postal downstream",
+      "issue_branches": [
+        182,
+        207,
+        260,
+        343
+      ],
+      "provider": "public CORRECT_CONTACT_POINT→old superseded/retracted + new Add",
+      "consumer": "Party Contact Detail→CCC source validator/postal resolver",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: old contact/purposes no longer current, reason/evidence + replacement ref v journal; replacement delegated standard Add. CCC má old stable source ref, které po correction odmítne jako nonCurrent/notFound; silent retarget na replacement neprokázán ani požadován. Consumer navíc nenulové future validTo odmítá, ale to je exact dedup0029. Current postal read production factory stále uses public Party Detail, nikoli owner-private DB.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/update-contact-point.action.ts",
+          "symbol": "replacement validation and old-contact event",
+          "line_start": 177,
+          "line_end": 227,
+          "file_total_lines": 273,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/update-contact-point.action.ts#L177-L227",
+          "quote": "    if (payload.change.type === 'ENRICH_VERIFICATION') {\n      const { verification } = payload.change;\n      yield* Effect.try({\n        catch: (cause) => invalidContactPoint('Verification enrichment is missing its required evidence', cause),\n        try: () => assertVerificationRules(verification),\n      });\n    }\n    if (payload.change.type === 'CORRECT_CONTACT_POINT' && payload.change.replacement !== undefined) {\n      const { replacement } = payload.change;\n      yield* Effect.try({\n        catch: (cause) => invalidContactPoint('The correction replacement does not satisfy Contact Point rules', cause),\n        try: () => {\n          assertVerificationRules(replacement.verification);\n          if (replacement.contactPoint.type === 'ADDRESS') {\n            assertAddressPurposeRules(replacement.contactPoint.purposes, replacement.provenance);\n          }\n          normalizeContactPointInput(replacement.contactPoint);\n        },\n      });\n    }\n    const contactPoint = yield* context.services.update({\n      ...payload,\n      acceptedByActionInvocationId: context.actionInvocationId,\n      acceptedByPrincipalId: context.scope.principalId,\n      change: persistenceChange(payload.change),\n    });\n    const eventContactPointRef =\n      payload.change.type === 'CORRECT_CONTACT_POINT' ? payload.contactPointRef : contactPoint.contactPointRef;\n    const eventRevision =\n      payload.change.type === 'CORRECT_CONTACT_POINT' ? payload.expectedRevision + 1 : contactPoint.revision;\n    const event = yield* context.addDomainEvent({\n      eventType: 'party.registry.contact-point-updated.v1',\n      payloadJson: {\n        contactPointRef: eventContactPointRef,\n        partyRef: contactPoint.partyRef,\n        revision: eventRevision,\n      },\n      producerModuleKey: 'party.registry',\n      subjectModuleKey: 'party.registry',\n      subjectResourceId: eventContactPointRef.resourceId,\n      subjectResourceType: eventContactPointRef.resourceType,\n    });\n    yield* context.addOutboxMessage(\n      event,\n      createUpdateContactPointPartyRegistryContactPointUpdatedV1OutboxMessage({\n        contactPointRef: eventContactPointRef,\n        partyRef: contactPoint.partyRef,\n      }),\n    );\n    return contactPoint;\n  },",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__update-contact-point.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "historical correction and accepted replacement",
+          "line_start": 849,
+          "line_end": 935,
+          "file_total_lines": 1484,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L849-L935",
+          "quote": "    if (change.type === 'CORRECT_CONTACT_POINT') {\n      return yield* Effect.gen(function* correctContactPoint() {\n        const correctionEffectiveEnd =\n          toEpochMillis(row.validFrom) > toEpochMillis(operationTime) ? row.validFrom : operationTime;\n        const correctionEndAudit = {\n          endEvidenceRefs: change.evidenceReferences,\n          endProvenanceMethod: command.provenance.method,\n          endProvenanceSource: command.provenance.source,\n          endReason: change.reason,\n          endedByActionInvocationId: command.acceptedByActionInvocationId,\n          endedByPrincipalId: command.acceptedByPrincipalId,\n          endedRecordedAt: operationTime,\n        };\n        const correctedState: 'RETRACTED' | 'SUPERSEDED' =\n          change.replacement === undefined ? 'RETRACTED' : 'SUPERSEDED';\n        yield* transaction\n          .update(partyContactPoints)\n          .set({\n            ...correctionEndAudit,\n            isCurrent: false,\n            preferred: false,\n            revision: nextRevision,\n            state: correctedState,\n            validTo: correctionEffectiveEnd,\n          })\n          .where(\n            and(\n              eq(partyContactPoints.tenantId, scope.tenantId),\n              eq(partyContactPoints.contactPointId, row.contactPointId),\n            ),\n          )\n          .pipe(Effect.mapError(unavailable));\n        if (row.contactPointType === 'ADDRESS') {\n          yield* transaction\n            .update(partyContactPointPurposes)\n            .set({\n              ...correctionEndAudit,\n              isCurrent: false,\n              preferred: false,\n              state: correctedState,\n              validTo: correctionEffectiveEnd,\n            })\n            .where(\n              and(\n                eq(partyContactPointPurposes.tenantId, scope.tenantId),\n                eq(partyContactPointPurposes.contactPointId, row.contactPointId),\n                eq(partyContactPointPurposes.isCurrent, true),\n              ),\n            )\n            .pipe(Effect.mapError(unavailable));\n        }\n        const replacement =\n          change.replacement === undefined\n            ? null\n            : yield* addContactPointRecord(\n                transaction,\n                scope,\n                {\n                  ...change.replacement,\n                  acceptedByActionInvocationId: command.acceptedByActionInvocationId,\n                  acceptedByPrincipalId: command.acceptedByPrincipalId,\n                  partyRef: partyRef(scope.tenantId, canonicalPartyId ?? row.partyId),\n                },\n                aliases,\n              );\n        yield* transaction\n          .insert(partyCorrections)\n          .values({\n            actingPrincipalId: command.acceptedByPrincipalId,\n            actionInvocationId: command.acceptedByActionInvocationId,\n            contactPointId: row.contactPointId,\n            evidenceRefs: change.evidenceReferences,\n            partyId: row.partyId,\n            policyVersion: 'party-contact-point-correction.v1',\n            reason: change.reason,\n            replacementContactPointId: replacement?.contactPointRef.resourceId ?? null,\n            tenantId: scope.tenantId,\n          })\n          .pipe(Effect.mapError(unavailable));\n        if (replacement !== null) {\n          return replacement;\n        }\n        const [corrected] = yield* lockContactPoint(transaction, scope.tenantId, row.contactPointId);\n        if (corrected === undefined) {\n          return yield* unavailable();\n        }\n        return yield* loadDto(transaction, corrected, operationTime, aliases);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "Contact DTO current",
+          "line_start": 261,
+          "line_end": 288,
+          "file_total_lines": 1484,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L261-L288",
+          "quote": "const contactPointDto = Effect.fn('PartyContactPointPersistenceService.contactPointDto')(\n  function* makeContactPointDto(input: {\n    readonly now: Date;\n    readonly purposes: readonly PurposeRecord[];\n    readonly row: PartyContactPointRecord;\n  }) {\n    const { now, purposes, row } = input;\n    const currentPurposes = purposes.filter((purpose) => isPurposeCurrentAt(purpose, now));\n    const purposeDtos = yield* Effect.forEach(purposes, (purpose) => purposeDto(purpose, now), {\n      concurrency: 1,\n    });\n    const value = contactPointValueDto(row, purposeDtos);\n    return {\n      contactPointRef: contactPointRef(row.tenantId, row.contactPointId),\n      current: isCurrentAt(row, now) && (row.contactPointType !== 'ADDRESS' || currentPurposes.length > 0),\n      end: yield* endDto(row),\n      partyRef: partyRef(row.tenantId, row.partyId),\n      privacyClassification: row.privacyClassification as 'BUSINESS_SENSITIVE' | 'PERSONAL' | 'PUBLIC',\n      provenance: yield* provenanceDto(row, row.additionalEvidenceRefs),\n      recordedAt: instantFromDate(row.recordedAt),\n      revision: row.revision,\n      state: row.state as 'ACTIVE' | 'DISPUTED' | 'ENDED' | 'RETRACTED' | 'SUPERSEDED',\n      storedPartyRef: partyRef(row.tenantId, row.partyId),\n      validFrom: instantFromDate(row.validFrom),\n      validTo: row.validTo === null ? null : instantFromDate(row.validTo),\n      value,\n      verification: verificationDto(row),\n    } satisfies PartyContactPoint;",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+          "symbol": "current source + revision validator",
+          "line_start": 102,
+          "line_end": 117,
+          "file_total_lines": 223,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts#L102-L117",
+          "quote": "const isCurrentPostalContactPoint = (contactPoint: PartyContactPointDetailResponse): boolean =>\n  contactPoint.current &&\n  contactPoint.state === 'ACTIVE' &&\n  contactPoint.validTo === null &&\n  contactPoint.value.type === 'ADDRESS';\n\nconst postalSourceFailure = (\n  origin: PartyBackedAddressOrigin,\n  contactPoint: PartyContactPointDetailResponse,\n): AddressBookDomainError | undefined => {\n  if (!isCurrentPostalContactPoint(contactPoint)) {\n    return invalid('The Party-backed address source is not a Current postal address');\n  }\n  return contactPoint.revision === origin.sourceRevision\n    ? undefined\n    : invalid('The Party-backed address source revision is stale');",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+          "symbol": "public stable ref postal resolver",
+          "line_start": 179,
+          "line_end": 223,
+          "file_total_lines": 223,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts#L179-L223",
+          "quote": "  contactPoint: PartyContactPointDetailResponse,\n): AddressLookup<ResolvedSavedPostalAddress> => {\n  const postalAddress = postalAddressFromContactPoint(contactPoint);\n  if (\n    !hasSameSourceIdentity(contactPoint.contactPointRef, origin.contactPointRef) ||\n    !hasResolvablePartyIdentity(origin, contactPoint) ||\n    !isCurrentPostalContactPoint(contactPoint) ||\n    postalAddress === undefined\n  ) {\n    return notFound<ResolvedSavedPostalAddress>();\n  }\n  return found({\n    currentContactPointRef: contactPoint.contactPointRef,\n    currentPartyRef: contactPoint.partyRef,\n    currentSourceRevision: contactPoint.revision,\n    kind: 'PARTY_BACKED' as const,\n    postalAddress,\n  });\n};\n\nconst resolverFailure = (\n  error: PartyContactPointDetailFailure,\n): Effect.Effect<AddressLookup<ResolvedSavedPostalAddress>, AddressBookUnavailable> =>\n  definitivePartyFailure(error) === undefined\n    ? Effect.fail(unavailable(error))\n    : Effect.succeed(notFound<ResolvedSavedPostalAddress>());\n\nexport const partyBackedPostalAddressResolver =\n  (requestCorrelation: string, execute: PartyContactPointDetailExecutor = executePartyContactPointDetail) =>\n  (address: SavedAddress): Effect.Effect<AddressLookup<ResolvedSavedPostalAddress>, AddressBookUnavailable> => {\n    if (address.origin.kind === 'COMMERCE_ONLY') {\n      return Effect.succeed(\n        found({\n          kind: 'COMMERCE_ONLY' as const,\n          postalAddress: address.origin.postalAddress,\n        }),\n      );\n    }\n    const { origin } = address;\n    return execute({ contactPointRef: origin.contactPointRef }, requestCorrelation).pipe(\n      Effect.map((contactPoint) => resolvePartyBackedPostalAddress(origin, contactPoint)),\n      // oxlint-disable-next-line promise/prefer-await-to-then -- Effect's typed catch combinator is not Promise chaining.\n      Effect.catch(resolverFailure),\n    );\n  };",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/api/address-read-support.ts",
+          "symbol": "production party postal ports",
+          "line_start": 17,
+          "line_end": 35,
+          "file_total_lines": 76,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/address-read-support.ts#L17-L35",
+          "quote": "const partyAddressResolutionPorts: AddressExternalResolutionPortsFactory = (scope) => ({\n  resolvePartyPostalAddress: partyBackedPostalAddressResolver(scope.correlationId),\n});\n\nconst makeDeliveryDestinationReadServiceFactory =\n  (\n    externalForScope: AddressExternalResolutionPortsFactory = partyAddressResolutionPorts,\n  ): ReadServiceFactory<DeliveryDestinationReadServices> =>\n  (transaction, scope) =>\n    Effect.succeed(\n      deliveryDestinationPortsForTransaction(\n        transaction,\n        scope,\n        composeAddressExternalResolutionPorts(externalForScope(scope)),\n      ),\n    );\n\nexport const deliveryDestinationReadServiceFactory = makeDeliveryDestinationReadServiceFactory();\n",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__api__address-read-support.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/207",
+          "quote": "Corrected chybný Contact Point nesmí zůstat current.",
+          "body_character_bounds": [
+            5015,
+            5067
+          ],
+          "updated_at": "2026-10-01T08:13:20Z",
+          "state": "closed",
+          "labels": [
+            "specified",
+            "status:now"
+          ],
+          "snapshot": "continuation-5/party-provider-current-sources/issue-207-body.json"
+        }
+      ],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    },
+    {
+      "coverage_id": "PARTY-C5-COV-08",
+      "domain": "Party Registry / ARES / CCC",
+      "contract": "Name/type Correction→Current Party Detail→CCC Retail profile ensure revision evidence",
+      "issue_branches": [
+        179,
+        187,
+        242,
+        255
+      ],
+      "provider": "identity assertion correction + Party canonical revision",
+      "consumer": "governed Party Detail→Retail party resolver→profile ensure routine",
+      "status": "ohraničeně staticky prověřeno",
+      "verification": "ODVOZENO Z KÓDU; bez runtime/test/PoC",
+      "checked_behavior": "ODVOZENO Z KÓDU: correction zachová old assertion, přijme replacement now a increment canonical Party revision. Ordinary detail omits protected provenance a history vyžaduje reviewer gate. CCC actual production resolver pouze direct same tenant stable Party/nonarchived a revision, nikoli businessName/address/provider freshness; ensure předává právě owner revision rutině. Party Correction sama nepřidává Portal permissions a nemění binding/subject. Real configured authorities/DB race neověřeny; Guest0019 mimo tuto authenticated chain.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-correction.service.ts",
+          "symbol": "old assertion + replacement + current revision",
+          "line_start": 542,
+          "line_end": 604,
+          "file_total_lines": 872,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-correction.service.ts#L542-L604",
+          "quote": "    const target = yield* requireActiveCurrentAssertion(\n      targetRow,\n      'The target Party assertion is absent or not active',\n    );\n    const replacementEvidenceEvaluation = yield* validatePartyTypeCorrection(\n      transaction,\n      tenantId,\n      command,\n      target.normalizedValue,\n      now,\n    );\n    const partyFactAssertionId = target.assertionId;\n    yield* transaction\n      .update(partyFactAssertions)\n      .set({\n        isCurrent: false,\n        state: transitionedAssertionState(command.replacementValue),\n        validTo: now,\n      })\n      .where(and(eq(partyFactAssertions.tenantId, tenantId), eq(partyFactAssertions.assertionId, target.assertionId)))\n      .pipe(Effect.mapError(unavailable));\n    if (command.replacementValue !== undefined) {\n      const { replacementValue } = command;\n      const [replacement] = yield* transaction\n        .insert(partyFactAssertions)\n        .values({\n          acceptedByActionInvocationId: acceptance.actionInvocationId,\n          acceptedByPrincipalId: acceptance.principalId,\n          evidenceEvaluation: replacementEvidenceEvaluation,\n          factKind: command.factKind,\n          normalizedValue: replacementValue,\n          partyId: command.partyId,\n          policyVersion: command.policyVersion,\n          provenanceMethod: command.provenance.method,\n          provenanceSource: command.provenance.source,\n          state: 'ACTIVE',\n          supersedesAssertionId: target.assertionId,\n          tenantId,\n          validFrom: now,\n        })\n        .returning()\n        .pipe(Effect.mapError(unavailable));\n      if (replacement === undefined) {\n        return yield* unavailable();\n      }\n      replacementAssertionId = replacement.assertionId;\n      yield* transaction\n        .update(parties)\n        .set(\n          command.factKind === 'PARTY_TYPE'\n            ? {\n                currentType: replacementValue,\n                revision: sql`${parties.revision} + 1`,\n                updatedAt: now,\n              }\n            : {\n                currentDisplayName: replacementValue,\n                revision: sql`${parties.revision} + 1`,\n                updatedAt: now,\n              },\n        )\n        .where(and(eq(parties.tenantId, tenantId), eq(parties.partyId, command.partyId)))\n        .pipe(Effect.mapError(unavailable));",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-correction.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+          "symbol": "Party projection from canonical current fields",
+          "line_start": 130,
+          "line_end": 155,
+          "file_total_lines": 906,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L130-L155",
+          "quote": "\nexport const partyDto = (row: PartyRecord): Party => ({\n  archivedAt: Option.fromNullOr(row.archivedAt).pipe(Option.map(DateTime.makeUnsafe)),\n  createdAt: DateTime.makeUnsafe(row.createdAt),\n  displayName: Option.fromNullOr(row.currentDisplayName),\n  partyRef: PartyRefSchema.make({\n    moduleId: 'party.registry',\n    resourceId: row.partyId,\n    resourceType: 'party.registry.party',\n    tenantId: row.tenantId,\n  }),\n  // SAFETY: The owner-local parties type CHECK admits exactly the PartyType values.\n  partyType: row.currentType as PartyType,\n  revision: row.revision,\n  updatedAt: DateTime.makeUnsafe(row.updatedAt),\n});\n\nexport const findPartyRecord = (transaction: Pick<PartyTransaction, 'select'>, tenantId: string, partyId: string) =>\n  transaction\n    .select()\n    .from(parties)\n    .where(and(eq(parties.tenantId, tenantId), eq(parties.partyId, partyId)))\n    .limit(1)\n    .pipe(\n      Effect.mapError(unavailable),\n      Effect.map(([row]): PartyLookup =>",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-identity-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-detail-persistence.service.ts",
+          "symbol": "ordinary vs reviewer history projection",
+          "line_start": 35,
+          "line_end": 86,
+          "file_total_lines": 88,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-detail-persistence.service.ts#L35-L86",
+          "quote": "    // Ordinary reads omit provenance. Reviewer-authorized history may include bounded provider\n    // evidence; actor and sensitive Correction metadata remain private. SQL NULL keeps the same\n    // projection shape without selecting protected evidence for ordinary reads.\n    const rows = yield* transaction\n      .select({\n        assertionId: partyFactAssertions.assertionId,\n        externalEvidence: includeFactHistory ? partyFactAssertions.externalEvidence : sql<null>`null`,\n        factKind: partyFactAssertions.factKind,\n        isCurrent: partyFactAssertions.isCurrent,\n        recordedAt: partyFactAssertions.recordedAt,\n        retractsAssertionId: partyFactAssertions.retractsAssertionId,\n        state: partyFactAssertions.state,\n        supersedesAssertionId: partyFactAssertions.supersedesAssertionId,\n        validFrom: partyFactAssertions.validFrom,\n        validTo: partyFactAssertions.validTo,\n        value: partyFactAssertions.normalizedValue,\n      })\n      .from(partyFactAssertions)\n      .where(\n        and(\n          eq(partyFactAssertions.tenantId, tenantId),\n          eq(partyFactAssertions.partyId, partyId),\n          includeFactHistory\n            ? undefined\n            : and(eq(partyFactAssertions.state, 'ACTIVE'), eq(partyFactAssertions.isCurrent, true)),\n        ),\n      )\n      .orderBy(asc(partyFactAssertions.recordedAt), asc(partyFactAssertions.assertionId));\n    const assertions = yield* Schema.decodeUnknownEffect(Schema.Array(PartyFactAssertionSchema))(\n      rows.map(({ externalEvidence, ...row }) => {\n        const assertion = {\n          ...row,\n          partyRef: PartyRefSchema.make({\n            moduleId: 'party.registry',\n            resourceId: partyId,\n            resourceType: 'party.registry.party',\n            tenantId,\n          }),\n          recordedAt: row.recordedAt.toISOString(),\n          validFrom: row.validFrom.toISOString(),\n          validTo: row.validTo?.toISOString() ?? null,\n        };\n        return externalEvidence === null || externalEvidence === undefined\n          ? assertion\n          : { ...assertion, externalEvidence };\n      }),\n    );\n    return {\n      currentFactAssertions: assertions.filter((assertion) => assertion.state === 'ACTIVE' && assertion.isCurrent),\n      factHistory: includeFactHistory ? Option.some(assertions) : Option.none(),\n    } satisfies PartyDetailAssertions;\n  },",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-detail-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts",
+          "symbol": "public direct Current Party revision qualifier",
+          "line_start": 84,
+          "line_end": 120,
+          "file_total_lines": 120,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts#L84-L120",
+          "quote": "      resourceId: request.partyResourceId,\n      resourceType: 'party.registry.party' as const,\n      tenantId: input.tenantId,\n    };\n\n    return execute({ partyRef: requestedPartyRef }, input.requestCorrelation).pipe(\n      Effect.mapError((cause) => dependencyFailure('The Party Registry Party Detail operation is unavailable', cause)),\n      Effect.flatMap((response): Effect.Effect<RetailPartyResolution, ProfilePersistenceDependencyFailure> => {\n        if (!Schema.is(PartyDetailResponseSchema)(response)) {\n          return Effect.fail(dependencyFailure('The Party Registry returned an invalid Party Detail outcome'));\n        }\n\n        // A direct resolution is deliberately required. Accepting an alias here would make the\n        // authenticated caller's subject differ from the canonical owner identity at ensure time.\n        const directCanonical =\n          response.resolution.kind === 'DIRECT' &&\n          samePartyRef(response.resolution.requestedPartyRef, requestedPartyRef) &&\n          samePartyRef(response.resolution.canonicalPartyRef, requestedPartyRef) &&\n          samePartyRef(response.party.partyRef, requestedPartyRef) &&\n          response.resolution.aliasChain.length === 0 &&\n          Option.isNone(response.party.archivedAt);\n\n        return directCanonical\n          ? Effect.succeed({\n              outcome: 'CURRENT_PARTY_RESOLVED' as const,\n              partyResourceId: request.partyResourceId,\n              partyResourceRevision: String(response.party.revision),\n            })\n          : Effect.succeed({ outcome: 'INVALID_OR_INSUFFICIENT_EVIDENCE' as const });\n      }),\n    );\n  };\n\nexport const partyRegistryRetailPartyResolverFactoryLive = Layer.succeed(\n  PartyRegistryRetailPartyResolverFactory,\n  Object.freeze({ make: makePartyRegistryRetailPartyResolver }),\n);",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__integrations__party-registry-retail-party-resolver.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/profile-service-factory.ts",
+          "symbol": "actual retail resolver scope factory",
+          "line_start": 52,
+          "line_end": 81,
+          "file_total_lines": 105,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/profile-service-factory.ts#L52-L81",
+          "quote": "  return Effect.gen(function* profileServices() {\n    const roleResolverFactory = yield* ProfileCounterpartyRoleEligibilityResolverFactory;\n    const reactivationEvaluatorFactory = yield* ProfileReactivationEligibilityEvaluatorFactory;\n    const retailPermissionReaderFactory = yield* ProfileRetailPermissionReaderFactory;\n    const guestResolverFactory = yield* PartyRegistryGuestResolverFactory;\n    const retailPartyResolverFactory = yield* PartyRegistryRetailPartyResolverFactory;\n    const resolveCounterpartyRole = roleResolverFactory.make({\n      legalEntityId: verifiedScope.legalEntityId,\n      requestCorrelation: scope.correlationId,\n      tenantId: verifiedScope.tenantId,\n    });\n    const evaluateReactivation = reactivationEvaluatorFactory.make({\n      resolveCounterpartyRole,\n      scope: verifiedScope,\n      transaction,\n    });\n    const readRetailPermissions = retailPermissionReaderFactory.make({\n      legalEntityId: verifiedScope.legalEntityId,\n      principalId: verifiedScope.principalId,\n      tenantId: verifiedScope.tenantId,\n    });\n    const resolveGuestParty = guestResolverFactory.make({\n      legalEntityId: verifiedScope.legalEntityId,\n      requestCorrelation: scope.correlationId,\n      tenantId: verifiedScope.tenantId,\n    });\n    const resolveRetailParty = retailPartyResolverFactory.make({\n      requestCorrelation: scope.correlationId,\n      tenantId: verifiedScope.tenantId,\n    });",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__profile-service-factory.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+          "symbol": "ensure Current owner revision to routine",
+          "line_start": 1271,
+          "line_end": 1334,
+          "file_total_lines": 3756,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts#L1271-L1334",
+          "quote": "const ensureServices = (\n  transaction: ProfileScopedRoutineInvoker,\n  scope: ProfilePersistenceScope,\n  dependencies: ProfilePersistenceDependencies,\n): EnsureRetailCustomerProfileServices => ({\n  ensure: (payload, context) => {\n    if (\n      payload.subject.sellingLegalEntityRef.resourceId !== scope.legalEntityId ||\n      payload.subject.partyRef.tenantId !== scope.tenantId ||\n      context.scope.tenantId !== scope.tenantId ||\n      context.scope.legalEntityId !== scope.legalEntityId\n    ) {\n      return Effect.fail(\n        new EnsureRetailCustomerProfileRejected({\n          code: 'SUBJECT_NOT_RESOLVED_OR_INVALID',\n          reason: 'Retail profile creation must use the verified Tenant and Selling Legal Entity',\n          retryable: false,\n        }),\n      );\n    }\n    const resolveParty = dependencies.resolveRetailParty;\n    if (resolveParty === undefined) {\n      return Effect.fail(\n        new EnsureRetailCustomerProfileRejected({\n          code: 'DEPENDENCY_UNAVAILABLE',\n          reason: 'Current Party Registry owner identity is unavailable',\n          retryable: true,\n        }),\n      );\n    }\n    return resolveParty({\n      partyResourceId: payload.subject.partyRef.resourceId,\n      tenantId: scope.tenantId,\n    }).pipe(\n      Effect.mapError((cause) =>\n        preserveFailureCause(\n          new EnsureRetailCustomerProfileRejected({\n            code: 'DEPENDENCY_UNAVAILABLE',\n            reason: 'Current Party Registry owner identity is unavailable',\n            retryable: true,\n          }),\n          cause,\n        ),\n      ),\n      Effect.flatMap((partyResolution) => {\n        if (partyResolution.outcome !== 'CURRENT_PARTY_RESOLVED') {\n          return Effect.fail(\n            new EnsureRetailCustomerProfileRejected({\n              code: 'SUBJECT_NOT_RESOLVED_OR_INVALID',\n              reason: 'The authenticated Retail subject is not the current canonical Party',\n              retryable: false,\n            }),\n          );\n        }\n        return transaction\n          .invoke(ensureRetailProfileRoutine, [\n            payload.subject.partyRef.resourceId,\n            partyResolution.partyResourceRevision,\n            payload.trigger === 'GUEST_RETAIL_ATTRIBUTION' ? 'GUEST_ACCEPTANCE' : 'AUTHENTICATED',\n            payload.effectiveAt,\n            payload.trigger,\n            context.actionInvocationId,\n            scope.principalId,\n          ])",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__persistence__profile-persistence.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts",
+          "symbol": "production retail party resolver layer",
+          "line_start": 50,
+          "line_end": 57,
+          "file_total_lines": 89,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts#L50-L57",
+          "quote": "  BusinessPermissionRelationshipMutationLive,\n  PrincipalEligibilityLive,\n  profileCounterpartyRoleEligibilityResolverFactoryLive,\n  profileRetailPermissionReaderFactoryLive,\n  profileReactivationEligibilityEvaluatorFactoryLive,\n  partyRegistryGuestResolverFactoryLive,\n  partyRegistryRetailPartyResolverFactoryLive,\n  pricingPurchaseContextVerificationLive,",
+          "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__api__commerce-customer-context-production-layers.ts.txt"
+        }
+      ],
+      "limits": "Skutečný supported producer→consumer na pinned SHA; žádný live provider/config/DB/authority. Nejde o úplnou doménovou conformance ani all lifecycle/concurrent acceptance.",
+      "new_findings": [],
+      "norm_evidence": [],
+      "authority": {
+        "kind": "authority",
+        "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+        "symbol": "Accepted assertion/current/verification/freshness separation",
+        "line_start": 123,
+        "line_end": 139,
+        "file_total_lines": 230,
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L123-L139",
+        "quote": "Each assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context",
+        "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt"
+      }
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/213",
+      "fetched_at": "2026-10-13T16:12:47.295041+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-213-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/213",
+      "fetched_at": "2026-10-13T16:12:47.295228+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-213-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/212",
+      "fetched_at": "2026-10-13T16:12:47.295372+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-212-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/212",
+      "fetched_at": "2026-10-13T16:12:47.295557+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-212-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/200",
+      "fetched_at": "2026-10-13T16:12:47.295746+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-200-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/200",
+      "fetched_at": "2026-10-13T16:12:47.295873+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-200-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/181",
+      "fetched_at": "2026-10-13T16:12:47.295988+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-181-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/181",
+      "fetched_at": "2026-10-13T16:12:47.296125+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-181-body.json",
+      "items": 1
+    },
+    {
+      "kind": "pr-reviews",
+      "url": "https://github.com/TechsioCZ/ontos/pull/313",
+      "fetched_at": "2026-10-13T16:12:47.296392+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-313-reviews.json",
+      "items": 16
+    },
+    {
+      "kind": "pr-comments",
+      "url": "https://github.com/TechsioCZ/ontos/pull/313",
+      "fetched_at": "2026-10-13T16:12:47.296727+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-313-comments.json",
+      "items": 3
+    },
+    {
+      "kind": "pr-body",
+      "url": "https://github.com/TechsioCZ/ontos/pull/313",
+      "fetched_at": "2026-10-13T16:12:47.296931+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-313-body.json",
+      "items": 1
+    },
+    {
+      "kind": "pr-reviews",
+      "url": "https://github.com/TechsioCZ/ontos/pull/865",
+      "fetched_at": "2026-10-13T16:12:47.297914+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-865-reviews.json",
+      "items": 47
+    },
+    {
+      "kind": "pr-comments",
+      "url": "https://github.com/TechsioCZ/ontos/pull/865",
+      "fetched_at": "2026-10-13T16:12:47.299396+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-865-comments.json",
+      "items": 3
+    },
+    {
+      "kind": "pr-body",
+      "url": "https://github.com/TechsioCZ/ontos/pull/865",
+      "fetched_at": "2026-10-13T16:12:47.300286+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-865-body.json",
+      "items": 1
+    },
+    {
+      "kind": "pr-reviews",
+      "url": "https://github.com/TechsioCZ/ontos/pull/387",
+      "fetched_at": "2026-10-13T16:12:47.300609+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-387-reviews.json",
+      "items": 0
+    },
+    {
+      "kind": "pr-comments",
+      "url": "https://github.com/TechsioCZ/ontos/pull/387",
+      "fetched_at": "2026-10-13T16:12:47.301041+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-387-comments.json",
+      "items": 2
+    },
+    {
+      "kind": "pr-body",
+      "url": "https://github.com/TechsioCZ/ontos/pull/387",
+      "fetched_at": "2026-10-13T16:12:47.301648+00:00",
+      "path": "continuation-5/party-provider-current-sources/pr-387-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/343",
+      "fetched_at": "2026-10-13T16:12:47.302256+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-343-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/343",
+      "fetched_at": "2026-10-13T16:12:47.302448+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-343-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/260",
+      "fetched_at": "2026-10-13T16:12:47.302784+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-260-comments.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/260",
+      "fetched_at": "2026-10-13T16:12:47.303137+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-260-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/256",
+      "fetched_at": "2026-10-13T16:12:47.303433+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-256-comments.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/256",
+      "fetched_at": "2026-10-13T16:12:47.303734+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-256-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/255",
+      "fetched_at": "2026-10-13T16:12:47.304094+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-255-comments.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/255",
+      "fetched_at": "2026-10-13T16:12:47.304395+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-255-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/243",
+      "fetched_at": "2026-10-13T16:12:47.304733+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-243-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/242",
+      "fetched_at": "2026-10-13T16:12:47.304801+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-242-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/243",
+      "fetched_at": "2026-10-13T16:12:47.304951+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-243-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/242",
+      "fetched_at": "2026-10-13T16:12:47.305172+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-242-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/211",
+      "fetched_at": "2026-10-13T16:12:47.305309+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-211-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/211",
+      "fetched_at": "2026-10-13T16:12:47.305436+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-211-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/210",
+      "fetched_at": "2026-10-13T16:12:47.305553+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-210-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/210",
+      "fetched_at": "2026-10-13T16:12:47.305662+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-210-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/207",
+      "fetched_at": "2026-10-13T16:12:47.305770+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-207-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/207",
+      "fetched_at": "2026-10-13T16:12:47.305876+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-207-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/206",
+      "fetched_at": "2026-10-13T16:12:47.305990+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-206-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/206",
+      "fetched_at": "2026-10-13T16:12:47.306092+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-206-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/182",
+      "fetched_at": "2026-10-13T16:12:47.306192+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-182-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/182",
+      "fetched_at": "2026-10-13T16:12:47.306321+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-182-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/246",
+      "fetched_at": "2026-10-13T16:12:47.306516+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-246-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/246",
+      "fetched_at": "2026-10-13T16:12:47.306680+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-246-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/245",
+      "fetched_at": "2026-10-13T16:12:47.306871+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-245-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/245",
+      "fetched_at": "2026-10-13T16:12:47.307009+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-245-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/244",
+      "fetched_at": "2026-10-13T16:12:47.307336+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-244-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/244",
+      "fetched_at": "2026-10-13T16:12:47.307605+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-244-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/188",
+      "fetched_at": "2026-10-13T16:12:47.307819+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-188-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/188",
+      "fetched_at": "2026-10-13T16:12:47.307955+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-188-body.json",
+      "items": 1
+    },
+    {
+      "kind": "issue-comments",
+      "url": "https://github.com/TechsioCZ/ontos/issues/179",
+      "fetched_at": "2026-10-13T16:12:47.308150+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-179-comments.json",
+      "items": 0
+    },
+    {
+      "kind": "issue-body",
+      "url": "https://github.com/TechsioCZ/ontos/issues/179",
+      "fetched_at": "2026-10-13T16:12:47.308359+00:00",
+      "path": "continuation-5/party-provider-current-sources/issue-179-body.json",
+      "items": 1
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "AGENTS.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/AGENTS.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 30,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "app/AGENTS.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__AGENTS.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 39,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "docs/README.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/docs__README.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 82,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "app/README.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__README.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 205,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "CONTEXT-MAP.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/CONTEXT-MAP.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 21,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/CONTEXT-MAP.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "docs/adr/0015-party-registry-owns-shared-identity.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0015-party-registry-owns-shared-identity.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 92,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0015-party-registry-owns-shared-identity.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/docs__adr__0018-party-registry-operational-boundaries.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 230,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__docs__architecture__PARTY_REGISTRY.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 535,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "app/docs/integrations/ares.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__docs__integrations__ares.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 181,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/integrations/ares.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/docs__contexts__ontos__CONTEXT.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 321,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md"
+    },
+    {
+      "kind": "authority-or-routing",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "snapshot": "continuation-5/party-provider-current-evidence/docs__contexts__commerce__CONTEXT.md.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 1215,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__integrations__ares__ares-subject.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 326,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/ares-lookup.read.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__ares-lookup.read.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 144,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/ares-lookup.read.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/party-registry-production-layers.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__party-registry-production-layers.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 68,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-registry-production-layers.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/ares-evidence.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__ares-evidence.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 89,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/ares-evidence.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/ares-application.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__ares-application.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 521,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/ares-application.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/party-registry-client.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__party-registry-client.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 154,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-registry-client.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/contact-point.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__contact-point.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 414,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/contact-point.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/shared/domain/identifier-contracts.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__shared__domain__identifier-contracts.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 99,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/identifier-contracts.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/action-gateway.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__action-gateway.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 915,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/action-gateway.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/ares-lookup-read-server.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__ares-lookup-read-server.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 40,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/ares-lookup-read-server.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__add-party-official-identifier.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 232,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__update-party-official-identifier.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 272,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__add-contact-point.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 177,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-contact-point.action.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/update-contact-point.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__update-contact-point.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 273,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/update-contact-point.action.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 594,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 1484,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-correction.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-correction.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 872,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-correction.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-detail-persistence.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-detail-persistence.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 88,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-detail-persistence.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 223,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__integrations__party-registry-retail-party-resolver.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 120,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__persistence__profile-persistence.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 3756,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/api/address-read-support.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__api__address-read-support.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 76,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/address-read-support.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__api__commerce-customer-context-production-layers.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 89,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/tests/unit/ares-subject.service.test.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__tests__unit__ares-subject.service.test.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 414,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/ares-subject.service.test.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/tests/unit/ares-application-policy.test.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__tests__unit__ares-application-policy.test.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 410,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/ares-application-policy.test.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__tests__unit__api-integration-ares-application.test.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 933,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__tests__unit__contact-point-contract.test.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 376,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/contact-point-contract.test.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/tests/unit/party-registry-retail-party-resolver.test.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__tests__unit__party-registry-retail-party-resolver.test.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 130,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/party-registry-retail-party-resolver.test.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/index.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__index.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 184,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/index.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/party-detail.read.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__party-detail.read.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 148,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-detail.read.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/api/party-contact-point-detail.read.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__api__party-contact-point-detail.read.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 80,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-contact-point-detail.read.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/party-command-server.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__party-command-server.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 245,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-server.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/api/party-command-registrations.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__api__party-command-registrations.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 55,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-registrations.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/actions/correct-party-fact.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__actions__correct-party-fact.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 105,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/correct-party-fact.action.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/profile-service-factory.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__profile-service-factory.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 105,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/profile-service-factory.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__party-registry__src__services__party-identity-persistence.service.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 906,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/actions/ensure-retail-customer-profile.action.ts",
+      "snapshot": "continuation-5/party-provider-current-evidence/app__verticals__commerce-customer-context__src__actions__ensure-retail-customer-profile.action.ts.txt",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "total_lines": 126,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/ensure-retail-customer-profile.action.ts"
+    }
+  ],
+  "tests": {
+    "executed": [],
+    "new_tests_or_poc": [],
+    "inspected_existing_only": [
+      "app/verticals/party-registry/tests/unit/ares-subject.service.test.ts",
+      "app/verticals/party-registry/tests/unit/ares-application-policy.test.ts",
+      "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+      "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+      "app/verticals/commerce-customer-context/tests/unit/party-registry-retail-party-resolver.test.ts"
+    ],
+    "reason_not_run": "Výslovný current task zákaz testů/PoC/services/install/config/DB/provider, mise/dependencies nejsou připravené. Výsledky PR checks jsou historická evidence autorů, ne vlastní běh."
+  },
+  "unresolved": [
+    {
+      "scope": "REGISTERED authority qualification",
+      "question": "Owner ve podporovaném manuálním tenant-authorized flow kontroluje explicit registry context, authoritative boolean/evidence ref; skutečný resolver registry authority či external attestation není live doložen. Nezaměňuji formální metadata za provider proof ani nedodanou authority za defect. Přesný scope jurisdictions mimo CZ/ARES a lifecycle matrix neuzavřen."
+    },
+    {
+      "scope": "Country conformance",
+      "question": "Prověřeno schema/normalization ADDRESS a national/international PHONE; nikoli correctness všech ISO country contexts/numbering plans. Žádný live address registry lookup."
+    },
+    {
+      "scope": "ARES observation→official-name meaning",
+      "question": "Actual field BUSINESS_NAME maps DISPLAY_NAME přes closed owner coordinator, ne separátní official-name Resource. Policy nevyžaduje ORGANIZATION pro name a address (ICO ano). Kompletní fact-semantic applicability matrix pro PERSON/UNRESOLVED a více REGISTERED contexts nebyla rozhodnuta jako nový nález; #213 explicitně dovoluje registered adresu také PERSON/UNRESOLVED."
+    },
+    {
+      "scope": "Runtime currentness and race",
+      "question": "Refresh je nově autorizovaný governed lookup, ale může sloužit úspěšnou cache až5min; to není nový live provider request guarantee. Mezi independent reads/Actions neověřeny all race/commit-indeterminate scénáře; přítomný CAS/claim locks a partial receipts nejsou vlastní runtime důkaz."
+    },
+    {
+      "scope": "CCC historical acceptance",
+      "question": "Ověřen Current postal stable-ref rejection a authenticated Retail ensure revision evidence; nikoli future Order/Invoice snapshots ani všechny Portal binding/permission reconciliation consumers. Tyto flows nejsou zde rozpracovány."
+    }
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "item": "ARES older GOLD four outcomes/unattended auto-enrichment vs current implementation",
+      "verdict": "superseded/in-cutline no finding",
+      "evidence": "Current PARTY_REGISTRY.md L481, ARES reference L154, PR387 body: šest outcomes, explicit user-confirmed standard commands. Neúplná interpretace starého issue body není nový defect."
+    },
+    {
+      "item": "Fresh refresh revive expired original confirmation",
+      "verdict": "no-new-finding",
+      "evidence": "app/verticals/party-registry/src/api/action-gateway.ts L463–476/L795–802; tests static L889–911."
+    },
+    {
+      "item": "ARES provider revision difference auto-corrects accepted historical identity",
+      "verdict": "no-new-finding",
+      "evidence": "Same nonnull revision + bounded historical provenance nominated exact assertion; route review-only. Distinct corrected owner Action required."
+    },
+    {
+      "item": "Repeated End with new key",
+      "verdict": "previously rejected; not reopened",
+      "evidence": "C4 prior candidate/norm conflict read; no new-key business idempotence assertion here."
+    },
+    {
+      "item": "Known canonical Party candidates",
+      "verdict": "exact dedup, no new finding",
+      "canonical_ids": [
+        "ONT-AUD-0017",
+        "ONT-AUD-0018",
+        "ONT-AUD-0019",
+        "ONT-AUD-0029"
+      ],
+      "evidence": "Exact prior findings loaded; provider currentness and claim replacement/guest/replay issues excluded from new findings."
+    },
+    {
+      "item": "Disabled Merge, unsupported external provider/unavailable authorities",
+      "verdict": "deferred boundary, not absence defect",
+      "evidence": "Accepted ADR18/current doc disable production Merge and define provider facts/approval cutline. No configuration/provider/service calls performed."
+    }
+  ],
+  "history_and_remediation": [
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/387",
+      "state": "closed",
+      "merged_at": "2026-09-05T16:29:50Z",
+      "merge_commit_sha": "9adca84ebd50ef599a8343b2b3d150e430a22e69",
+      "bounded_verdict": "Six amended ARES outcomes, confirmed-only application, review-only suspicion a separate Correction deklarované v PR; ověřeny aktivní code ends, ne pouze closed status."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/313",
+      "state": "closed",
+      "merged_at": "2026-09-05T16:29:51Z",
+      "merge_commit_sha": "b282124379e406d9fa5cf22ae282daeafea2a383",
+      "bounded_verdict": "Documentation-only boundary fix, nikoli tvrzení runtime capability."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/865",
+      "state": "closed",
+      "merged_at": "2026-10-12T18:35:04Z",
+      "merge_commit_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "bounded_verdict": "Current pinned merge; matching verified upgrade a alias/type-correction SQL repair jsou přítomné. Není ARES freshness/config/correction-application remediation a nepřepisuje dedup0017/18/19/29."
+    }
+  ],
+  "search_scope": {
+    "prior_artifacts": [
+      "continuation-5/prior-delivery/findings.json",
+      "continuation-5/prior-delivery/coverage.json",
+      "continuation-5/prior-delivery/remaining-coverage.json",
+      "continuation-4/party-assertion-time.json",
+      "continuation-3/party-secondary.json"
+    ],
+    "concrete_tree_relations": {
+      "179": [
+        185,
+        183,
+        180,
+        190,
+        188,
+        182,
+        186,
+        184,
+        187,
+        181,
+        189
+      ],
+      "188": [
+        244
+      ],
+      "244": [
+        246,
+        245
+      ],
+      "182": [
+        208,
+        206,
+        207,
+        209
+      ],
+      "181": [
+        200,
+        201,
+        199,
+        202
+      ],
+      "187": [
+        242,
+        243
+      ]
+    },
+    "tree_basis": "Existing REST sub_issues tree-N.json; list counts are actual children, body crossrefs not reclassified as children.",
+    "fresh_issue_scope": [
+      213,
+      212,
+      200,
+      181,
+      343,
+      260,
+      256,
+      255,
+      243,
+      242,
+      211,
+      210,
+      207,
+      206,
+      182,
+      246,
+      245,
+      244,
+      188,
+      179
+    ],
+    "fresh_pr_scope": [
+      313,
+      387,
+      865
+    ],
+    "code_scope": [
+      "app/verticals/party-registry/src/integrations/ares/ares-subject.service.ts",
+      "app/verticals/party-registry/src/api/ares-lookup.read.ts",
+      "app/verticals/party-registry/api/party-registry-production-layers.ts",
+      "app/verticals/party-registry/shared/domain/ares-evidence.ts",
+      "app/verticals/party-registry/shared/domain/ares-application.ts",
+      "app/verticals/party-registry/src/api/party-registry-client.ts",
+      "app/verticals/party-registry/shared/domain/contact-point.ts",
+      "app/verticals/party-registry/shared/domain/identifier-contracts.ts",
+      "app/verticals/party-registry/src/api/action-gateway.ts",
+      "app/verticals/party-registry/api/ares-lookup-read-server.ts",
+      "app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts",
+      "app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts",
+      "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+      "app/verticals/party-registry/src/actions/update-contact-point.action.ts",
+      "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+      "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+      "app/verticals/party-registry/src/services/party-correction.service.ts",
+      "app/verticals/party-registry/src/services/party-detail-persistence.service.ts",
+      "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+      "app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts",
+      "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "app/verticals/commerce-customer-context/src/api/address-read-support.ts",
+      "app/verticals/commerce-customer-context/api/commerce-customer-context-production-layers.ts",
+      "app/verticals/party-registry/tests/unit/ares-subject.service.test.ts",
+      "app/verticals/party-registry/tests/unit/ares-application-policy.test.ts",
+      "app/verticals/party-registry/tests/unit/api-integration-ares-application.test.ts",
+      "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+      "app/verticals/commerce-customer-context/tests/unit/party-registry-retail-party-resolver.test.ts",
+      "app/verticals/party-registry/api/index.ts",
+      "app/verticals/party-registry/src/api/party-detail.read.ts",
+      "app/verticals/party-registry/src/api/party-contact-point-detail.read.ts",
+      "app/verticals/party-registry/api/party-command-server.ts",
+      "app/verticals/party-registry/api/party-command-registrations.ts",
+      "app/verticals/party-registry/src/actions/correct-party-fact.action.ts",
+      "app/verticals/commerce-customer-context/src/profile-service-factory.ts",
+      "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+      "app/verticals/commerce-customer-context/src/actions/ensure-retail-customer-profile.action.ts"
+    ],
+    "provider_consumer_both_ends": "Viz8coverage exact evidence/factories/auth gates; žádný generic whole-domain count.",
+    "roadmap_sequence_authority": "issue253 comment5661414584 superseduje pouze pořadí; použit existující snapshot, žádná future PARK elaborace."
+  },
+  "assumptions_and_constants": {
+    "assumptions": [
+      "Audit actual code na exact pinned SHA, bez runtime deployment/activation závěrů.",
+      "Authorized tenant manage_party_identity/manual confirmation je supported business flow; volající provenance metadata není samo provider attestace."
+    ],
+    "changed_constants": [],
+    "observed_constants": {
+      "ARES_REQUEST_TIMEOUT": "3 seconds",
+      "ARES_SUCCESS_CACHE_TTL": "5 minutes",
+      "ARES_CACHE_CAPACITY": 256,
+      "ARES_MAX_CONCURRENCY": 4,
+      "ARES_RETRIES": 2,
+      "ARES_APPLY_MAX_AGE_MS": 300000
+    }
+  },
+  "safety": {
+    "product_files_modified": false,
+    "github_mutations": false,
+    "provider_calls": false,
+    "env_reads": false,
+    "tests_services_installs_or_db": false,
+    "raw_fetch_directory": "/tmp/ontos-party-provider-2ia4yctp",
+    "only_output_directory": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-5"
+  }
+}

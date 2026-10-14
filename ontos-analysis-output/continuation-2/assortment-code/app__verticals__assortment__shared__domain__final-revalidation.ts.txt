@@ -1,0 +1,323 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/final-revalidation.ts
+1: import { DateTime, Effect, Result, Schema } from 'effect';
+2: 
+3: import {
+4:   AssortmentDependencyFailureError,
+5:   AssortmentGovernedDecisionSchema,
+6:   AssortmentRetryExhaustedError,
+7: } from './decision-contracts.ts';
+8: import type {
+9:   AssortmentDecisionEvidence,
+10:   AssortmentEvidenceReference,
+11:   AssortmentFactCurrentnessEvidence,
+12:   AssortmentGovernedDecision,
+13:   AssortmentRevisionReference,
+14:   AssortmentSetCompletenessEvidence,
+15: } from './decision-contracts.ts';
+16: import {
+17:   AssortmentFactCurrentnessRequestSchema,
+18:   AssortmentSetCompletenessRequestSchema,
+19:   AssortmentSetCompositionRequestSchema,
+20:   AssortmentSetCompositionResolutionSchema,
+21: } from './ports/owner-evidence.ts';
+22: import type {
+23:   AssortmentFactCurrentnessRequest,
+24:   AssortmentFactCurrentnessResult,
+25:   AssortmentOwnerFailure,
+26:   AssortmentOwnerEvidencePort,
+27:   AssortmentSetCompletenessRequest,
+28:   AssortmentSetCompletenessResult,
+29: } from './ports/owner-evidence.ts';
+30: 
+31: const PositiveAttemptsSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+32: 
+33: export const AssortmentRevalidationAttemptSchema = Schema.Struct({
+34:   compositionRequest: Schema.optionalKey(AssortmentSetCompositionRequestSchema),
+35:   compositionResolution: Schema.optionalKey(AssortmentSetCompositionResolutionSchema),
+36:   decision: AssortmentGovernedDecisionSchema,
+37:   factRequests: Schema.Array(AssortmentFactCurrentnessRequestSchema),
+38:   setRequests: Schema.Array(AssortmentSetCompletenessRequestSchema),
+39: });
+40: export type AssortmentRevalidationAttempt = typeof AssortmentRevalidationAttemptSchema.Type;
+41: 
+42: const AssortmentFinalRevalidationPublishedSchema = Schema.Struct({
+43:   attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+44:   decision: AssortmentGovernedDecisionSchema,
+45:   kind: Schema.Literal('PUBLISHED'),
+46: });
+47: 
+48: const AssortmentFinalRevalidationIndeterminateSchema = Schema.Struct({
+49:   attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+50:   decision: AssortmentGovernedDecisionSchema,
+51:   kind: Schema.Literal('INDETERMINATE'),
+52: });
+53: 
+54: export const AssortmentFinalRevalidationResultSchema = Schema.Union([
+55:   AssortmentFinalRevalidationPublishedSchema,
+56:   AssortmentFinalRevalidationIndeterminateSchema,
+57: ]);
+58: export type AssortmentFinalRevalidationResult = typeof AssortmentFinalRevalidationResultSchema.Type;
+59: 
+60: export interface AssortmentFinalRevalidationOptions {
+61:   readonly buildAttempt: (
+62:     attemptNumber: number,
+63:   ) => Effect.Effect<AssortmentRevalidationAttempt, AssortmentOwnerFailure>;
+64:   readonly maxAttempts: typeof PositiveAttemptsSchema.Type;
+65:   readonly ownerEvidence: Pick<
+66:     AssortmentOwnerEvidencePort,
+67:     'resolveSetComposition' | 'verifyFactCurrentness' | 'verifySetCompleteness'
+68:   >;
+69: }
+70: 
+71: export interface AssortmentFinalRevalidationConstituentOptions extends AssortmentFinalRevalidationOptions {
+72:   readonly key: string;
+73: }
+74: 
+75: export interface AssortmentFinalRevalidationConstituentResult {
+76:   readonly key: string;
+77:   readonly result: AssortmentFinalRevalidationResult;
+78: }
+79: 
+80: type Verification =
+81:   | { readonly kind: 'STABLE' }
+82:   | { readonly kind: 'CHANGED' }
+83:   | {
+84:       readonly failure: Extract<AssortmentOwnerFailure, { readonly _tag: 'AssortmentDependencyFailureError' }>;
+85:       readonly kind: 'DEPENDENCY_FAILURE';
+86:     };
+87: 
+88: const refEquals = (
+89:   left: {
+90:     readonly moduleId: string;
+91:     readonly resourceId: string;
+92:     readonly resourceType: string;
+93:     readonly tenantId: string;
+94:   },
+95:   right: {
+96:     readonly moduleId: string;
+97:     readonly resourceId: string;
+98:     readonly resourceType: string;
+99:     readonly tenantId: string;
+100:   },
+101: ): boolean =>
+102:   left.moduleId === right.moduleId &&
+103:   left.resourceId === right.resourceId &&
+104:   left.resourceType === right.resourceType &&
+105:   left.tenantId === right.tenantId;
+106: 
+107: const revisionEquals = (left: AssortmentRevisionReference, right: AssortmentRevisionReference): boolean =>
+108:   left.ownerModuleId === right.ownerModuleId &&
+109:   left.revision === right.revision &&
+110:   refEquals(left.sourceRef, right.sourceRef);
+111: 
+112: const proofEquals = (left: AssortmentEvidenceReference, right: AssortmentEvidenceReference): boolean => {
+113:   if (left.ownerModuleId !== right.ownerModuleId || !refEquals(left.evidenceRef, right.evidenceRef)) {
+114:     return false;
+115:   }
+116:   if ((left.sourceRevision === undefined) !== (right.sourceRevision === undefined)) {
+117:     return false;
+118:   }
+119:   if (left.sourceRevision === undefined || right.sourceRevision === undefined) {
+120:     return true;
+121:   }
+122:   return revisionEquals(left.sourceRevision, right.sourceRevision);
+123: };
+124: 
+125: const factEvidenceEquals = (
+126:   request: AssortmentFactCurrentnessRequest,
+127:   expected: AssortmentFactCurrentnessEvidence,
+128:   actual: AssortmentFactCurrentnessResult,
+129: ): boolean =>
+130:   DateTime.toEpochMillis(actual.observedAt) === DateTime.toEpochMillis(request.observedAt) &&
+131:   actual.evidence.state === 'CURRENT' &&
+132:   expected.state === 'CURRENT' &&
+133:   refEquals(actual.evidence.factRef, request.factRef) &&
+134:   refEquals(expected.factRef, request.factRef) &&
+135:   proofEquals(actual.evidence.proof, expected.proof);
+136: 
+137: const setEvidenceEquals = (
+138:   request: AssortmentSetCompletenessRequest,
+139:   expected: AssortmentSetCompletenessEvidence,
+140:   actual: AssortmentSetCompletenessResult,
+141: ): boolean =>
+142:   expected.state === 'COMPLETE' &&
+143:   actual.evidence.state === 'COMPLETE' &&
+144:   expected.predicate === request.predicate &&
+145:   expected.scope === request.scope &&
+146:   actual.evidence.predicate === request.predicate &&
+147:   actual.evidence.scope === request.scope &&
+148:   proofEquals(actual.evidence.proof, expected.proof);
+149: 
+150: const decisionEvidence = (decision: AssortmentGovernedDecision): AssortmentDecisionEvidence | undefined =>
+151:   decision.evidence;
+152: 
+153: const changed = (): Verification => ({ kind: 'CHANGED' });
+154: const stable = (): Verification => ({ kind: 'STABLE' });
+155: 
+156: const verifyAttempt = Effect.fn('FinalRevalidation.verifyAttempt')(function* verifyAttempt(
+157:   attempt: AssortmentRevalidationAttempt,
+158:   ownerEvidence: AssortmentFinalRevalidationOptions['ownerEvidence'],
+159: ) {
+160:   if (attempt.decision.outcome === 'INDETERMINATE') {
+161:     return stable();
+162:   }
+163:   const evidence = decisionEvidence(attempt.decision);
+164:   if (evidence === undefined) {
+165:     return changed();
+166:   }
+167:   if (evidence.factCurrentness.length !== attempt.factRequests.length) {
+168:     return changed();
+169:   }
+170:   const factVerifications = yield* Effect.forEach(
+171:     attempt.factRequests,
+172:     (request, index) => {
+173:       const previousMatches = attempt.factRequests
+174:         .slice(0, index)
+175:         .filter((previous) => refEquals(previous.factRef, request.factRef)).length;
+176:       const expected = evidence.factCurrentness.filter((item) => refEquals(item.factRef, request.factRef))[
+177:         previousMatches
+178:       ];
+179:       if (expected === undefined) {
+180:         return Effect.succeed<Verification>(changed());
+181:       }
+182:       return Effect.result(ownerEvidence.verifyFactCurrentness(request)).pipe(
+183:         Effect.map((result) => {
+184:           if (Result.isFailure(result)) {
+185:             return { failure: result.failure, kind: 'DEPENDENCY_FAILURE' as const };
+186:           }
+187:           return factEvidenceEquals(request, expected, result.success) ? stable() : changed();
+188:         }),
+189:       );
+190:     },
+191:     { concurrency: 1 },
+192:   );
+193:   const factDependency = factVerifications.find((verification) => verification.kind === 'DEPENDENCY_FAILURE');
+194:   if (factDependency?.kind === 'DEPENDENCY_FAILURE') {
+195:     return factDependency;
+196:   }
+197:   if (factVerifications.some((verification) => verification.kind === 'CHANGED')) {
+198:     return changed();
+199:   }
+200:   if (evidence.setCompleteness.length !== attempt.setRequests.length) {
+201:     return changed();
+202:   }
+203:   const setVerifications = yield* Effect.forEach(
+204:     attempt.setRequests,
+205:     (request, index) => {
+206:       const previousMatches = attempt.setRequests
+207:         .slice(0, index)
+208:         .filter((previous) => previous.predicate === request.predicate && previous.scope === request.scope).length;
+209:       const expected = evidence.setCompleteness.filter(
+210:         (item) => item.predicate === request.predicate && item.scope === request.scope,
+211:       )[previousMatches];
+212:       if (expected === undefined) {
+213:         return Effect.succeed<Verification>(changed());
+214:       }
+215:       return Effect.result(ownerEvidence.verifySetCompleteness(request)).pipe(
+216:         Effect.map((result) => {
+217:           if (Result.isFailure(result)) {
+218:             return { failure: result.failure, kind: 'DEPENDENCY_FAILURE' as const };
+219:           }
+220:           return setEvidenceEquals(request, expected, result.success) ? stable() : changed();
+221:         }),
+222:       );
+223:     },
+224:     { concurrency: 1 },
+225:   );
+226:   const setDependency = setVerifications.find((verification) => verification.kind === 'DEPENDENCY_FAILURE');
+227:   if (setDependency?.kind === 'DEPENDENCY_FAILURE') {
+228:     return setDependency;
+229:   }
+230:   if (setVerifications.some((verification) => verification.kind === 'CHANGED')) {
+231:     return changed();
+232:   }
+233:   if (attempt.compositionRequest !== undefined) {
+234:     if (attempt.compositionResolution === undefined) {
+235:       return changed();
+236:     }
+237:     const result = yield* Effect.result(ownerEvidence.resolveSetComposition(attempt.compositionRequest));
+238:     if (Result.isFailure(result)) {
+239:       return { failure: result.failure, kind: 'DEPENDENCY_FAILURE' };
+240:     }
+241:     if (
+242:       !Schema.toEquivalence(AssortmentSetCompositionResolutionSchema)(attempt.compositionResolution, result.success)
+243:     ) {
+244:       return changed();
+245:     }
+246:   }
+247:   return stable();
+248: });
+249: 
+250: const dependencyResult = (
+251:   attempts: number,
+252:   failure: Extract<AssortmentOwnerFailure, { readonly _tag: 'AssortmentDependencyFailureError' }>,
+253: ): AssortmentFinalRevalidationResult => ({
+254:   attempts,
+255:   decision: { failure, outcome: 'INDETERMINATE' },
+256:   kind: 'INDETERMINATE',
+257: });
+258: 
+259: const exhaustedResult = (attempts: number, maxAttempts: number): AssortmentFinalRevalidationResult => ({
+260:   attempts,
+261:   decision: {
+262:     failure: new AssortmentRetryExhaustedError({
+263:       attempts,
+264:       code: 'RETRY_EXHAUSTED',
+265:       maxAttempts,
+266:       safeReasonCode: 'RETRY_EXHAUSTED',
+267:     }),
+268:     outcome: 'INDETERMINATE',
+269:   },
+270:   kind: 'INDETERMINATE',
+271: });
+272: 
+273: /** Revalidate one immutable attempt; a changed proof discards it before rebuilding. */
+274: export const revalidateAssortmentAttempt = Effect.fn('FinalRevalidation.revalidateAssortmentAttempt')(
+275:   function* revalidateAssortmentAttempt(options: AssortmentFinalRevalidationOptions) {
+276:     const maxAttempts = yield* Schema.decodeEffect(PositiveAttemptsSchema)(options.maxAttempts);
+277:     const runAttempt: (attemptNumber: number) => Effect.Effect<AssortmentFinalRevalidationResult> = Effect.fn(
+278:       'FinalRevalidation.runAttempt',
+279:     )(function* executeAttempt(attemptNumber: number) {
+280:       const built = yield* Effect.result(options.buildAttempt(attemptNumber));
+281:       if (Result.isFailure(built)) {
+282:         if (!Schema.is(AssortmentDependencyFailureError)(built.failure)) {
+283:           return exhaustedResult(attemptNumber, maxAttempts);
+284:         }
+285:         return dependencyResult(attemptNumber, built.failure);
+286:       }
+287:       if (!Schema.is(AssortmentRevalidationAttemptSchema)(built.success)) {
+288:         return exhaustedResult(attemptNumber, maxAttempts);
+289:       }
+290:       const verification = yield* verifyAttempt(built.success, options.ownerEvidence);
+291:       if (verification.kind === 'DEPENDENCY_FAILURE') {
+292:         return dependencyResult(attemptNumber, verification.failure);
+293:       }
+294:       if (verification.kind === 'STABLE') {
+295:         return { attempts: attemptNumber, decision: built.success.decision, kind: 'PUBLISHED' };
+296:       }
+297:       if (attemptNumber === maxAttempts) {
+298:         return exhaustedResult(attemptNumber, maxAttempts);
+299:       }
+300:       return yield* runAttempt(attemptNumber + 1);
+301:     });
+302:     return yield* runAttempt(1);
+303:   },
+304: );
+305: 
+306: /** Revalidate Set constituents independently, preserving each constituent's complete attempt boundary. */
+307: export const revalidateAssortmentConstituents = Effect.fn('FinalRevalidation.revalidateAssortmentConstituents')(
+308:   function* revalidateAssortmentConstituents(constituents: readonly AssortmentFinalRevalidationConstituentOptions[]) {
+309:     return yield* Effect.forEach(
+310:       constituents,
+311:       (constituent) =>
+312:         revalidateAssortmentAttempt(constituent).pipe(
+313:           Effect.map((result): AssortmentFinalRevalidationConstituentResult => ({
+314:             key: constituent.key,
+315:             result,
+316:           })),
+317:         ),
+318:       { concurrency: 1 },
+319:     );
+320:   },
+321: );

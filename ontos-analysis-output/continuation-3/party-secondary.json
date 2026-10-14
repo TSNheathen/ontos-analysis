@@ -1,0 +1,1278 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "created_at": "2026-10-13T13:30:01.095173+00:00",
+  "package": "party-secondary",
+  "status": "bounded audit uzavřen",
+  "findings": [
+    {
+      "candidate_id": "PARTY-SECONDARY-ADDRESS-END-01",
+      "title": "CCC odmítá Current Party-backed adresu už při naplánování budoucího End",
+      "summary": "Party Registry při future End vrací postal Contact Point jako ACTIVE a current až do exclusive validTo. Commerce Customer Context přidává požadavek validTo===null, takže již v platném před-end okně odmítne tento source v Add/Update Saved Address a vrátí not_found při řešení Invoice Recipient/Delivery Destination.",
+      "type": "provider–consumer nesoulad; implementace vs Current/Effective Period",
+      "domains": [
+        "Party Registry",
+        "Commerce Customer Context"
+      ],
+      "issues": [
+        179,
+        182,
+        208,
+        212,
+        260,
+        287,
+        288,
+        343
+      ],
+      "flow": "EndContactPoint(future effectiveEnd) → governed PartyContactPointDetail → CCC Party-backed source validation / postal resolver → address purchase reads",
+      "scope": "Implementovaný future whole Contact Point End a veřejný postal source consumer. Nejde o deferred Merge aktivaci. Doložený přímý source kontakt, úplná postal adresa s platným purpose; bez alias kolize.",
+      "history": "#208 určuje ukončení current používání podle effective end; #260 ponechává canonical postal lifecycle u Party Registry; #343 požaduje Current source a validity windows. Aktuální owner implementace i existující static test výslovně udržují current při future End. PR #865 byl merged do přesného audited SHA, opravuje identifier/matching/onboarding/type-relationship integrity; neurčuje nový požadavek open-ended-only postal sources. Fresh rozhodující issue comments jsou prázdné; v načtených bodies/comments a PR nebyla nalezena supersession na open-ended-only contract.",
+      "conflicting_assertions": [
+        "Provider: future effectiveEnd → isFutureEnd=true, state=ACTIVE; current iff validFrom≤now<validTo a platný ADDRESS purpose.",
+        "Consumer: contactPoint.current && state===ACTIVE && validTo===null; platný nenulový future validTo vždy zamítne.",
+        "#260/#343: current postal content a jeho validity vlastní provider, consumer řeší eligibility konkrétní purchase; samotná konečnost validTo není ukončením před boundary."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "isCurrentAt / isPurposeCurrentAt",
+          "lines": "181-191",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L181-L191",
+          "quote": "const isCurrentAt = (row: PartyContactPointRecord, now: Date): boolean =>\n  row.state === 'ACTIVE' &&\n  row.isCurrent &&\n  toEpochMillis(row.validFrom) <= toEpochMillis(now) &&\n  (row.validTo === null || toEpochMillis(row.validTo) > toEpochMillis(now));\n\nconst isPurposeCurrentAt = (row: PurposeRecord, now: Date): boolean =>\n  row.state === 'ACTIVE' &&\n  row.isCurrent &&\n  toEpochMillis(row.validFrom) <= toEpochMillis(now) &&\n  (row.validTo === null || toEpochMillis(row.validTo) > toEpochMillis(now));",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "contactPointDto current",
+          "lines": "261-288",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L261-L288",
+          "quote": "const contactPointDto = Effect.fn('PartyContactPointPersistenceService.contactPointDto')(\n  function* makeContactPointDto(input: {\n    readonly now: Date;\n    readonly purposes: readonly PurposeRecord[];\n    readonly row: PartyContactPointRecord;\n  }) {\n    const { now, purposes, row } = input;\n    const currentPurposes = purposes.filter((purpose) => isPurposeCurrentAt(purpose, now));\n    const purposeDtos = yield* Effect.forEach(purposes, (purpose) => purposeDto(purpose, now), {\n      concurrency: 1,\n    });\n    const value = contactPointValueDto(row, purposeDtos);\n    return {\n      contactPointRef: contactPointRef(row.tenantId, row.contactPointId),\n      current: isCurrentAt(row, now) && (row.contactPointType !== 'ADDRESS' || currentPurposes.length > 0),\n      end: yield* endDto(row),\n      partyRef: partyRef(row.tenantId, row.partyId),\n      privacyClassification: row.privacyClassification as 'BUSINESS_SENSITIVE' | 'PERSONAL' | 'PUBLIC',\n      provenance: yield* provenanceDto(row, row.additionalEvidenceRefs),\n      recordedAt: instantFromDate(row.recordedAt),\n      revision: row.revision,\n      state: row.state as 'ACTIVE' | 'DISPUTED' | 'ENDED' | 'RETRACTED' | 'SUPERSEDED',\n      storedPartyRef: partyRef(row.tenantId, row.partyId),\n      validFrom: instantFromDate(row.validFrom),\n      validTo: row.validTo === null ? null : instantFromDate(row.validTo),\n      value,\n      verification: verificationDto(row),\n    } satisfies PartyContactPoint;",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "future end classification",
+          "lines": "1199-1217",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L1199-L1217",
+          "quote": "    const effectiveEnd = instantAsDate(command.effectiveEnd);\n    if (toEpochMillis(effectiveEnd) < toEpochMillis(row.validFrom)) {\n      return yield* new PartyContactPointInvalid({\n        code: 'party_contact_point_invalid',\n        reason: 'The effective end cannot precede the Contact Point effective start',\n      });\n    }\n    const now = yield* DateTime.nowAsDate;\n    const effectiveEndMillis = toEpochMillis(effectiveEnd);\n    const nowMillis = toEpochMillis(now);\n    const isFutureEnd = effectiveEndMillis > nowMillis;\n    const endAudit = {\n      endEvidenceRefs: command.provenance.evidenceReference === undefined ? [] : [command.provenance.evidenceReference],\n      endProvenanceMethod: command.provenance.method,\n      endProvenanceSource: command.provenance.source,\n      endReason: command.reason,\n      endedByActionInvocationId: command.acceptedByActionInvocationId,\n      endedByPrincipalId: command.acceptedByPrincipalId,\n      endedRecordedAt: now,",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "endWholeContactPoint future state",
+          "lines": "1331-1373",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L1331-L1373",
+          "quote": "        WHOLE_CONTACT_POINT: Effect.fn('PartyContactPointPersistenceService.endWholeContactPoint')(\n          function* endWholeContactPoint() {\n            if ((row.validTo === null ? undefined : toEpochMillis(row.validTo)) === effectiveEndMillis) {\n              if (hasExactEndSemantics(row, command)) {\n                return {\n                  changed: false,\n                  contactPoint: yield* loadDto(transaction, row, now, aliases),\n                };\n              }\n              return yield* new PartyContactPointCorrectionRequired({\n                code: 'party_contact_point_correction_required',\n                reason: 'The Contact Point has different end evidence at this effective boundary',\n              });\n            }\n            if (row.validTo !== null) {\n              return yield* new PartyContactPointCorrectionRequired({\n                code: 'party_contact_point_correction_required',\n                reason: 'Changing a planned Contact Point end requires correction semantics',\n              });\n            }\n            if (!row.isCurrent) {\n              return yield* new PartyContactPointLifecycleConflict({\n                code: 'party_contact_point_lifecycle_conflict',\n                reason: 'The Contact Point was already ended at a different effective time',\n              });\n            }\n            yield* transaction\n              .update(partyContactPoints)\n              .set({\n                ...endAudit,\n                isCurrent: isFutureEnd,\n                preferred: isFutureEnd ? row.preferred : false,\n                revision: row.revision + 1,\n                state: isFutureEnd ? 'ACTIVE' : 'ENDED',\n                validTo: effectiveEnd,\n              })\n              .where(\n                and(\n                  eq(partyContactPoints.tenantId, scope.tenantId),\n                  eq(partyContactPoints.contactPointId, row.contactPointId),\n                ),\n              )\n              .pipe(Effect.mapError(unavailable));",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/party-contact-point-detail.read.ts",
+          "symbol": "public detail read",
+          "lines": "50-79",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-contact-point-detail.read.ts#L50-L79",
+          "quote": "  (input, context: ReadHandlerContext<Services>) =>\n    context.services.find(input.contactPointRef.resourceId).pipe(\n      Effect.mapError((cause) =>\n        Object.assign(\n          new ReadHandlerUnavailable({\n            code: 'read_handler_unavailable',\n            reason: 'Party Contact Point persistence is temporarily unavailable',\n          }),\n          { cause },\n        ),\n      ),\n      Effect.flatMap((contactPoint) =>\n        Option.isNone(contactPoint)\n          ? Effect.fail(\n              new ReadHandlerNotFound({\n                code: 'read_handler_not_found',\n                reason: 'The requested Party Contact Point does not exist',\n              }),\n            )\n          : Effect.succeed({\n              evidence: { resultCount: 1 },\n              result: contactPoint.value,\n            }),\n      ),\n    ),\n  (transaction, scope) =>\n    Effect.succeed({\n      find: (contactPointId: string) => findPartyContactPointRecord(transaction, scope, contactPointId),\n    }),\n  () => ({ kind: 'tenant', permission: 'read_party_identity' }),",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__api__party-contact-point-detail.read.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+          "symbol": "isCurrentPostalContactPoint / postalSourceFailure",
+          "lines": "102-117",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts#L102-L117",
+          "quote": "const isCurrentPostalContactPoint = (contactPoint: PartyContactPointDetailResponse): boolean =>\n  contactPoint.current &&\n  contactPoint.state === 'ACTIVE' &&\n  contactPoint.validTo === null &&\n  contactPoint.value.type === 'ADDRESS';\n\nconst postalSourceFailure = (\n  origin: PartyBackedAddressOrigin,\n  contactPoint: PartyContactPointDetailResponse,\n): AddressBookDomainError | undefined => {\n  if (!isCurrentPostalContactPoint(contactPoint)) {\n    return invalid('The Party-backed address source is not a Current postal address');\n  }\n  return contactPoint.revision === origin.sourceRevision\n    ? undefined\n    : invalid('The Party-backed address source revision is stale');",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+          "symbol": "resolver Current source",
+          "lines": "168-195",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts#L168-L195",
+          "quote": "const hasResolvablePartyIdentity = (\n  origin: PartyBackedAddressOrigin,\n  contactPoint: PartyContactPointDetailResponse,\n): boolean =>\n  contactPoint.partyRef.tenantId === origin.partyRef.tenantId &&\n  contactPoint.storedPartyRef.tenantId === origin.partyRef.tenantId &&\n  (contactPoint.partyRef.resourceId === origin.partyRef.resourceId ||\n    contactPoint.storedPartyRef.resourceId === origin.partyRef.resourceId);\n\nconst resolvePartyBackedPostalAddress = (\n  origin: PartyBackedAddressOrigin,\n  contactPoint: PartyContactPointDetailResponse,\n): AddressLookup<ResolvedSavedPostalAddress> => {\n  const postalAddress = postalAddressFromContactPoint(contactPoint);\n  if (\n    !hasSameSourceIdentity(contactPoint.contactPointRef, origin.contactPointRef) ||\n    !hasResolvablePartyIdentity(origin, contactPoint) ||\n    !isCurrentPostalContactPoint(contactPoint) ||\n    postalAddress === undefined\n  ) {\n    return notFound<ResolvedSavedPostalAddress>();\n  }\n  return found({\n    currentContactPointRef: contactPoint.contactPointRef,\n    currentPartyRef: contactPoint.partyRef,\n    currentSourceRevision: contactPoint.revision,\n    kind: 'PARTY_BACKED' as const,\n    postalAddress,",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+          "symbol": "partyBackedPostalAddressResolver",
+          "lines": "206-223",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/integrations/party-address-source.ts#L206-L223",
+          "quote": "export const partyBackedPostalAddressResolver =\n  (requestCorrelation: string, execute: PartyContactPointDetailExecutor = executePartyContactPointDetail) =>\n  (address: SavedAddress): Effect.Effect<AddressLookup<ResolvedSavedPostalAddress>, AddressBookUnavailable> => {\n    if (address.origin.kind === 'COMMERCE_ONLY') {\n      return Effect.succeed(\n        found({\n          kind: 'COMMERCE_ONLY' as const,\n          postalAddress: address.origin.postalAddress,\n        }),\n      );\n    }\n    const { origin } = address;\n    return execute({ contactPointRef: origin.contactPointRef }, requestCorrelation).pipe(\n      Effect.map((contactPoint) => resolvePartyBackedPostalAddress(origin, contactPoint)),\n      // oxlint-disable-next-line promise/prefer-await-to-then -- Effect's typed catch combinator is not Promise chaining.\n      Effect.catch(resolverFailure),\n    );\n  };",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/api/address-read-support.ts",
+          "symbol": "invoice/delivery provider composition",
+          "lines": "17-49",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/address-read-support.ts#L17-L49",
+          "quote": "const partyAddressResolutionPorts: AddressExternalResolutionPortsFactory = (scope) => ({\n  resolvePartyPostalAddress: partyBackedPostalAddressResolver(scope.correlationId),\n});\n\nconst makeDeliveryDestinationReadServiceFactory =\n  (\n    externalForScope: AddressExternalResolutionPortsFactory = partyAddressResolutionPorts,\n  ): ReadServiceFactory<DeliveryDestinationReadServices> =>\n  (transaction, scope) =>\n    Effect.succeed(\n      deliveryDestinationPortsForTransaction(\n        transaction,\n        scope,\n        composeAddressExternalResolutionPorts(externalForScope(scope)),\n      ),\n    );\n\nexport const deliveryDestinationReadServiceFactory = makeDeliveryDestinationReadServiceFactory();\n\nconst makeInvoiceRecipientReadServiceFactory =\n  (\n    externalForScope: AddressExternalResolutionPortsFactory = partyAddressResolutionPorts,\n  ): ReadServiceFactory<InvoiceRecipientReadServices> =>\n  (transaction, scope) =>\n    Effect.succeed(\n      invoiceRecipientPortsForTransaction(\n        transaction,\n        scope,\n        composeAddressExternalResolutionPorts(externalForScope(scope)),\n      ),\n    );\n\nexport const invoiceRecipientReadServiceFactory = makeInvoiceRecipientReadServiceFactory();",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__api__address-read-support.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/actions/add-saved-address.action.ts",
+          "symbol": "production validator wiring",
+          "lines": "115-124",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/add-saved-address.action.ts#L115-L124",
+          "quote": "  handle,\n  (transaction, scope) =>\n    Effect.succeed<Services>(\n      addressActionPersistenceForTransaction(\n        transaction,\n        scope,\n        partyBackedAddressSourceValidator(scope.correlationId),\n      ),\n    ),\n);",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__actions__add-saved-address.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/commerce-customer-context/src/actions/update-saved-address.action.ts",
+          "symbol": "production validator wiring",
+          "lines": "119-127",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/update-saved-address.action.ts#L119-L127",
+          "quote": "  handle,\n  (transaction, scope) =>\n    Effect.succeed<Services>(\n      addressActionPersistenceForTransaction(\n        transaction,\n        scope,\n        partyBackedAddressSourceValidator(scope.correlationId),\n      ),\n    ),",
+          "source_snapshot": "continuation-3/party-code/app__verticals__commerce-customer-context__src__actions__update-saved-address.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts",
+          "symbol": "existing future-End test static only",
+          "lines": "220-244",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts#L220-L244",
+          "quote": "it.effect('stores future end provenance while keeping the contact current until the boundary', () =>\n  Effect.gen(function* contactPointScenario() {\n    yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe('2026-09-03T12:00:00.000Z')));\n    const effectiveEnd = '2099-01-01T00:00:00.000Z';\n    const updated = contactRow({\n      endEvidenceRefs: ['evidence:contact-end:1'],\n      endProvenanceMethod: 'MANUAL_CONFIRMATION',\n      endProvenanceSource: 'USER_ASSERTION',\n      endReason: 'Party retired this mailbox',\n      endedByActionInvocationId: actionInvocationId,\n      endedByPrincipalId: principalId,\n      endedRecordedAt: instantAsDate('2026-09-03T00:00:00.000Z'),\n      revision: 2,\n      validTo: instantAsDate(effectiveEnd),\n    });\n    const harness = transactionHarness([[contactRow()], [{ partyId }], [contactRow()], [updated], []]);\n    const result = yield* endContactPointRecord(harness.transaction, scope, wholeEndCommand(effectiveEnd));\n    expect(harness.updateSets[0]?.['state']).toBe('ACTIVE');\n    expect(harness.updateSets[0]?.['isCurrent']).toBe(true);\n    expect(harness.updateSets[0]?.['endEvidenceRefs']).toEqual(['evidence:contact-end:1']);\n    expect(harness.updateSets[0]?.['endReason']).toBe('Party retired this mailbox');\n    expect(result.contactPoint.end?.provenance.evidenceReferences).toEqual(['evidence:contact-end:1']);\n  }),\n);\nit.effect('stores end provenance on both a last ADDRESS purpose and its owning address', () =>",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__tests__unit__contact-point-persistence.service.test.ts.txt"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/260",
+          "quote": "Party Registry owns canonical postal content, provenance, correction, and merge; Commerce owns only the reusable address-book relation, label, and allowed Commerce purpose.",
+          "source_snapshot": "continuation-3/party-sources/260-issue.json",
+          "fetched_at": "2026-10-13T13:28:10.019621+00:00",
+          "updated_at": "2026-10-01T08:17:07Z"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/343",
+          "quote": "exact source revisions, provider correlations, and validity windows where relevant.",
+          "source_snapshot": "continuation-3/party-sources/343-issue.json",
+          "fetched_at": "2026-10-13T13:28:10.003622+00:00",
+          "updated_at": "2026-10-07T07:34:59Z"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/208",
+          "quote": "21. Pokud removed Contact Point byl preferred, jeho preferred state končí současně s current používáním.",
+          "source_snapshot": "continuation-3/party-sources/208-issue.json",
+          "fetched_at": "2026-10-13T13:22:12.132535+00:00",
+          "updated_at": "2026-10-01T08:13:22Z"
+        }
+      ],
+      "expected": "Před exclusive validTo nemá samotný naplánovaný End měnit Current postal source na absent/invalid. Následná delivery/billing eligibility zůstává samostatné business rozhodnutí a může adresu odmítnout z jiného důvodu.",
+      "scenario": [
+        "Party má úplný ACTIVE ADDRESS A s current DELIVERY/BILLING purpose, validFrom v minulosti, validTo=null. CCC má odkazující Saved Address; source revision se pro scénář načte po další změně.",
+        "Autorizovaný EndContactPoint uloží budoucí effectiveEnd T1; běžná operation time T0 je stále před T1.",
+        "Governed PartyContactPointDetail v T0 vrací current=true, state=ACTIVE a validTo=T1.",
+        "CCC postal resolver pro Saved Address zavolá stejný owner detail. Před-end source odmítne kvůli validTo!==null, nezávisle na aktualizované source revision nebo skutečné deliverability."
+      ],
+      "code_behavior": {
+        "classification": "ODVOZENO Z KÓDU",
+        "description": "isCurrentPostalContactPoint má bezpodmínečné validTo===null. postalSourceFailure z toho vrací typed invalid; resolvePartyBackedPostalAddress vrací notFound. Tyto factory jsou zapojené do produkčních Add/Update Actions a invoice/delivery read services.",
+        "conditional_prediction": "PODMÍNĚNÁ PREDIKCE: konkrétní autorizovaný purchase používající takový saved/default source může být blokován jako invalid source/default. Nelze tvrdit pozorovanou produkční škodu, aktivaci či test execution."
+      },
+      "impact": "Legitimní ještě platná sdílená adresa předčasně zmizí z Current použití v Commerce. Add/Update Saved Address ji nemůže zvolit; existující saved/default reference není vyřešena. Historical Order snapshot se tím nepřepisuje.",
+      "inter_stage_importance": "Provider End → public read → consumer address resolution mění lifecycle interpretaci na hranici ownerů; chyba se projeví před Invoice Recipient/Delivery Destination a Accepted snapshotem, nikoli až po expiry.",
+      "severity": "medium",
+      "severity_rationale": "Dostupnost/correctness chyby běžné address operace v přesném platném časovém okně. Neprokazuje unauthorized access, ztrátu historie ani neomezený dopad; vyžaduje naplánovaný future End.",
+      "confidence": "high (statický přímý provider–consumer tok); produkční výskyt neověřen",
+      "existing_remediation": "PR #865 známé opravy ověřeny podle merged metadata a pinned code; tento postal predicate zůstává. Známa aktivní oprava pro tento exact handoff nebyla nalezena v omezeném search scope.",
+      "counterevidence_and_limits": [
+        "#208 historický body zdůrazňuje immediate/backdated removal, ale aktuální owner explicitně podporuje future End a test jej pojmenovává; nález míří na již implementovanou kontraktovou hodnotu, ne na chybějící plán.",
+        "CCC může delivery/billing adresu oprávněně odmítnout z jiných důvodů; scénář izoluje pouze validTo a ostatní podmínky splní.",
+        "Source revision po End se mění; resolver selže i se správnou revision a nemá revision check, proto nejde jen o stale choice.",
+        "Testy nebyly spuštěny; native mise/dependencies chybí a DB/provider izolace není doložena.",
+        "Bounded search: Party Registry src/shared/api registrations/tests; CCC party-address-source, address-read-support, Add/Update wiring a relevantní test; všechny canonical findings a relevantní continuation-2 Party packages kvůli dedup. Není úplný audit CCC, delivery ani Core runtime."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Party Merge",
+      "contract": "Production activation / consumer collision / wrong-merge recovery boundary",
+      "provider": "Merge readiness + Action registrations",
+      "consumer": "CCC merge worker / retail resolver",
+      "issue_branches": [
+        179,
+        186,
+        238,
+        239,
+        240,
+        241
+      ],
+      "status": "prověřeno",
+      "verification": "Readiness vždy DISABLED, explicit false a recovery/consumer blockers; public Action registrations nemají executable Merge. CCC default observer fail-closed; jeho chybějící adapter není current production finding.",
+      "examined_files": [
+        "app/verticals/party-registry/src/merge/merge-readiness.ts",
+        "app/verticals/party-registry/api/party-command-registrations.ts",
+        "app/verticals/commerce-customer-context/src/workers/reconcile-party-merge.worker.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts"
+      ],
+      "limits": "Statická inspekce na pinned SHA; bez runtime/test execution.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party Alias",
+      "contract": "Tenant-qualified chain resolution, cycle/broken chain, new writes canonical",
+      "provider": "Alias resolver",
+      "consumer": "Party Detail, Contact Point DTO, relationship endpoints, Counterparty, CCC postal",
+      "issue_branches": [
+        179,
+        186,
+        240,
+        241
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Lookup filtruje tenant, detekuje seen cycle a missing terminal; new Party-target writes reject aliases. DTO odděluje stored/canonical refs; CCC postal resolver přijímá obě. Retail ensure vyžaduje DIRECT explicitně a nevytváří silent bindings.",
+      "examined_files": [
+        "app/verticals/party-registry/src/merge/party-alias-resolution.service.ts",
+        "app/verticals/party-registry/src/api/party-detail.read.ts",
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/src/services/party-relationship-persistence.service.ts",
+        "app/verticals/party-registry/src/services/counterparty-persistence.service.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-registry-retail-party-resolver.ts"
+      ],
+      "limits": "Merge production je disabled; neproveden reconciliation runtime ani persisted transitive alias end-to-end.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party Relationship",
+      "contract": "CONTACT_PERSON_OF Create/read/update/end immutable endpoints + temporal overlap",
+      "provider": "Relationship persistence / SQL / temporal rules",
+      "consumer": "Relationship detail/actions/events",
+      "issue_branches": [
+        179,
+        183,
+        217,
+        218,
+        219,
+        220,
+        221,
+        222
+      ],
+      "status": "prověřeno",
+      "verification": "Payload update/end nemá endpoint/type změnu. Create kontroluje PERSON→ORGANIZATION; SQL ranges jsou [from,to), exact period reuse/overlap. Current state explicitně SCHEDULED/CURRENT/HISTORICAL; historické známé boundaries vyžadují Correction. Event schema drží refs, revision a periods.",
+      "examined_files": [
+        "app/verticals/party-registry/shared/domain/relationship-contract.ts",
+        "app/verticals/party-registry/shared/domain/relationship-temporal.ts",
+        "app/verticals/party-registry/src/services/party-relationship-persistence.service.ts",
+        "app/verticals/party-registry/src/db/schema.ts",
+        "app/verticals/party-registry/src/actions/relationship-event-payload.ts"
+      ],
+      "limits": "Statická inspekce na pinned SHA; bez runtime/test execution.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party Relationship",
+      "contract": "Deferred types boundary",
+      "provider": "Closed production type vocabulary",
+      "consumer": "Create/type correction consumers",
+      "issue_branches": [
+        179,
+        183,
+        221,
+        223,
+        224,
+        225
+      ],
+      "status": "mimo rozsah",
+      "verification": "EMPLOYEE_OF/BRANCH_OF/OTHER nejsou current production types podle ADR-0018/current implementation; absence jejich runtime není nález.",
+      "examined_files": [
+        "app/verticals/party-registry/shared/domain/relationship-contract.ts",
+        "app/verticals/party-registry/src/db/schema.ts",
+        "docs/adr/0018-party-registry-operational-boundaries.md"
+      ],
+      "limits": "Statická inspekce na pinned SHA; bez runtime/test execution.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party Correction",
+      "contract": "Name/Type assertions superseded history + current cardinality",
+      "provider": "Identity update/correction persistence",
+      "consumer": "Party Detail / Party search / correction read",
+      "issue_branches": [
+        179,
+        180,
+        193,
+        187,
+        242,
+        243
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Name Update pod lockem ukončí current same-kind assertions a vloží replacement; correction vyžaduje replacement u name/type, marker superseded a supersedesAssertionId; Party row projection mění revision. Official Identifier duplicate correction je předchozí canonical finding, zde neduplikováno.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+        "app/verticals/party-registry/src/services/party-correction.service.ts",
+        "app/verticals/party-registry/src/services/party-detail-persistence.service.ts",
+        "app/verticals/party-registry/shared/domain/correction-contracts.ts",
+        "app/verticals/party-registry/src/api/party-detail.read.ts"
+      ],
+      "limits": "Neproveden souběh/runtimes; pouze current assertions reachable běžnými writes, nikoli arbitrary DB states; nepotvrzen nový finding.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party Correction",
+      "contract": "PR865 type correction respects current/future alias endpoint relationships",
+      "provider": "findConflictingPartyTypeRelationships",
+      "consumer": "CorrectPartyFact",
+      "issue_branches": [
+        179,
+        187,
+        242,
+        183,
+        222
+      ],
+      "status": "prověřeno",
+      "verification": "Pinned SQL obsahuje transitive alias endpoint set v trusted tenant a incompatible predicate před bounded LIMIT/FOR UPDATE. Nezopakován opravený review finding.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/party-correction.service.ts"
+      ],
+      "limits": "Statická kontrola PR865 opravy, test nebyl spuštěn.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Counterparty",
+      "contract": "Unique Party×LegalEntity durable context / independent CUSTOMER-SUPPLIER periods",
+      "provider": "Counterparty persistence, roles",
+      "consumer": "Counterparty read/role history/search, CCC role eligibility",
+      "issue_branches": [
+        179,
+        184,
+        226,
+        227,
+        228,
+        229,
+        230,
+        231,
+        232,
+        233
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Tenant-qualified unique context; role overlap per role, current reads filtrují inclusive/exclusive period; End aktualizuje roli/read model, nedeletuje Counterparty/Party. Onboarding empty exact period reuse je známá PR865 oprava.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/counterparty-persistence.service.ts",
+        "app/verticals/party-registry/src/db/schema.ts",
+        "app/verticals/commerce-customer-context/src/profile-counterparty-role-eligibility.ts"
+      ],
+      "limits": "Nespouštěna concurrency/recovery; CCC purchasing policy mimo úzký role handoff.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Contact Point",
+      "contract": "Add/Update/End assertions + purpose/current + future preferred",
+      "provider": "Contact persistence / payload schema / preferred indexes",
+      "consumer": "Contact detail/list and current preferred consumers",
+      "issue_branches": [
+        179,
+        182,
+        206,
+        207,
+        208,
+        209,
+        210,
+        211,
+        212,
+        213,
+        214,
+        215,
+        216
+      ],
+      "status": "částečně prověřeno",
+      "verification": "End zachovává assertion a provenance; correction explicitně supersedes/retracts a replacement deleguje Add. Purpose current počítá validFrom/validTo; preference uniqueness tenant/type/purpose. Future Add preference displacement ponechán jako suspicion kvůli výslovné immediate transfer semantics #206.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/shared/actions/add-contact-point.ts",
+        "app/verticals/party-registry/shared/domain/contact-point.ts",
+        "app/verticals/party-registry/src/actions/update-contact-point.action.ts",
+        "app/verticals/party-registry/src/db/schema.ts"
+      ],
+      "limits": "Neověřeny všechny kombinace purpose End, future Add a correction; future preferred změna bez přesného přijatého preference-period contractu není uzavřený finding.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "Party–CCC postal address",
+      "contract": "Current ADDRESS with future validTo",
+      "provider": "EndContactPoint + PartyContactPointDetail",
+      "consumer": "CCC Saved Address Add/Update + InvoiceRecipient/DeliveryDestination read",
+      "issue_branches": [
+        179,
+        182,
+        208,
+        212,
+        260,
+        287,
+        288,
+        343
+      ],
+      "status": "prověřeno",
+      "verification": "Přímý conflict owner current=true při future End vs CCC validTo===null; production factories dohledány na obou koncích.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+        "app/verticals/party-registry/src/api/party-contact-point-detail.read.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+        "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts",
+        "app/verticals/commerce-customer-context/src/api/address-read-support.ts",
+        "app/verticals/commerce-customer-context/src/actions/add-saved-address.action.ts",
+        "app/verticals/commerce-customer-context/src/actions/update-saved-address.action.ts",
+        "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts"
+      ],
+      "limits": "Statická inspekce na pinned SHA; bez runtime/test execution.",
+      "candidate": "PARTY-SECONDARY-ADDRESS-END-01"
+    },
+    {
+      "domain": "Party Search/events",
+      "contract": "Postcommit identity/contact projections and effective evidence",
+      "provider": "Action DomainEvent/linked outbox + canonical snapshot",
+      "consumer": "Party search workers / Core Search document gateway",
+      "issue_branches": [
+        179,
+        189,
+        247,
+        248,
+        182,
+        208
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Search source čte ACTIVE/isCurrent a přenáší validFrom/validTo; identity canonical family a alias resolution; kontaktní PUBLIC EMAIL/PHONE only, ADDRESS není indexován. Actions emitují declared events + linked message, workers projektují committed source.",
+      "examined_files": [
+        "app/verticals/party-registry/src/services/party-search-projection-source.service.ts",
+        "app/verticals/party-registry/src/services/party-search-projection.service.ts",
+        "app/verticals/party-registry/src/workers/party-search-worker.ts",
+        "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+        "app/verticals/party-registry/src/actions/update-contact-point.action.ts"
+      ],
+      "limits": "Fyzický Core Search query filtering, lag/expiry a exhaustive event recovery mimo bounded owner task.",
+      "checked_no_findings": true
+    },
+    {
+      "domain": "External Party data",
+      "contract": "ARES provenance/correction suspicion boundary",
+      "provider": "ARES public evidence + owner Actions",
+      "consumer": "Name/contact flow handoff",
+      "issue_branches": [
+        179,
+        188,
+        244,
+        245,
+        246
+      ],
+      "status": "neprověřeno",
+      "verification": "Issue tree zmapován a current authority boundary přečten; ARES leaf adapter/application exhaustive tok v tomto pokračování neprověřen. Žádný závěr o absence runtime.",
+      "examined_files": [
+        "app/docs/architecture/PARTY_REGISTRY.md"
+      ],
+      "limits": "Zbývá leaf-specific ARES freshness/idempotency/partial receipts; Create/Matching již předchozí fáze.",
+      "checked_no_findings": true
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "comments",
+      "issue_or_pr": 179,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/179/comments",
+      "fetched_at": "2026-10-13T13:22:11.908536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/179-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 179,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/179",
+      "fetched_at": "2026-10-13T13:22:12.070535+00:00",
+      "updated_at": "2026-10-01T08:11:43Z",
+      "snapshot": "continuation-3/party-sources/179-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 183,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/183/comments",
+      "fetched_at": "2026-10-13T13:22:11.909536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/183-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 183,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/183",
+      "fetched_at": "2026-10-13T13:22:12.244535+00:00",
+      "updated_at": "2026-10-01T08:11:54Z",
+      "snapshot": "continuation-3/party-sources/183-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 184,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/184/comments",
+      "fetched_at": "2026-10-13T13:22:11.914536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/184-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 184,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/184",
+      "fetched_at": "2026-10-13T13:22:12.222535+00:00",
+      "updated_at": "2026-10-01T08:11:56Z",
+      "snapshot": "continuation-3/party-sources/184-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 186,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/186/comments",
+      "fetched_at": "2026-10-13T13:22:11.927536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/186-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 186,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/186",
+      "fetched_at": "2026-10-13T13:22:12.107535+00:00",
+      "updated_at": "2026-10-01T08:12:09Z",
+      "snapshot": "continuation-3/party-sources/186-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 187,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/187/comments",
+      "fetched_at": "2026-10-13T13:22:12.014536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/187-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 187,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/187",
+      "fetched_at": "2026-10-13T13:22:12.057536+00:00",
+      "updated_at": "2026-10-01T08:12:12Z",
+      "snapshot": "continuation-3/party-sources/187-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 188,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/188/comments",
+      "fetched_at": "2026-10-13T13:22:12.074535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/188-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 188,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/188",
+      "fetched_at": "2026-10-13T13:22:12.281535+00:00",
+      "updated_at": "2026-10-01T08:12:15Z",
+      "snapshot": "continuation-3/party-sources/188-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 189,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/189/comments",
+      "fetched_at": "2026-10-13T13:22:12.043535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/189-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 189,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/189",
+      "fetched_at": "2026-10-13T13:22:12.142535+00:00",
+      "updated_at": "2026-10-01T08:12:18Z",
+      "snapshot": "continuation-3/party-sources/189-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 193,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/193/comments",
+      "fetched_at": "2026-10-13T13:22:12.219535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/193-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 193,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/193",
+      "fetched_at": "2026-10-13T13:22:12.309535+00:00",
+      "updated_at": "2026-10-01T08:12:35Z",
+      "snapshot": "continuation-3/party-sources/193-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 206,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/206/comments",
+      "fetched_at": "2026-10-13T13:22:12.006536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/206-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 206,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/206",
+      "fetched_at": "2026-10-13T13:22:12.122535+00:00",
+      "updated_at": "2026-10-01T08:13:17Z",
+      "snapshot": "continuation-3/party-sources/206-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 207,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/207/comments",
+      "fetched_at": "2026-10-13T13:22:12.013536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/207-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 207,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/207",
+      "fetched_at": "2026-10-13T13:22:12.195535+00:00",
+      "updated_at": "2026-10-01T08:13:20Z",
+      "snapshot": "continuation-3/party-sources/207-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 208,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/208/comments",
+      "fetched_at": "2026-10-13T13:22:12.085536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/208-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 208,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/208",
+      "fetched_at": "2026-10-13T13:22:12.132535+00:00",
+      "updated_at": "2026-10-01T08:13:22Z",
+      "snapshot": "continuation-3/party-sources/208-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 210,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/210/comments",
+      "fetched_at": "2026-10-13T13:22:12.054536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/210-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 210,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/210",
+      "fetched_at": "2026-10-13T13:22:12.111535+00:00",
+      "updated_at": "2026-10-01T08:13:27Z",
+      "snapshot": "continuation-3/party-sources/210-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 212,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/212/comments",
+      "fetched_at": "2026-10-13T13:22:12.062536+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/212-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 212,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/212",
+      "fetched_at": "2026-10-13T13:22:12.276535+00:00",
+      "updated_at": "2026-10-01T08:13:33Z",
+      "snapshot": "continuation-3/party-sources/212-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 214,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/214/comments",
+      "fetched_at": "2026-10-13T13:22:12.128535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/214-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 214,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/214",
+      "fetched_at": "2026-10-13T13:22:12.355535+00:00",
+      "updated_at": "2026-10-01T08:13:38Z",
+      "snapshot": "continuation-3/party-sources/214-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 217,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/217/comments",
+      "fetched_at": "2026-10-13T13:22:12.118535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/217-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 217,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/217",
+      "fetched_at": "2026-10-13T13:22:12.233535+00:00",
+      "updated_at": "2026-10-01T08:13:46Z",
+      "snapshot": "continuation-3/party-sources/217-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 219,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/219/comments",
+      "fetched_at": "2026-10-13T13:22:12.202535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/219-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 219,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/219",
+      "fetched_at": "2026-10-13T13:22:12.211535+00:00",
+      "updated_at": "2026-10-01T08:13:52Z",
+      "snapshot": "continuation-3/party-sources/219-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 220,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/220/comments",
+      "fetched_at": "2026-10-13T13:22:12.222535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/220-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 220,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/220",
+      "fetched_at": "2026-10-13T13:22:12.319535+00:00",
+      "updated_at": "2026-10-01T08:13:55Z",
+      "snapshot": "continuation-3/party-sources/220-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 238,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/238/comments",
+      "fetched_at": "2026-10-13T13:22:12.257535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/238-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 238,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/238",
+      "fetched_at": "2026-10-13T13:22:12.325535+00:00",
+      "updated_at": "2026-10-01T08:14:58Z",
+      "snapshot": "continuation-3/party-sources/238-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 240,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/240/comments",
+      "fetched_at": "2026-10-13T13:22:12.204535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/240-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 240,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/240",
+      "fetched_at": "2026-10-13T13:22:12.382535+00:00",
+      "updated_at": "2026-10-01T08:15:14Z",
+      "snapshot": "continuation-3/party-sources/240-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 241,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/241/comments",
+      "fetched_at": "2026-10-13T13:22:12.209535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/241-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 241,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/241",
+      "fetched_at": "2026-10-13T13:22:12.271535+00:00",
+      "updated_at": "2026-10-01T08:15:17Z",
+      "snapshot": "continuation-3/party-sources/241-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 242,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/242/comments",
+      "fetched_at": "2026-10-13T13:22:12.301535+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/242-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 242,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/242",
+      "fetched_at": "2026-10-13T13:22:12.300535+00:00",
+      "updated_at": "2026-10-01T08:15:20Z",
+      "snapshot": "continuation-3/party-sources/242-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 243,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/243/comments",
+      "fetched_at": "2026-10-13T13:22:12.452534+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/243-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 243,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/243",
+      "fetched_at": "2026-10-13T13:22:12.302535+00:00",
+      "updated_at": "2026-10-01T08:15:22Z",
+      "snapshot": "continuation-3/party-sources/243-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 260,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/260/comments",
+      "fetched_at": "2026-10-13T13:28:09.949625+00:00",
+      "updated_at": [
+        "2026-09-02T15:20:09Z"
+      ],
+      "snapshot": "continuation-3/party-sources/260-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 260,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/260",
+      "fetched_at": "2026-10-13T13:28:10.019621+00:00",
+      "updated_at": "2026-10-01T08:17:07Z",
+      "snapshot": "continuation-3/party-sources/260-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 287,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/287/comments",
+      "fetched_at": "2026-10-13T13:28:09.915627+00:00",
+      "updated_at": [
+        "2026-09-02T12:43:32Z"
+      ],
+      "snapshot": "continuation-3/party-sources/287-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 287,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/287",
+      "fetched_at": "2026-10-13T13:28:09.987622+00:00",
+      "updated_at": "2026-10-01T08:18:35Z",
+      "snapshot": "continuation-3/party-sources/287-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 288,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/288/comments",
+      "fetched_at": "2026-10-13T13:28:09.965624+00:00",
+      "updated_at": [
+        "2026-09-02T12:44:58Z"
+      ],
+      "snapshot": "continuation-3/party-sources/288-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 288,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/288",
+      "fetched_at": "2026-10-13T13:28:09.994622+00:00",
+      "updated_at": "2026-10-01T08:18:38Z",
+      "snapshot": "continuation-3/party-sources/288-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 289,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/289/comments",
+      "fetched_at": "2026-10-13T13:28:09.955624+00:00",
+      "updated_at": [
+        "2026-09-02T12:45:38Z"
+      ],
+      "snapshot": "continuation-3/party-sources/289-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 289,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/289",
+      "fetched_at": "2026-10-13T13:28:10.058619+00:00",
+      "updated_at": "2026-10-01T08:18:51Z",
+      "snapshot": "continuation-3/party-sources/289-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 343,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/343/comments",
+      "fetched_at": "2026-10-13T13:28:09.910627+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-3/party-sources/343-comments.json"
+    },
+    {
+      "kind": "issue",
+      "issue_or_pr": 343,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/343",
+      "fetched_at": "2026-10-13T13:28:10.003622+00:00",
+      "updated_at": "2026-10-07T07:34:59Z",
+      "snapshot": "continuation-3/party-sources/343-issue.json"
+    },
+    {
+      "kind": "comments",
+      "issue_or_pr": 865,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/865/comments",
+      "fetched_at": "2026-10-13T13:28:10.100616+00:00",
+      "updated_at": [
+        "2026-10-12T13:56:47Z",
+        "2026-10-12T18:11:08Z",
+        "2026-10-12T12:46:27Z"
+      ],
+      "snapshot": "continuation-3/party-sources/865-comments.json"
+    },
+    {
+      "kind": "pr",
+      "issue_or_pr": 865,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/865",
+      "fetched_at": "2026-10-13T13:28:10.480595+00:00",
+      "updated_at": "2026-10-12T18:35:04Z",
+      "snapshot": "continuation-3/party-sources/865-pr.json"
+    },
+    {
+      "kind": "review-comments",
+      "issue_or_pr": 865,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/865/comments",
+      "fetched_at": "2026-10-13T13:28:10.283606+00:00",
+      "updated_at": [
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T14:00:57Z",
+        "2026-09-16T19:04:53Z",
+        "2026-09-16T19:04:53Z",
+        "2026-09-16T19:04:53Z",
+        "2026-09-17T11:21:32Z",
+        "2026-09-17T11:21:33Z",
+        "2026-09-17T11:21:34Z",
+        "2026-09-17T11:21:36Z",
+        "2026-09-17T11:21:37Z",
+        "2026-09-17T11:21:38Z",
+        "2026-09-17T11:21:39Z",
+        "2026-09-17T11:21:40Z",
+        "2026-09-17T11:21:42Z",
+        "2026-09-17T11:21:43Z",
+        "2026-09-17T11:21:44Z",
+        "2026-09-17T11:21:45Z",
+        "2026-09-17T11:21:47Z",
+        "2026-09-17T11:21:48Z",
+        "2026-09-17T11:21:49Z",
+        "2026-09-17T11:21:51Z",
+        "2026-09-17T11:21:52Z",
+        "2026-09-17T11:21:54Z",
+        "2026-09-17T11:21:55Z",
+        "2026-09-17T11:21:56Z",
+        "2026-09-17T11:21:58Z",
+        "2026-09-17T11:21:59Z",
+        "2026-09-17T11:22:00Z",
+        "2026-09-17T11:38:24Z",
+        "2026-09-17T11:38:25Z",
+        "2026-09-17T11:38:27Z",
+        "2026-09-17T11:38:28Z",
+        "2026-09-17T11:38:29Z",
+        "2026-09-17T11:38:31Z",
+        "2026-09-17T11:38:32Z",
+        "2026-09-17T11:38:33Z",
+        "2026-09-17T11:38:35Z",
+        "2026-10-12T12:37:27Z",
+        "2026-10-12T12:37:46Z",
+        "2026-10-12T12:37:52Z",
+        "2026-10-12T12:37:38Z",
+        "2026-10-12T12:37:55Z",
+        "2026-10-12T12:04:10Z",
+        "2026-10-12T12:37:20Z",
+        "2026-10-12T12:37:23Z",
+        "2026-10-12T12:37:27Z",
+        "2026-10-12T12:37:30Z",
+        "2026-10-12T12:37:33Z",
+        "2026-10-12T12:37:37Z",
+        "2026-10-12T12:37:46Z",
+        "2026-10-12T12:38:01Z",
+        "2026-10-12T12:38:09Z",
+        "2026-10-12T12:38:12Z",
+        "2026-10-12T12:38:28Z"
+      ],
+      "snapshot": "continuation-3/party-sources/865-review-comments.json"
+    },
+    {
+      "kind": "actual_children",
+      "snapshot": "continuation-3/party-sources/actual-trees.json",
+      "note": "REST sub_issues; cross-references v body nejsou children."
+    }
+  ],
+  "tests": [
+    {
+      "executed": false,
+      "reason": "mise/dependencies chybí; DB/provider izolace není doložena. Jen statická inspekce existujících tests.",
+      "examined_files": [
+        "app/verticals/party-registry/tests/unit/relationship-persistence.service.test.ts",
+        "app/verticals/party-registry/tests/unit/relationship-operation-contract.test.ts",
+        "app/verticals/party-registry/tests/unit/relationship-domain-contract.test.ts",
+        "app/verticals/party-registry/tests/unit/party-merged-publication.test.ts",
+        "app/verticals/party-registry/tests/unit/merge-survivor-selection.test.ts",
+        "app/verticals/party-registry/tests/unit/merge-readiness-contract.test.ts",
+        "app/verticals/party-registry/tests/unit/merge-collision-reference.test.ts",
+        "app/verticals/party-registry/tests/unit/merge-alias-resolution.test.ts",
+        "app/verticals/party-registry/tests/unit/merge-alias-resolution-service.test.ts",
+        "app/verticals/party-registry/tests/unit/correction-contract.test.ts",
+        "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts",
+        "app/verticals/party-registry/tests/unit/contact-point-correction-action.test.ts",
+        "app/verticals/party-registry/tests/unit/contact-point-contract.test.ts",
+        "app/verticals/party-registry/tests/unit/api-integration-correction-client.test.ts",
+        "app/verticals/party-registry/tests/integration/party-type-relationship-integrity.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/profile-reconcile-party-merge-worker.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/party-address-source.test.ts"
+      ],
+      "evidence": "Existing Party future-end test deklaruje udržení Current před boundary; CCC source test fixture má validTo:null a nesvědčí proti future-End kandidátu."
+    }
+  ],
+  "unresolved": [
+    {
+      "issue_branches": [
+        188,
+        244,
+        245,
+        246
+      ],
+      "reason": "ARES leaf data-application scope bez úplného code traversal."
+    },
+    {
+      "issue_branches": [
+        186,
+        238,
+        239,
+        240,
+        241
+      ],
+      "reason": "Production Merge activation/recovery deferred boundary; neprověřena future runtime correctness; není finding."
+    },
+    {
+      "issue_branches": [
+        179,
+        180,
+        181,
+        185,
+        190
+      ],
+      "reason": "Create/match/replay, identifier correction a guest attribution předchozí fáze; migration zde mimo rozsah."
+    }
+  ],
+  "suspicions": [
+    {
+      "candidate_id": "PARTY-SECONDARY-FUTURE-PREFERRED",
+      "title": "Future Add jako preferred odstraní current preferred před vlastním validFrom",
+      "code_behavior": "ODVOZENO Z KÓDU: Add dovolí future validFrom; CHANNEL i ADDRESS purpose transfer okamžitě vynuluje old preferred a current read filtruje nový future Contact Point.",
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/actions/add-contact-point.ts",
+          "symbol": "AddContactPointPayloadSchema",
+          "lines": "14-21",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/actions/add-contact-point.ts#L14-L21",
+          "quote": "export const AddContactPointPayloadSchema = Schema.Struct({\n  contactPoint: ContactPointInputSchema,\n  partyRef: PartyRefSchema,\n  privacyClassification: ContactPointPrivacyClassificationSchema,\n  provenance: ContactPointProvenanceSchema,\n  validFrom: ContactPointTimestampSchema,\n  verification: ContactPointVerificationSchema,\n});",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__shared__actions__add-contact-point.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/add-contact-point.action.ts",
+          "symbol": "validateAndNormalize / handleAddContactPoint",
+          "lines": "74-109",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-contact-point.action.ts#L74-L109",
+          "quote": "const validateAndNormalize = (payload: AddContactPointPayload) =>\n  Effect.try({\n    catch: (cause) =>\n      Object.assign(\n        new PartyContactPointInvalid({\n          code: 'party_contact_point_invalid',\n          reason: 'The Contact Point does not satisfy its type, purpose, or evidence rules',\n        }),\n        { cause },\n      ),\n    try: () => {\n      assertVerificationRules(payload.verification);\n      if (payload.contactPoint.type === 'ADDRESS') {\n        assertAddressPurposeRules(payload.contactPoint.purposes, payload.provenance);\n      }\n      normalizeContactPointInput(payload.contactPoint);\n      return payload;\n    },\n  });\n\nconst handleAddContactPoint = Effect.fn('AddContactPointAction.handleAddContactPoint')(function* addContactPoint(\n  payload: AddContactPointPayload,\n  context: ActionHandlerContext<\n    Readonly<{\n      'party.registry.contact-point-added.v1': typeof ContactPointAddedEventSchema;\n    }>,\n    Services\n  >,\n) {\n  const command = yield* validateAndNormalize(payload);\n  const contactPoint = yield* context.services.add({\n    ...command,\n    acceptedByActionInvocationId: context.actionInvocationId,\n    acceptedByPrincipalId: context.scope.principalId,\n    validFrom: DateTime.formatIso(command.validFrom),\n  });",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__actions__add-contact-point.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "addContactPointRecord clears CHANNEL preference",
+          "lines": "625-661",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L625-L661",
+          "quote": "    if ((normalized.type === 'EMAIL' || normalized.type === 'PHONE') && normalized.preferred) {\n      yield* transaction\n        .update(partyContactPoints)\n        .set({\n          preferred: false,\n          revision: sql`${partyContactPoints.revision} + 1`,\n        })\n        .where(\n          and(\n            eq(partyContactPoints.tenantId, scope.tenantId),\n            eq(partyContactPoints.partyId, command.partyRef.resourceId),\n            eq(partyContactPoints.contactPointType, normalized.type),\n            eq(partyContactPoints.isCurrent, true),\n            eq(partyContactPoints.preferred, true),\n          ),\n        )\n        .pipe(Effect.mapError(unavailable));\n    }\n    const [created] = yield* transaction\n      .insert(partyContactPoints)\n      .values({\n        ...contactValueColumns(normalized),\n        acceptedByActionInvocationId: command.acceptedByActionInvocationId,\n        acceptedByPrincipalId: command.acceptedByPrincipalId,\n        contactPointType: normalized.type,\n        evidenceReference: command.provenance.evidenceReference ?? null,\n        externalEvidence,\n        isCurrent: true,\n        partyId: command.partyRef.resourceId,\n        policyVersion: 'party-contact-point.v1',\n        privacyClassification: command.privacyClassification,\n        provenanceAuthoritative: command.provenance.authoritative,\n        provenanceMethod: command.provenance.method,\n        provenanceSource: command.provenance.source,\n        tenantId: scope.tenantId,\n        validFrom: instantAsDate(command.validFrom),\n        ...acceptedVerificationColumns(command),",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "preparePurpose / future address purpose insert",
+          "lines": "606-624",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L606-L624",
+          "quote": "    const preparePurpose = Effect.fn('PartyContactPointPersistenceService.preparePurpose')(function* preparePurpose(\n      assignment: AddressPurposeAssignment,\n    ) {\n      const rows = yield* loadPurposeScope(transaction, scope.tenantId, command.partyRef.resourceId, assignment, now);\n      if (assignment.purpose === 'REGISTERED' && rows[0] !== undefined) {\n        return yield* new PartyContactPointAlreadyExists({\n          code: 'party_contact_point_already_exists',\n          existingContactPointRef: contactPointRef(scope.tenantId, rows[0].contactPointId),\n          reason: 'An accepted REGISTERED address already occupies this registry context; end or correct it explicitly',\n        });\n      }\n      return { assignment, rows };\n    });\n    const preparedPurposes =\n      normalized.type === 'ADDRESS'\n        ? yield* Effect.forEach(normalized.purposes, preparePurpose, {\n            concurrency: 1,\n          })\n        : [];",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "transferPurposePreference",
+          "lines": "437-476",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L437-L476",
+          "quote": "const transferPurposePreference = Effect.fn('PartyContactPointPersistenceService.transferPurposePreference')(\n  function* transferPreferredPurpose(\n    transaction: PartyScopedTransaction,\n    tenantId: string,\n    targetContactPointId: string,\n    rows: readonly PurposeRecord[],\n    targetPurposeId?: string,\n  ) {\n    const preferredRows = rows.filter((row) => row.preferred && row.contactPointPurposeId !== targetPurposeId);\n    const transferSinglePurposePreference = Effect.fn(\n      'PartyContactPointPersistenceService.transferSinglePurposePreference',\n    )(function* transferSinglePurposePreference(row: PurposeRecord) {\n      yield* transaction\n        .update(partyContactPointPurposes)\n        .set({\n          preferred: false,\n          revision: row.revision + 1,\n        })\n        .where(\n          and(\n            eq(partyContactPointPurposes.tenantId, tenantId),\n            eq(partyContactPointPurposes.contactPointPurposeId, row.contactPointPurposeId),\n          ),\n        );\n      if (row.contactPointId === targetContactPointId) {\n        return;\n      }\n      yield* transaction\n        .update(partyContactPoints)\n        .set({\n          revision: sql`${partyContactPoints.revision} + 1`,\n        })\n        .where(\n          and(eq(partyContactPoints.tenantId, tenantId), eq(partyContactPoints.contactPointId, row.contactPointId)),\n        );\n    }, Effect.mapError(unavailable));\n    yield* Effect.forEach(preferredRows, transferSinglePurposePreference, {\n      concurrency: 1,\n      discard: true,\n    });",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "insertPurpose preference and validFrom",
+          "lines": "668-706",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L668-L706",
+          "quote": "    const insertPurpose = Effect.fn('PartyContactPointPersistenceService.insertPurpose')(\n      function* insertPurpose(input: {\n        readonly assignment: AddressPurposeAssignment;\n        readonly rows: readonly PurposeRecord[];\n      }) {\n        const { assignment, rows } = input;\n        const context = assignment.registryContext;\n        if (assignment.preferred) {\n          yield* transferPurposePreference(transaction, scope.tenantId, created.contactPointId, rows);\n        }\n        yield* transaction\n          .insert(partyContactPointPurposes)\n          .values({\n            acceptedByActionInvocationId: command.acceptedByActionInvocationId,\n            acceptedByPrincipalId: command.acceptedByPrincipalId,\n            contactPointId: created.contactPointId,\n            evidenceReference: command.provenance.evidenceReference ?? null,\n            externalEvidence,\n            isCurrent: true,\n            jurisdiction: context?.jurisdiction.toUpperCase() ?? 'ZZ',\n            partyId: command.partyRef.resourceId,\n            policyVersion: 'party-contact-point.v1',\n            preferred: assignment.preferred,\n            provenanceAuthoritative: command.provenance.authoritative,\n            provenanceMethod: command.provenance.method,\n            provenanceSource: command.provenance.source,\n            purposeKey: assignment.purpose,\n            registryContext: context?.registryKey ?? 'GENERAL',\n            tenantId: scope.tenantId,\n            validFrom: instantAsDate(command.validFrom),\n          })\n          .pipe(Effect.mapError(unavailable));\n      },\n    );\n    yield* Effect.forEach(preparedPurposes, insertPurpose, {\n      concurrency: 1,\n      discard: true,\n    });\n    return yield* loadDto(transaction, created, now, aliases);",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "currentContactPoint / currentPurpose",
+          "lines": "181-191",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L181-L191",
+          "quote": "const isCurrentAt = (row: PartyContactPointRecord, now: Date): boolean =>\n  row.state === 'ACTIVE' &&\n  row.isCurrent &&\n  toEpochMillis(row.validFrom) <= toEpochMillis(now) &&\n  (row.validTo === null || toEpochMillis(row.validTo) > toEpochMillis(now));\n\nconst isPurposeCurrentAt = (row: PurposeRecord, now: Date): boolean =>\n  row.state === 'ACTIVE' &&\n  row.isCurrent &&\n  toEpochMillis(row.validFrom) <= toEpochMillis(now) &&\n  (row.validTo === null || toEpochMillis(row.validTo) > toEpochMillis(now));",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts",
+          "symbol": "listPartyContactPointRecords current consumer",
+          "lines": "1431-1461",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts#L1431-L1461",
+          "quote": "export const listPartyContactPointRecords = Effect.fn(\n  'PartyContactPointPersistenceService.listPartyContactPointRecords',\n)(function* listContactPoints(\n  transaction: PartyScopedTransaction,\n  scope: OperationalScope,\n  input: {\n    readonly includeHistorical: boolean;\n    readonly partyId: string;\n    readonly type?: 'ADDRESS' | 'EMAIL' | 'PHONE';\n  },\n  aliases: AliasOperations = transactionAliasService(transaction),\n) {\n  const resolution = yield* aliases.resolvePartyAlias(scope.tenantId, input.partyId).pipe(Effect.mapError(unavailable));\n  const rows = yield* transaction\n    .select()\n    .from(partyContactPoints)\n    .where(\n      and(\n        eq(partyContactPoints.tenantId, scope.tenantId),\n        eq(partyContactPoints.partyId, resolution.canonicalPartyId),\n        input.type === undefined ? undefined : eq(partyContactPoints.contactPointType, input.type),\n      ),\n    )\n    .orderBy(asc(partyContactPoints.recordedAt))\n    .pipe(Effect.mapError(unavailable));\n  const now = yield* DateTime.nowAsDate;\n  const dtos = yield* Effect.forEach(rows, (row) => loadDto(transaction, row, now, aliases), {\n    concurrency: 1,\n  });\n  return input.includeHistorical ? dtos : dtos.filter(({ current }) => current);\n});",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/db/schema.ts",
+          "symbol": "partial preference uniqueness",
+          "lines": "413-420",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/db/schema.ts#L413-L420",
+          "quote": "      index('party_contact_points_current_idx')\n        .on(table.tenantId, table.partyId, table.contactPointType)\n        .where(sql`${table.state} = 'ACTIVE' and ${table.isCurrent}`),\n      uniqueIndex('party_contact_points_current_preferred_uk')\n        .on(table.tenantId, table.partyId, table.contactPointType)\n        .where(\n          sql`${table.preferred} and ${table.contactPointType} in ('EMAIL', 'PHONE') and ${table.state} = 'ACTIVE' and ${table.isCurrent}`,\n        ),",
+          "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__db__schema.ts.txt"
+        }
+      ],
+      "why_not_finding": "#206 výslovně definuje explicitní ADD jako okamžitý přesun preference; samostatný preference effective period není v tomto bounded zdrojovém scope přesně rozhodnut. Current default gap je reálné chování, ale uzavřený rozpor s přijatým intentem zatím není dostatečně doložen.",
+      "remaining_boundary": "Potřeba authority rozlišení fact validFrom vs immediate preference decision; žádný doporučený repair."
+    }
+  ],
+  "resolved": [
+    {
+      "topic": "PR865 Party type correction vs aliases/current/future relationships",
+      "classification": "oprava přítomná",
+      "evidence": {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/services/party-correction.service.ts",
+        "symbol": "incompatibleRelationshipEndpoint + bounded SQL",
+        "lines": "160-213",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-correction.service.ts#L160-L213",
+        "quote": "const incompatibleRelationshipEndpoint = (tenantId: string, partyId: string, nextType: PartyType) => {\n  // Historical relationships retain their stored endpoint IDs. Follow reverse alias\n  // edges in the trusted tenant; UNION deduplicates chains before the conflict limit.\n  const endpointIds = sql`(\n    with recursive correction_party_endpoints(party_id) as (\n      select ${partyId}::uuid\n      union\n      select ${partyAliases.aliasPartyId}\n      from ${partyAliases}\n      inner join correction_party_endpoints\n        on ${partyAliases.canonicalPartyId} = correction_party_endpoints.party_id\n      where ${partyAliases.tenantId} = ${tenantId}::uuid\n    )\n    select party_id from correction_party_endpoints\n  )`;\n  if (nextType === 'PERSON') {\n    return inArray(partyRelationships.toPartyId, endpointIds);\n  }\n  if (nextType === 'ORGANIZATION') {\n    return inArray(partyRelationships.fromPartyId, endpointIds);\n  }\n  return or(inArray(partyRelationships.fromPartyId, endpointIds), inArray(partyRelationships.toPartyId, endpointIds));\n};\n\nconst findConflictingPartyTypeRelationships = Effect.fn('PartyCorrectionService.findConflictingPartyTypeRelationships')(\n  function* findConflictingRelationships(\n    transaction: CorrectionTransaction,\n    tenantId: string,\n    partyId: string,\n    nextType: PartyType,\n    now: Date,\n  ) {\n    const relationships = yield* transaction\n      .select()\n      .from(partyRelationships)\n      .where(\n        and(\n          eq(partyRelationships.tenantId, tenantId),\n          eq(partyRelationships.relationshipType, 'CONTACT_PERSON_OF'),\n          eq(partyRelationships.assertionState, 'ACTIVE'),\n          incompatibleRelationshipEndpoint(tenantId, partyId, nextType),\n          or(isNull(partyRelationships.validTo), gt(partyRelationships.validTo, now)),\n        ),\n      )\n      .orderBy(asc(partyRelationships.relationshipId))\n      .limit(PartyCorrectionConflictRelationshipLimit)\n      .for('update')\n      .pipe(Effect.mapError(unavailable));\n    return relationships\n      .toSorted((left, right) => left.relationshipId.localeCompare(right.relationshipId))\n      .slice(0, PartyCorrectionConflictRelationshipLimit)\n      .map((relationship) => partyRelationshipRef(tenantId, relationship.relationshipId));\n  },\n);",
+        "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__services__party-correction.service.ts.txt"
+      }
+    },
+    {
+      "topic": "Disabled production Merge / unavailable CCC merge observer",
+      "classification": "deferred boundary, není nález",
+      "evidence": {
+        "kind": "code",
+        "path": "app/verticals/party-registry/src/merge/merge-readiness.ts",
+        "symbol": "baseBlockers and false activation",
+        "lines": "40-59",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/merge/merge-readiness.ts#L40-L59",
+        "quote": "const baseBlockers = () =>\n  [\n    {\n      code: 'PRODUCTION_MERGE_DISABLED' as const,\n      detail:\n        'Party Merge execution is disabled until all consumer reconciliation and wrong-merge recovery contracts are behaviorally proven.',\n      ownerKey: 'party.registry',\n    },\n    {\n      code: 'CONSUMER_RECONCILIATION_UNPROVEN' as const,\n      detail:\n        'Every in-scope first-party consumer must prove collision handling, idempotence, and partial retry behavior.',\n      ownerKey: 'first-party-consumers',\n    },\n    {\n      code: 'WRONG_MERGE_RECOVERY_UNPROVEN' as const,\n      detail: 'A behaviorally tested wrong-merge recovery path is required before merge execution can be enabled.',\n      ownerKey: 'party.registry',\n    },\n  ] as const;",
+        "source_snapshot": "continuation-3/party-code/app__verticals__party-registry__src__merge__merge-readiness.ts.txt"
+      }
+    }
+  ],
+  "assumptions": [
+    "Current postal provider response je autoritativní pro lifecycle; další Commerce eligibility zůstává oddělená.",
+    "Closed/labels neurčují implementační dokončenost; všechny závěry odlišují historie/spec vs pinned executable code."
+  ],
+  "constants_changed": [],
+  "search_scope": {
+    "repo_untouched": true,
+    "product_files_modified": false,
+    "github_mutations": false,
+    "dedup": [
+      "findings.json",
+      "coverage.json",
+      "continuation-2/party-match-independent.json",
+      "continuation-2/party-guest-independent.json",
+      "continuation-2/party-guest.json",
+      "continuation-2/party-correction-root-independent.json",
+      "continuation-2/party-identity.json"
+    ],
+    "provider": "party-registry src/shared/api/merge/schema + relevant tests",
+    "consumer": "commerce-customer-context party-address-source/read factories/Add-Update wiring + alias retail resolver/merge worker/role eligibility",
+    "exact_code_snapshots": {
+      "app/verticals/party-registry/shared/actions/add-contact-point.ts": "continuation-3/party-code/app__verticals__party-registry__shared__actions__add-contact-point.ts.txt",
+      "app/verticals/party-registry/src/actions/add-contact-point.action.ts": "continuation-3/party-code/app__verticals__party-registry__src__actions__add-contact-point.action.ts.txt",
+      "app/verticals/party-registry/src/services/party-contact-point-persistence.service.ts": "continuation-3/party-code/app__verticals__party-registry__src__services__party-contact-point-persistence.service.ts.txt",
+      "app/verticals/party-registry/src/db/schema.ts": "continuation-3/party-code/app__verticals__party-registry__src__db__schema.ts.txt",
+      "app/verticals/party-registry/src/api/party-contact-point-detail.read.ts": "continuation-3/party-code/app__verticals__party-registry__src__api__party-contact-point-detail.read.ts.txt",
+      "app/verticals/commerce-customer-context/src/integrations/party-address-source.ts": "continuation-3/party-code/app__verticals__commerce-customer-context__src__integrations__party-address-source.ts.txt",
+      "app/verticals/commerce-customer-context/src/api/address-read-support.ts": "continuation-3/party-code/app__verticals__commerce-customer-context__src__api__address-read-support.ts.txt",
+      "app/verticals/commerce-customer-context/src/actions/add-saved-address.action.ts": "continuation-3/party-code/app__verticals__commerce-customer-context__src__actions__add-saved-address.action.ts.txt",
+      "app/verticals/commerce-customer-context/src/actions/update-saved-address.action.ts": "continuation-3/party-code/app__verticals__commerce-customer-context__src__actions__update-saved-address.action.ts.txt",
+      "app/verticals/party-registry/tests/unit/contact-point-persistence.service.test.ts": "continuation-3/party-code/app__verticals__party-registry__tests__unit__contact-point-persistence.service.test.ts.txt",
+      "app/verticals/party-registry/src/services/party-correction.service.ts": "continuation-3/party-code/app__verticals__party-registry__src__services__party-correction.service.ts.txt",
+      "app/verticals/party-registry/src/merge/merge-readiness.ts": "continuation-3/party-code/app__verticals__party-registry__src__merge__merge-readiness.ts.txt"
+    },
+    "documentation_read": [
+      "AGENTS.md",
+      "app/AGENTS.md",
+      "docs/README.md",
+      "app/README.md",
+      "CONTEXT-MAP.md",
+      "docs/contexts/ontos/CONTEXT.md",
+      "docs/contexts/commerce/CONTEXT.md",
+      "docs/adr/0015-party-registry-owns-shared-identity.md",
+      "docs/adr/0018-party-registry-operational-boundaries.md",
+      "docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "docs/adr/0009-postgres-outbox-idempotent-workers.md",
+      "docs/adr/0013-broadcast-outbox-deliveries.md"
+    ]
+  },
+  "limitations": "Časově omezená statická analýza; neslibuje úplnost Party ani CCC. Bez runtime, PoC, nových testů, opravy či recommendations."
+}

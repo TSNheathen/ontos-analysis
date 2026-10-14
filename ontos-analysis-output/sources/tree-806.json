@@ -1,0 +1,293 @@
+{
+  "fetched_at": "2026-10-13T10:53:29.392182+00:00",
+  "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/806/sub_issues",
+  "items": [
+    {
+      "number": 835,
+      "title": "INVENTORY_SOURCE_ABSENCE_ZERO_AND_CURRENTNESS",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/835",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory Source Absence, Zero and Currentness\n\n## Co to znamená lidsky\n\nInventory musí přesně rozlišit **known zero, absent evidence, stale evidence, source outage a skutečnou uncertainty**. Žádný z těchto stavů nesmí být implicitně přepsán na jiný.\n\n## Canonical Stock Position meanings\n\n- `0` — authoritative Current numeric Quantity je přesně zero;\n- `Stock Evidence: UNKNOWN` — expected fact meaning/owner existuje, ale owner nyní neumí určit Current numeric value;\n- `Stock Evidence: MISSING` — pro expected Stock Position/fact type není usable evidence;\n- `Stock Evidence: STALE` — dříve known evidence existuje, ale už není Current podle owner contractu;\n- `Stock Evidence: INDETERMINATE` — relevantní evidence existuje, ale Current result nelze bezpečně určit kvůli conflict/uncertain outcome.\n\n`OMITTED` a `UNAVAILABLE` nejsou další Stock Position quantity states:\n\n- `OMITTED` = item/fact nebyl v konkrétní source batch;\n- `UNAVAILABLE` = source/owner je nedostupný.\n\n## Launch source rules\n\n- explicit authoritative `0` je jediný způsob, jak absence/source problem znamená zero;\n- omission nevytváří zero, deletion ani nový stock assertion;\n- omission sama nemění poslední known evidence; její Currentness dál řídí owner contract;\n- short source outage nemusí okamžitě invalidovat ještě Current evidence;\n- po owner-defined Currentness/freshness boundary je evidence `STALE`;\n- last-known stale numeric value může zůstat historical/informational evidence, ale není Current;\n- missing correlation/outage/omission/stale evidence nikdy nevytváří novou stock guarantee;\n- conflict se neřeší last-known/zero fallbackem, ale `INDETERMINATE`/Reconciliation.\n\n## Roadmap boundary\n\n- **Step 13 Availability** rozhodne, zda a jak last-known/stale Inventory evidence používá pro customer-facing browse/promise; Inventory pouze zachová stale meaning.\n- **Step 14 external-system integration** určí concrete source freshness/revision/omission semantics pro jednotlivé routes, které musí respektovat tento Inventory contract.\n\n## BDD\n\n```gherkin\nScenario: Item is omitted from later batch\n  Given Inventory has previous ON_HAND evidence for P\n  And later source batch omits P\n  When batch is processed\n  Then omission does not create ON_HAND 0\n  And does not delete previous evidence\n  And previous evidence continues under its owner-defined Currentness rules\n\nScenario: Source is unavailable while evidence still Current\n  Given existing ON_HAND evidence still satisfies its Currentness contract\n  And source becomes temporarily unavailable\n  When Inventory evaluates P\n  Then unavailability alone does not make the value zero or stale\n\nScenario: Currentness boundary expires\n  Given last known ON_HAND was 10\n  And its owner-defined Currentness boundary has passed\n  When Inventory evaluates P\n  Then Stock Evidence state is STALE\n  And 10 may remain last-known evidence but is not Current ON_HAND\n```\n\n## Co sem nepatří\n\nAvailability policy (step 13), concrete cache/TTL/timer mechanism, provider-specific freshness fields (step 14) nebo monitoring implementation.\n\n## Hotovo když\n\nExplicit `0`, typed `Stock Evidence` states `UNKNOWN`, `MISSING`, `STALE`, `INDETERMINATE`, source omission a source unavailability mají jednoznačně odlišný meaning a žádný non-current state nevytvoří false Current stock guarantee.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; #253 steps 13/14.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:56:08Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:43Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 834,
+      "title": "INVENTORY_SOURCE_ORDERING_DUPLICATES_AND_PARTIAL_IMPORT",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/834",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory Source Ordering, Duplicates and Partial Import\n\n## Co to znamená lidsky\n\nExternal stock assertions mohou dorazit opakovaně, pozdě nebo mimo source pořadí. Inventory proto posuzuje **každý Source Assertion jako samostatný business input**, nepoužívá arrival order jako authority a nepředpokládá, že jedna batch je jeden nedělitelný outcome.\n\n## Inventory-owned semantics — rozhoduje se teď\n\nKaždý Source Assertion má business outcome:\n\n- `ACCEPTED`;\n- `DUPLICATE`;\n- `STALE`;\n- `REJECTED`;\n- `INDETERMINATE`.\n\nPravidla:\n\n- stejný assertion má business effect nejvýše jednou;\n- duplicate vyžaduje stejný issuer/fact scope/source identity or revision **a stejný material business content**;\n- stejná source identity/revision s materially different content není duplicate — je integrity conflict;\n- source ordering/currentness vychází z owner-defined revision/order evidence, ne arrival time;\n- starší source assertion nesmí přepsat newer owner evidence jen proto, že přišla později;\n- každá položka batch má vlastní business outcome;\n- validní assertions mohou být accepted i když jiné items stejné batch selžou;\n- batch-level transport success není per-item business acceptance;\n- retry stejného assertionu nevytvoří duplicate business effect;\n- pokud authoritative outcome zůstává unknown, assertion zůstává `INDETERMINATE`/Reconciliation.\n\n## Roadmap boundary — step 14\n\nConcrete provider revision fields, batch format, source-specific retry behavior a external/legacy transport semantics se dokončí v integration step 14. Inventory step 11 definuje business outcomes, které route musí zachovat.\n\n## BDD\n\n```gherkin\nScenario: R1 arrives after already-accepted R2\n  Given source order proves R1 older than R2\n  And R2 already represents newer applicable source evidence\n  When R1 arrives later in transport\n  Then R1 is STALE\n  And does not replace R2\n\nScenario: Same revision carries different content\n  Given revision R2 previously claimed ON_HAND 8 for P\n  When same issuer/revision R2 later claims ON_HAND 12 for P\n  Then second assertion is not treated as ordinary DUPLICATE\n  And Current truth is not silently rewritten\n\nScenario: Batch has 98 valid and 2 invalid items\n  Given one source batch has 100 assertions\n  And 98 satisfy the Inventory source contract\n  And 2 have explicit non-success conditions\n  When Inventory evaluates the batch\n  Then each item gets its own outcome\n  And valid 98 may be ACCEPTED independently\n```\n\n## Co sem nepatří\n\nHTTP/broker semantics, concrete queue/retry implementation, provider batch schema or global rollback of all items because one failed.\n\n## Hotovo když\n\nDuplicate/out-of-order/partial source inputs nikdy nevytvoří second/reverse stock effect a outcome každého assertionu je vysvětlitelný nezávisle na transport behavior.\n\n## Reference\n\n#253 step 14; #833/#837.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:56:00Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:44Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 832,
+      "title": "INVENTORY_EXTERNAL_STOCK_CORRELATION",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/832",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory External Stock Correlation\n\n## Co to znamená lidsky\n\nPro Customer Configuration se selected customer-provided External Business System používá Inventory explicitní correlation z issuer-qualified external identifieru na stable Stock Item nebo Stock Location. External identifier není Inventory identity; podobnost SKU, názvu či adresy není correlation.\n\n## Inventory-owned correlation semantics\n\n`External Stock Correlation` is the Inventory specialization of the shared OntOS `Connector Registry` correlation concept. Inventory owns its stock-specific target, qualification and lifecycle semantics; this does not create a second generic external-ID mapping framework.\n\n- External identifier key je qualified **actual issuer/backend originem**, deklarovaným namespace/scope, explicitním `identifier kind` a external identifier value. Current selected backend určuje, zda evidence smí ustanovit Current truth; není přepisem identity klíče. Stejný text ID od jiného issueru/back-end originu, v jiném namespace nebo jiném kindu je jiný correlation key.\n- Item identifier koreluje na Stock Item, location identifier na Stock Location; external ID není canonical Resource identity.\n- Correlation je Inventory-owned relation s owner-governed establish/confirm, correct, end lifecycle; nevzniká odhadem podobnosti.\n- Pro exact external key a overlapping Effective Period nesmějí existovat dva Current targets; takový výsledek je AMBIGUOUS.\n- Chybějící usable correlation má výsledek UNRESOLVED. UNRESOLVED/AMBIGUOUS se neopravuje similarity heuristics.\n- Source assertion nevytvoří Current stock fact pro neprokázaný target.\n- Změna SKU/display name/external identifier sama nemění Stock Item/Stock Location identity.\n- Při znovupoužití stejného external identifieru pro nový business meaning končí předchozí correlation a nová má vlastní Effective Period.\n- Historical source evidence zachovává correlation meaning platný pro relevantní období.\n- Correlation sama nepřenáší System of Record authority.\n- Jiný External Business System ani OntOS-provided WMS není současný druhý correlation/authority source pro stejnou Launch Customer Configuration.\n\n## Identifier-kind acceptance clarification\n\n```gherkin\nScenario: Same text ID exists under different identifier kinds\n  Given selected External Business System exposes item identifier kind ITEM with ID ABC123 in namespace N\n  And it also exposes location identifier kind LOCATION with ID ABC123 in namespace N\n  When Inventory resolves external correlations\n  Then the two qualified external keys remain distinct by identifier kind\n  And the item correlation is not reused as a location correlation\n```\n\n## Issuer/origin continuity across backend cutover\n\nCorrelation identity follows the system that actually issued the external identifier/evidence. A backend cutover does not re-qualify historical or late data through the new Current backend.\n\n- Before cutover, `(issuer A, namespace N, kind K, id V)` and after cutover `(issuer B, namespace N, kind K, id V)` are distinct external keys even when the visible text ID is identical.\n- Late assertion from pre-cutover issuer A resolves only through A's correlation history/effective period and cannot silently use B's Current correlation.\n- Such late A evidence may remain historical/Reconciliation input according to #861, but it cannot establish B's post-cutover Current truth merely because it arrived after the boundary.\n\n```gherkin\nScenario: Same external ID is reused by a replacement backend\n  Given pre-cutover issuer A used namespace N, kind ITEM, ID 123 correlated to Stock Item X\n  And post-cutover issuer B uses namespace N, kind ITEM, ID 123 correlated to Stock Item Y\n  And B is now the selected Inventory Backend\n  When a delayed pre-cutover assertion from A with ID 123 arrives\n  Then its external key remains qualified by issuer A\n  And it is not resolved through B's correlation to Y\n  And it cannot establish post-cutover Current truth merely because it arrived late\n```\n\n## Roadmap boundary — step 14\n\nConcrete identifier schemas, external namespaces, initial mapping/import a provider-specific discovery patří do external-system integration step 14. Step 11 definuje business invariant a lifecycle, ne konkrétní mapping API.\n\n## BDD\n\n```gherkin\nScenario: Same external text ID exists in two namespaces of selected backend\n  Given selected External Business System exposes item namespace N1 with ID ABC123\n  And another declared namespace N2 also contains ID ABC123\n  When Inventory resolves the correlations\n  Then each identifier is qualified by selected backend and namespace\n  And one namespace mapping is not reused for the other\n\nScenario: One external key has two overlapping Current targets\n  Given exact Catalog Selections S1 and S2 have distinct Stock Items X1 and X2\n  And qualified external key K has candidate Current correlations to X1 and X2 for overlapping Effective Periods\n  And no authoritative discriminator distinguishes the targets\n  When Inventory resolves K\n  Then outcome is AMBIGUOUS\n  And no Current stock assertion is established for either unproven target\n\nScenario: External key has no usable correlation\n  Given qualified external key K has no usable correlation to a Stock Item\n  When Inventory resolves K\n  Then outcome is UNRESOLVED\n  And Inventory does not infer the target from SKU or name\n\nScenario: Correlation exists but assertion is outside selected authority scope\n  Given external IDs map unambiguously to Stock Item A and Stock Location X\n  And assertion is not authoritative for ON_HAND of that exact scope\n  When selected backend evidence is evaluated\n  Then correlation identifies the target\n  But does not make the assertion authoritative for ON_HAND\n\nScenario: External identifier is reassigned to a new business meaning\n  Given qualified external identifier K currently correlates to Stock Item X\n  And owner-valid evidence proves K now represents a materially different external business meaning\n  When Inventory corrects the correlation\n  Then the old correlation ends\n  And a new Current correlation is established explicitly with its own Effective Period\n  And historical source evidence keeps the correlation valid at its original Effective Period\n```\n\n## Co sem nepatří\n\nConcrete provider mapping tables/API, stock quantity semantics, source ordering, Availability nebo multiple simultaneous Inventory Backends.\n\n## Hotovo když\n\nKaždý assertion selected external backendu má jednoznačný Inventory target nebo explicitně rozlišené UNRESOLVED/AMBIGUOUS. Correlation nevytváří fact authority a její změny nepřepisují historii.\n\n## Reference\n\n#253 step 14; #851/#856; `docs/contexts/inventory/CONTEXT.md`; ADR-0026.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:55:44Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:44Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 836,
+      "title": "INVENTORY_SOURCE_OBLIGATION_AND_PHYSICAL_EFFECT_RECONCILIATION",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/836",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory Source, Obligation and Physical-Effect Reconciliation\n\n## Co to znamená lidsky\n\nExternal absolute ON_HAND, Inventory obligations a authoritative Stock Receipt/Stock Issue nejsou jedno číslo. Stejný physical effect se nesmí započítat dvakrát a stale snapshot nesmí vypadat jako post-effect truth.\n\nNapříklad po Issue 5 a snížení committed obligation z 5 na 0 starý snapshot ON_HAND 10 nedokazuje, že je znovu použitelných všech 10 kusů.\n\n## Canonical pravidla\n\n- External Launch ON_HAND je absolute physical quantity před deduction Inventory obligations.\n- RESERVED je derived aggregate Current provisional Reservation Allocations; COMMITTED_OBLIGATION je oddělený durable obligation meaning. Source import nezakládá ani jeden nezávisle.\n- Physical Receipt/Issue a obligation transitions jsou oddělené business facts; committed-obligation reduction není physical Issue.\n- Při composition external ON_HAND se známým authoritative Receipt/Issue určuje Source Coverage Evidence, zda assertion effect includes/excludes/predates.\n- Assertion již zahrnující physical effect se o něj znovu neupravuje; assertion předcházející nebo nezahrnující effect se nesmí vydávat za post-effect ON_HAND.\n- Known Receipt se nepřičítá dvakrát a known Issue se neodečítá dvakrát.\n- Unknown material coverage znamená INDETERMINATE / Reconciliation, nikoli guessed arithmetic.\n- Stock Correction ze staršího countu podléhá stejnému coverage principu: nepokryté intervenující Receipt/Issue effects činí starou absolute value nepoužitelnou jako Current correction truth.\n- Arrival order ani processing timestamp nejsou coverage evidence.\n- ON_HAND, obligations a physical-effect evidence se kvůli reconciliation navzájem tiše nepřepisují; historické identity a provenance zůstávají zachované.\n- Derived RESERVED není authority proof; enforceability pochází od selected Reservation Authority a její Confirmation/Protection evidence.\n- Inventory z této composition nevydává customer-facing Availability.\n\n## BDD\n\n```gherkin\nScenario: Reduced obligation does not make a pre-Issue snapshot current\n  Given snapshot S asserts ON_HAND 10 piece on P\n  And authoritative Stock Issue I of 5 piece occurred after S\n  And Source Coverage Evidence proves S excludes I\n  And the committed obligation was separately reduced from 5 to 0 piece\n  When Inventory composes Current physical stock evidence\n  Then S is not presented as post-Issue ON_HAND 10 piece\n  And the obligation reduction does not prove that those 5 issued piece are reusable\n  And I is not performed again\n\nScenario: Unknown coverage remains indeterminate after obligation reduction\n  Given authoritative Stock Issue I of 5 piece exists\n  And its committed obligation was separately reduced to 0 piece\n  And external snapshot S asserts ON_HAND 10 piece\n  But owner evidence cannot prove whether S includes I\n  When Inventory composes Current physical stock evidence\n  Then the composed result is INDETERMINATE and requires Reconciliation\n  And Inventory does not infer a reusable quantity of 10 or 5 piece\n```\n\n## Co sem nepatří\n\nHidden AVAILABLE = ON_HAND - RESERVED, last-message-wins, stock import přepisující Reservations ani konkrétní provider source schema. Fulfillment choreography a customer-facing Availability zůstávají downstream.\n\n## Hotovo když\n\nPořadí snapshot -> Receipt/Issue -> případný obligation transition -> nový/opožděný snapshot nevytvoří double apply ani falešný post-effect stock. Každé neprokazatelné material coverage zůstává explicitně nejisté.\n\n## Reference\n\n#830/#833; #843/#849 committed-obligation reconciliation; `docs/contexts/inventory/CONTEXT.md`.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:56:14Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:44Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 837,
+      "title": "INVENTORY_EXTERNAL_SOURCE_CONFLICT_RESOLUTION",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/837",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory External Source Conflict Resolution\n\n## Co to znamená lidsky\n\nKdyž evidence z **jednoho selected external Inventory Backendu** konfliktuje, nebo configuration neplatně vybírá více Inventory Backendů najednou, Inventory nesmí hádat winnera.\n\nRuntime neskládá dva authoritative stock backends. Customer Configuration musí mít právě jeden selected Inventory Backend.\n\n## Canonical conflict types\n\n- **Correlation conflict** — external identifier selected backendu nemá one unambiguous Stock Item/Stock Location target;\n- **Fact-value conflict** — relevantní assertions selected backendu pro stejný fact/scope vedou k neslučitelným values a owner ordering/evidence neurčuje Current result;\n- **Backend configuration conflict** — Customer Configuration se pokouší aktivovat External Business System a OntOS-provided WMS současně; Launch backend selection je pro celý Customer Configuration, takže taková kombinace je neplatná bez ohledu na Stock Location, Channel nebo Selling Legal Entity.\n- **Assertion-integrity conflict** — stejná source assertion identity/revision nese materially different content.\n\n## Canonical pravidla\n\n- exactly one Inventory Backend must be selected for the whole Customer Configuration; a backend conflict cannot be localized into separate Launch Stock Locations or Channels;\n- Backend configuration conflict je invalid configuration; Inventory nevytváří dual-authority runtime a neřeší jej provider-priority algoritmem;\n- conflict má explicit type + exact affected scope;\n- pokud conflict selected backend evidence blokuje Current numeric quantity, Stock Position result je `INDETERMINATE`;\n- `INDETERMINATE` se nenahrazuje `0`, lower value, last-known ani newest arrival;\n- arrival/message timestamp není authority;\n- correlation conflict řeší Inventory-owned correlation behavior;\n- fact-value conflict řeší selected System of Record / selected backend owner-governed Reconciliation;\n- conflicting evidence může být unusable pro Current result, ale historical evidence se nemaže;\n- resolution vytvoří nový vysvětlitelný Current result, ne rewrite historie;\n- stock conflict sám necreate/release existing Reservation;\n- nový positive Inventory outcome vyžadující Current stock nevzniká nad affected INDETERMINATE scope;\n- konflikt se nešíří na independent Stock Positions, pokud affected scope lze owner-validně izolovat;\n- switching backend is explicit migration/cutover, not conflict-resolution fallback.\n\n## Downstream boundaries\n\n- **Availability step 13** preserves Inventory uncertainty but owns customer-facing promise policy.\n- **External-system integration step 14** implements the concrete route/API for the selected external backend.\n- **Order Commitment Gate step 34** consumes truthful Inventory evidence but does not choose another backend.\n\n## BDD\n\n```gherkin\nScenario: Selected external backend provides conflicting ON_HAND assertions\n  Given External Business System E is the selected Inventory Backend\n  And assertion E1 claims ON_HAND 8 for P\n  And assertion E2 claims ON_HAND 12 for the same exact fact scope\n  And owner ordering/evidence cannot establish the Current result\n  When Inventory evaluates Current ON_HAND\n  Then result is INDETERMINATE\n  And Inventory does not choose latest arrival, lower quantity or zero\n\nScenario: Configuration selects External Business System and OntOS WMS simultaneously\n  Given External Business System E is selected as Inventory Backend\n  And configuration also attempts to select OntOS-provided WMS for the same Inventory scope\n  When Inventory validates backend configuration\n  Then result is backend configuration conflict\n  And Inventory does not run both as simultaneous authoritative backends\n\nScenario: Conflict affects only P1\n  Given P1 is INDETERMINATE due to selected-backend evidence conflict\n  And independent P2 has valid Current evidence from the same selected backend\n  When Inventory evaluates P2\n  Then P2 is not blocked solely by P1 conflict\n```\n\n## Co sem nepatří\n\nAvailability decision algorithm, final Order acceptance orchestration, provider-specific quarantine mechanism, global provider priority or reconciliation between two simultaneously active Inventory Backends.\n\n## Hotovo když\n\nKaždý external stock conflict má explicit type/scope, affected Current truth stays safely indeterminate, backend configuration is singular, and resolution preserves provenance without inventing a second stock authority.\n\n## Reference\n\n#815 backend authority model; #861 backend cutover; #253 steps 13/14/34; #832/#834/#835; ADR-0026.\n",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:56:20Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:44Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 833,
+      "title": "INVENTORY_SOURCE_ASSERTION_QUANTITY_AND_COVERAGE",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/833",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory Source Assertion, Quantity and Coverage\n\n## Co to znamená lidsky\n\nExterní stock číslo nestačí přijmout: musíme vědět kdo co tvrdí, co číslo znamená, kdy platilo, v jakém pořadí je vůči jiným assertions a zda už zahrnuje známý physical stock effect.\n\nNapříklad ON_HAND 10 a samostatně známý Issue 5 nebo Receipt 5 samy neříkají, zda snapshot vznikl před efektem nebo jej už zahrnuje. Arrival time to neprokazuje.\n\n## Launch source contract\n\nPoužitelný external Inventory Source Assertion zachovává:\n\n- issuing selected External Business System;\n- explicitní authority pro exact fact/scope;\n- correlation na exact Stock Item/Stock Location/Stock Position scope;\n- Quantity + Unit a explicitní fact meaning;\n- business observation/effective time;\n- source revision nebo jiné owner-defined ordering evidence;\n- pro composition s material physical effects také Source Coverage Evidence.\n\nLaunch external physical stock meaning je absolute physical ON_HAND, nikoli delta nebo available-to-promise/net-of-reservations value.\n\n## Issuer and correlation-time boundary\n\nA normal Current external assertion is issued by the selected External Business System. Migration/Reconciliation may still receive delayed evidence from a pre-cutover issuer; such evidence retains its actual issuer/origin and is never re-qualified as if the new selected backend had issued it.\n\nCorrelation is resolved using the issuer-qualified external key and the relation meaning/effective period applicable to the assertion's business time/evidence. Processing or arrival time never selects a different Current correlation.\n\n```gherkin\nScenario: Late pre-cutover assertion keeps its original issuer correlation\n  Given issuer A historically correlated external ITEM ID 123 to Stock Item X\n  And later backend B becomes selected and its own ITEM ID 123 correlates to Stock Item Y\n  When delayed assertion S from issuer A arrives after the cutover\n  Then S retains issuer A as provenance\n  And S is not correlated to Y through backend B\n  And S does not establish post-cutover Current ON_HAND solely because of its arrival time\n```\n\n## Source Coverage Evidence\n\nPro samostatně známý authoritative Stock Receipt nebo Stock Issue musí owner evidence určit, zda ON_HAND assertion effect includes, excludes/predates, nebo jeho coverage nelze autoritativně určit.\n\nUnknown coverage, která materiálně mění physical/reusable stock meaning, znamená INDETERMINATE / reconciliation-required. Inventory nesmí Issue odečíst dvakrát, Receipt přičíst dvakrát ani stale snapshot vydávat za post-effect stock. Historické assertion/effect identity a jejich provenance zůstávají zachované.\n\n## BDD\n\n```gherkin\nScenario: Source snapshot already includes a known Stock Issue\n  Given Inventory knows authoritative Stock Issue I for 2 piece\n  And owner-valid Source Coverage Evidence proves ON_HAND snapshot S already includes I\n  When Inventory composes Current physical stock evidence\n  Then I is not subtracted from S again\n\nScenario: Source snapshot predates a known Stock Receipt\n  Given Inventory knows authoritative Stock Receipt R for 5 piece\n  And Source Coverage Evidence proves ON_HAND snapshot S predates R\n  When Inventory evaluates whether S is post-Receipt truth\n  Then S is not treated as post-Receipt ON_HAND\n  And Inventory does not silently count R twice\n\nScenario: Material source coverage is unknown\n  Given snapshot S asserts ON_HAND 10 piece\n  And Inventory knows authoritative Stock Issue I for 2 piece\n  But owner evidence cannot determine whether S includes I\n  When Inventory composes Current physical stock evidence\n  Then the composed result is INDETERMINATE and requires Reconciliation\n  And Inventory does not guess 10 or 8 piece from arrival order\n```\n\n## Co sem nepatří\n\nTransport/queue arrival timestamp není business observation/order/coverage evidence. Úspěšná deserializace není Currentness. Provider API/schema je implementation detail.\n\n## Hotovo když\n\nKaždý použitelný assertion má vysvětlitelného ownera, exact Quantity/Unit meaning, authoritative pořadí a pokrytí známých material physical effects. Neznámé coverage je explicitní, nikoli skryté v aritmetice.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md` — Inventory Source Assertion / Source Coverage Evidence; #834–#836.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:55:51Z",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "closed_at": "2026-10-02T14:38:44Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 875,
+      "title": "INVENTORY_EXTERNAL_BACKEND_CONFORMANCE_AND_ROUTE",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/875",
+      "body": "Parent: #806\nInventory root: #794\n\n# Inventory External Backend Conformance and Route\n\n## Execution status\n\n**NOW — #253 / step 14 — ERP / External Business System integration foundation is explicitly activated.** The current `status:now` label is authoritative.\n\n## Purpose\n\nMap one concrete selected External Business System / Integration Route to the already-defined Inventory owner contracts and prove that it can satisfy the required Launch semantics without redefining the Inventory domain.\n\n## Upstream Inventory contracts\n\n- #815 `INVENTORY_FACT_AND_LIFECYCLE_AUTHORITY`\n- #817 `INVENTORY_RESERVATION_ISSUER`\n- #832–#837 external correlation/source/currentness/reconciliation contracts\n- #839 `INVENTORY_RESERVATION_CREATE_RESULT`\n- #846 `INVENTORY_COMMITMENT_PROTECTION`\n- #847 `INVENTORY_INDETERMINATE_RESERVATION_RECOVERY`\n- #852 `INVENTORY_TYPED_OUTCOMES`\n- ADR-0026 and `docs/contexts/inventory/CONTEXT.md`\n\n## Work when activated\n\n- identify concrete source/API capabilities and authoritative fields;\n- map external Item/Location correlations without changing canonical identities;\n- map source revision/order/currentness and Receipt/Issue coverage evidence;\n- map Reservation create/release, Confirmation and Commitment Protection to real provider capabilities;\n- prove stable effect identity, idempotency and recovery of indeterminate outcomes;\n- distinguish unsupported capability, temporary unavailability and unknown effect outcome;\n- define route-specific reconciliation and integration tests.\n\n## Scope limits while NOW\n\nImplement the concrete Inventory-side source/API capability mapping and conformance required above. Generic Symmy HTTP/auth/job transport remains #1096 and must not be duplicated here. Do not weaken Inventory guarantees to match a convenient provider API. Do not insert OntOS-provided WMS as a fallback/intermediary for an external selected backend.\n\n## Activation\n\nActivation condition is satisfied: #253 step 14 has been explicitly activated and this issue is `status:now`.\n\n<!-- availability-1014-backlink:start -->\n## Availability #1014 cross-link\n\n#1017 `AVAILABILITY_SOURCE_AUTHORITY_AND_INPUT_MODES` distinguishes Inventory-derived Availability from any explicitly supported direct External Business System Availability fact.\n\n#875 continues to own only the **concrete selected Inventory Backend route/conformance**. It must not:\n\n- decide Availability source authority;\n- become a direct Availability provider contract merely because the backend is external;\n- create an implicit Availability fallback when Inventory evidence is unavailable.\n\nIf Availability consumes Inventory evidence whose selected backend is external, this route may later provide the concrete Inventory-side evidence path after activation.\n\n**Execution gate:** cross-link only. This issue is currently `status:now`; #1014 did not activate it and does not change Availability ownership.\n<!-- availability-1014-backlink:end -->\n",
+      "state": "open",
+      "state_reason": "reopened",
+      "labels": [
+        {
+          "id": 12014614826,
+          "node_id": "LA_kwDOSr1gJ88AAAACzCB5Kg",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/planning",
+          "name": "planning",
+          "color": "c0e3ee",
+          "default": false,
+          "description": "Business planning",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-20T12:43:29Z",
+      "updated_at": "2026-10-07T08:44:40Z",
+      "closed_at": null,
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    }
+  ]
+}

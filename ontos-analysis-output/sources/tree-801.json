@@ -1,0 +1,252 @@
+{
+  "fetched_at": "2026-10-13T10:53:29.265125+00:00",
+  "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/801/sub_issues",
+  "items": [
+    {
+      "number": 825,
+      "title": "INVENTORY_CONFIGURATION_STOCK_ITEM_BINDING",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/825",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Configuration Stock Item Binding\n\n## Co to znamená lidsky\n\nProduct Configuration je součást **exact Catalog Selection meaningu**. Inventory její attributes nepřevádí na jinou purchase Quantity ani Unit.\n\nExact configured Selection má právě jeden Stock Item stejně jako jakýkoli jiný exact Selection.\n\n## Canonical model\n\n- Catalog vlastní Product Configuration, její values, Units a revision/evidence;\n- exact configured Selection binduje právě na jeden Stock Item;\n- requested purchase Quantity + Unit jsou samostatný business fact a Inventory je přebírá beze změny;\n- Measured Value attribute není automaticky Inventory Quantity;\n- Inventory neprovádí Unit conversion;\n- attributes jednotlivé unit nejsou mezi units sčítány do jiné Quantity;\n- material Product Configuration meaning change znamená nový exact Selection a nový Stock Item.\n\n### Příklad\n\n```text\nConfigured Stock Item X:\n  Unit = piece\n  attribute length = 500 mm\n\nON_HAND = 2 piece\n```\n\nVýznam je **dva kusy dlouhé 500 mm**, ne 1000 mm.\n\nJiný Stock Item může mít `Unit = millimeter`; u něj je `ON_HAND = 1000 millimeter` skutečně stock 1000 mm. Rozhoduje exact Unit Stock Itemu, ne přepočet atributu.\n\n## BDD\n\n```gherkin\nScenario: Configured piece attribute does not become stock quantity\n  Given configured Selection S has attribute length 500 mm\n  And S binds to Stock Item X with Unit piece\n  And requested Quantity is 2 piece\n  When Inventory creates the Stock Requirement\n  Then requirement is exactly 2 piece of X\n  And Inventory does not create 1000 mm demand\n\nScenario: Measured Unit is itself the stock Unit\n  Given exact Selection S binds to Stock Item Y with Unit millimeter\n  And requested Quantity is 830 millimeter\n  When Inventory creates the Stock Requirement\n  Then requirement is exactly 830 millimeter of Y\n  And no Unit conversion occurs\n```\n\n## Co sem nepatří\n\nInventory neinterpretuje configuration formulae, nepřevádí Units, neřeší cutting/remnants a nevytváří component demand z attributes.\n\n## Hotovo když\n\nKaždá configured Launch Selection má právě jeden Stock Item a Inventory zachová přesně její requested Quantity + Unit bez odvozování Quantity z configuration attributes.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; Catalog #407/#479; ADR-0024.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:54:58Z",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "closed_at": "2026-10-02T14:38:42Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 827,
+      "title": "INVENTORY_SELECTION_STOCK_ITEM_BINDING_AND_FAILURES",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/827",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Selection-Stock Item Binding and Failures\n\n## Co to znamená lidsky\n\nInventory odpovídá na otázku: který jeden Stock Item reprezentuje tento exact Catalog Selection? Launch nepoužívá alternative stock-representation layer, component decomposition ani generic mapping engine pro alternativní stock representations.\n\n## Canonical binding model\n\n- Každý supported exact Catalog Selection potřebuje právě jeden valid Stock Item binding; každý Stock Item reprezentuje právě jeden exact Catalog Selection meaning.\n- Binding je explicitní Inventory-owned business relation, ne inference podle SKU/Product/name.\n- Required binding lifecycle is owner-governed: establish, correct, end/supersede. Absence of a Current binding is never repaired by inference.\n- Valid binding je stable pro exact Catalog Selection meaning; ordinary lifecycle jej nepřepíná na jiný Stock Item.\n- `Binding Resolution: MISSING` = absence usable Current bindingu.\n- `Binding Resolution: CONFLICTING` = více conflicting Current bindings pro tentýž exact Selection.\n- `Binding Resolution: INCOMPATIBLE` = binding na Stock Item, jehož exact selection meaning nebo explicitní stock Unit neodpovídá inputu. Inventory nekompatibilní Unit neopravuje conversionem.\n- Materiální změna Package Content / Set Composition / Product Configuration meaningu vytváří nový exact Catalog Selection + nový Stock Item.\n- Oprava chybně zapsaného bindingu je explicitní correction/reconciliation, nikoli materiální změna významu Selectionu. Correction mění pouze relation: nikdy nemění intrinsic exact Selection meaning Stock Itemu X ani Y a nikdy nereinterpretuje existing Reservation/Accepted historii. Erroneous historical `S -> X` relation proto není druhý validní Stock Item representation pro S.\n- Location availability není binding input a nesmí Stock Item změnit.\n- Žádný Binding Resolution non-success není successful stock outcome; `Binding Resolution: MISSING`, `CONFLICTING` a `INCOMPATIBLE` se nezaměňují a nejsou Stock Evidence states.\n\n## Quantity boundary\n\nBinding neurčuje alternativní Quantity ani Unit. Stock Requirement používá exact requested Quantity + Unit z purchase contractu beze změny.\n\n## BDD\n\n```gherkin\nScenario: Binding is missing\n  Given exact supported Catalog Selection S has no Current Stock Item binding\n  When Inventory resolves S\n  Then Binding Resolution outcome is MISSING\n  And Inventory does not infer Stock Item from Product, SKU or Location stock\n  And an owner-governed binding operation is required before S can succeed\n\nScenario: Binding correction does not redefine the old Stock Item\n  Given Selection S is erroneously bound to Stock Item X\n  And X's own exact Selection meaning is different from S\n  And Stock Item Y's own exact Selection meaning is S\n  When owner-valid correction changes Current binding to S -> Y\n  Then X's exact Selection meaning remains unchanged\n  And Y is the one valid Current Stock Item for S\n  And the historical erroneous relation remains explainable\nScenario: Existing binding is corrected\n  Given exact Selection S is currently bound to Stock Item X\n  And owner-valid evidence proves that binding is erroneous\n  And Stock Item Y is the correct stock meaning for future use\n  When the binding is corrected\n  Then Current binding for future requests resolves S to Y\n  And historical Reservations and Accepted evidence that used X remain unchanged\n\nScenario: Two bindings conflict\n  Given exact Selection S has two conflicting candidate Stock Item bindings X and Y\n  When Inventory resolves S\n  Then Binding Resolution outcome is CONFLICTING\n  And Inventory does not choose by write time or availability\n\nScenario: Requested Unit is incompatible with the Stock Item\n  Given exact Selection S binds to Stock Item X with Unit piece\n  And purchase demand for S arrives as Quantity 1000 millimeter\n  When Inventory derives the Stock Requirement\n  Then Binding Resolution outcome is INCOMPATIBLE\n  And Inventory does not convert millimeter to piece\n\nScenario: Material Selection meaning changes\n  Given exact Selection S1 binds to Stock Item X\n  And Catalog material change creates new exact Selection S2\n  When Inventory resolves S2\n  Then S2 does not silently reuse X\n  And requires its own Stock Item binding\n```\n\n## Confirmed HITL — correction of a binding used by a live obligation\n\nOwner-valid correction may prove that a live Reservation was created under erroneous Catalog-to-Stock Binding `S -> X`, while the correct Current meaning is `S -> Y`.\n\nConfirmed Launch behavior:\n\n- Current binding changes to Y for future resolution, but existing Stock Requirement, Allocations, Reservation, Confirmation, Protection and committed lineage are never retargeted from X to Y.\n- Before Commitment Protection, the affected Confirmation becomes `AT_RISK` and is not healthy proof for establishing new Protection.\n- Binding correction itself is not definitive `REVOKED`; revocation still requires explicit owner evidence/decision from the actual Reservation Authority under #840.\n- Binding correction itself is not `RELEASED`; any backend hold and underlying Reservation remain governed by their own Release/Reconciliation lifecycle.\n- If Protection already exists, the fence over X remains. The protected obligation is `AT_RISK` and requires Reconciliation; it is not redirected to Y and X is not made reusable by the correction.\n- If the Order is already committed, the committed obligation preserves the actual X lineage. The mismatch is a post-commit Inventory exception/Reconciliation matter; Inventory does not rewrite the obligation to Y or roll back the Accepted Order.\n\n```gherkin\nScenario: Erroneous binding is corrected before Protection\n  Given Selection S was bound to Stock Item X\n  And Attempt A has live Reservation R for X with Confirmation C\n  And owner-valid correction proves Current S should resolve to Stock Item Y\n  And Commitment Protection has not been established\n  When Inventory applies the binding correction\n  Then future resolution of S uses Y\n  And R and its Allocations remain bound to X\n  And C is AT_RISK and cannot establish new Commitment Protection\n  And the correction itself does not make C REVOKED or R RELEASED\n\nScenario: Erroneous binding is corrected after Protection\n  Given Reservation R for Selection S protects Stock Item X through Protection P\n  And owner-valid correction proves Current S should resolve to Stock Item Y\n  When Inventory applies the correction\n  Then P remains fenced over the original X obligation\n  And the protected obligation is AT_RISK and requires Reconciliation\n  And Inventory does not retarget P or R from X to Y\n  And the correction does not release X\n\nScenario: Erroneous binding is discovered after Order commit\n  Given committed Order O preserves an Inventory obligation created from S -> X\n  And owner-valid correction later proves Current S should resolve to Y\n  When Inventory evaluates the committed obligation\n  Then the obligation history remains bound to X\n  And the mismatch is a post-commit Inventory exception requiring Reconciliation\n  And Inventory does not rewrite the obligation to Y or roll back O\n```\n\n## Co sem nepatří\n\nOrder/Bundle replacement orchestration, Unit conversion, Package/Set decomposition, generic fallback nebo persistence/version-ID implementation.\n\n## Hotovo když\n\nKaždý supported exact Catalog Selection má one-to-one Stock Item binding nebo přesně rozlišený binding failure. Lifecycle vazby je explicitní a žádná pozdější změna nepřepisuje historical stock meaning.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; ADR-0024; #822; #851/#856 relation management and authorization.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:55:10Z",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "closed_at": "2026-10-02T14:38:43Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 824,
+      "title": "INVENTORY_FIXED_SET_STOCK_ITEM_BINDING",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/824",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Fixed Set Stock Item Binding\n\n## Co to znamená lidsky\n\nExact Set Variant je v Inventory **jeden exact Set Stock Item**. Set Composition Revision je součást Catalog Selection meaningu, ale Inventory Set nerozkládá na jeho component stock.\n\n## Canonical pravidla\n\n- Catalog vlastní exact Set Variant a pinned Set Composition Revision;\n- exact Set Selection binduje právě na jeden Set Stock Item;\n- component Stock Items nejsou alternative representation tohoto Selectionu;\n- Set purchase Quantity zůstává v exact Unit dodané purchase contractem;\n- Inventory component quantities nenásobí Set Quantity pro vytvoření stock demand;\n- Location availability nemění Set Stock Item na components;\n- material Set Composition Revision znamená nový exact Catalog Selection meaning a nový Stock Item;\n- historical Set Stock Item/Reservation evidence se novou composition nepřepisuje.\n\n## BDD\n\n```gherkin\nScenario: Set is not decomposed into components\n  Given exact Set Selection S has requested Quantity 3 piece\n  And Catalog evidence lists components A and B\n  When Inventory creates the Stock Requirement\n  Then requirement is for 3 units of Set Stock Item X\n  And Inventory does not create component Stock Requirements for A or B\n\nScenario: Material Set Composition changes\n  Given Set Selection S1 uses Composition Revision R1\n  And material R2 creates exact Selection S2\n  When Inventory resolves S2\n  Then S2 requires a new Stock Item\n  And historical S1 Stock Item remains unchanged\n```\n\n## Co sem nepatří\n\nInventory nevymýšlí components, component multiplication, successor substitution ani Fulfillment assembly workflow.\n\n## Hotovo když\n\nJeden exact Set Selection má právě jeden Set Stock Item a Inventory nikdy nepřepisuje jeho stock demand na component stock.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; ADR-0024.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:54:50Z",
+      "updated_at": "2026-10-02T14:38:46Z",
+      "closed_at": "2026-10-02T14:38:46Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 822,
+      "title": "INVENTORY_EXACT_SELECTION_STOCK_ITEM_BINDING",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/822",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Exact Selection Stock Item Binding\n\n## Co to znamená lidsky\n\nKaždý exact Catalog Selection musí mít **právě jeden** Stock Item. Inventory neurčuje jinou skladovou reprezentaci podle Location, aktuální availability, SKU podobnosti ani obsažených komponent.\n\n## Canonical pravidla\n\n- vstup je stable Purchase Demand Occurrence identity + exact Catalog Selection + requested Quantity + Unit; occurrence identity vlastní upstream prospective-purchase contract a Inventory ji zachovává, nevyrábí;\n- exact Selection binduje právě na jeden Stock Item;\n- jeden Stock Item reprezentuje právě jeden exact Selection meaning;\n- Product/SKU/name similarity nikdy neurčuje Stock Item;\n- Package Content Revision a Set Composition Revision jsou tam, kde jsou relevantní, pinned součástí exact Catalog Selection; u Product Configuration jsou součástí selection meaningu exact choices/values/Units, zatímco Product Configuration Definition Revision zůstává Catalog validation evidence a sama o sobě nevytváří jinou stock identity;\n- missing binding je explicitní non-success; conflicting/multiple binding je explicitní inconsistency;\n- Every supported Launch Selection is stock-managed; missing binding is a non-success;\n- Stock Requirement vzniká před Stock Location / Stock Position allocation;\n- Location availability nesmí změnit Stock Item, Quantity ani Unit;\n- later Stock Allocation může použít jednu nebo více Positions pro stejný Stock Item a Unit.\n\n## Identity boundary\n\nStock Item meaning and Catalog-to-Stock Binding are distinct. A Stock Item's exact Selection meaning is immutable; a binding is the Current relation selecting the one compatible Item for the Selection. Correcting an erroneous relation does not mutate either Item's meaning and does not turn the old erroneous target into a second historical representation of the Selection.\n\n```gherkin\nScenario: Binding correction changes the relation, not Item identity\n  Given Selection S is erroneously bound to Stock Item X\n  And X's own exact Selection meaning is not S\n  And Stock Item Y's exact Selection meaning is S\n  When the binding is corrected to S -> Y\n  Then Y is the one valid Current Stock Item for S\n  And X's own meaning is unchanged\n  And historical evidence may still explain that the erroneous relation previously pointed S to X\n```\n\n## BDD\n\n```gherkin\nScenario: Exact Selection has one Stock Item\n  Given exact Catalog Selection S is Current and supported\n  When Inventory resolves S\n  Then S resolves to exactly one Stock Item X\n\nScenario: Same Stock Item exists in two Locations\n  Given S resolves to Stock Item X\n  And X exists on P1 in Location A\n  And X exists on P2 in Location B\n  When requested Quantity is allocated\n  Then allocation may use P1, P2, or both\n  And X, Quantity and Unit remain unchanged\n\nScenario: Binding is missing\n  Given supported exact Selection S has no usable Stock Item binding\n  When Inventory resolves S\n  Then result is a binding non-success\n  And Inventory does not infer a Stock Item from Product, SKU, Package contents or Location stock\n```\n\n## Co sem nepatří\n\nInventory neopravuje Catalog Selection, nepřevádí Unit, nerozkládá Package/Set a neimplementuje warehouse routing optimization.\n\n## Hotovo když\n\nJeden exact Catalog Selection vždy vede k právě jednomu Stock Itemu před allocation, nebo k explicitnímu důvodu, proč binding nelze bezpečně určit.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; ADR-0024.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:54:36Z",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "closed_at": "2026-10-02T14:38:43Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 826,
+      "title": "INVENTORY_SHARED_STOCK_DEMAND_AGGREGATION [SUPERSEDED]",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/826",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Shared Stock Demand Aggregation — superseded\n\n## Disposition\n\n**Not planned. Superseded by the simplified one-to-one Catalog Selection -> Stock Item model.**\n\nPůvodní issue předpokládal generic multi-requirement/decomposition/aggregation vrstvu. Tato vrstva již není součástí Launch Inventory modelu.\n\nPotřebné chování zůstává pokryté jinde:\n\n- jeden exact Selection -> jeden Stock Item -> jeden Stock Requirement: #801/#822;\n- jeden Stock Requirement může být rozdělen na 1..N Stock Allocations pro tentýž Stock Item + Unit: #822/#839;\n- concurrent contention nad jedním Stock Position: #844;\n- shared Position přes B2C/B2B/sellers: #821.\n\nQuantity jednotlivých allocations se samozřejmě započítává proti constraintu příslušného Stock Position, ale nejde o samostatný business aggregate ani mapping capability.\n\n## Historical note\n\nTento issue zůstává pouze jako discovery history. Není Launch implementation requirement.",
+      "state": "closed",
+      "state_reason": "not_planned",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:55:05Z",
+      "updated_at": "2026-10-01T08:21:02Z",
+      "closed_at": "2026-09-18T07:35:50Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    },
+    {
+      "number": 823,
+      "title": "INVENTORY_PACKAGE_STOCK_ITEM_BINDING",
+      "html_url": "https://github.com/TechsioCZ/ontos/issues/823",
+      "body": "Parent: #801\nInventory root: #794\n\n# Inventory Package Stock Item Binding\n\n## Co to znamená lidsky\n\nExact Package Selection včetně relevantní Package Content Revision binduje v Inventory na jeden exact Package Stock Item. Samotné stabilní Package Option ID není náhradou exact Selection meaningu. Inventory Package nerozkládá na contained pieces a nenahrazuje je loose komponentami podle availability.\n\nPurchase Quantity zůstává v exact Package Unit dodané purchase contractem.\n\n## Canonical pravidla\n\n- quantity-entry convenience není Package Option;\n- skutečná Package Selection zachovává exact Package Content Revision a svůj Catalog meaning;\n- exact Package Selection binduje právě na jeden Package Stock Item;\n- contained pieces Package nejsou alternative Stock Items tohoto Selectionu;\n- `2 package` znamená dva Package units, nikoliv automaticky počet contained pieces;\n- Inventory nepřevádí Package Quantity na piece Quantity;\n- Location availability nemění Package Stock Item na loose components;\n- material Package Content change znamená nový exact Catalog Selection meaning a podle 1:1 pravidla nový Stock Item, i když Package Option ID zůstává stejné;\n- historical Package Stock Item/Reservation evidence se novou revision nepřepisuje.\n\n## BDD\n\n```gherkin\nScenario: Package is not its contents\n  Given exact Package Selection P has requested Quantity 2 package\n  And P contains 10 pieces according to its Catalog evidence\n  When Inventory creates the Stock Requirement\n  Then requirement is for 2 package of Package Stock Item X\n  And Inventory does not create a requirement for 20 loose pieces\n\nScenario: Material Package Content changes\n  Given Package Selection P1 uses material Content Revision R1\n  And new material Content Revision R2 creates exact Selection P2 for the same Package Option ID\n  When Inventory resolves P2\n  Then P2 requires a new Stock Item\n  And historical P1 Stock Item is unchanged\n```\n\n## Co sem nepatří\n\nInventory nevytváří Package Option, nerozkládá Package contents, nepřepočítává Package Unit a neřeší repacking workflow.\n\n## Hotovo když\n\nPro každý exact Launch Package Selection meaning existuje právě jeden Package Stock Item. Exact Package Quantity zůstává zachována bez component decomposition a materiálně jiný obsah nesdílí původní Stock Item jen kvůli stejnému Package Option ID.\n\n## Reference\n\n`docs/contexts/inventory/CONTEXT.md`; ADR-0024; #818/#822.",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        {
+          "id": 12016213689,
+          "node_id": "LA_kwDOSr1gJ88AAAACzDjeuQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/specified",
+          "name": "specified",
+          "color": "360dd5",
+          "default": false,
+          "description": "Vytvořena specifikace pro dev tým",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12275592381,
+          "node_id": "LA_kwDOSr1gJ88AAAAC266svQ",
+          "url": "https://api.github.com/repos/TechsioCZ/ontos/labels/status:now",
+          "name": "status:now",
+          "color": "ededed",
+          "default": false,
+          "description": null,
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "created_at": "2026-09-14T12:54:43Z",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "closed_at": "2026-10-02T14:38:43Z",
+      "sub_issues_summary": {
+        "total": 0,
+        "completed": 0,
+        "percent_completed": 0
+      },
+      "pull_request": null
+    }
+  ]
+}

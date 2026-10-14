@@ -1,0 +1,1159 @@
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { randomUUID } from 'node:crypto';
+3: import { and, eq } from 'drizzle-orm';
+4: import { DateTime, Effect, Option, Schema } from 'effect';
+5: 
+6: import {
+7:   CatalogRevisionNumberSchema,
+8:   sameCatalogRevisionReference,
+9: } from '../../shared/domain/catalog-revision-reference.ts';
+10: import {
+11:   CatalogSelectionBasisSchema,
+12:   CatalogSelectionMembershipSchema,
+13:   sameCatalogSelectionBasis,
+14: } from '../../shared/domain/catalog-selection-evidence.ts';
+15: import type { CatalogSelection } from '../../shared/domain/catalog-selection-evidence.ts';
+16: import type { CatalogSelectionCurrentFacts } from '../../shared/domain/catalog-selection-assessment.ts';
+17: import { deriveClassification } from '../../shared/domain/category-classification.ts';
+18: import { catalogSelectionPurposeRequiresCategory } from '../../shared/domain/catalog-selection-purpose.ts';
+19: import type { SetCompositionRevision } from '../../shared/domain/set-composition.ts';
+20: import {
+21:   productCategories,
+22:   productCategoryAssignments,
+23:   productCategoryHierarchyRevisions,
+24:   productVariants,
+25:   products,
+26:   setCompositions,
+27: } from '../database/schema.ts';
+28: import { CatalogPersistenceUnavailable } from './errors.ts';
+29: import { catalogSelectionPackageUnitBasisForScope } from './catalog-selection-package-unit-basis.ts';
+30: import { effectiveAttributeValueReadsForScope } from './effective-attribute-value-reads.ts';
+31: import type { AttributeValueSetValidityEntry } from './effective-attribute-value-reads.ts';
+32: import { productConfigurationPersistenceForScope } from './product-configuration-persistence.ts';
+33: import { evaluateCurrentProductConfiguration } from './product-configuration-current-evaluator.ts';
+34: import type {
+35:   CurrentConfigurationAssessment,
+36:   TrustedConfigurationTarget,
+37: } from './product-configuration-current-evaluator.ts';
+38: import { productTypeReadinessSourceForScope } from './product-type-readiness-source.ts';
+39: import { setCompositionComponentCurrentBasisForScope } from './set-composition-component-current-basis.ts';
+40: import type { SetComponentDependencyRevision } from './set-composition-component-current-basis.ts';
+41: import { setCompositionPersistenceForScope } from './set-composition-persistence.ts';
+42: import { variantAxisPersistenceForScope } from './variant-axis-persistence.ts';
+43: import type { CurrentVariantAxisValue } from './variant-axis-persistence.ts';
+44: 
+45: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+46: const catalogModuleId = 'commerce.catalog';
+47: const attributeDefinitionType = 'commerce.catalog.attribute-definition';
+48: const packageDefinitionType = 'commerce.catalog.package-definition';
+49: const productUnitType = 'commerce.catalog.product-unit';
+50: const variantType = 'commerce.catalog.variant';
+51: const configurationDefinitionType = 'commerce.catalog.configuration-definition';
+52: const catalogUnitType = 'commerce.catalog.unit';
+53: const productCategoryType = 'commerce.catalog.product-category';
+54: 
+55: const unavailable = (cause: unknown): CatalogPersistenceUnavailable => {
+56:   const failure = new CatalogPersistenceUnavailable({
+57:     code: 'catalog_persistence_unavailable',
+58:     reason: 'Catalog Current basis is temporarily unavailable',
+59:   });
+60:   Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+61:   return failure;
+62: };
+63: 
+64: const validRequest = (selection: CatalogSelection, purpose: string, tenantId: string): boolean =>
+65:   selection.productRef.tenantId === tenantId &&
+66:   selection.variantRef.tenantId === tenantId &&
+67:   selection.productRef.moduleId === catalogModuleId &&
+68:   selection.variantRef.moduleId === catalogModuleId &&
+69:   selection.productRef.resourceType === 'commerce.catalog.product' &&
+70:   selection.variantRef.resourceType === variantType &&
+71:   purpose.length > 0 &&
+72:   purpose === purpose.trim();
+73: 
+74: const validDependentRef = (
+75:   ref: { readonly moduleId: string; readonly resourceType: string; readonly tenantId: string },
+76:   tenantId: string,
+77:   resourceType: string,
+78: ): boolean => ref.moduleId === catalogModuleId && ref.resourceType === resourceType && ref.tenantId === tenantId;
+79: 
+80: const requestProblem = (
+81:   selection: CatalogSelection,
+82:   purpose: string,
+83:   tenantId: string,
+84: ): { readonly reason: string; readonly status: 'INVALID' | 'INDETERMINATE' } | null => {
+85:   if (!validRequest(selection, purpose, tenantId)) {
+86:     return { reason: 'Selection scope or purpose cannot be verified', status: 'INDETERMINATE' };
+87:   }
+88:   if (
+89:     selection.packageOption?.contentRevision.revisionId !== undefined ||
+90:     selection.configuration?.choices.some((choice) => choice.attributeDefinition?.revisionId !== undefined) === true
+91:   ) {
+92:     return { reason: 'Selected dependent revision ID is not owner-verifiable', status: 'INDETERMINATE' };
+93:   }
+94:   return selection.configuration?.choices.some(
+95:     (choice) => choice.unit !== undefined && !validDependentRef(choice.unit.resourceRef, tenantId, catalogUnitType),
+96:   ) === true
+97:     ? { reason: 'Selected Configuration Unit reference is not a Catalog Unit in the trusted Tenant', status: 'INVALID' }
+98:     : null;
+99: };
+100: 
+101: const matchesConfigurationComponentDependency = (
+102:   dependency: SetComponentDependencyRevision,
+103:   component: SetCompositionRevision['components'][number],
+104: ): boolean => {
+105:   const { resourceId, resourceType, role } = dependency;
+106:   if (role === 'CONFIGURATION_DEFINITION') {
+107:     return (
+108:       resourceType === configurationDefinitionType &&
+109:       resourceId === component.selection.configuration?.definition.resourceRef.resourceId &&
+110:       dependency.revision === component.selection.configuration.definition.revision
+111:     );
+112:   }
+113:   return (
+114:     resourceType === catalogUnitType &&
+115:     component.selection.configuration?.choices.some(
+116:       (choice) => choice.unit?.resourceRef.resourceId === resourceId && choice.unit.revision === dependency.revision,
+117:     ) === true
+118:   );
+119: };
+120: 
+121: const matchesComponentDependency = (
+122:   dependency: SetComponentDependencyRevision,
+123:   component: SetCompositionRevision['components'][number],
+124: ): boolean => {
+125:   const { resourceId, resourceType, role } = dependency;
+126:   if (role === 'PRODUCT') {
+127:     return resourceType === 'commerce.catalog.product' && resourceId === component.selection.productRef.resourceId;
+128:   }
+129:   if (role === 'VARIANT') {
+130:     return resourceType === variantType && resourceId === component.selection.variantRef.resourceId;
+131:   }
+132:   if (role === 'UNIT_RULE') {
+133:     return resourceType === productUnitType && resourceId === component.quantity.unitRef.resourceId;
+134:   }
+135:   if (role === 'UNIT_TARGET_DIVISIBILITY') {
+136:     return component.selection.packageOption === undefined
+137:       ? resourceType === variantType && resourceId === component.selection.variantRef.resourceId
+138:       : resourceType === packageDefinitionType && resourceId === component.selection.packageOption.optionRef.resourceId;
+139:   }
+140:   if (role === 'PACKAGE_CONTENT') {
+141:     return resourceType === packageDefinitionType && component.selection.packageOption !== undefined;
+142:   }
+143:   if (role === 'CONFIGURATION_DEFINITION' || role === 'UNIT') {
+144:     return matchesConfigurationComponentDependency(dependency, component);
+145:   }
+146:   return (
+147:     resourceType === packageDefinitionType && resourceId === component.selection.packageOption?.optionRef.resourceId
+148:   );
+149: };
+150: 
+151: const completeComponentDependencies = (
+152:   dependencies: readonly SetComponentDependencyRevision[],
+153:   revision: SetCompositionRevision,
+154: ): boolean =>
+155:   revision.components.every((component) => {
+156:     const forComponent = dependencies.filter((dependency) => dependency.componentId === component.componentId);
+157:     const count = (role: SetComponentDependencyRevision['role']) =>
+158:       forComponent.filter((dependency) => dependency.role === role).length;
+159:     const hasPackage = component.selection.packageOption !== undefined;
+160:     const { configuration } = component.selection;
+161:     const measuredChoices = configuration?.choices.filter((choice) => choice.unit !== undefined).length ?? 0;
+162:     return (
+163:       count('PRODUCT') === 1 &&
+164:       count('VARIANT') === 1 &&
+165:       count('UNIT_RULE') === 1 &&
+166:       count('UNIT_TARGET_DIVISIBILITY') === 1 &&
+167:       count('PACKAGE_OPTION_ROLE') === Number(hasPackage) &&
+168:       count('CONFIGURATION_DEFINITION') === Number(configuration !== undefined) &&
+169:       count('UNIT') === measuredChoices &&
+170:       (hasPackage ? count('PACKAGE_CONTENT') > 0 : count('PACKAGE_CONTENT') === 0)
+171:     );
+172:   });
+173: 
+174: const componentDependencyBasis = (
+175:   dependencies: readonly SetComponentDependencyRevision[],
+176:   revision: SetCompositionRevision,
+177:   tenantId: string,
+178: ) => {
+179:   const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+180:   if (!completeComponentDependencies(dependencies, revision)) {
+181:     return { basis: [], reason: 'Set component dependency inventory is incomplete' };
+182:   }
+183:   const components = new Map<string, SetCompositionRevision['components'][number]>(
+184:     revision.components.map((component) => [component.componentId, component]),
+185:   );
+186:   const seen = new Set<string>();
+187:   for (const dependency of dependencies) {
+188:     const component = components.get(dependency.componentId);
+189:     if (component === undefined) {
+190:       return { basis: [], reason: 'Set component dependency is not part of the selected revision' };
+191:     }
+192:     if (!matchesComponentDependency(dependency, component)) {
+193:       return { basis: [], reason: 'Set component dependency does not match its owner target' };
+194:     }
+195:     const fact = Schema.decodeOption(CatalogSelectionBasisSchema)({
+196:       role: dependency.role,
+197:       source: {
+198:         resourceRef: {
+199:           moduleId: catalogModuleId,
+200:           resourceId: dependency.resourceId,
+201:           resourceType: dependency.resourceType,
+202:           tenantId,
+203:         },
+204:         revision: dependency.revision,
+205:       },
+206:       subject: { componentId: dependency.componentId, composition: revision.reference, kind: 'SET_COMPONENT' },
+207:     });
+208:     if (Option.isNone(fact)) {
+209:       return { basis: [], reason: 'Set component dependency revision or identity is unavailable' };
+210:     }
+211:     const key = `${dependency.componentId}:${dependency.role}:${dependency.resourceType}:${dependency.resourceId}:${dependency.revision}`;
+212:     if (seen.has(key)) {
+213:       return { basis: [], reason: 'Set component dependency is duplicated' };
+214:     }
+215:     seen.add(key);
+216:     basis.push(fact.value);
+217:   }
+218:   return { basis, reason: null };
+219: };
+220: 
+221: const verifySetComponents = Effect.fn('CatalogSelectionCurrentBasis.verifySetComponents')(function* verifySetComponents(
+222:   transaction: ScopedTransaction,
+223:   scope: OperationalScope,
+224:   revision: SetCompositionRevision,
+225:   at: Date,
+226: ) {
+227:   const components = yield* setCompositionComponentCurrentBasisForScope(transaction, scope)
+228:     .read(revision, at)
+229:     .pipe(Effect.orElseSucceed(() => null));
+230:   if (components === null) {
+231:     return { basis: [], reason: 'Set component Current source is unavailable', status: 'INDETERMINATE' as const };
+232:   }
+233:   if (components.status !== 'VALID') {
+234:     return { basis: [], reason: `Set component Current proof: ${components.code}`, status: components.status };
+235:   }
+236:   if (components.assessedAt !== DateTime.formatIso(DateTime.makeUnsafe(at))) {
+237:     return {
+238:       basis: [],
+239:       reason: 'Set component proof time differs from this assessment',
+240:       status: 'INDETERMINATE' as const,
+241:     };
+242:   }
+243:   const componentBasis = componentDependencyBasis(components.dependencies, revision, scope.tenantId);
+244:   return componentBasis.reason === null
+245:     ? { basis: componentBasis.basis, reason: null }
+246:     : { basis: [], reason: componentBasis.reason, status: 'INDETERMINATE' as const };
+247: });
+248: 
+249: const appendAxisValueBasis = (
+250:   basis: CatalogSelectionCurrentFacts['basis'][number][],
+251:   values: readonly CurrentVariantAxisValue[],
+252:   tenantId: string,
+253: ): string | null => {
+254:   const seen = new Set<string>();
+255:   for (const value of values) {
+256:     if (seen.has(value.attributeDefinitionId)) {
+257:       return 'Current Variant axes repeat an Attribute Definition';
+258:     }
+259:     seen.add(value.attributeDefinitionId);
+260:     const definitionRevision = Schema.decodeOption(CatalogRevisionNumberSchema)(value.definitionRevision);
+261:     if (Option.isNone(definitionRevision)) {
+262:       return 'Current axis Attribute Definition revision is unavailable';
+263:     }
+264:     basis.push({
+265:       role: 'ATTRIBUTE_DEFINITION',
+266:       source: {
+267:         resourceRef: {
+268:           moduleId: catalogModuleId,
+269:           resourceId: value.attributeDefinitionId,
+270:           resourceType: attributeDefinitionType,
+271:           tenantId,
+272:         },
+273:         revision: definitionRevision.value,
+274:       },
+275:     });
+276:     if (value.source === 'MISSING') {
+277:       if (value.sourceRevision !== null || value.sourceValueSetRef !== null) {
+278:         return 'Missing Current axis value has a contradictory owner source';
+279:       }
+280:       continue;
+281:     }
+282:     const valueRevision = Schema.decodeUnknownOption(CatalogRevisionNumberSchema)(value.sourceRevision);
+283:     if (
+284:       Option.isNone(valueRevision) ||
+285:       value.sourceValueSetRef === null ||
+286:       value.sourceValueSetRef.tenantId !== tenantId
+287:     ) {
+288:       return 'Current axis value has no owner-qualified revision';
+289:     }
+290:     basis.push({
+291:       role: value.source === 'PRODUCT' ? 'INHERITED_VALUE' : 'OTHER_CATALOG_FACT',
+292:       source: {
+293:         resourceRef: {
+294:           moduleId: catalogModuleId,
+295:           resourceId: value.sourceValueSetRef.attributeValueSetId,
+296:           resourceType: 'commerce.catalog.attribute-value-set',
+297:           tenantId,
+298:         },
+299:         revision: valueRevision.value,
+300:       },
+301:     });
+302:   }
+303:   return null;
+304: };
+305: 
+306: const readProductValueValidity = Effect.fn('CatalogSelectionCurrentBasis.readProductValueValidity')(
+307:   function* readProductValueValidity(
+308:     transaction: ScopedTransaction,
+309:     scope: OperationalScope,
+310:     productId: string,
+311:     variantId: string,
+312:   ) {
+313:     const reads = yield* effectiveAttributeValueReadsForScope(transaction, scope);
+314:     const validity = yield* reads.readProductTypeValidity([productId]).pipe(Effect.orElseSucceed(() => null));
+315:     if (validity === null || !validity.complete || validity.tenantId !== scope.tenantId) {
+316:       return { reason: 'Current Product Attribute value inventory is unavailable', status: 'INDETERMINATE' as const };
+317:     }
+318:     if (validity.entries.some((entry) => entry.productId !== productId)) {
+319:       return {
+320:         reason: 'Current Product Attribute inventory contains a foreign Product',
+321:         status: 'INDETERMINATE' as const,
+322:       };
+323:     }
+324:     if (validity.entries.some((entry) => (entry.variantId === null || entry.variantId === variantId) && !entry.valid)) {
+325:       return { reason: 'Current Product Attribute value is invalid', status: 'INVALID' as const };
+326:     }
+327:     return validity.entries.filter((entry) => entry.variantId === null || entry.variantId === variantId);
+328:   },
+329: );
+330: 
+331: const appendProductValueBasis = (
+332:   basis: CatalogSelectionCurrentFacts['basis'][number][],
+333:   entries: readonly AttributeValueSetValidityEntry[],
+334:   tenantId: string,
+335: ): string | null => {
+336:   for (const entry of entries) {
+337:     const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(entry.revision);
+338:     const definitionRevision = Schema.decodeOption(CatalogRevisionNumberSchema)(entry.definitionRevision);
+339:     if (Option.isNone(revision) || Option.isNone(definitionRevision)) {
+340:       return 'Current Attribute value or definition revision is unavailable';
+341:     }
+342:     basis.push(
+343:       {
+344:         role: entry.variantId === null ? 'INHERITED_VALUE' : 'OTHER_CATALOG_FACT',
+345:         source: {
+346:           resourceRef: {
+347:             moduleId: catalogModuleId,
+348:             resourceId: entry.attributeValueSetId,
+349:             resourceType: 'commerce.catalog.attribute-value-set',
+350:             tenantId,
+351:           },
+352:           revision: revision.value,
+353:         },
+354:       },
+355:       {
+356:         role: 'ATTRIBUTE_DEFINITION',
+357:         source: {
+358:           resourceRef: {
+359:             moduleId: catalogModuleId,
+360:             resourceId: entry.attributeDefinitionId,
+361:             resourceType: attributeDefinitionType,
+362:             tenantId,
+363:           },
+364:           revision: definitionRevision.value,
+365:         },
+366:       },
+367:     );
+368:   }
+369:   return null;
+370: };
+371: 
+372: const appendPackageUnitBasis = (
+373:   basis: CatalogSelectionCurrentFacts['basis'][number][],
+374:   selection: CatalogSelection,
+375:   packageBasis: {
+376:     readonly contentPath: readonly { readonly packageDefinitionId: string; readonly revision: number }[];
+377:     readonly optionRevision?: number;
+378:     readonly unit: { readonly id: string; readonly ruleRevision: number; readonly targetDivisibilityRevision: number };
+379:   },
+380:   tenantId: string,
+381: ): string | null => {
+382:   const option = selection.packageOption;
+383:   if (option !== undefined) {
+384:     if (
+385:       packageBasis.contentPath[0]?.revision !== option.contentRevision.revision ||
+386:       packageBasis.contentPath[0].packageDefinitionId !== option.optionRef.resourceId
+387:     ) {
+388:       return 'Package basis does not match the selected Current content';
+389:     }
+390:     basis.push({
+391:       role: 'PACKAGE_CONTENT',
+392:       source: { resourceRef: option.contentRevision.resourceRef, revision: option.contentRevision.revision },
+393:     });
+394:   }
+395:   const unitRevision = Schema.decodeOption(CatalogRevisionNumberSchema)(packageBasis.unit.ruleRevision);
+396:   const divisibilityRevision = Schema.decodeOption(CatalogRevisionNumberSchema)(
+397:     packageBasis.unit.targetDivisibilityRevision,
+398:   );
+399:   if (Option.isNone(unitRevision) || Option.isNone(divisibilityRevision)) {
+400:     return 'Current Unit rule or target divisibility revision is unavailable';
+401:   }
+402:   basis.push(
+403:     {
+404:       role: 'UNIT_RULE',
+405:       source: {
+406:         resourceRef: {
+407:           moduleId: catalogModuleId,
+408:           resourceId: packageBasis.unit.id,
+409:           resourceType: productUnitType,
+410:           tenantId,
+411:         },
+412:         revision: unitRevision.value,
+413:       },
+414:     },
+415:     {
+416:       role: 'UNIT_TARGET_DIVISIBILITY',
+417:       source: {
+418:         resourceRef: option?.optionRef ?? selection.variantRef,
+419:         revision: divisibilityRevision.value,
+420:       },
+421:     },
+422:   );
+423:   if (option === undefined) {
+424:     return null;
+425:   }
+426:   const optionRevision = Schema.decodeUnknownOption(CatalogRevisionNumberSchema)(packageBasis.optionRevision);
+427:   if (Option.isNone(optionRevision)) {
+428:     return 'Current Package Option role revision is unavailable';
+429:   }
+430:   basis.push({
+431:     role: 'PACKAGE_OPTION_ROLE',
+432:     source: { resourceRef: option.optionRef, revision: optionRevision.value },
+433:   });
+434:   for (const lower of packageBasis.contentPath.slice(1)) {
+435:     const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(lower.revision);
+436:     if (Option.isNone(revision)) {
+437:       return 'Lower Package Content revision is unavailable';
+438:     }
+439:     basis.push({
+440:       role: 'PACKAGE_CONTENT',
+441:       source: {
+442:         resourceRef: {
+443:           moduleId: catalogModuleId,
+444:           resourceId: lower.packageDefinitionId,
+445:           resourceType: packageDefinitionType,
+446:           tenantId,
+447:         },
+448:         revision: revision.value,
+449:       },
+450:     });
+451:   }
+452:   return null;
+453: };
+454: 
+455: const verifyProductTypeReadiness = Effect.fn('CatalogSelectionCurrentBasis.verifyProductTypeReadiness')(
+456:   function* verifyProductTypeReadiness(
+457:     transaction: ScopedTransaction,
+458:     scope: OperationalScope,
+459:     selection: CatalogSelection,
+460:     now: DateTime.Utc,
+461:     source: { readonly rulesRevision: number; readonly status: 'VERIFIED' } | { readonly status: 'UNTYPED' },
+462:   ) {
+463:     const readiness = yield* productTypeReadinessSourceForScope(transaction, scope)
+464:       .evaluate(selection.productRef, now, selection.variantRef)
+465:       .pipe(Effect.orElseSucceed(() => null));
+466:     if (readiness === null || readiness.status === 'INDETERMINATE') {
+467:       return { reason: 'Current Product Type readiness cannot be proved', status: 'INDETERMINATE' as const };
+468:     }
+469:     if (readiness.status === 'INVALID') {
+470:       return { reason: 'Current Product Type requirements are invalid', status: 'INVALID' as const };
+471:     }
+472:     if (source.status === 'UNTYPED') {
+473:       if (readiness.status !== 'CONFIRMED_UNTYPED_MINIMUM') {
+474:         return {
+475:           reason: 'Current confirmed-untyped decision is not completely attested',
+476:           status: 'INDETERMINATE' as const,
+477:         };
+478:       }
+479:       const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(readiness.decisionRevision);
+480:       return Option.isNone(revision)
+481:         ? { reason: 'Current untyped decision revision is unavailable', status: 'INDETERMINATE' as const }
+482:         : { decisionRevision: revision.value, reason: null };
+483:     }
+484:     if (readiness.status !== 'VERIFIED_TYPE_MINIMUM' || readiness.rulesRevision !== source.rulesRevision) {
+485:       return {
+486:         reason: 'Current Product Type requirements are not completely attested',
+487:         status: 'INDETERMINATE' as const,
+488:       };
+489:     }
+490:     const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(readiness.assignmentRevision);
+491:     return Option.isNone(revision)
+492:       ? { reason: 'Current Product Type assignment revision is unavailable', status: 'INDETERMINATE' as const }
+493:       : { reason: null };
+494:   },
+495: );
+496: 
+497: type ConfigurationChoice = NonNullable<CatalogSelection['configuration']>['choices'][number];
+498: const readOneConfigurationChoice = Effect.fn('CatalogSelectionCurrentBasis.readOneConfigurationChoice')(
+499:   function* readOneConfigurationChoice(
+500:     transaction: ScopedTransaction,
+501:     scope: OperationalScope,
+502:     choice: ConfigurationChoice,
+503:     assessment: CurrentConfigurationAssessment,
+504:     definitionRevision: number,
+505:   ) {
+506:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+507:     const recorded = assessment.choiceRevisions.find((item) => item.choiceKey === choice.choiceKey);
+508:     if (recorded === undefined || recorded.revision !== definitionRevision) {
+509:       return { basis, reason: 'Selected Configuration choice lacks owner meaning', status: 'INDETERMINATE' as const };
+510:     }
+511:     if (choice.unit !== undefined) {
+512:       const selectedRef = choice.unit.resourceRef;
+513:       const unit = assessment.unitRevisions.find(
+514:         (item) =>
+515:           item.ref.moduleId === selectedRef.moduleId &&
+516:           item.ref.resourceType === selectedRef.resourceType &&
+517:           item.ref.tenantId === selectedRef.tenantId &&
+518:           item.ref.resourceId === selectedRef.resourceId,
+519:       );
+520:       if (
+521:         choice.unit.revisionId !== undefined ||
+522:         !validDependentRef(selectedRef, scope.tenantId, catalogUnitType) ||
+523:         recorded.unitRevision !== choice.unit.revision ||
+524:         unit?.revision !== choice.unit.revision ||
+525:         unit.ref.tenantId !== scope.tenantId
+526:       ) {
+527:         return { basis, reason: 'Selected Configuration Unit is not Current', status: 'INVALID' as const };
+528:       }
+529:       basis.push({ role: 'UNIT', source: choice.unit });
+530:     }
+531:     if (choice.attributeDefinition !== undefined) {
+532:       const ref = choice.attributeDefinition.resourceRef;
+533:       if (!validDependentRef(ref, scope.tenantId, attributeDefinitionType)) {
+534:         return {
+535:           basis,
+536:           reason: 'Selected Attribute Definition reference is not owner-verifiable',
+537:           status: 'INDETERMINATE' as const,
+538:         };
+539:       }
+540:       const reads = yield* effectiveAttributeValueReadsForScope(transaction, scope);
+541:       const definition = yield* reads
+542:         .readDefinitionCurrent({
+543:           moduleId: catalogModuleId,
+544:           resourceId: ref.resourceId,
+545:           resourceType: attributeDefinitionType,
+546:           tenantId: scope.tenantId,
+547:         })
+548:         .pipe(Effect.orElseSucceed(() => null));
+549:       if (definition === null || !definition.complete) {
+550:         return {
+551:           basis,
+552:           reason: 'Selected Attribute Definition Current source is unavailable',
+553:           status: 'INDETERMINATE' as const,
+554:         };
+555:       }
+556:       if (definition.revision !== choice.attributeDefinition.revision) {
+557:         return { basis, reason: 'Selected Attribute Definition revision is not Current', status: 'INVALID' as const };
+558:       }
+559:       basis.push({
+560:         role: 'ATTRIBUTE_DEFINITION',
+561:         source: { resourceRef: choice.attributeDefinition.resourceRef, revision: choice.attributeDefinition.revision },
+562:       });
+563:     }
+564:     return { basis, reason: null };
+565:   },
+566: );
+567: 
+568: const readConfigurationChoiceProof = Effect.fn('CatalogSelectionCurrentBasis.readConfigurationChoiceProof')(
+569:   function* readConfigurationChoiceProof(
+570:     transaction: ScopedTransaction,
+571:     scope: OperationalScope,
+572:     selection: CatalogSelection,
+573:     at: Date,
+574:   ) {
+575:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+576:     const { configuration } = selection;
+577:     if (configuration === undefined) {
+578:       return { basis, reason: null };
+579:     }
+580:     const target: TrustedConfigurationTarget = {
+581:       definitionId: configuration.definition.resourceRef.resourceId,
+582:       productId: selection.productRef.resourceId,
+583:       variantId: selection.variantRef.resourceId,
+584:     };
+585:     if (selection.packageOption !== undefined) {
+586:       Object.assign(target, { packageDefinitionId: selection.packageOption.optionRef.resourceId });
+587:     }
+588:     const assessment = yield* evaluateCurrentProductConfiguration(
+589:       productConfigurationPersistenceForScope(transaction, scope),
+590:       {
+591:         at,
+592:         target,
+593:         values: configuration.choices.map((choice) =>
+594:           choice.unit === undefined
+595:             ? { choiceKey: choice.choiceKey, kind: 'SINGLE_CHOICE' as const, optionKey: choice.value }
+596:             : {
+597:                 amount: choice.value,
+598:                 choiceKey: choice.choiceKey,
+599:                 kind: 'MEASURED_VALUE' as const,
+600:                 unitId: choice.unit.resourceRef.resourceId,
+601:               },
+602:         ),
+603:       },
+604:     ).pipe(Effect.orElseSucceed(() => null));
+605:     if (assessment === null) {
+606:       return { basis, reason: 'Configuration choice Current source is unavailable', status: 'INDETERMINATE' as const };
+607:     }
+608:     if (assessment.status !== 'VALID') {
+609:       return { basis, reason: `Configuration choice proof: ${assessment.code}`, status: assessment.status };
+610:     }
+611:     if (
+612:       assessment.definitionRevision !== configuration.definition.revision ||
+613:       assessment.target.productId !== selection.productRef.resourceId ||
+614:       assessment.target.variantId !== selection.variantRef.resourceId ||
+615:       DateTime.toEpochMillis(DateTime.makeUnsafe(assessment.assessedAt)) !==
+616:         DateTime.toEpochMillis(DateTime.makeUnsafe(at))
+617:     ) {
+618:       return {
+619:         basis,
+620:         reason: 'Configuration choice proof does not match the exact target',
+621:         status: 'INDETERMINATE' as const,
+622:       };
+623:     }
+624:     const proofs = yield* Effect.forEach(
+625:       configuration.choices,
+626:       (choice) => readOneConfigurationChoice(transaction, scope, choice, assessment, configuration.definition.revision),
+627:       { concurrency: 1 },
+628:     );
+629:     for (const proof of proofs) {
+630:       basis.push(...proof.basis);
+631:       if (proof.reason !== null) {
+632:         return { basis, reason: proof.reason, status: proof.status };
+633:       }
+634:     }
+635:     return { basis, reason: null };
+636:   },
+637: );
+638: 
+639: const readSelectedConfiguration = Effect.fn('CatalogSelectionCurrentBasis.readSelectedConfiguration')(
+640:   function* readSelectedConfiguration(
+641:     transaction: ScopedTransaction,
+642:     scope: OperationalScope,
+643:     selection: CatalogSelection,
+644:     at: Date,
+645:   ) {
+646:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+647:     if (selection.configuration === undefined) {
+648:       return { basis, reason: null };
+649:     }
+650:     const selected = selection.configuration.definition;
+651:     if (
+652:       selected.revisionId !== undefined ||
+653:       !validDependentRef(selected.resourceRef, scope.tenantId, configurationDefinitionType)
+654:     ) {
+655:       return {
+656:         basis,
+657:         reason: 'Selected Configuration reference is not owner-verifiable',
+658:         status: 'INDETERMINATE' as const,
+659:       };
+660:     }
+661:     const current = yield* productConfigurationPersistenceForScope(transaction, scope)
+662:       .readCurrent({ at, definitionId: selected.resourceRef.resourceId, productId: selection.productRef.resourceId })
+663:       .pipe(Effect.catchTag('ProductConfigurationPersistenceUnavailable', () => Effect.succeedNone));
+664:     if (Option.isNone(current)) {
+665:       return {
+666:         basis,
+667:         reason: 'Configuration Current revision is unavailable or missing',
+668:         status: 'INDETERMINATE' as const,
+669:       };
+670:     }
+671:     if (
+672:       current.value.revision !== selected.revision ||
+673:       current.value.definitionId !== selected.resourceRef.resourceId ||
+674:       current.value.productId !== selection.productRef.resourceId
+675:     ) {
+676:       return { basis, reason: 'Selected Configuration revision is not Current', status: 'INVALID' as const };
+677:     }
+678:     const revision = yield* Schema.decodeEffect(CatalogRevisionNumberSchema)(current.value.revision).pipe(
+679:       Effect.mapError(unavailable),
+680:     );
+681:     basis.push({
+682:       role: 'CONFIGURATION_DEFINITION',
+683:       source: {
+684:         resourceRef: {
+685:           moduleId: catalogModuleId,
+686:           resourceId: current.value.definitionId,
+687:           resourceType: configurationDefinitionType,
+688:           tenantId: scope.tenantId,
+689:         },
+690:         revision,
+691:       },
+692:     });
+693:     const choices = yield* readConfigurationChoiceProof(transaction, scope, selection, at);
+694:     basis.push(...choices.basis);
+695:     return choices.reason === null
+696:       ? { basis, reason: null }
+697:       : { basis, reason: choices.reason, status: choices.status };
+698:   },
+699: );
+700: 
+701: const checkUnselectedSet = Effect.fn('CatalogSelectionCurrentBasis.checkUnselectedSet')(function* checkUnselectedSet(
+702:   transaction: ScopedTransaction,
+703:   scope: OperationalScope,
+704:   selection: CatalogSelection,
+705: ) {
+706:   if (selection.setComposition !== undefined) {
+707:     return null;
+708:   }
+709:   const current = yield* transaction
+710:     .select({ compositionId: setCompositions.compositionId })
+711:     .from(setCompositions)
+712:     .where(
+713:       and(eq(setCompositions.tenantId, scope.tenantId), eq(setCompositions.productId, selection.productRef.resourceId)),
+714:     )
+715:     .limit(1)
+716:     .pipe(Effect.orElseSucceed(() => null));
+717:   if (current === null) {
+718:     return { reason: 'Set ownership source is unavailable', status: 'INDETERMINATE' as const };
+719:   }
+720:   return current.length === 0
+721:     ? null
+722:     : { reason: 'Set Product requires an exact selected Composition revision', status: 'INVALID' as const };
+723: });
+724: 
+725: /** Only exact effective revisions may enter the basis; component and choice validity is still separate. */
+726: const readSelectedDependencies = Effect.fn('CatalogSelectionCurrentBasis.readSelectedDependencies')(
+727:   function* readSelectedDependencies(
+728:     transaction: ScopedTransaction,
+729:     scope: OperationalScope,
+730:     selection: CatalogSelection,
+731:     at: Date,
+732:   ) {
+733:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+734:     const missingSet = yield* checkUnselectedSet(transaction, scope, selection);
+735:     if (missingSet !== null) {
+736:       return { basis, ...missingSet };
+737:     }
+738:     const configuration = yield* readSelectedConfiguration(transaction, scope, selection, at);
+739:     basis.push(...configuration.basis);
+740:     if (configuration.reason !== null) {
+741:       return { basis, reason: configuration.reason, status: configuration.status };
+742:     }
+743:     if (selection.setComposition !== undefined) {
+744:       const selected = selection.setComposition;
+745:       if (
+746:         selected.revisionId !== undefined ||
+747:         !validDependentRef(selected.resourceRef, scope.tenantId, 'commerce.catalog.set-composition')
+748:       ) {
+749:         return { basis, reason: 'Selected Set reference is not owner-verifiable', status: 'INDETERMINATE' as const };
+750:       }
+751:       const current = yield* setCompositionPersistenceForScope(transaction, scope)
+752:         .readCurrent({
+753:           at,
+754:           compositionId: selected.resourceRef.resourceId,
+755:         })
+756:         .pipe(Effect.catchTag('SetCompositionPersistenceUnavailable', () => Effect.succeedNone));
+757:       if (Option.isNone(current)) {
+758:         return {
+759:           basis,
+760:           reason: 'Set Composition Current revision is unavailable or missing',
+761:           status: 'INDETERMINATE' as const,
+762:         };
+763:       }
+764:       const { effectiveFrom, effectiveTo, revision } = current.value;
+765:       if (
+766:         !sameCatalogRevisionReference(revision.reference, selected) ||
+767:         current.value.lifecycleState !== 'ACTIVE' ||
+768:         revision.productRef.resourceId !== selection.productRef.resourceId ||
+769:         revision.variantRef.resourceId !== selection.variantRef.resourceId ||
+770:         effectiveFrom > at ||
+771:         (effectiveTo !== undefined && at >= effectiveTo)
+772:       ) {
+773:         return {
+774:           basis,
+775:           reason: 'Selected Set Composition is not Current for this exact target',
+776:           status: 'INVALID' as const,
+777:         };
+778:       }
+779:       const componentProof = yield* verifySetComponents(transaction, scope, revision, at);
+780:       if (componentProof.reason !== null) {
+781:         return { basis, reason: componentProof.reason, status: componentProof.status };
+782:       }
+783:       basis.push(...componentProof.basis, { role: 'SET_COMPOSITION', source: revision.reference });
+784:     }
+785:     return { basis, reason: null };
+786:   },
+787: );
+788: 
+789: /**
+790:  * Exact Category and ancestor basis for purposes that decide on classification.
+791:  * The hierarchy revision row is frozen with a shared lock, matching category writes;
+792:  * a missing assignment or unverifiable hierarchy is incomplete, never an empty set.
+793:  */
+794: const readCategoryBasis = Effect.fn('CatalogSelectionCurrentBasis.readCategoryBasis')(function* readCategoryBasis(
+795:   transaction: ScopedTransaction,
+796:   scope: OperationalScope,
+797:   productId: string,
+798: ) {
+799:   const { tenantId } = scope;
+800:   const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+801:   const incomplete = { basis, complete: false as const };
+802:   const hierarchyRows = yield* transaction
+803:     .select()
+804:     .from(productCategoryHierarchyRevisions)
+805:     .where(eq(productCategoryHierarchyRevisions.tenantId, tenantId))
+806:     .for('share')
+807:     .limit(1)
+808:     .pipe(Effect.orElseSucceed(() => null));
+809:   const hierarchy = hierarchyRows?.[0];
+810:   if (hierarchy === undefined) {
+811:     return incomplete;
+812:   }
+813:   const reads = yield* Effect.all(
+814:     [
+815:       transaction
+816:         .select()
+817:         .from(productCategoryAssignments)
+818:         .where(
+819:           and(eq(productCategoryAssignments.tenantId, tenantId), eq(productCategoryAssignments.productId, productId)),
+820:         )
+821:         .orderBy(productCategoryAssignments.categoryId),
+822:       transaction
+823:         .select()
+824:         .from(productCategories)
+825:         .where(eq(productCategories.tenantId, tenantId))
+826:         .orderBy(productCategories.categoryId),
+827:     ],
+828:     { concurrency: 1 },
+829:   ).pipe(Effect.orElseSucceed(() => null));
+830:   if (reads === null) {
+831:     return incomplete;
+832:   }
+833:   const [assignments, categories] = reads;
+834:   const classification = deriveClassification(
+835:     { resourceId: productId, tenantId },
+836:     assignments.map(({ categoryId }) => ({
+837:       categoryRef: { resourceId: categoryId, tenantId },
+838:       productRef: { resourceId: productId, tenantId },
+839:     })),
+840:     categories.map((row) => {
+841:       const categoryRef = { resourceId: row.categoryId, tenantId };
+842:       const lifecycle = row.lifecycleState === 'ACTIVE' ? ('ACTIVE' as const) : ('RETIRED' as const);
+843:       return row.parentCategoryId === null
+844:         ? { categoryRef, lifecycle }
+845:         : { categoryRef, lifecycle, parentRef: { resourceId: row.parentCategoryId, tenantId } };
+846:     }),
+847:     { assignments: hierarchy.assignmentRevision, hierarchy: hierarchy.hierarchyRevision },
+848:   );
+849:   if (classification.status !== 'AVAILABLE' || classification.directCategories.length === 0) {
+850:     return incomplete;
+851:   }
+852:   const revisionById = new Map(categories.map((row) => [row.categoryId, row.currentRevision]));
+853:   const referenced = [
+854:     ...classification.directCategories,
+855:     ...classification.ancestors.map(({ ancestorRef }) => ancestorRef),
+856:   ];
+857:   for (const ref of new Map(referenced.map((entry) => [entry.resourceId, entry])).values()) {
+858:     const revision = Schema.decodeUnknownOption(CatalogRevisionNumberSchema)(revisionById.get(ref.resourceId));
+859:     if (Option.isNone(revision)) {
+860:       return incomplete;
+861:     }
+862:     basis.push({
+863:       role: 'CATEGORY',
+864:       source: {
+865:         resourceRef: {
+866:           moduleId: catalogModuleId,
+867:           resourceId: ref.resourceId,
+868:           resourceType: productCategoryType,
+869:           tenantId,
+870:         },
+871:         revision: revision.value,
+872:       },
+873:     });
+874:   }
+875:   return { basis, complete: true as const };
+876: });
+877: 
+878: /** A purpose that does not require classification contributes no facts and no incompleteness. */
+879: const readPurposeCategoryBasis = Effect.fn('CatalogSelectionCurrentBasis.readPurposeCategoryBasis')(
+880:   function* readPurposeCategoryBasis(
+881:     transaction: ScopedTransaction,
+882:     scope: OperationalScope,
+883:     productId: string,
+884:     purpose: string,
+885:   ) {
+886:     return catalogSelectionPurposeRequiresCategory(purpose)
+887:       ? yield* readCategoryBasis(transaction, scope, productId)
+888:       : { basis: [], complete: true as const };
+889:   },
+890: );
+891: 
+892: /* oxlint-disable eslint/complexity -- Exact scope: one transaction-scoped Catalog Selection dependency proof. Evidence: #398 tests require separate typed/untyped, value, axis, package/unit, readiness, and category fail-closed outcomes. Owner/tracking: Catalog #398. Remove when these owner reads expose an approved aggregate Current-basis contract without weakening outcome distinctions; expires: 2027-03-31. */
+893: const readIndirectDependencies = Effect.fn('CatalogSelectionCurrentBasis.readIndirectDependencies')(
+894:   function* readIndirectDependencies(
+895:     transaction: ScopedTransaction,
+896:     scope: OperationalScope,
+897:     selection: CatalogSelection,
+898:     now: DateTime.Utc,
+899:     productRevision: number,
+900:     variantRevision: number,
+901:     purpose: string,
+902:   ) {
+903:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+904:     const unknown = (reason: string) => ({ basis, reason, status: 'INDETERMINATE' as const });
+905:     const typeSource = yield* productTypeReadinessSourceForScope(transaction, scope)
+906:       .load(selection.productRef, now)
+907:       .pipe(Effect.orElseSucceed(() => null));
+908:     if (typeSource === null) {
+909:       return unknown('Current Product Type assignment or untyped decision is not owner-attested');
+910:     }
+911:     if (typeSource.status === 'VERIFIED') {
+912:       const typeRevision = yield* Schema.decodeEffect(CatalogRevisionNumberSchema)(typeSource.basis.revision).pipe(
+913:         Effect.mapError(unavailable),
+914:       );
+915:       basis.push({
+916:         role: 'PRODUCT_TYPE',
+917:         source: {
+918:           resourceRef: typeSource.basis.productTypeRef,
+919:           revision: typeRevision,
+920:           revisionId: typeSource.basis.revisionId,
+921:         },
+922:       });
+923:     }
+924:     const productValues = yield* readProductValueValidity(
+925:       transaction,
+926:       scope,
+927:       selection.productRef.resourceId,
+928:       selection.variantRef.resourceId,
+929:     );
+930:     if (productValues !== null && !Array.isArray(productValues)) {
+931:       return { basis, ...productValues };
+932:     }
+933:     const valueProblem = appendProductValueBasis(basis, productValues, scope.tenantId);
+934:     if (valueProblem !== null) {
+935:       return unknown(valueProblem);
+936:     }
+937:     const axisReader = variantAxisPersistenceForScope(transaction, scope);
+938:     const axes = yield* axisReader.readCurrent(selection.productRef).pipe(Effect.orElseSucceed(() => null));
+939:     if (axes === null || axes.productId !== selection.productRef.resourceId) {
+940:       return unknown('Current Variant axes are unavailable');
+941:     }
+942:     if (typeSource.status === 'VERIFIED') {
+943:       if (axes.productTypeRevision !== typeSource.basis.revision) {
+944:         return unknown('Current Variant axes are stale against Product Type');
+945:       }
+946:       if (!Number.isSafeInteger(axes.axisRevision) || axes.axisRevision < 1) {
+947:         return unknown('Current Variant axis revision is not owner-attested');
+948:       }
+949:       const axisRevision = yield* Schema.decodeEffect(CatalogRevisionNumberSchema)(axes.axisRevision).pipe(
+950:         Effect.mapError(unavailable),
+951:       );
+952:       basis.push({ role: 'VARIANT_AXIS', source: { resourceRef: selection.productRef, revision: axisRevision } });
+953:       const axisValues = yield* axisReader
+954:         .readEffectiveValues(selection.productRef, selection.variantRef, axes)
+955:         .pipe(Effect.orElseSucceed(() => null));
+956:       if (axisValues === null || axisValues.length !== axes.axes.length) {
+957:         return unknown('Current Variant axis values are unavailable or incomplete');
+958:       }
+959:       const axisValueProblem = appendAxisValueBasis(basis, axisValues, scope.tenantId);
+960:       if (axisValueProblem !== null) {
+961:         return unknown(axisValueProblem);
+962:       }
+963:     } else if (axes.productTypeRevision !== null || axes.axes.length !== 0) {
+964:       return unknown('Current untyped Product has contradictory Variant axes');
+965:     }
+966: 
+967:     if (typeSource.status === 'UNTYPED') {
+968:       const readiness = yield* verifyProductTypeReadiness(transaction, scope, selection, now, { status: 'UNTYPED' });
+969:       if (readiness.reason !== null) {
+970:         return { basis, reason: readiness.reason, status: readiness.status };
+971:       }
+972:       if (!('decisionRevision' in readiness)) {
+973:         return unknown('Current untyped decision revision is unavailable');
+974:       }
+975:       basis.push({
+976:         provenance: 'CATALOG_OWNER_CONFIRMED_UNTYPED_DECISION',
+977:         role: 'PRODUCT_TYPE_UNTYPED_DECISION',
+978:         source: { resourceRef: selection.productRef, revision: readiness.decisionRevision },
+979:       });
+980:     }
+981: 
+982:     const packageBasis = yield* catalogSelectionPackageUnitBasisForScope(transaction, scope)
+983:       .read(selection, DateTime.toDateUtc(now))
+984:       .pipe(Effect.orElseSucceed(() => null));
+985:     if (packageBasis === null) {
+986:       return unknown('Current Package and Unit basis is unavailable');
+987:     }
+988:     if (packageBasis.status !== 'CURRENT') {
+989:       return { basis, reason: packageBasis.reason, status: packageBasis.status };
+990:     }
+991:     if (packageBasis.productRevision !== productRevision || packageBasis.variantRevision !== variantRevision) {
+992:       return unknown('Package or Unit basis does not match the Current target');
+993:     }
+994:     const packageProblem = appendPackageUnitBasis(basis, selection, packageBasis, scope.tenantId);
+995:     if (packageProblem !== null) {
+996:       return unknown(packageProblem);
+997:     }
+998:     if (typeSource.status === 'VERIFIED') {
+999:       const readiness = yield* verifyProductTypeReadiness(transaction, scope, selection, now, {
+1000:         rulesRevision: typeSource.basis.revision,
+1001:         status: 'VERIFIED',
+1002:       });
+1003:       if (readiness.reason !== null) {
+1004:         return { basis, reason: readiness.reason, status: readiness.status };
+1005:       }
+1006:     }
+1007:     const category = yield* readPurposeCategoryBasis(transaction, scope, selection.productRef.resourceId, purpose);
+1008:     basis.push(...category.basis);
+1009:     // Assignment revision is a row counter, not the Product Resource revision.
+1010:     // Do not publish it as a ResourceRef basis until Catalog defines that identity.
+1011:     return {
+1012:       basis: basis.filter(
+1013:         (fact, index) => !basis.slice(0, index).some((prior) => sameCatalogSelectionBasis(prior, fact)),
+1014:       ),
+1015:       dependentFactsComplete: category.complete,
+1016:       reason: null,
+1017:     };
+1018:   },
+1019: );
+1020: /* oxlint-enable eslint/complexity */
+1021: 
+1022: /**
+1023:  * Core supplies one tenant-scoped transaction. An OBSERVED result is a complete
+1024:  * point-in-time Catalog candidate, not an Order acceptance or validity lease.
+1025:  */
+1026: export const catalogSelectionCurrentBasisForScope = (transaction: ScopedTransaction, scope: OperationalScope) => ({
+1027:   read: Effect.fn('CatalogSelectionCurrentBasis.read')(function* read(input: {
+1028:     readonly purpose: string;
+1029:     readonly selection: CatalogSelection;
+1030:   }) {
+1031:     const { purpose, selection } = input;
+1032:     const now = yield* DateTime.now;
+1033:     const assessedAt = DateTime.formatIso(now);
+1034:     const basis: CatalogSelectionCurrentFacts['basis'][number][] = [];
+1035:     const result = (status: 'INDETERMINATE' | 'INVALID', reason: string): CatalogSelectionCurrentFacts => ({
+1036:       assessedAt,
+1037:       basis,
+1038:       purpose,
+1039:       reason,
+1040:       selection,
+1041:       source: 'CATALOG_OWNER_CURRENT_READ',
+1042:       status,
+1043:     });
+1044:     const precheck = requestProblem(selection, purpose, scope.tenantId);
+1045:     if (precheck !== null) {
+1046:       return result(precheck.status, precheck.reason);
+1047:     }
+1048: 
+1049:     const [product] = yield* transaction
+1050:       .select({ lifecycleState: products.lifecycleState, revision: products.currentRevision })
+1051:       .from(products)
+1052:       .where(and(eq(products.tenantId, scope.tenantId), eq(products.productId, selection.productRef.resourceId)))
+1053:       .limit(1)
+1054:       .pipe(Effect.mapError(unavailable));
+1055:     if (
+1056:       product === undefined ||
+1057:       !Number.isSafeInteger(product.revision) ||
+1058:       product.revision < 1 ||
+1059:       product.revision > 2_147_483_647
+1060:     ) {
+1061:       return result('INDETERMINATE', 'Product Current revision is missing or unavailable');
+1062:     }
+1063:     const productRevision = yield* Schema.decodeEffect(CatalogRevisionNumberSchema)(product.revision).pipe(
+1064:       Effect.mapError(unavailable),
+1065:     );
+1066:     basis.push({
+1067:       role: 'PRODUCT',
+1068:       source: {
+1069:         resourceRef: selection.productRef,
+1070:         revision: productRevision,
+1071:       },
+1072:     });
+1073: 
+1074:     const [variant] = yield* transaction
+1075:       .select({
+1076:         lifecycleState: productVariants.lifecycleState,
+1077:         productId: productVariants.productId,
+1078:         revision: productVariants.currentRevision,
+1079:       })
+1080:       .from(productVariants)
+1081:       .where(
+1082:         and(
+1083:           eq(productVariants.tenantId, scope.tenantId),
+1084:           eq(productVariants.variantId, selection.variantRef.resourceId),
+1085:         ),
+1086:       )
+1087:       .limit(1)
+1088:       .pipe(Effect.mapError(unavailable));
+1089:     if (
+1090:       variant === undefined ||
+1091:       !Number.isSafeInteger(variant.revision) ||
+1092:       variant.revision < 1 ||
+1093:       variant.revision > 2_147_483_647
+1094:     ) {
+1095:       return result('INDETERMINATE', 'Variant Current revision is missing or unavailable');
+1096:     }
+1097:     const variantRevision = yield* Schema.decodeEffect(CatalogRevisionNumberSchema)(variant.revision).pipe(
+1098:       Effect.mapError(unavailable),
+1099:     );
+1100:     if (variant.productId !== selection.productRef.resourceId) {
+1101:       return result('INVALID', 'Variant belongs to another Product');
+1102:     }
+1103:     basis.push({
+1104:       role: 'VARIANT',
+1105:       source: {
+1106:         resourceRef: selection.variantRef,
+1107:         revision: variantRevision,
+1108:       },
+1109:     });
+1110:     if (product.lifecycleState === 'RETIRED' || variant.lifecycleState === 'RETIRED') {
+1111:       return result('INVALID', 'Selected Product or Variant is retired');
+1112:     }
+1113:     if (product.lifecycleState !== 'ACTIVE' || variant.lifecycleState !== 'ACTIVE') {
+1114:       return result('INVALID', 'Selected Product or Variant is not active');
+1115:     }
+1116:     const dependent = yield* readSelectedDependencies(transaction, scope, selection, DateTime.toDateUtc(now));
+1117:     basis.push(...dependent.basis);
+1118:     if (dependent.reason !== null) {
+1119:       return result(dependent.status, dependent.reason);
+1120:     }
+1121:     const indirect = yield* readIndirectDependencies(
+1122:       transaction,
+1123:       scope,
+1124:       selection,
+1125:       now,
+1126:       product.revision,
+1127:       variant.revision,
+1128:       purpose,
+1129:     );
+1130:     for (const fact of indirect.basis) {
+1131:       if (!basis.some((existing) => sameCatalogSelectionBasis(existing, fact))) {
+1132:         basis.push(fact);
+1133:       }
+1134:     }
+1135:     if (indirect.reason !== null) {
+1136:       return result(indirect.status, indirect.reason);
+1137:     }
+1138:     const membership = yield* Schema.decodeEffect(CatalogSelectionMembershipSchema)({
+1139:       attestationId: randomUUID(),
+1140:       observedAt: assessedAt,
+1141:       productRef: selection.productRef,
+1142:       source: 'CATALOG_OWNER_CURRENT_READ',
+1143:       variant: { resourceRef: selection.variantRef, revision: variantRevision },
+1144:     }).pipe(Effect.mapError(unavailable));
+1145:     const observed: CatalogSelectionCurrentFacts = {
+1146:       assessedAt,
+1147:       basis,
+1148:       dependentFactsComplete: indirect.dependentFactsComplete,
+1149:       membership,
+1150:       productLifecycle: product.lifecycleState,
+1151:       purpose,
+1152:       selection,
+1153:       source: 'CATALOG_OWNER_CURRENT_READ',
+1154:       status: 'OBSERVED',
+1155:       variantLifecycle: variant.lifecycleState,
+1156:     };
+1157:     return observed;
+1158:   }),
+1159: });

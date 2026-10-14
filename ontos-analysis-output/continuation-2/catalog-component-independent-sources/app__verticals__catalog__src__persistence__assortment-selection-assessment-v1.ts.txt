@@ -1,0 +1,125 @@
+1: import { Effect, Schema } from 'effect';
+2: 
+3: import type {
+4:   AssortmentSelectionAssessmentV1OperationRequest,
+5:   AssortmentSelectionAssessmentV1ResponseSchema,
+6:   AssortmentSelectionSourceProofV1,
+7: } from '../../shared/apis/assortment-selection-assessment-v1.ts';
+8: import { CatalogSelectionSchema } from '../../shared/domain/catalog-selection-evidence.ts';
+9: import type { CatalogSelectionEvidenceServiceResult } from './catalog-selection-evidence-service.ts';
+10: import { sameCatalogSelectionValiditySourceToken } from '../../shared/domain/catalog-selection-validity.ts';
+11: 
+12: export interface AssortmentSelectionAssessmentV1Source {
+13:   readonly assess: (input: {
+14:     readonly purpose: 'ASSORTMENT';
+15:     readonly selection: AssortmentSelectionSourceProofV1['selection'];
+16:   }) => Effect.Effect<CatalogSelectionEvidenceServiceResult>;
+17: }
+18: 
+19: type AssortmentSelectionAssessmentV1Response = typeof AssortmentSelectionAssessmentV1ResponseSchema.Type;
+20: const sameSelection = Schema.toEquivalence(CatalogSelectionSchema);
+21: const selectionEvidenceTemporarilyUnavailable = 'Catalog Current selection evidence is temporarily unavailable';
+22: 
+23: const sourceProofFor = (
+24:   assessment: CatalogSelectionEvidenceServiceResult['evidence'],
+25: ): AssortmentSelectionSourceProofV1 | undefined => {
+26:   if (!('status' in assessment) || (assessment.status !== 'VALID' && assessment.status !== 'INVALID')) {
+27:     return undefined;
+28:   }
+29:   return {
+30:     assessedAt: assessment.assessedAt,
+31:     assessmentStatus: assessment.status,
+32:     purpose: 'ASSORTMENT',
+33:     selection: assessment.selection,
+34:     source: 'CATALOG_OWNER_CURRENT_READ',
+35:     sourceToken: assessment.basis,
+36:   };
+37: };
+38: 
+39: export const assessOrVerifyAssortmentSelectionV1: (
+40:   request: AssortmentSelectionAssessmentV1OperationRequest,
+41:   tenantId: string,
+42:   source: AssortmentSelectionAssessmentV1Source,
+43: ) => Effect.Effect<AssortmentSelectionAssessmentV1Response> = Effect.fn('assessOrVerifyAssortmentSelectionV1')(
+44:   function* assessOrVerify(
+45:     request: AssortmentSelectionAssessmentV1OperationRequest,
+46:     tenantId: string,
+47:     source: AssortmentSelectionAssessmentV1Source,
+48:   ) {
+49:     const selection = request.operation === 'ASSESS' ? request.selection : request.sourceProof.selection;
+50:     if (selection.productRef.tenantId !== tenantId || selection.variantRef.tenantId !== tenantId) {
+51:       if (request.operation === 'ASSESS') {
+52:         return {
+53:           assessment: {
+54:             kind: 'UNAVAILABLE',
+55:             reason: 'Catalog selection could not be verified for the trusted Tenant',
+56:           },
+57:           missingRoles: [],
+58:           operation: 'ASSESS',
+59:         } as const;
+60:       }
+61:       return {
+62:         operation: 'VERIFY_CURRENT',
+63:         reason: 'Catalog selection could not be verified for the trusted Tenant',
+64:         status: 'UNAVAILABLE',
+65:       } as const;
+66:     }
+67: 
+68:     const current = yield* source.assess({ purpose: 'ASSORTMENT', selection });
+69:     const assessment = current.evidence;
+70:     if (request.operation === 'ASSESS') {
+71:       const response = {
+72:         assessment,
+73:         missingRoles: current.missingRoles,
+74:         operation: 'ASSESS' as const,
+75:       };
+76:       const proof = sourceProofFor(assessment);
+77:       return proof === undefined ? response : { ...response, sourceProof: proof };
+78:     }
+79: 
+80:     if (!('status' in assessment)) {
+81:       return {
+82:         operation: 'VERIFY_CURRENT',
+83:         reason: selectionEvidenceTemporarilyUnavailable,
+84:         status: 'UNAVAILABLE',
+85:       } as const;
+86:     }
+87:     if (
+88:       assessment.purpose !== request.sourceProof.purpose ||
+89:       !sameSelection(assessment.selection, request.sourceProof.selection)
+90:     ) {
+91:       return { assessment, operation: 'VERIFY_CURRENT', status: 'STALE' } as const;
+92:     }
+93:     if (assessment.status === 'INVALID') {
+94:       if (request.sourceProof.assessmentStatus !== 'INVALID') {
+95:         return { assessment, operation: 'VERIFY_CURRENT', status: 'STALE' } as const;
+96:       }
+97:       if (!sameCatalogSelectionValiditySourceToken(request.sourceProof.sourceToken, assessment.basis)) {
+98:         return { assessment, operation: 'VERIFY_CURRENT', status: 'STALE' } as const;
+99:       }
+100:       const verifiedProof = sourceProofFor(assessment);
+101:       return verifiedProof === undefined
+102:         ? {
+103:             operation: 'VERIFY_CURRENT',
+104:             reason: selectionEvidenceTemporarilyUnavailable,
+105:             status: 'UNAVAILABLE',
+106:           }
+107:         : { operation: 'VERIFY_CURRENT', sourceProof: verifiedProof, status: 'CURRENT' };
+108:     }
+109:     if (request.sourceProof.assessmentStatus !== 'VALID') {
+110:       return { assessment, operation: 'VERIFY_CURRENT', status: 'STALE' } as const;
+111:     }
+112:     if (!sameCatalogSelectionValiditySourceToken(request.sourceProof.sourceToken, assessment.basis)) {
+113:       return { assessment, operation: 'VERIFY_CURRENT', status: 'STALE' } as const;
+114:     }
+115:     const verifiedProof = sourceProofFor(assessment);
+116:     if (verifiedProof === undefined) {
+117:       return {
+118:         operation: 'VERIFY_CURRENT',
+119:         reason: selectionEvidenceTemporarilyUnavailable,
+120:         status: 'UNAVAILABLE',
+121:       } as const;
+122:     }
+123:     return { operation: 'VERIFY_CURRENT', sourceProof: verifiedProof, status: 'CURRENT' } as const;
+124:   },
+125: );

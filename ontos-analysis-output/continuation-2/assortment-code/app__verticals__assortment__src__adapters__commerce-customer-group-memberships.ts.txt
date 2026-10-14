@@ -1,0 +1,210 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts
+1: import {
+2:   EffectiveCustomerGroupMembershipSetV1RequestSchema,
+3:   EffectiveCustomerGroupMembershipSetV1ResponseSchema,
+4: } from '@app/commerce-customer-context/api/effective-customer-group-membership-set-v1';
+5: import type {
+6:   EffectiveCustomerGroupMembershipSetV1Request,
+7:   EffectiveCustomerGroupMembershipSetV1Response,
+8: } from '@app/commerce-customer-context/api/effective-customer-group-membership-set-v1';
+9: import {
+10:   VerifyEffectiveCustomerGroupMembershipSetV1RequestSchema,
+11:   VerifyEffectiveCustomerGroupMembershipSetV1ResponseSchema,
+12: } from '@app/commerce-customer-context/api/verify-effective-customer-group-membership-set-v1';
+13: import type { VerifyEffectiveCustomerGroupMembershipSetV1Request } from '@app/commerce-customer-context/api/verify-effective-customer-group-membership-set-v1';
+14: import { DateTime, Effect, Schema } from 'effect';
+15: 
+16: import {
+17:   AssortmentDependencyFailureError,
+18:   AssortmentOwnerModuleIdSchema,
+19: } from '../../shared/domain/decision-contracts.ts';
+20: import {
+21:   AssortmentCommerceMembershipPredicate,
+22:   AssortmentCommerceMembershipScopeTokenJsonSchema,
+23:   AssortmentCustomerGroupMembershipRequestSchema,
+24:   AssortmentCustomerGroupMembershipSetSchema,
+25:   AssortmentSetCompletenessRequestSchema,
+26:   AssortmentSetCompletenessResultSchema,
+27: } from '../../shared/domain/ports/owner-evidence.ts';
+28: import type { AssortmentOwnerEvidencePort } from '../../shared/domain/ports/owner-evidence.ts';
+29: 
+30: const ownerModuleId = AssortmentOwnerModuleIdSchema.make('commerce.customer-context');
+31: const predicate = AssortmentCommerceMembershipPredicate;
+32: const ScopeTokenJsonSchema = AssortmentCommerceMembershipScopeTokenJsonSchema;
+33: 
+34: export { AssortmentCommerceMembershipScopeTokenSchema as CommerceMembershipScopeTokenSchema } from '../../shared/domain/ports/owner-evidence.ts';
+35: 
+36: export type CommerceCustomerGroupMembershipExecutor<Failure = unknown> = (
+37:   request: EffectiveCustomerGroupMembershipSetV1Request,
+38:   requestCorrelation: string,
+39: ) => Effect.Effect<unknown, Failure>;
+40: export type CommerceCustomerGroupMembershipVerifier<Failure = unknown> = (
+41:   request: VerifyEffectiveCustomerGroupMembershipSetV1Request,
+42:   requestCorrelation: string,
+43: ) => Effect.Effect<unknown, Failure>;
+44: 
+45: export interface CommerceCustomerGroupMembershipAdapterOptions<ObserveFailure, VerifyFailure> {
+46:   readonly observe: CommerceCustomerGroupMembershipExecutor<ObserveFailure>;
+47:   readonly requestCorrelation: string;
+48:   readonly trustedLegalEntityId: string;
+49:   readonly trustedTenantId: string;
+50:   readonly verify: CommerceCustomerGroupMembershipVerifier<VerifyFailure>;
+51: }
+52: 
+53: const dependencyFailure = () =>
+54:   new AssortmentDependencyFailureError({
+55:     code: 'DEPENDENCY_FAILURE',
+56:     ownerModuleId,
+57:     retryable: true,
+58:     safeReasonCode: 'DEPENDENCY_UNAVAILABLE',
+59:   });
+60: interface ReferenceIdentity {
+61:   readonly moduleId: string;
+62:   readonly resourceId: string;
+63:   readonly resourceType: string;
+64:   readonly tenantId: string;
+65: }
+66: const sameReference = (left: ReferenceIdentity, right: ReferenceIdentity) =>
+67:   left.moduleId === right.moduleId &&
+68:   left.resourceId === right.resourceId &&
+69:   left.resourceType === right.resourceType &&
+70:   left.tenantId === right.tenantId;
+71: 
+72: const ownerProfile = (profileRef: ReferenceIdentity) => {
+73:   if (profileRef.resourceType === 'commerce.customer-context.retail-customer-profile') {
+74:     return { profileKind: 'RETAIL', profileRef };
+75:   }
+76:   if (profileRef.resourceType === 'commerce.customer-context.counterparty-purchasing-profile') {
+77:     return { profileKind: 'COUNTERPARTY', profileRef };
+78:   }
+79:   return null;
+80: };
+81: const instantMillis = (instant: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(instant));
+82: const rowsAreEffective = (response: EffectiveCustomerGroupMembershipSetV1Response) => {
+83:   const at = instantMillis(response.asOf);
+84:   const identities = new Set(response.memberships.map((row) => row.membershipRef.resourceId));
+85:   return (
+86:     identities.size === response.memberships.length &&
+87:     response.proof.itemCount === response.memberships.length &&
+88:     response.memberships.every(
+89:       (row) =>
+90:         row.state === 'VALID' &&
+91:         row.profile.profileKind === response.profile.profileKind &&
+92:         sameReference(row.profile.profileRef, response.profile.profileRef) &&
+93:         row.groupRef.tenantId === response.profile.profileRef.tenantId &&
+94:         row.membershipRef.tenantId === response.profile.profileRef.tenantId &&
+95:         instantMillis(row.effectiveFrom) <= at &&
+96:         (row.effectiveTo === null || at < instantMillis(row.effectiveTo)),
+97:     )
+98:   );
+99: };
+100: 
+101: /** Executors must supply authenticated owner-audience transport for this trusted operation scope. */
+102: export const adaptCommerceCustomerGroupMemberships = <ObserveFailure, VerifyFailure>(
+103:   options: CommerceCustomerGroupMembershipAdapterOptions<ObserveFailure, VerifyFailure>,
+104: ): Pick<AssortmentOwnerEvidencePort, 'resolveCustomerGroupMemberships' | 'verifySetCompleteness'> => {
+105:   const correlationIsValid =
+106:     options.requestCorrelation.trim().length > 0 && options.requestCorrelation === options.requestCorrelation.trim();
+107:   const resolveCustomerGroupMemberships: AssortmentOwnerEvidencePort['resolveCustomerGroupMemberships'] = Effect.fn(
+108:     'CommerceMembershipAdapter.resolveCustomerGroupMemberships',
+109:   )(
+110:     function* observeMemberships(
+111:       request: Parameters<AssortmentOwnerEvidencePort['resolveCustomerGroupMemberships']>[0],
+112:     ) {
+113:       const encoded = yield* Schema.encodeUnknownEffect(AssortmentCustomerGroupMembershipRequestSchema)(request);
+114:       if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId) {
+115:         return yield* dependencyFailure();
+116:       }
+117:       const input = yield* Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1RequestSchema)({
+118:         asOf: encoded.asOf,
+119:         profile: ownerProfile(encoded.profileRef),
+120:       });
+121:       const response = yield* options
+122:         .observe(input, options.requestCorrelation)
+123:         .pipe(Effect.flatMap(Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1ResponseSchema)));
+124:       if (
+125:         response.legalEntityId !== options.trustedLegalEntityId ||
+126:         response.asOf !== input.asOf ||
+127:         response.profile.profileKind !== input.profile.profileKind ||
+128:         !sameReference(response.profile.profileRef, input.profile.profileRef) ||
+129:         !rowsAreEffective(response)
+130:       ) {
+131:         return yield* dependencyFailure();
+132:       }
+133:       const scope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)({
+134:         legalEntityId: response.legalEntityId,
+135:         proof: response.proof,
+136:         version: 1,
+137:       });
+138:       return yield* Schema.decodeEffect(AssortmentCustomerGroupMembershipSetSchema)({
+139:         asOf: response.asOf,
+140:         completeness: {
+141:           predicate: response.predicateRef,
+142:           proof: { evidenceRef: response.profile.profileRef, ownerModuleId },
+143:           scope,
+144:           state: 'COMPLETE',
+145:         },
+146:         items: response.memberships.map((row) => ({
+147:           effectiveFrom: row.effectiveFrom,
+148:           effectiveTo: row.effectiveTo,
+149:           groupRef: row.groupRef,
+150:           membershipRef: row.membershipRef,
+151:           profileRef: row.profile.profileRef,
+152:           revision: String(row.revision),
+153:           state: row.state,
+154:         })),
+155:         profileRef: response.profile.profileRef,
+156:       });
+157:     },
+158:     Effect.mapError((cause) =>
+159:       Object.defineProperty(dependencyFailure(), 'cause', { configurable: true, value: cause }),
+160:     ),
+161:   );
+162:   const verifySetCompleteness: AssortmentOwnerEvidencePort['verifySetCompleteness'] = Effect.fn(
+163:     'CommerceMembershipAdapter.verifySetCompleteness',
+164:   )(
+165:     function* verifyMemberships(request: Parameters<AssortmentOwnerEvidencePort['verifySetCompleteness']>[0]) {
+166:       const encoded = yield* Schema.encodeUnknownEffect(AssortmentSetCompletenessRequestSchema)(request);
+167:       if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId || encoded.predicate !== predicate) {
+168:         return yield* dependencyFailure();
+169:       }
+170:       const token = yield* Schema.decodeEffect(ScopeTokenJsonSchema, { onExcessProperty: 'error' })(encoded.scope);
+171:       const canonicalScope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)(token);
+172:       if (token.legalEntityId !== options.trustedLegalEntityId || canonicalScope !== encoded.scope) {
+173:         return yield* dependencyFailure();
+174:       }
+175:       const input = yield* Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1RequestSchema)({
+176:         asOf: encoded.asOf,
+177:         membershipSetSha256: token.proof.membershipSetSha256,
+178:         profile: ownerProfile(encoded.scopeRef),
+179:         proofItemCount: token.proof.itemCount,
+180:       });
+181:       const response = yield* options
+182:         .verify(input, options.requestCorrelation)
+183:         .pipe(Effect.flatMap(Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1ResponseSchema)));
+184:       if (
+185:         response.legalEntityId !== options.trustedLegalEntityId ||
+186:         response.asOf !== input.asOf ||
+187:         response.profile.profileKind !== input.profile.profileKind ||
+188:         !sameReference(response.profile.profileRef, input.profile.profileRef) ||
+189:         (response.status === 'CURRENT' &&
+190:           (response.itemCount !== input.proofItemCount || response.membershipSetSha256 !== input.membershipSetSha256))
+191:       ) {
+192:         return yield* dependencyFailure();
+193:       }
+194:       return yield* Schema.decodeEffect(AssortmentSetCompletenessResultSchema)({
+195:         evidence: {
+196:           predicate: response.predicateRef,
+197:           proof: { evidenceRef: response.profile.profileRef, ownerModuleId },
+198:           scope: encoded.scope,
+199:           state: response.status === 'CURRENT' ? 'COMPLETE' : 'STALE',
+200:         },
+201:       });
+202:     },
+203:     Effect.mapError((cause) =>
+204:       Object.defineProperty(dependencyFailure(), 'cause', { configurable: true, value: cause }),
+205:     ),
+206:   );
+207:   return { resolveCustomerGroupMemberships, verifySetCompleteness };
+208: };

@@ -1,0 +1,330 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "findings": [
+    {
+      "candidate_id": "CAT-C5-SOURCE-01",
+      "title": "Local Override vytvoří a veřejně potvrdí Current fakt i pro neexistující Catalog target",
+      "type": "implementační rozpor — validace přesného targetu / source authority",
+      "scope": {
+        "domain": "Catalog #481",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "fact": "catalog.name",
+        "target": "PRODUCT ve vlastním trusted Tenantu",
+        "producer": "activateLocalOverrideAction → makeLocalOverride → runOperation → appendOverrideRevision",
+        "consumer": "catalogSourceResolutionRead → resolveCatalogSourceFact → CURRENT",
+        "exclusions": "Nejde o univerzální Connector, TAX/G1/G2, Set/Configuration či již zjištěný lifecycle; neprokazujeme neautorizovaný/cross-tenant přístup."
+      },
+      "history": {
+        "issues": [
+          398,
+          411,
+          477,
+          478,
+          480,
+          481
+        ],
+        "status_vs_implementation": "#398/#411/#477–481 closed; labels/status:now neprokazují implementaci. Native #398→#411→#481 doložen REST. #253 pouze cross-reference; pořadí superseduje comment5661414584.",
+        "prs": "PR873 A05; PR985 signed measurements/lifecycle/open intervals; PR992 F3/F5 partial, F1 live source wiring explicitně open. Tyto scopes neobsahují existence gate Local Override.",
+        "dedup": "Canonical0001–0044 a coverage/remaining přečteny, zejména0025/0030–0032/0041; c4/catalog-configuration přiznává source assertions/override neprověřené."
+      },
+      "conflicting_assertions": [
+        {
+          "authority": "Commerce context canonical term",
+          "quote": "Explicit governed Catalog decision changing Current resolution of one Catalog-owned fact/scope over an accepted authoritative external base assertion.",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L678-L683"
+        },
+        {
+          "authority": "Aktuální #481 body9–11; #477 body8; #478 NOT_FOUND",
+          "quote": "9. Local Override je explicitní Catalog rozhodnutí pro **jeden přesný Catalog-owned fact/scope**, ne druhý System of Record zdrojového tvrzení, běžný field edit nebo vedlejší účinek importu. Obsahuje hodnotu, aktéra, důvod, podklad a dohledatelný lifecycle.\n11. Aktivní override má přednost před použitelným přijatým authoritative base tvrzením. Zůstává však podřízený pravidlům platnosti daného Catalog faktu; neobchází identity, required minimum ani oprávnění.\n8. Local Override je samostatná Catalog Action svázaná s konkrétním podkladovým faktem/scope podle #481. Nejde o univerzální bypass a nesmí obcházet produktové invarianty nebo vlastníka cizího faktu.",
+          "urls": [
+            "https://github.com/TechsioCZ/ontos/issues/481",
+            "https://github.com/TechsioCZ/ontos/issues/477",
+            "https://github.com/TechsioCZ/ontos/issues/478"
+          ]
+        },
+        {
+          "authority": "Implementace",
+          "quote": "Prázdná override head dovolí PROCEED1; admission kontroluje family/value syntax, nikoli Product. Resolver následně vydá CURRENT LOCAL_OVERRIDE."
+        }
+      ],
+      "evidence": [
+        {
+          "path": "app/verticals/catalog/shared/actions/catalog-source-resolution.ts",
+          "symbol": "CatalogSourceFactScopeSchema",
+          "start_line": 48,
+          "end_line": 53,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/actions/catalog-source-resolution.ts#L48-L53",
+          "quote": "export const CatalogSourceFactScopeSchema = Schema.Struct({\n  factKey: CatalogSourceFactKeySchema,\n  targetId: CatalogSourceTargetIdSchema,\n  targetKind: CatalogSourceTargetKindSchema,\n  tenantId: CatalogSourceTenantIdSchema,\n});"
+        },
+        {
+          "path": "app/verticals/catalog/src/actions/activate-local-override.action.ts",
+          "symbol": "handleActivateLocalOverride",
+          "start_line": 41,
+          "end_line": 78,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/activate-local-override.action.ts#L41-L78",
+          "quote": "const handleActivateLocalOverride = Effect.fn('ActivateLocalOverrideAction.handle')(\n  function* handleActivateLocalOverride(\n    payload: ActivateLocalOverridePayload,\n    context: ActionHandlerContext<typeof domainEvents, Services>,\n  ) {\n    if (payload.scope.tenantId !== context.scope.tenantId) {\n      return yield* new CatalogSourceRequestInvalid({\n        code: 'catalog_source_request_invalid',\n        reason: 'The Local Override scope must belong to the trusted Tenant',\n      });\n    }\n    const at = yield* DateTime.nowAsDate;\n    const result = yield* context.services\n      .localOverrideAt({\n        actionInvocationId: context.actionInvocationId,\n        at,\n        events: catalogResolvedCurrentEventPorts(\n          context,\n          createActivateLocalOverrideCommerceCatalogSelectionSourceChangedV1OutboxMessage,\n        ),\n        principalId: context.scope.principalId,\n      })\n      .activate({ ...payload, at, principalId: context.scope.principalId });\n    yield* context.recordAuditEvidence({ evidenceRefs: [payload.evidenceRef], reason: payload.reason });\n    if (result.status !== 'APPLIED') {\n      return result;\n    }\n    const applied = {\n      lifecycle: result.override.lifecycle,\n      resolved:\n        result.resolved.status === 'CURRENT'\n          ? { source: result.resolved.source, status: result.resolved.status }\n          : result.resolved,\n      resolvedCurrentChanged: result.resolvedCurrentChanged,\n      revision: result.override.revision,\n      status: result.status,\n    };\n    return result.classification === undefined ? applied : { ...applied, classification: result.classification };"
+        },
+        {
+          "path": "app/verticals/catalog/src/actions/activate-local-override.action.ts",
+          "symbol": "activateLocalOverrideAction + makeServices",
+          "start_line": 82,
+          "end_line": 114,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/activate-local-override.action.ts#L82-L114",
+          "quote": "export const activateLocalOverrideAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.catalog.activate-local-override.access.v1',\n    },\n    actionKey: ACTION_KEY,\n    auditEvidenceSchema: CatalogSourceAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: CatalogSourceActionErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: ACTION_KEY,\n      moduleKey: 'commerce.catalog',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'forbidden',\n    owningModuleKey: 'commerce.catalog',\n    payloadSchema: ActivateLocalOverridePayloadSchema,\n    policies: [],\n    resultSchema: ActivateLocalOverrideResultSchema,\n    schemaVersion: '1',\n  },\n  handleActivateLocalOverride,\n  Effect.fn('ActivateLocalOverrideAction.makeServices')(\n    function* makeActivateLocalOverrideServices(transaction, scope) {\n      const persistenceFactory = yield* CatalogSourceActionPersistenceFactory;\n      return {\n        ...persistenceFactory.makeLocalOverride(transaction, { allowedOverrideOperation: 'ACTIVATE', scope }),\n        captureResult: (actionInvocationId: string, result: CatalogLocalOverrideResult) =>"
+        },
+        {
+          "path": "app/verticals/catalog/src/persistence/catalog-source-action-persistence.ts",
+          "symbol": "makeLocalOverride",
+          "start_line": 57,
+          "end_line": 75,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-source-action-persistence.ts#L57-L75",
+          "quote": "          makeLocalOverride: <Transaction>(\n            transaction: Transaction,\n            { allowedOverrideOperation, scope }: CatalogLocalOverrideActionFactoryInput,\n          ) => {\n            // eslint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Core invokes owner factories only with its branded, scope-installed transaction; expires: 2027-03-31.\n            const scopedTransaction = transaction as ScopedTransactionExecutor;\n            return {\n              localOverrideAt: (context: CatalogSourceActionOperationContext) =>\n                localOverrideFactory.make<Schema.Json>({\n                  admission: catalogSourceAdmissionPorts({ allowedOverrideOperation, principalId: scope.principalId }),\n                  events: context.events,\n                  store: catalogSourceResolutionStoreForScope(scopedTransaction, scope, {\n                    acceptedAt: context.at,\n                    actionInvocationId: context.actionInvocationId,\n                    principalId: context.principalId,\n                  }),\n                  valuesEqual: catalogSourceValuesEqual,\n                }),\n            };"
+        },
+        {
+          "path": "app/verticals/catalog/src/persistence/catalog-source-admission-ports.ts",
+          "symbol": "catalogSourceAdmissionPorts",
+          "start_line": 12,
+          "end_line": 34,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-source-admission-ports.ts#L12-L34",
+          "quote": "export const catalogSourceAdmissionPorts = (input: {\n  readonly allowedOverrideOperation: CatalogLocalOverrideOperation | null;\n  readonly principalId: string;\n}): CatalogFactAdmissionPorts<Schema.Json> => ({\n  authorizeOverrideOperation: ({ operation, permissionKey, principalId, scope }) =>\n    Effect.succeed(\n      input.allowedOverrideOperation === operation &&\n        input.principalId === principalId &&\n        permissionKey === catalogLocalOverridePermission[operation] &&\n        catalogFactAdmissionForScope(scope)?.admission.overridePermitted === true,\n    ),\n  isAssertionValueValid: ({ assertion, scope }) =>\n    Effect.succeed(\n      Schema.is(CatalogSourceFactValueSchema)(assertion.value) && isCatalogSourceFactValueValid(scope, assertion.value),\n    ),\n  isOverrideValueValid: ({ principalId, scope, value }) =>\n    Effect.succeed(\n      input.principalId === principalId &&\n        Schema.is(CatalogSourceFactValueSchema)(value) &&\n        isCatalogSourceFactValueValid(scope, value),\n    ),\n  readAdmission: (scope) => Effect.succeed(Option.fromNullishOr(catalogFactAdmissionForScope(scope)?.admission)),\n});"
+        },
+        {
+          "path": "app/verticals/catalog/src/domain/catalog-source-admission.ts",
+          "symbol": "catalogSourceFactAdmissions catalog.name",
+          "start_line": 36,
+          "end_line": 47,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/domain/catalog-source-admission.ts#L36-L47",
+          "quote": "const catalogSourceFactAdmissions: readonly CatalogFactAdmissionDefinition[] = [\n  {\n    admission: {\n      assertionAdmission: 'EXTERNAL_SOURCE',\n      factOwnership: 'CATALOG_LOCAL',\n      overridePermitted: true,\n      overrideValueValid: true,\n    },\n    factKey: 'catalog.name',\n    targetKinds: ['PRODUCT', 'VARIANT'],\n    valueSchema: boundedText,\n  },"
+        },
+        {
+          "path": "app/verticals/catalog/src/domain/catalog-local-override.ts",
+          "symbol": "decideCatalogLocalOverrideTransition first ACTIVATE",
+          "start_line": 75,
+          "end_line": 79,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/domain/catalog-local-override.ts#L75-L79",
+          "quote": "  const scoped = input.overrides.filter((override) => sameScope(override.scope, input.scope));\n  if (scoped.length === 0) {\n    return input.operation === 'ACTIVATE'\n      ? { nextRevision: 1n, status: 'PROCEED' }\n      : { reason: 'No override revision exists for this exact Catalog fact', status: 'NO_ACTIVE_OVERRIDE' };"
+        },
+        {
+          "path": "app/verticals/catalog/src/persistence/catalog-local-override-service.ts",
+          "symbol": "runOperation admission→transition→read base",
+          "start_line": 177,
+          "end_line": 239,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-local-override-service.ts#L177-L239",
+          "quote": "    const admissionOption = yield* wiring.admission.readAdmission(input.scope);\n    const admission = Option.getOrNull(admissionOption);\n    if (admission === null) {\n      return { reason: 'Catalog fact admission is unavailable', status: 'UNAVAILABLE' };\n    }\n    if (admission.factOwnership !== 'CATALOG_LOCAL') {\n      return { reason: 'Local Override may only hold a Catalog-owned fact', status: 'NO_AUTHORITY' };\n    }\n    const authorized = yield* wiring.admission.authorizeOverrideOperation({\n      operation: input.operation,\n      permissionKey: catalogLocalOverridePermission[input.operation],\n      principalId: input.principalId,\n      scope: input.scope,\n    });\n    const overrides = yield* wiring.store.readOverrides(input.scope);\n    const transition = decideCatalogLocalOverrideTransition({\n      authorized,\n      expectedRevision: input.expectedRevision,\n      operation: input.operation,\n      overrides,\n      scope: input.scope,\n    });\n    if (transition.status !== 'PROCEED') {\n      return transitionFailure<Value>(transition.status, transition.reason);\n    }\n    const value = input.operation === 'RELEASE' ? activeOverrideValue(overrides, input.scope) : input.value;\n    if (value === null) {\n      return { reason: 'Local Override requires a value for this exact Catalog fact', status: 'INVALID' };\n    }\n    if (input.operation !== 'RELEASE') {\n      const valueValid = yield* wiring.admission.isOverrideValueValid({\n        principalId: input.principalId,\n        scope: input.scope,\n        value,\n      });\n      if (!valueValid) {\n        return { reason: 'Local Override value is not valid for the Catalog fact', status: 'INVALID' };\n      }\n    }\n    const override: CatalogLocalOverride<Value> = {\n      actorPrincipalId: input.principalId,\n      evidenceRef: input.evidenceRef,\n      lifecycle: input.operation === 'RELEASE' ? 'RELEASED' : 'ACTIVE',\n      reason: input.reason,\n      revision: transition.nextRevision,\n      scope: input.scope,\n      value,\n    };\n    const bases = yield* wiring.store.readAcceptedBases(input.scope);\n    const resolutionAdmission: CatalogFactAdmission = {\n      assertionAdmission: admission.assertionAdmission,\n      factOwnership: admission.factOwnership,\n      overridePermitted: true,\n      overrideValueValid: true,\n    };\n    const previous = resolveCatalogSourceFact({\n      acceptedBases: bases,\n      admission: resolutionAdmission,\n      at: input.at,\n      overrides,\n      scope: input.scope,\n      valuesEqual: wiring.valuesEqual,\n    });"
+        },
+        {
+          "path": "app/verticals/catalog/src/persistence/catalog-local-override-service.ts",
+          "symbol": "runOperation classify only previous CURRENT→resolve→append",
+          "start_line": 240,
+          "end_line": 278,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-local-override-service.ts#L240-L278",
+          "quote": "    let classification: CosmeticProductCorrection | undefined;\n    if (\n      input.operation !== 'RELEASE' &&\n      previous.status === 'CURRENT' &&\n      !wiring.valuesEqual(previous.value, value) &&\n      isProductTargetKind(input.scope.targetKind)\n    ) {\n      const checked = yield* requireExistingCatalogFactChangeClassification({\n        classification: input.classification ?? undefined,\n        evidenceRef: input.evidenceRef,\n        reason: input.reason,\n        target: {\n          resourceId: input.scope.targetId,\n          targetKind: input.scope.targetKind,\n          tenantId: input.scope.tenantId,\n        },\n      }).pipe(\n        Effect.match({\n          onFailure: (error) => ({ error, status: 'REJECTED' as const }),\n          onSuccess: (checkedClassification) => ({ status: 'ACCEPTED' as const, value: checkedClassification }),\n        }),\n      );\n      if (checked.status === 'REJECTED') {\n        return { reason: checked.error.reason, status: 'INVALID' };\n      }\n      classification = checked.value;\n    }\n    const next = resolveCatalogSourceFact({\n      acceptedBases: bases,\n      admission: resolutionAdmission,\n      at: input.at,\n      overrides: [...overrides, override],\n      scope: input.scope,\n      valuesEqual: wiring.valuesEqual,\n    });\n    const append = yield* wiring.store.appendOverrideRevision({\n      expectedRevision: input.operation === 'ACTIVATE' ? null : input.expectedRevision,\n      override,\n    });"
+        },
+        {
+          "path": "app/verticals/catalog/src/persistence/catalog-source-resolution-store.ts",
+          "symbol": "appendOverrideRevision",
+          "start_line": 248,
+          "end_line": 308,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-source-resolution-store.ts#L248-L308",
+          "quote": "    appendOverrideRevision: Effect.fn('CatalogSourceResolutionStore.appendOverrideRevision')(\n      function* appendOverrideRevision({ expectedRevision, override }) {\n        if (override.scope.tenantId !== scope.tenantId) {\n          return { activeRevision: null, reason: 'Override Tenant is not trusted', status: 'CONFLICT' } as const;\n        }\n        const nextHead = {\n          activeRevision: override.lifecycle === 'ACTIVE' ? override.revision : null,\n          latestRevision: override.revision,\n          lifecycle: override.lifecycle,\n          updatedAt: context.acceptedAt,\n        } as const;\n        const advanceHead =\n          expectedRevision === null && override.revision === 1n\n            ? transaction\n                .insert(catalogLocalOverrideHeads)\n                .values({ ...nextHead, ...override.scope })\n                .onConflictDoNothing()\n                .returning({ revision: catalogLocalOverrideHeads.latestRevision })\n            : transaction\n                .update(catalogLocalOverrideHeads)\n                .set(nextHead)\n                .where(\n                  and(\n                    scopeWhere(override.scope),\n                    expectedRevision === null\n                      ? and(\n                          isNull(catalogLocalOverrideHeads.activeRevision),\n                          eq(catalogLocalOverrideHeads.latestRevision, override.revision - 1n),\n                          eq(catalogLocalOverrideHeads.lifecycle, 'RELEASED'),\n                        )\n                      : and(\n                          eq(catalogLocalOverrideHeads.activeRevision, expectedRevision),\n                          eq(catalogLocalOverrideHeads.latestRevision, expectedRevision),\n                          eq(catalogLocalOverrideHeads.lifecycle, 'ACTIVE'),\n                        ),\n                  ),\n                )\n                .returning({ revision: catalogLocalOverrideHeads.latestRevision });\n        const advanced = yield* advanceHead;\n        if (advanced.length !== 1) {\n          return {\n            activeRevision: expectedRevision,\n            reason: 'Override head changed before compare-and-set',\n            status: 'CONFLICT',\n          } as const;\n        }\n        yield* transaction.insert(catalogLocalOverrideRevisions).values({\n          actionInvocationId: context.actionInvocationId,\n          actorPrincipalId: override.actorPrincipalId,\n          decidedAt: context.acceptedAt,\n          evidenceRef: override.evidenceRef,\n          factKey: override.scope.factKey,\n          lifecycle: override.lifecycle,\n          reason: override.reason,\n          revision: override.revision,\n          targetId: override.scope.targetId,\n          targetKind: override.scope.targetKind,\n          tenantId: override.scope.tenantId,\n          value: override.value,\n        });\n        return { status: 'APPLIED' } as const;"
+        },
+        {
+          "path": "app/verticals/catalog/src/database/schema.ts",
+          "symbol": "catalogLocalOverrideRevisions + catalogLocalOverrideHeads",
+          "start_line": 219,
+          "end_line": 293,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/database/schema.ts#L219-L293",
+          "quote": "/** Immutable Local Override decisions. Release repeats the accepted value for complete evidence. */\nexport const catalogLocalOverrideRevisions = catalogSchema.table.withRLS(\n  'catalog_local_override_revisions',\n  {\n    tenantId: uuid('tenant_id').notNull(),\n    targetKind: text('target_kind').notNull(),\n    targetId: uuid('target_id').notNull(),\n    factKey: text('fact_key').notNull(),\n    revision: bigint('revision', { mode: 'bigint' }).notNull(),\n    lifecycle: text('lifecycle').notNull(),\n    value: jsonb('value').notNull(),\n    actorPrincipalId: uuid('actor_principal_id').notNull(),\n    reason: text('reason').notNull(),\n    evidenceRef: text('evidence_ref').notNull(),\n    actionInvocationId: uuid('action_invocation_id').notNull(),\n    decidedAt: timestamp('decided_at', { withTimezone: true }).notNull(),\n    recordedAt: recordedAt(),\n  },\n  (table) => [\n    primaryKey({\n      columns: [table.tenantId, table.targetKind, table.targetId, table.factKey, table.revision],\n      name: 'catalog_local_override_revisions_pk',\n    }),\n    unique('catalog_local_override_revisions_invocation_uk').on(table.tenantId, table.actionInvocationId),\n    check(\n      'catalog_local_override_revisions_target_kind_ck',\n      sql`${table.targetKind} in ('PRODUCT', 'VARIANT', 'PACKAGE_DEFINITION')`,\n    ),\n    check('catalog_local_override_revisions_revision_ck', sql`${table.revision} > 0`),\n    check('catalog_local_override_revisions_lifecycle_ck', sql`${table.lifecycle} in ('ACTIVE', 'RELEASED')`),\n    check('catalog_local_override_revisions_reason_ck', sql`length(btrim(${table.reason})) between 1 and 1000`),\n    check('catalog_local_override_revisions_evidence_ck', sql`length(btrim(${table.evidenceRef})) between 1 and 1000`),\n    check(\n      'catalog_local_override_revisions_value_size_ck',\n      sql`octet_length(${table.value}::text) between 1 and 65536`,\n    ),\n    ...tenantRlsPolicies('catalog_local_override_revisions_tenant', table.tenantId),\n  ],\n);\n\n/** One CAS projection per exact scope; history remains solely in the immutable revision ledger. */\nexport const catalogLocalOverrideHeads = catalogSchema.table.withRLS(\n  'catalog_local_override_heads',\n  {\n    tenantId: uuid('tenant_id').notNull(),\n    targetKind: text('target_kind').notNull(),\n    targetId: uuid('target_id').notNull(),\n    factKey: text('fact_key').notNull(),\n    latestRevision: bigint('latest_revision', { mode: 'bigint' }).notNull(),\n    activeRevision: bigint('active_revision', { mode: 'bigint' }),\n    lifecycle: text('lifecycle').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    primaryKey({\n      columns: [table.tenantId, table.targetKind, table.targetId, table.factKey],\n      name: 'catalog_local_override_heads_pk',\n    }),\n    uniqueIndex('catalog_local_override_heads_one_active_uk')\n      .on(table.tenantId, table.targetKind, table.targetId, table.factKey)\n      .where(sql`${table.activeRevision} is not null`),\n    check(\n      'catalog_local_override_heads_target_kind_ck',\n      sql`${table.targetKind} in ('PRODUCT', 'VARIANT', 'PACKAGE_DEFINITION')`,\n    ),\n    check(\n      'catalog_local_override_heads_revision_ck',\n      sql`${table.latestRevision} > 0 and (${table.activeRevision} is null or ${table.activeRevision} = ${table.latestRevision})`,\n    ),\n    check(\n      'catalog_local_override_heads_lifecycle_ck',\n      sql`(${table.lifecycle} = 'ACTIVE' and ${table.activeRevision} = ${table.latestRevision}) or (${table.lifecycle} = 'RELEASED' and ${table.activeRevision} is null)`,\n    ),\n    ...tenantRlsPolicies('catalog_local_override_heads_tenant', table.tenantId),\n  ],"
+        },
+        {
+          "path": "app/verticals/catalog/src/domain/catalog-source-resolution.ts",
+          "symbol": "decideOverride",
+          "start_line": 319,
+          "end_line": 357,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/domain/catalog-source-resolution.ts#L319-L357",
+          "quote": "const decideOverride = <Value>(input: {\n  readonly admission: CatalogFactAdmission | null;\n  readonly overrides: readonly CatalogLocalOverride<Value>[];\n  readonly scope: CatalogFactScope;\n  readonly valuesEqual: (left: Value, right: Value) => boolean;\n}): OverrideDecision<Value> => {\n  const scopedOverrides = input.overrides.filter((override) => sameScope(override.scope, input.scope));\n  if (scopedOverrides.some((override) => !hasUsableOverrideIdentity(override))) {\n    return { kind: 'RESOLVED', resolution: { reason: 'Override decision evidence is incomplete', status: 'INVALID' } };\n  }\n  const latest = latestRevisionOverrides(scopedOverrides);\n  const [latestOverride] = latest;\n  if (latestOverride === undefined) {\n    return { kind: 'FALL_THROUGH' };\n  }\n  const conflict =\n    latest.length > 1 &&\n    !latest.every(\n      (override) =>\n        override.lifecycle === latestOverride.lifecycle &&\n        override.actorPrincipalId === latestOverride.actorPrincipalId &&\n        override.reason === latestOverride.reason &&\n        override.evidenceRef === latestOverride.evidenceRef &&\n        input.valuesEqual(override.value, latestOverride.value),\n    );\n  if (conflict) {\n    return {\n      kind: 'RESOLVED',\n      resolution: { reason: 'Conflicting overrides share the latest revision', status: 'INDETERMINATE' },\n    };\n  }\n  if (latestOverride.lifecycle !== 'ACTIVE') {\n    return { kind: 'FALL_THROUGH' };\n  }\n  const rejected = assessOverrideAdmission(input.admission);\n  return {\n    kind: 'RESOLVED',\n    resolution: rejected ?? { source: 'LOCAL_OVERRIDE', status: 'CURRENT', value: latestOverride.value },\n  };"
+        },
+        {
+          "path": "app/verticals/catalog/src/domain/catalog-source-resolution.ts",
+          "symbol": "resolveCatalogSourceFact",
+          "start_line": 423,
+          "end_line": 453,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/domain/catalog-source-resolution.ts#L423-L453",
+          "quote": "export const resolveCatalogSourceFact = <Value>(input: {\n  readonly acceptedBases: readonly CatalogSourceAssertion<Value>[];\n  readonly admission: CatalogFactAdmission | null;\n  readonly at: Date;\n  readonly overrides: readonly CatalogLocalOverride<Value>[];\n  readonly scope: CatalogFactScope;\n  readonly valuesEqual: (left: Value, right: Value) => boolean;\n}): CatalogCurrentResolution<Value> => {\n  const atEpoch = epochOf(input.at);\n  if (atEpoch === undefined) {\n    return { reason: 'Resolution time is not a valid instant', status: 'INVALID' };\n  }\n  if (!hasUsableScope(input.scope)) {\n    return { reason: 'Resolution scope is not a qualified Catalog fact', status: 'INVALID' };\n  }\n  const override = decideOverride({\n    admission: input.admission,\n    overrides: input.overrides,\n    scope: input.scope,\n    valuesEqual: input.valuesEqual,\n  });\n  if (override.kind === 'RESOLVED') {\n    return override.resolution;\n  }\n  return resolveBase({\n    acceptedBases: input.acceptedBases,\n    atEpoch,\n    scope: input.scope,\n    valuesEqual: input.valuesEqual,\n  });\n};"
+        },
+        {
+          "path": "app/verticals/catalog/src/api/catalog-source-resolution.read.ts",
+          "symbol": "readCatalogSourceResolution",
+          "start_line": 74,
+          "end_line": 129,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/api/catalog-source-resolution.read.ts#L74-L129",
+          "quote": "export const readCatalogSourceResolution = Effect.fn('CatalogSourceResolutionRead.read')(\n  function* readCatalogSourceResolution(\n    input: CatalogSourceResolutionRequest,\n    tenantId: string,\n    services: Services,\n  ): Effect.fn.Return<CatalogSourceResolutionResponse, ReadHandlerNotFound | ReadHandlerUnavailable> {\n    if (input.scope.tenantId !== tenantId) {\n      return yield* notFound();\n    }\n    const at = yield* DateTime.nowAsDate;\n    const [acceptedBases, overrides] = yield* Effect.all(\n      [services.readAcceptedBases(input.scope), services.readOverrides(input.scope)],\n      { concurrency: 2 },\n    ).pipe(Effect.mapError(unavailable));\n    const resolved = resolveCatalogSourceFact({\n      acceptedBases,\n      admission: catalogFactAdmissionForScope(input.scope)?.admission ?? null,\n      at,\n      overrides,\n      scope: input.scope,\n      valuesEqual,\n    });\n    if (resolved.status !== 'CURRENT') {\n      return resolved;\n    }\n    const value = yield* Schema.decodeUnknownEffect(CatalogSourceFactValueSchema)(resolved.value).pipe(\n      Effect.mapError(unavailable),\n    );\n    if (resolved.source === 'LOCAL_OVERRIDE') {\n      const override = overrides.find(\n        (candidate) => candidate.lifecycle === 'ACTIVE' && valuesEqual(candidate.value, resolved.value),\n      );\n      if (override === undefined) {\n        return yield* unavailable('Active override revision evidence is inconsistent');\n      }\n      return {\n        source: { evidenceRef: override.evidenceRef, kind: 'LOCAL_OVERRIDE', revision: override.revision },\n        status: 'CURRENT',\n        value,\n      };\n    }\n    const base = newestBase(acceptedBases, at);\n    if (base === undefined || !valuesEqual(base.value, resolved.value)) {\n      return yield* unavailable('Accepted source revision evidence is inconsistent');\n    }\n    return {\n      source: {\n        assertionId: base.assertionId,\n        issuerSystemId: base.issuerSystemId,\n        kind: 'ACCEPTED_BASE',\n        sourceRecordId: base.sourceRecordId,\n        sourceRevision: base.sourceRevision,\n      },\n      status: 'CURRENT',\n      value,\n    };"
+        },
+        {
+          "path": "app/verticals/catalog/api/index.ts",
+          "symbol": "catalogSourceActionPersistenceLive",
+          "start_line": 298,
+          "end_line": 306,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/api/index.ts#L298-L306",
+          "quote": "const catalogSourceActionPersistenceLive = catalogSourceActionPersistenceFactoryLive.pipe(\n  Layer.provide(\n    Layer.mergeAll(\n      catalogExternalCorrelationResolverLive,\n      catalogImportAcceptanceServiceFactoryLive,\n      catalogLocalOverrideServiceFactoryLive,\n    ),\n  ),\n);"
+        },
+        {
+          "path": "app/verticals/catalog/api/index.ts",
+          "symbol": "catalogActionRuntime",
+          "start_line": 314,
+          "end_line": 329,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/api/index.ts#L314-L329",
+          "quote": "const catalogActionRuntime = makeActionRuntimeLive(ultramodernDeliveryUnit).pipe(\n  Layer.provide(catalogSourceActionPersistenceLive),\n  Layer.provide(\n    Layer.mergeAll(\n      CorePersistenceLive,\n      activeApplicationCompositionLive,\n      ActionRepositoryLive,\n      ActionPermissionLive,\n      ContextAccessLive,\n      moduleStateGateLive,\n      moduleEntrypointGatewayLive,\n      operationalScopeResolverLive,\n    ),\n  ),\n  Layer.provide(DatabaseConfigLive),\n);"
+        },
+        {
+          "path": "app/verticals/catalog/vertical.registration.ts",
+          "symbol": "registerVertical actions",
+          "start_line": 88,
+          "end_line": 106,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/vertical.registration.ts#L88-L106",
+          "quote": "import { updateProductAction } from './src/actions/update-product.action.ts';\n// </generated-module-registration-imports>\n\nexport const catalogRegistration = defineVerticalRuntimeRegistration({\n  actions: [\n    // <generated-module-registration-actions>\n    activateLocalOverrideAction,\n    activatePackageDefinitionAction,\n    activatePackageOptionAction,\n    addProductCategoryAssignmentAction,\n    assertSizeEquivalenceAction,\n    assignCatalogMediaAction,\n    assignSkuAction,\n    changeLocalOverrideAction,\n    changeProductManufacturerAction,\n    changeProductRelationshipAction,\n    changeVariantAction,\n    confirmGtinAction,\n    confirmVariantCombinationAction,"
+        },
+        {
+          "path": "app/verticals/catalog/tests/unit/catalog-local-override-service.test.ts",
+          "symbol": "testReleaseWithoutBase contraevidence",
+          "start_line": 299,
+          "end_line": 338,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/tests/unit/catalog-local-override-service.test.ts#L299-L338",
+          "quote": "  it.effect('declares absence on release without a usable base and leaves nothing secretly active', () =>\n    Effect.gen(function* testReleaseWithoutBase() {\n      const store = createStore();\n      const events = createEvents();\n      const admission = createAdmission();\n      const service = makeService({ admission, events, store });\n      yield* service.activate({\n        at,\n        evidenceRef: 'evidence-1',\n        principalId: 'principal-1',\n        reason: 'Measured correction',\n        scope,\n        value: '90 cm',\n      });\n      const released = yield* service.release({\n        at,\n        evidenceRef: 'evidence-2',\n        expectedRevision: 1n,\n        principalId: 'principal-1',\n        reason: 'Upstream retracted',\n        scope,\n      });\n      expect(released.status).toBe('APPLIED');\n      expect(released.status === 'APPLIED' && released.resolved.status).toBe('ABSENT');\n      expect(\n        resolveCatalogSourceFact({\n          acceptedBases: store.bases,\n          admission: {\n            assertionAdmission: 'NONE',\n            factOwnership: 'CATALOG_LOCAL',\n            overridePermitted: true,\n            overrideValueValid: true,\n          },\n          at,\n          overrides: store.overrides,\n          scope,\n          valuesEqual: (left, right) => left === right,\n        }).status,\n      ).toBe('ABSENT');\n    }),"
+        },
+        {
+          "path": "docs/contexts/commerce/CONTEXT.md",
+          "symbol": "Catalog Source Assertion + Catalog Local Override",
+          "start_line": 673,
+          "end_line": 683,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L673-L683",
+          "quote": "**Catalog Source Assertion** — Provenance-backed claim received about a Catalog fact, retaining\nissuing source, source record, source revision/validity, recorded time and acceptance outcome.\nReceived is not automatically Current. Fact-specific authority, exact target resolution and Catalog\ninvariants govern adoption; later delivery, omission or duplicate delivery is not a new authority.\n\n**Catalog Local Override** — Explicit governed Catalog decision changing Current resolution of one\nCatalog-owned fact/scope over an accepted authoritative external base assertion. It retains actor,\nreason, scope and lifecycle without changing the source System of Record. New source assertions\ncontinue to be retained as base evidence. Release resolves the newest usable authoritative base;\na conflict or absent base is explicit, not a fallback to stale data. Override is not an identity,\nPermission, price or stock override."
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "hasPermissionDenial",
+          "start_line": 1626,
+          "end_line": 1650,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1626-L1650",
+          "quote": "    const hasPermissionDenial = Effect.fn('ActionRuntime.hasPermissionDenial')(function* hasPermissionDenialEffect(\n      preflightDenied: boolean,\n      hasPreflightPermit: boolean,\n    ) {\n      const permissionDecision = yield* permission\n        .checkActionPermission({\n          actionKey: input.registration.descriptor.actionKey,\n          correlationId: transport.correlationId,\n          principalId: principal.principalId,\n        })\n        .pipe(Effect.tapError((error) => Effect.logError(error.reason)));\n      const tenantPermissionDecision = yield* checkTenantActionPermission(principal, tenantPermission);\n      const legalEntityPermissionDecision = yield* checkActionLegalEntityPermission(scope, legalEntityPermission);\n      const resourcePermissionDecision = yield* checkActionResourcePermission(scope, resourcePermissionTarget);\n      const businessPermissionDecision = yield* checkActionBusinessPermission(scope, businessPermissionTarget);\n      const assortmentPermissionDecision = yield* checkActionAssortmentPermissions(scope, assortmentPermissionTargets);\n      return (\n        preflightDenied ||\n        (permissionDecision === 'denied' && !hasPreflightPermit) ||\n        tenantPermissionDecision === 'denied' ||\n        legalEntityPermissionDecision === 'denied' ||\n        resourcePermissionDecision === 'denied' ||\n        businessPermissionDecision === 'denied' ||\n        assortmentPermissionDecision === 'denied'\n      );"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "owner overlay and serviceFactory",
+          "start_line": 1821,
+          "end_line": 1866,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1821-L1866",
+          "quote": "          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);"
+        },
+        {
+          "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+          "symbol": "failClosedOwnerAuthorizationDecision",
+          "start_line": 103,
+          "end_line": 115,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts#L103-L115",
+          "quote": "export const failClosedOwnerAuthorizationDecision = (input: OwnerAuthorizationInput): OwnerAuthorizationDecision =>\n  input.targets.some(\n    (target) =>\n      target.kind === 'assortment_permission' ||\n      (target.kind === 'business_permission' && !isCoreDecidedBusinessTarget(target, input.scope)),\n  )\n    ? 'unavailable'\n    : 'allowed';\n\nexport const failClosedOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: (_transaction: ScopedTransactionExecutor, input: OwnerAuthorizationInput) =>\n    Effect.succeed(failClosedOwnerAuthorizationDecision(input)),\n});"
+        },
+        {
+          "path": "app/verticals/catalog/src/api/catalog-source-resolution.read.ts",
+          "symbol": "dedicated context_permission entrypoint",
+          "start_line": 35,
+          "end_line": 41,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/api/catalog-source-resolution.read.ts#L35-L41",
+          "quote": "const catalogSourceResolutionEntrypoint = defineTenantModuleEntrypoint({\n  access: 'read',\n  authorization: { kind: 'context_permission', permission: 'commerce.catalog.read.catalog-source-resolution' },\n  entrypointKey: readKey,\n  moduleKey,\n  role: 'api',\n});"
+        },
+        {
+          "path": "app/verticals/catalog/src/api/catalog-source-resolution.read.ts",
+          "symbol": "tenant permissionTarget and forbidden Legal Entity",
+          "start_line": 133,
+          "end_line": 153,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/api/catalog-source-resolution.read.ts#L133-L153",
+          "quote": "export const catalogSourceResolutionRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: catalogSourceResolutionEntrypoint,\n    evidencePolicy: { captureMode: 'metadata_only', policyKey: `${readKey}.evidence.v1` },\n    inputSchema: CatalogSourceResolutionRequestSchema,\n    legalEntityScope: 'forbidden',\n    owningModuleKey: moduleKey,\n    permissionTarget: 'tenant',\n    policies: [],\n    readKey: 'commerce.catalog.api.catalog-source-resolution',\n    resultSchema: CatalogSourceResolutionResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<Services>) =>\n    readCatalogSourceResolution(input, context.scope.tenantId, context.services).pipe(\n      Effect.map((result) => ({ evidence: { resultCount: result.status === 'CURRENT' ? 1 : 0 }, result })),\n    ),\n  (transaction, scope) => Effect.succeed(catalogSourceResolutionReadStoreForScope(transaction, scope)),\n  () => ({ kind: 'tenant', permission: 'access' }),\n);"
+        },
+        {
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "checkEntrypointContextPermission dedicated permission branch",
+          "start_line": 745,
+          "end_line": 804,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L745-L804",
+          "quote": "const checkEntrypointContextPermission = <AccessValue extends (typeof ContextAccess)['Service']>(\n  contextAccess: AccessValue,\n  scope: OperationalScope,\n  entrypoint: ReadRegistration<\n    Schema.ConstraintDecoder<unknown>,\n    Schema.ConstraintDecoder<unknown>,\n    string,\n    unknown,\n    unknown\n  >['descriptor']['entrypoint'],\n  permissionTarget: AtomicResolvedReadPermissionTarget,\n  primaryDecision: PermissionDecision,\n): Effect.Effect<PermissionDecision> => {\n  const { authorization } = entrypoint;\n  if (authorization.kind !== 'context_permission') {\n    return Effect.succeed('allowed');\n  }\n  if (\n    (authorization.permission === 'module.access' &&\n      permissionTarget.kind === 'module' &&\n      permissionTarget.moduleId === entrypoint.moduleKey) ||\n    (permissionTarget.kind === 'business_permission' &&\n      permissionTarget.businessPermission.permission === authorization.permission) ||\n    (permissionTarget.kind === 'assortment_permission' &&\n      permissionTarget.assortmentPermission.permission === authorization.permission)\n  ) {\n    return Effect.succeed(primaryDecision);\n  }\n  if (authorization.permission === 'module.access') {\n    return checkAtomicPermissionTarget(\n      contextAccess,\n      scope,\n      { kind: 'module', moduleId: entrypoint.moduleKey },\n      entrypoint.scope === 'system',\n    );\n  }\n  if (contextAccess.contextPermissions === undefined) {\n    return Effect.succeed('unavailable');\n  }\n  const target = {\n    moduleId: entrypoint.moduleKey,\n    permission: authorization.permission,\n  };\n  const request =\n    scope.legalEntityId === undefined\n      ? {\n          principalId: scope.principalId,\n          targets: [target],\n          tenantId: scope.tenantId,\n        }\n      : {\n          legalEntityId: scope.legalEntityId,\n          principalId: scope.principalId,\n          targets: [target],\n          tenantId: scope.tenantId,\n        };\n  return contextAccess\n    .contextPermissions(request)\n    .pipe(Effect.map((decisions) => decisionFor(decisions, toContextPermissionAccessKey(target))));\n};"
+        },
+        {
+          "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+          "symbol": "tenant contextPermission object identity",
+          "start_line": 672,
+          "end_line": 686,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L672-L686",
+          "quote": "export const toContextPermissionAccessKey = ({ moduleId, permission }: ContextPermissionAccessTarget): string =>\n  `${moduleId}:${permission}`;\n\nexport const toContextPermissionAccessObjectId = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: ContextPermissionAccessTarget,\n): string | undefined =>\n  encodeObjectId([\n    tenantId,\n    legalEntityId === undefined ? 'tenant' : 'legal_entity',\n    legalEntityId ?? tenantId,\n    target.moduleId,\n    target.permission,\n  ]);"
+        },
+        {
+          "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+          "symbol": "contextPermissions exact qualified check adapter",
+          "start_line": 915,
+          "end_line": 933,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L915-L933",
+          "quote": "    contextPermissions: ({ legalEntityId, principalId, targets, tenantId }) =>\n      checkBatch(\n        targets.map((target) => ({\n          key: toContextPermissionAccessKey(target),\n          permission: 'access',\n          resourceId: toContextPermissionAccessObjectId(tenantId, legalEntityId, target) ?? '',\n          resourceType: 'context_permission',\n        })),\n        principalId,\n      ),\n    identityNamespaces: ({ authenticationNamespaceIds, permission = 'provision', principalId, tenantId }) =>\n      checkBatch(\n        authenticationNamespaceIds.map((authenticationNamespaceId) => ({\n          key: authenticationNamespaceId,\n          permission,\n          resourceId: toIdentityNamespaceAccessObjectId(tenantId, authenticationNamespaceId) ?? '',\n          resourceType: 'identity_namespace',\n        })),\n        principalId,"
+        }
+      ],
+      "expected_behavior": "Příslušný exact target musí být skutečný Catalog Resource/fakt v trusted scope. Action pro neexistující Product nesmí z validního UUID a fact-family permission vyrobit Current Catalog fact; governed read nesmí nonexistent target potvrdit jako CURRENT.",
+      "scenario": {
+        "preconditions": "Principal má platný trusted Tenant/context, explicitní override executor a source-resolution read Permission; Catalog enabled/composition valid. Product s daným UUID v Tenantu neexistuje; nejsou source bases ani override head.",
+        "steps": [
+          "ACTIVATE pro PRODUCT/UUID/catalog.name, platný neprázdný název, evidenceRef/reason a nový idempotency key.",
+          "Family admission povolí; transition prázdného scope PROCEED1; base lookup prázdný, previous ABSENT, classification gate se neaktivuje.",
+          "CAS zapíše head/revision1 bez Product dotazu/FK. Resolver vybere ACTIVE override před base a vrátí CURRENT.",
+          "Oprávněný public source-resolution read vrátí CURRENT/value a override revision pro stejný nonexistent target."
+        ]
+      },
+      "actual_behavior": {
+        "static": "ODVOZENO Z KÓDU: owner service/factory/admission neověřují existenci targetu a schema/migration neobsahují target FK ani existence trigger. Prázdné bases nebrání ACTIVE override resolution. Public read čte jen source/override tabulky a nemá Product lookup.",
+        "runtime": "PODMÍNĚNÁ PREDIKCE: po splnění explicitních auth/composition/DB předpokladů native Action commitne APPLIED/CURRENT a public read vydá CURRENT pro nonexistent UUID. Žádný run/PoC/data vytvoření."
+      },
+      "impact": "Catalog vydá owner-confirmed Current fakt bez skutečné Catalog identity. Reader nemůže odlišit skutečný Product od phantom scope; actor obchází explicitní Product create/target admission. Není doložen ani tvrzen úspěšný Pricing/Order acceptance takového selection.",
+      "inter_stage_importance": "Producer Local Override→governed Current contract má být autoritativní; typed source resolution nesmí vytvořit target identitu. Zapojení tohoto factu do Selection/Pricing nebo future Order zde netvrdíme.",
+      "severity": "medium",
+      "severity_rationale": "Nesprávná canonical evidence, avšak potřeba legitimního explicitního override grant a nedoložené downstream acceptance; nikoli high/security bypass.",
+      "confidence": "high — static exact path, runtime conditioned",
+      "existing_remediation": {
+        "scoped": "PR985/992 nejsou target/source fixes; PR992 F1 je známý unbound import, nikoli tato implementovaná Local Override větev. b2a1e9d44/b67189f2d source persistence/governance a fa611cf24 lint neobsahují target gate.",
+        "recommendations": "Záměrně žádné doporučené opravy."
+      },
+      "counterevidence_and_limits": [
+        "Core executor je explicitní/fail-closed; import permission sám override nepovolí. Tenant guard/RLS brání cross-tenant zápisu. Není to authorization grant bypass.",
+        "Unit test releaseWithoutBase L299–338 aktivuje nad prázdnými bases; dokládá nezávislý release mechanismus, ale ne existence Product/normativní souhlas phantom targetu.",
+        "Release bez usable base správně vrací ABSENT a RELEASED; není vada.",
+        "Default import má unavailable Connector a []authority grants; jejich absence je deployment boundary, nikoli tento nález.",
+        "Hledání: všechny Catalog TS/SQL, schema+jeden source migration, factory/index, Actions/registration, Current/recovery; Core descriptor/runtime/default overlay. Žádný Catalog owner state overlay v API index.",
+        "Selection/readiness může independently phantom Resource odmítnout. Žádné testy/services/installs/env/DB/provider/config nebyly spuštěny.",
+        "Doplněné ověření veřejného Read gate: source-resolution používá vlastní commerce.catalog.read.catalog-source-resolution, nikoli module.access. Core checkEntrypointContextPermission pro tento klíč volá contextPermissions bez Legal Entity a object ID je explicitně tenant-scoped. ForbiddenLE tedy nemaskuje tuto větev. Public success je stále pouze PODMÍNĚNÁ PREDIKCE při platném context-permission grantu, nikoli tvrzení o live grantu/deploymentu."
+      ]
+    }
+  ],
+  "status": "early candidate — root review pending"
+}

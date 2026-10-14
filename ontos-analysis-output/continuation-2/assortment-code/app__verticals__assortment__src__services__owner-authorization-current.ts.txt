@@ -1,0 +1,267 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/src/services/owner-authorization-current.ts
+1: import { DateTime, Effect, Layer, Match, Schema } from 'effect';
+2: import { failClosedOwnerAuthorizationOverlay, OwnerAuthorizationOverlay } from '@app/core-runtime';
+3: import type {
+4:   AssortmentPermissionAccessTarget,
+5:   OperationalScope,
+6:   OwnerAuthorizationOverlayService,
+7:   OwnerAuthorizationTarget,
+8:   ScopedTransactionExecutor,
+9: } from '@app/core-runtime';
+10: import { AssortmentConfigurationRequestSchema } from '../../shared/domain/governed-read-contracts.ts';
+11: import type {
+12:   AssortmentConfigurationRequest,
+13:   AssortmentConfigurationResponse,
+14: } from '../../shared/domain/governed-read-contracts.ts';
+15: import { AssortmentPolicyPersistenceUnavailable } from '../../shared/domain/policy-errors.ts';
+16: import { assortmentConfigurationReadSourceForScope } from './governed-configuration-read.service.ts';
+17: 
+18: type Configuration = AssortmentConfigurationResponse['configuration'];
+19: type Failure = InstanceType<typeof AssortmentPolicyPersistenceUnavailable>;
+20: export type AssortmentAuthorizationCurrentResult =
+21:   | Readonly<{ readonly configuration: Configuration; readonly status: 'CURRENT' }>
+22:   | Readonly<{
+23:       readonly reason: 'resource_ended' | 'resource_not_yet_effective' | 'rule_retired';
+24:       readonly status: 'NOT_CURRENT';
+25:     }>
+26:   | Readonly<{
+27:       readonly reason: 'foreign_currentness_unavailable' | 'local_currentness_unavailable';
+28:       readonly status: 'UNAVAILABLE';
+29:     }>;
+30: 
+31: type AssortmentAuthorizationCurrentService = Readonly<{
+32:   readonly assess: (input: AssortmentAuthorizationCurrentInput) => Effect.Effect<AssortmentAuthorizationCurrentResult>;
+33: }>;
+34: 
+35: export interface AssortmentAuthorizationCurrentInput {
+36:   /** Core-minted transaction start time; callers must not derive this from request data. */
+37:   readonly operationAt: DateTime.Utc;
+38:   readonly scope: OperationalScope;
+39:   readonly target: AssortmentPermissionAccessTarget;
+40: }
+41: 
+42: const localCurrentnessUnavailable = (): AssortmentAuthorizationCurrentResult => ({
+43:   reason: 'local_currentness_unavailable',
+44:   status: 'UNAVAILABLE',
+45: });
+46: const foreignCurrentnessUnavailable = (): AssortmentAuthorizationCurrentResult => ({
+47:   reason: 'foreign_currentness_unavailable',
+48:   status: 'UNAVAILABLE',
+49: });
+50: const unavailable = (cause?: unknown): Failure => {
+51:   const failure = new AssortmentPolicyPersistenceUnavailable({
+52:     code: 'assortment_policy_persistence_unavailable',
+53:     reason: 'Assortment configuration is temporarily unavailable',
+54:   });
+55:   if (cause !== undefined) {
+56:     Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+57:   }
+58:   return failure;
+59: };
+60: const resourceEnded = (): AssortmentAuthorizationCurrentResult => ({ reason: 'resource_ended', status: 'NOT_CURRENT' });
+61: const resourceNotYetEffective = (): AssortmentAuthorizationCurrentResult => ({
+62:   reason: 'resource_not_yet_effective',
+63:   status: 'NOT_CURRENT',
+64: });
+65: const ruleRetired = (): AssortmentAuthorizationCurrentResult => ({ reason: 'rule_retired', status: 'NOT_CURRENT' });
+66: const current = (configuration: Configuration): AssortmentAuthorizationCurrentResult => ({
+67:   configuration,
+68:   status: 'CURRENT',
+69: });
+70: 
+71: const resourceFor = (
+72:   resource: Readonly<{ moduleId: string; resourceId: string; resourceType: string }>,
+73:   tenantId: string,
+74: ): Effect.Effect<AssortmentConfigurationRequest['resource'], Failure> =>
+75:   Schema.decodeUnknownEffect(AssortmentConfigurationRequestSchema)({ resource: { ...resource, tenantId } }).pipe(
+76:     Effect.map((request) => request.resource),
+77:     Effect.mapError(unavailable),
+78:   );
+79: 
+80: const readConfiguration = (
+81:   transaction: ScopedTransactionExecutor,
+82:   scope: OperationalScope,
+83:   resource: Readonly<{ moduleId: string; resourceId: string; resourceType: string }>,
+84: ): Effect.Effect<Configuration, Failure> =>
+85:   resourceFor(resource, scope.tenantId).pipe(
+86:     Effect.flatMap((request) => assortmentConfigurationReadSourceForScope(transaction, scope).resolve(request, scope)),
+87:     Effect.map((response) => response.configuration),
+88:   );
+89: 
+90: const currentnessForConfiguration = (
+91:   configuration: Configuration,
+92:   foreignDependenciesPresent: boolean,
+93:   operationAt: DateTime.Utc,
+94: ): AssortmentAuthorizationCurrentResult => {
+95:   if (configuration.kind === 'BOUNDARY' || configuration.kind === 'BINDING') {
+96:     const operationEpoch = DateTime.toEpochMillis(operationAt);
+97:     if (DateTime.toEpochMillis(configuration.value.effectiveFrom) > operationEpoch) {
+98:       return resourceNotYetEffective();
+99:     }
+100:     if (
+101:       configuration.value.effectiveTo !== undefined &&
+102:       DateTime.toEpochMillis(configuration.value.effectiveTo) <= operationEpoch
+103:     ) {
+104:       return resourceEnded();
+105:     }
+106:   }
+107:   if (
+108:     configuration.kind === 'RULE' &&
+109:     configuration.value.retiredAt !== undefined &&
+110:     DateTime.toEpochMillis(configuration.value.retiredAt) <= DateTime.toEpochMillis(operationAt)
+111:   ) {
+112:     return ruleRetired();
+113:   }
+114:   return foreignDependenciesPresent ? foreignCurrentnessUnavailable() : current(configuration);
+115: };
+116: 
+117: const ruleTargetCurrentness = (
+118:   transaction: ScopedTransactionExecutor,
+119:   scope: OperationalScope,
+120:   operationAt: DateTime.Utc,
+121:   target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_rule' }>,
+122: ): Effect.Effect<AssortmentAuthorizationCurrentResult> => {
+123:   if (target.mode === 'create') {
+124:     return Effect.succeed(localCurrentnessUnavailable());
+125:   }
+126:   return readConfiguration(transaction, scope, target.stableRule).pipe(
+127:     Effect.map((configuration) => {
+128:       if (configuration.kind !== 'RULE') {
+129:         return localCurrentnessUnavailable();
+130:       }
+131:       if (
+132:         configuration.value.retiredAt !== undefined &&
+133:         DateTime.toEpochMillis(configuration.value.retiredAt) <= DateTime.toEpochMillis(operationAt)
+134:       ) {
+135:         return ruleRetired();
+136:       }
+137:       const foreignSelector = target.mode === 'revision_create' && target.selector.kind !== 'ALL';
+138:       return foreignSelector ? foreignCurrentnessUnavailable() : current(configuration);
+139:     }),
+140:     Effect.orElseSucceed(() => localCurrentnessUnavailable()),
+141:   );
+142: };
+143: 
+144: const ownedConfigurationTarget = (
+145:   target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_configuration' }>,
+146: ) => target.resource;
+147: 
+148: const bindingResourceTarget = (
+149:   value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding' }>,
+150: ) => (value.mode === 'end' ? value.binding : null);
+151: const boundaryResourceTarget = (
+152:   value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_boundary' }>,
+153: ) => (value.mode === 'end' ? value.boundary : null);
+154: const noResourceTarget = (
+155:   _value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_decision' }>,
+156: ) => null;
+157: const noRuleResourceTarget = (
+158:   _value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_rule' }>,
+159: ) => null;
+160: 
+161: const resourceTarget = (target: AssortmentPermissionAccessTarget) =>
+162:   Match.value(target).pipe(
+163:     Match.discriminatorsExhaustive('kind')({
+164:       assortment_binding: bindingResourceTarget,
+165:       assortment_boundary: boundaryResourceTarget,
+166:       assortment_configuration: ownedConfigurationTarget,
+167:       assortment_decision: noResourceTarget,
+168:       assortment_rule: noRuleResourceTarget,
+169:     }),
+170:   );
+171: 
+172: const bindingCreateCurrentness = (
+173:   transaction: ScopedTransactionExecutor,
+174:   scope: OperationalScope,
+175:   target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding'; readonly mode: 'create' }>,
+176: ): Effect.Effect<AssortmentAuthorizationCurrentResult> =>
+177:   readConfiguration(transaction, scope, target.ruleRevision).pipe(
+178:     Effect.map((configuration) =>
+179:       configuration.kind === 'REVISION' ? foreignCurrentnessUnavailable() : localCurrentnessUnavailable(),
+180:     ),
+181:     Effect.orElseSucceed(() => localCurrentnessUnavailable()),
+182:   );
+183: 
+184: /**
+185:  * Reads only Assortment-owned Current meaning inside Core's operation transaction. Temporal facts
+186:  * are evaluated against Core's trusted transaction start instant. A CURRENT result is limited to
+187:  * targets with no unverified foreign references; other live local records remain unavailable
+188:  * until their referenced owners publish matching Current contracts.
+189:  */
+190: export const assortmentAuthorizationCurrentForTransaction = (
+191:   transaction: ScopedTransactionExecutor,
+192: ): AssortmentAuthorizationCurrentService => ({
+193:   assess: ({ operationAt, scope, target }) => {
+194:     if (transaction.scope.tenantId !== scope.tenantId || transaction.scope.legalEntityId !== scope.legalEntityId) {
+195:       return Effect.succeed(localCurrentnessUnavailable());
+196:     }
+197:     if (scope.legalEntityId === undefined && target.kind !== 'assortment_rule') {
+198:       return Effect.succeed(localCurrentnessUnavailable());
+199:     }
+200:     if (target.kind === 'assortment_rule') {
+201:       return ruleTargetCurrentness(transaction, scope, operationAt, target);
+202:     }
+203:     if (target.kind === 'assortment_binding' && target.mode === 'create') {
+204:       return bindingCreateCurrentness(transaction, scope, target);
+205:     }
+206:     const resource = resourceTarget(target);
+207:     if (resource === null) {
+208:       return Effect.succeed(foreignCurrentnessUnavailable());
+209:     }
+210:     return readConfiguration(transaction, scope, resource).pipe(
+211:       Effect.map((configuration) => {
+212:         const foreignDependenciesPresent =
+213:           configuration.kind === 'BOUNDARY' ||
+214:           configuration.kind === 'BINDING' ||
+215:           (configuration.kind === 'REVISION' && configuration.value.selector.kind !== 'ALL');
+216:         return currentnessForConfiguration(configuration, foreignDependenciesPresent, operationAt);
+217:       }),
+218:       Effect.orElseSucceed(() => localCurrentnessUnavailable()),
+219:     );
+220:   },
+221: });
+222: 
+223: /**
+224:  * Core checks exact Permissions independently. Require every Assortment alternative to be
+225:  * Current so a grant on one target cannot borrow the Current state of another target.
+226:  */
+227: export const assortmentOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = {
+228:   authorize: (transaction, input) => {
+229:     if (input.targets.some((target) => target.kind === 'business_permission')) {
+230:       return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);
+231:     }
+232:     const targets = input.targets.filter(
+233:       (target): target is Extract<OwnerAuthorizationTarget, { readonly kind: 'assortment_permission' }> =>
+234:         target.kind === 'assortment_permission',
+235:     );
+236:     if (targets.length === 0) {
+237:       return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);
+238:     }
+239:     if (
+240:       input.owningModuleKey !== 'commerce.assortment' ||
+241:       transaction.scope.tenantId !== input.scope.tenantId ||
+242:       transaction.scope.legalEntityId !== input.scope.legalEntityId
+243:     ) {
+244:       return Effect.succeed('unavailable' as const);
+245:     }
+246:     const currentService = assortmentAuthorizationCurrentForTransaction(transaction);
+247:     return Effect.forEach(
+248:       targets,
+249:       (target) => currentService.assess({ operationAt: input.operationAt, scope: input.scope, target: target.target }),
+250:       { concurrency: 1 },
+251:     ).pipe(
+252:       Effect.map((results) => {
+253:         if (results.some((result) => result.status === 'UNAVAILABLE')) {
+254:           return 'unavailable' as const;
+255:         }
+256:         return results.every((result) => result.status === 'CURRENT') ? ('allowed' as const) : ('denied' as const);
+257:       }),
+258:     );
+259:   },
+260: };
+261: 
+262: export const assortmentOwnerAuthorizationOverlayLive = Layer.succeed(
+263:   OwnerAuthorizationOverlay,
+264:   assortmentOwnerAuthorizationOverlay,
+265: );

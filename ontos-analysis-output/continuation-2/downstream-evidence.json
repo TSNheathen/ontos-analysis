@@ -1,0 +1,646 @@
+{
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+      "symbol": "decide_purchase_approval_request v_operation_at + post-lock expiry",
+      "lines": [
+        621,
+        624
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L621-L624",
+      "quote": "  v_kind text := p_payload->>'decision';\n  v_request_id text := p_payload->'requestRef'->>'resourceId';\n  v_idempotency text := p_payload->>'idempotencyKey';\n  v_operation_at timestamptz := now();"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+      "symbol": "decide_purchase_approval_request FOR UPDATE / now()",
+      "lines": [
+        663,
+        672
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L663-L672",
+      "quote": "  SELECT * INTO v_request_row FROM purchase_approval_requests\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id AND request_resource_id = v_request_id FOR UPDATE;\n  IF NOT FOUND THEN RAISE EXCEPTION 'approval request is unavailable' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_not_pending'; END IF;\n  IF v_request_row.request_revision <> (p_payload->>'expectedRequestRevision')::integer\n     OR v_request_row.proposal_revision_resource_id <> (p_payload->'proposalRevisionRef'->>'resourceId')\n     OR v_request_row.request_snapshot->'proposal'->'proposalRevisionRef' IS DISTINCT FROM p_payload->'proposalRevisionRef'\n     OR v_request_row.status <> 'PENDING'\n     OR (v_request_row.request_snapshot->'route'->>'status') <> 'PENDING'\n     OR now() >= v_request_row.expires_at THEN\n    RAISE EXCEPTION 'approval request CAS or currentness check failed' USING ERRCODE = '40001', CONSTRAINT = 'pa_request_cas';"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+      "symbol": "decide_purchase_approval_request decision persistence",
+      "lines": [
+        700,
+        724
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L700-L724",
+      "quote": "  v_status := CASE WHEN v_kind = 'RETURN' THEN 'RETURNED' WHEN v_kind = 'REJECT' THEN 'REJECTED' ELSE 'PENDING' END;\n  IF v_kind = 'APPROVE' THEN\n    SELECT min((level->>'order')::integer) INTO v_next FROM jsonb_array_elements(v_route->'levels') AS levels(level)\n      WHERE (level->>'order')::integer > v_current_level AND level->>'completedBy' IS NULL;\n    SELECT jsonb_agg(\n      CASE WHEN (level->>'order')::integer = v_current_level\n        THEN level || jsonb_build_object('completedBy', p_payload->'actor', 'completedAt', v_operation_at)\n        ELSE level END ORDER BY (level->>'order')::integer\n    ) INTO v_levels FROM jsonb_array_elements(v_route->'levels') AS levels(level);\n    v_status := CASE WHEN v_next IS NULL THEN 'APPROVED' ELSE 'PENDING' END;\n    v_route := v_route || jsonb_build_object('levels', v_levels, 'currentLevelOrder', COALESCE(v_next, (v_route->>'currentLevelOrder')::integer), 'status', v_status);\n  END IF;\n  v_decision_ref := jsonb_build_object('moduleId', 'commerce.customer-context', 'resourceId', 'approval-decision:' || v_request_id || ':' || (v_request_row.request_revision + 1), 'resourceType', 'commerce.customer-context.approval-decision', 'tenantId', p_tenant_id);\n  v_decision_bundle_hash := encode(sha256(convert_to(jsonb_build_object(\n    'requestRef', v_request_row.request_snapshot->'requestRef',\n    'proposalRevisionRef', v_proposal->'proposalRevisionRef',\n    'hierarchyRef', v_route->'hierarchyRef',\n    'hierarchyRevision', v_route->>'hierarchyRevision',\n    'routeRef', v_route->'routeRef',\n    'route', v_route,\n    'decisionRef', v_decision_ref,\n    'requestRevision', v_request_row.request_revision + 1\n  )::text, 'UTF8')), 'hex');\n  v_decision := jsonb_build_object('decisionRef', v_decision_ref, 'requestRef', v_request_row.request_snapshot->'requestRef', 'proposalRevisionRef', v_proposal->'proposalRevisionRef', 'actor', p_payload->'actor', 'kind', v_kind, 'levelOrder', v_current_level, 'reason', p_payload->'reason', 'recordedAt', v_operation_at, 'requestRevision', v_request_row.request_revision + 1, 'routeRef', v_route->'routeRef', 'hierarchyRef', v_route->'hierarchyRef', 'hierarchyRevision', (v_route->>'hierarchyRevision')::integer, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1', 'idempotencyKey', v_idempotency);\n  v_next_request := v_request_row.request_snapshot || jsonb_build_object('route', v_route, 'status', v_status, 'requestRevision', v_request_row.request_revision + 1, 'lastDecisionRef', v_decision_ref, 'decisionBundleHash', v_decision_bundle_hash, 'decisionBundleVersion', 'approval-decision-bundle.v1');"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts",
+      "symbol": "handleDecidePurchaseApprovalRequest",
+      "lines": [
+        56,
+        78
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/decide-purchase-approval-request.action.ts#L56-L78",
+      "quote": ") {\n  if (!trustedPurchasingContext(payload.counterpartyRef, payload.storefrontId, context.scope)) {\n    return yield* new DecidePurchaseApprovalRequestRejected({\n      code: 'PERMISSION_DENIED',\n      reason: 'Decision scope must match trusted Counterparty Storefront context',\n      retryable: false,\n    });\n  }\n  const { actor: _untrustedActor, ...command } = payload;\n  const workflow = context.services.workflow.forActionInvocation(context.actionInvocationId);\n  const result = yield* workflow.decide({\n    ...command,\n    actor: { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n  });\n  yield* Effect.all(\n    [\n      recordPurchasingApprovalRequestResources(context, result.request, payload.storefrontId),\n      recordPurchasingApprovalResourceAccess(context, {\n        queryHash: `purchasing-approval-decision:${result.decision.decisionRef.resourceId}:${payload.storefrontId}`,\n        resourceRef: result.decision.decisionRef,\n      }),\n      recordPurchasingApprovalResourceAccess(context, {\n        queryHash: `purchasing-approval-profile:${result.request.proposal.identity.profileRef.resourceId}:${payload.storefrontId}`,"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts",
+      "symbol": "makeWorkflow.decide",
+      "lines": [
+        601,
+        613
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts#L601-L613",
+      "quote": "  const decide = Effect.fn('makeWorkflow.decide')(function* decideEffect(input: DecidePurchaseApprovalRequestInput) {\n    const actor = { ...input.actor, principalId: scope.principalId, tenantId: scope.tenantId };\n    const encoded = yield* encodeJson(DecidePurchaseApprovalRequestInputSchema, {\n      ...input,\n      actor,\n    });\n    return yield* invokeRoutine(\n      transaction,\n      scope,\n      decideRoutine,\n      withOwnerMetadata(encoded, scope, actionInvocationId),\n      DecidePurchaseApprovalRequestResultSchema,\n    );"
+    },
+    {
+      "kind": "code",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "symbol": "ActionRuntime.transaction",
+      "lines": [
+        1803,
+        1847
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1803-L1847",
+      "quote": "          const lockedInvocation = yield* repository\n            .lockInvocation(drizzleTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('invocation_locked');\n          yield* verifyInvocation(\n            lockedInvocation,\n            requestHash,\n            repository.loadRecordedRejection(drizzleTransaction, lockedInvocation.actionInvocationId),\n          );\n\n          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "symbol": "decidePurchaseApprovalRequestActionApiLive governed route",
+      "lines": [
+        872,
+        872
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L872-L872",
+      "quote": "    decidePurchaseApprovalRequestActionApiLive.pipe(GovernedReadLayer.provide(governedActionRuntimeLive)),"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/322",
+      "section": "Preconditions 3 / Transition rules 9,12",
+      "quote": "## Preconditions\n\nEvery Decision requires:\n\n1. Current `counterparty.approval.decide` Permission for the exact Counterparty/Storefront scope;\n2. Current eligibility at the request's Current Approval Level under its captured Approval Route;\n3. request state `PENDING` and non-expired/non-superseded exact proposal revision;\n4. self-approval allowed when Buyer and Approver are the same Principal;\n5. successful persistence of required audit/business evidence.\n",
+      "updated_at": "2026-10-01T08:45:59Z",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts",
+      "symbol": "durablePurchaseLimitEvaluationCurrentness deliberate fail-closed",
+      "lines": [
+        1224,
+        1262
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts#L1224-L1262",
+      "quote": "/**\n * The checked-in proposal snapshot is an owner record, but it is not a currentness oracle for\n * Cart, Storefront, or Customer Commerce Policy. Until those owners supply a transaction-bound\n * adapter, the production layer is deliberately fail-closed rather than promoting its persisted\n * external source vector as fresh evidence. A deployment can replace this layer with the real\n * owner adapter without changing Action or SQL boundaries.\n */\nconst durablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  forTransaction: () => ({\n    resolveCandidate: () =>\n      Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n    resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n  }),\n  resolveCandidate: () =>\n    Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-candidate-currentness')),\n  resolveCurrent: () => Effect.fail(dependencyUnavailable('commerce.customer-context.purchase-approval-currentness')),\n});\n\nconst unavailablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({\n  resolveCurrent: () =>\n    Effect.fail(\n      dependencyUnavailableFromCause(\n        EVALUATION_CURRENTNESS_DEPENDENCY,\n        'Current Purchase Proposal, profile, Storefront, and Customer Commerce Policy owners are not configured',\n      ),\n    ),\n});\n\n// eslint-disable-next-line no-unused-vars -- Retain the fail-closed Layer that keeps its private unavailable currentness factory structurally connected.\nconst purchaseLimitEvaluationCurrentnessUnavailableLayer = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  unavailablePurchaseLimitEvaluationCurrentness(),\n);\n\n/** Real transaction-bound Currentness adapter for approval-trigger evaluation. */\nexport const purchaseLimitEvaluationCurrentnessLive = Layer.succeed(\n  PurchaseLimitEvaluationCurrentnessPort,\n  durablePurchaseLimitEvaluationCurrentness(),\n);"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql",
+      "symbol": "revalidate_purchase_approval contrasting actual-time guard",
+      "lines": [
+        1323,
+        1359
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909160000_purchasing_approval_routines/migration.sql#L1323-L1359",
+      "quote": "  -- checkedAt/validUntil are owner evidence supplied by the caller, but the routine's\n  -- server clock is authoritative for accepting and replaying that evidence.\n  v_now := clock_timestamp();\n  v_status := CASE WHEN v_request_row.status = 'CONSUMED' THEN 'ALREADY_CONSUMED' ELSE 'APPROVAL_VALID' END;\n  v_checked_at := v_now;\n  IF p_payload->>'checkedAt' IS NULL\n     OR p_payload->>'validUntil' IS NULL\n     OR (p_payload->>'checkedAt')::timestamptz > v_now\n     OR (p_payload->>'validUntil')::timestamptz <= v_now\n     OR (p_payload->>'validUntil')::timestamptz <= (p_payload->>'checkedAt')::timestamptz THEN\n    RAISE EXCEPTION 'approval revalidation evidence is outside the trusted validity window' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_revalidation_expired';\n  END IF;\n  IF v_status = 'APPROVAL_VALID' THEN\n    IF p_payload->>'buyerPermission' <> 'ALLOWED' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_buyer_denied';\n    END IF;\n    IF v_profile_state <> 'ACTIVE' THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_profile_inactive';\n    END IF;\n    IF NOT v_route_current THEN\n      RAISE EXCEPTION 'approval owner confirmation is not current' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_policy_route';\n    END IF;\n    v_valid_until := LEAST(\n      v_request_row.expires_at,\n      (p_payload->>'validUntil')::timestamptz,\n      v_checked_at + interval '5 minutes'\n    );\n    IF v_request_row.status <> 'APPROVED'\n       OR v_request_row.request_snapshot->'route'->>'status' <> 'APPROVED'\n       OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_request_row.request_snapshot->'route'->'levels') AS levels(level) WHERE level->'completedBy' IS NULL) THEN\n      RAISE EXCEPTION 'approval request is not currently revalidatable' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_not_pending';\n    END IF;\n    IF v_checked_at >= v_request_row.expires_at THEN\n      RAISE EXCEPTION 'approval request validity window has expired' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_request_expired';\n    END IF;\n    IF v_valid_until <= v_checked_at THEN\n      RAISE EXCEPTION 'approval revalidation evidence is outside the trusted validity window' USING ERRCODE = 'P0001', CONSTRAINT = 'pa_revalidation_expired';"
+    },
+    {
+      "kind": "code",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "symbol": "Purchase Payable Amount",
+      "lines": [
+        709,
+        716
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L709-L716",
+      "quote": "**Purchase Payable Amount** — Commerce-owned derived Monetary Amount for one exact purchase,\ncomposed from authoritative owner-issued monetary outputs needed to pay for that purchase. For Launch\nit combines the complete Pricing pre-Tax total, separately owner-issued commercial components not\nalready included there (such as Delivery/Shipping), and the authoritative Tax Result exactly once in\none explicit currency. It does not transfer ownership of Pricing, Delivery/Shipping or Tax, is not\nPurchase Value, and is not a Payment authorization/settlement fact.\n_Avoid_: Purchase Value including VAT, Pricing owning Tax, TAX owning the commercial total, Payment\nrecalculating Price/Tax, Storefront adding Price + Shipping + Tax locally."
+    },
+    {
+      "kind": "code",
+      "path": "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+      "symbol": "Accepted Q05–Q07 tax exactly once",
+      "lines": [
+        42,
+        54
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md#L42-L54",
+      "quote": "  the reference for that basis is the customer-charged Shipping price, not carrier cost.\n  *Tax exactly once* (#921): TAX does not own the payable — Checkout composes it (roadmap #253\n  step 33) as every owner-issued amount once, in its own basis (Line Commercial Values and the\n  Shipping charge), + the VAT of the NET-basis amounts only; Launch NET lines are the canonical\n  instance. When no owner-issued amount is GROSS, the VAT added is the published Purchase Tax Total\n  (100 @ 21 % + 100 @ 12 % + Shipping 99 NET → 200 + 99 + 49.51 = 348.51, not the exact 49.507…).\n  When a GROSS amount is present, Checkout adds the exact VAT of the NET-basis amounts and rounds it\n  (GROSS Shipping 99 → 200 + 99 + 33.00 = 332.00, not the naive 346.02 that counts 14.02 twice).\n  A `NON_PAYER` adds the charge once at `0.00` Tax (1 000 + 99 = 1 099). Line and Shipping VAT of\n  one unit are rounded together, so TAX publishes no separate rounded line VAT; it publishes the\n  exact components, and the cent rounding of a payable with a GROSS amount belongs to Checkout.\n- **Q08–Q09 — import.** OntOS imports an existing seller-declared VAT regime from the source system\n  through a new governed Action; no merchant re-confirmation and no external verification. Known"
+    },
+    {
+      "kind": "issuecomment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/921#issuecomment-6112450976",
+      "quote": "**Pricing zůstává kanonicky NET/pre-Tax.** TAX odvozuje gross shipping váhy, nikoli nový Pricing total. Delivery/Shipping dodává samostatnou zákaznickou cenu s explicitní bází; Launch musí podporovat **NET i GROSS dopravu**. Kontrolní součet shipping allocations zachová owner-issued částku ve skutečné bázi.\n\nSuperseduje případné skládání nerozlišených monetary components stylem „Pricing + celá doprava + celá Tax“ bez ohledu na bázi. **Daň obsažená v GROSS dopravě se nesmí přičíst podruhé.** NET/GROSS source amounts, odvozené taxable bases, Tax Result a konečný payable mají odlišný význam; Commerce je skládá podle dohodnutého handoffu. TAX nevlastní payable a Pricing nedopočítává daň.\n\n<!-- tax-907-downstream-handoff:start -->\n### Roadmap #253 — reálné složení ceny a pozdější vratka\n\n**Krok 12 TAX nyní:** definovat bázi `NET|GROSS`, daňové výstupy a pravidlo *Tax exactly once* ve veřejném kontraktu. Nevytvářet zde skutečný Checkout, Order payable store ani Billing dokumenty.",
+      "fetched_at": "2026-10-13T12:32:01.580772+00:00",
+      "updated_at": "2026-10-11T20:27:43Z"
+    }
+  ],
+  "reference_searches": {
+    "currentness": {
+      "app/verticals/commerce-customer-context/src/persistence/purchase-limit-persistence.ts": [
+        [
+          56,
+          "  PurchaseLimitEvaluationCurrentnessPort,"
+        ],
+        [
+          60,
+          "  PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          739,
+          "  currentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          878,
+          "  currentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          892,
+          "  type CurrentnessInput = Parameters<PurchaseLimitEvaluationCurrentnessPortService['resolveCurrent']>[0];"
+        ],
+        [
+          1161,
+          "  currentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          1190,
+          "  currentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          1231,
+          "const durablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({"
+        ],
+        [
+          1242,
+          "const unavailablePurchaseLimitEvaluationCurrentness = (): PurchaseLimitEvaluationCurrentnessPortService => ({"
+        ],
+        [
+          1253,
+          "const purchaseLimitEvaluationCurrentnessUnavailableLayer = Layer.succeed("
+        ],
+        [
+          1254,
+          "  PurchaseLimitEvaluationCurrentnessPort,"
+        ],
+        [
+          1259,
+          "export const purchaseLimitEvaluationCurrentnessLive = Layer.succeed("
+        ],
+        [
+          1260,
+          "  PurchaseLimitEvaluationCurrentnessPort,"
+        ],
+        [
+          1267,
+          "  PurchaseLimitEvaluationCurrentnessPort.pipe("
+        ],
+        [
+          1274,
+          "  Effect.all([PurchaseLimitEvaluationCurrentnessPort, ProfileCounterpartyRoleEligibilityResolverFactory], {"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts": [
+        [
+          29,
+          "import type { PurchaseLimitEvaluationCurrentnessPortService } from '../../shared/domain/purchase-limit-evaluation-currentness-port.ts';"
+        ],
+        [
+          327,
+          "  currentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          520,
+          "    purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          558,
+          "  purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          639,
+          "export const purchaseApprovalCurrentnessFactoryLive = Layer.succeed(PurchaseApprovalCurrentnessFactory, {"
+        ],
+        [
+          649,
+          "    purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/actions/purchasing-approval-action-support.ts": [
+        [
+          11,
+          "import { PurchaseLimitEvaluationCurrentnessPort } from '../../shared/domain/purchase-limit-evaluation-currentness-port.ts';"
+        ],
+        [
+          162,
+          "          purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPort,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/domain/purchase-limit-evaluation-currentness-port.ts": [
+        [
+          36,
+          "export interface PurchaseLimitEvaluationCurrentnessPortService {"
+        ],
+        [
+          46,
+          "  ) => PurchaseLimitEvaluationCurrentnessPortService;"
+        ],
+        [
+          72,
+          "export class PurchaseLimitEvaluationCurrentnessPort extends Context.Service<"
+        ],
+        [
+          73,
+          "  PurchaseLimitEvaluationCurrentnessPort,"
+        ],
+        [
+          74,
+          "  PurchaseLimitEvaluationCurrentnessPortService"
+        ],
+        [
+          76,
+          "  '@app/commerce-customer-context/shared/domain/purchase-limit-evaluation-currentness-port/PurchaseLimitEvaluationCurrentnessPort',"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/domain/purchase-approval-currentness-port.ts": [
+        [
+          16,
+          "  PurchaseLimitEvaluationCurrentnessPortService,"
+        ],
+        [
+          108,
+          "    purchaseLimitCurrentness: PurchaseLimitEvaluationCurrentnessPortService,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/api/index.ts": [
+        [
+          120,
+          "  purchaseLimitEvaluationCurrentnessLive,"
+        ],
+        [
+          123,
+          "import { purchaseApprovalCurrentnessFactoryLive } from '../src/persistence/purchase-approval-currentness-persistence.ts';"
+        ],
+        [
+          416,
+          "  Layer.provide(purchaseLimitEvaluationCurrentnessLive),"
+        ],
+        [
+          424,
+          "  purchaseLimitEvaluationCurrentnessLive,"
+        ],
+        [
+          696,
+          "  Layer.provideMerge(purchaseApprovalCurrentnessFactoryLive),"
+        ]
+      ]
+    },
+    "contracts": {
+      "app/verticals/tax/src/domain/tax-declared-purpose.ts": [
+        [
+          3,
+          "import type { AcceptedTaxTerms } from './accepted-tax-terms.ts';"
+        ],
+        [
+          11,
+          "  HistoricalReadUsesAcceptedTaxTermsSchema,"
+        ],
+        [
+          22,
+          "  acceptedTaxTerms: AcceptedTaxTerms,"
+        ]
+      ],
+      "app/verticals/tax/src/domain/tax-correction-delta.ts": [
+        [
+          3,
+          "import { isBillingDocumentRecord, originalUnitBaseline } from './accepted-tax-terms.ts';"
+        ],
+        [
+          4,
+          "import type { AcceptedTaxTerms, OriginalUnitBaseline } from './accepted-tax-terms.ts';"
+        ],
+        [
+          196,
+          "  terms: AcceptedTaxTerms,"
+        ]
+      ],
+      "app/verticals/tax/src/domain/accepted-tax-terms.ts": [
+        [
+          19,
+          "import type { AcceptedTaxTerms } from '../../shared/domain/tax-kernel/accepted-tax-terms.ts';"
+        ],
+        [
+          22,
+          "  AcceptedTaxTermsSchema,"
+        ],
+        [
+          25,
+          "} from '../../shared/domain/tax-kernel/accepted-tax-terms.ts';"
+        ],
+        [
+          26,
+          "export type { AcceptedTaxTerms } from '../../shared/domain/tax-kernel/accepted-tax-terms.ts';"
+        ],
+        [
+          59,
+          "  terms: AcceptedTaxTerms,"
+        ]
+      ],
+      "app/verticals/tax/shared/domain/tax-kernel/tax-declared-purpose.ts": [
+        [
+          3,
+          "import { AcceptedTaxTermsSchema, isBillingDocumentRecord } from './accepted-tax-terms.ts';"
+        ],
+        [
+          32,
+          "const isAcceptedTaxTerms = Schema.is(AcceptedTaxTermsSchema);"
+        ],
+        [
+          44,
+          "    AcceptedTaxTermsSchema,"
+        ],
+        [
+          55,
+          "          !isAcceptedTaxTerms(acceptedTaxTerms) ||"
+        ],
+        [
+          68,
+          "export const HistoricalReadUsesAcceptedTaxTermsSchema = Schema.TaggedStruct('HISTORICAL_READ_USES_ACCEPTED_TAX_TERMS', {"
+        ],
+        [
+          90,
+          "  HistoricalReadUsesAcceptedTaxTermsSchema,"
+        ]
+      ],
+      "app/verticals/tax/shared/domain/tax-kernel/tax-correction-delta.ts": [
+        [
+          4,
+          "  AcceptedTaxTermsSchema,"
+        ],
+        [
+          8,
+          "} from './accepted-tax-terms.ts';"
+        ],
+        [
+          143,
+          "  acceptedTaxTerms: AcceptedTaxTermsSchema,"
+        ]
+      ],
+      "app/verticals/tax/shared/domain/tax-kernel/accepted-tax-terms.ts": [
+        [
+          40,
+          "export const AcceptedTaxTermsSchema = Schema.Struct({"
+        ],
+        [
+          53,
+          "export type AcceptedTaxTerms = typeof AcceptedTaxTermsSchema.Type;"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/vertical.manifest.ts": [
+        [
+          114,
+          "import { PurchaseLimitEvaluationApi } from './shared/apis/purchase-limit-evaluation.ts';"
+        ],
+        [
+          298,
+          "      'purchase-limit-evaluation': PurchaseLimitEvaluationApi,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts": [
+        [
+          32,
+          "  RevalidatePurchaseApprovalInputSchema,"
+        ],
+        [
+          632,
+          "    const encoded = yield* encodeJson(RevalidatePurchaseApprovalInputSchema, input);"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/persistence/purchase-approval-currentness-persistence.ts": [
+        [
+          19,
+          "  PurchaseProposalRevisionSchema,"
+        ],
+        [
+          56,
+          "  proposal: PurchaseProposalRevisionSchema,"
+        ],
+        [
+          64,
+          "  proposal: PurchaseProposalRevisionSchema,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/api/purchase-limit-evaluation.read.ts": [
+        [
+          11,
+          "  PurchaseLimitEvaluationRequestSchema,"
+        ],
+        [
+          42,
+          "    inputSchema: PurchaseLimitEvaluationRequestSchema,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/api/purchase-limit-evaluation-client.ts": [
+        [
+          4,
+          "import { PurchaseLimitEvaluationApi } from '../../shared/apis/purchase-limit-evaluation.ts';"
+        ],
+        [
+          31,
+          "      api: PurchaseLimitEvaluationApi,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/api.ts": [
+        [
+          85,
+          "import { PurchaseLimitEvaluationApi } from './apis/purchase-limit-evaluation.ts';"
+        ],
+        [
+          239,
+          "  .addHttpApi(PurchaseLimitEvaluationApi)"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts": [
+        [
+          100,
+          "export const PurchaseProposalRevisionSchema = Schema.Struct({"
+        ],
+        [
+          156,
+          "export type PurchaseProposalRevision = typeof PurchaseProposalRevisionSchema.Type;"
+        ],
+        [
+          215,
+          "  proposal: PurchaseProposalRevisionSchema,"
+        ],
+        [
+          295,
+          "  proposal: PurchaseProposalRevisionSchema,"
+        ],
+        [
+          353,
+          "export const RevalidatePurchaseApprovalInputSchema = Schema.Struct({"
+        ],
+        [
+          376,
+          "export type RevalidatePurchaseApprovalInput = typeof RevalidatePurchaseApprovalInputSchema.Type;"
+        ],
+        [
+          438,
+          "  proposal: PurchaseProposalRevisionSchema,"
+        ],
+        [
+          484,
+          "} = PurchaseProposalRevisionSchema.fields;"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/apis/purchase-limit-evaluation.ts": [
+        [
+          9,
+          "export const PurchaseLimitEvaluationRequestSchema = PurchaseLimitEvaluationQuerySchema;"
+        ],
+        [
+          10,
+          "export type PurchaseLimitEvaluationRequest = typeof PurchaseLimitEvaluationRequestSchema.Type;"
+        ],
+        [
+          46,
+          "export const PurchaseLimitEvaluationApi = HttpApi.make('PurchaseLimitEvaluationApi').add("
+        ],
+        [
+          59,
+          "      payload: PurchaseLimitEvaluationRequestSchema,"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/actions/revalidate-purchase-approval.ts": [
+        [
+          3,
+          "import { RevalidatePurchaseApprovalInputSchema, StorefrontIdSchema } from '../domain/purchasing-approval.ts';"
+        ],
+        [
+          12,
+          "  ...RevalidatePurchaseApprovalInputSchema.fields,"
+        ]
+      ]
+    },
+    "historical_and_orderport": {
+      "app/verticals/tax/src/domain/tax-declared-purpose.ts": [
+        [
+          4,
+          "import { calculateTaxCorrectionDelta } from './tax-correction-delta.ts';"
+        ],
+        [
+          28,
+          "        calculateTaxCorrectionDelta({ acceptedTaxTerms, correctionEventRef, correctionReason, units }),"
+        ]
+      ],
+      "app/verticals/tax/src/domain/tax-correction-delta.ts": [
+        [
+          277,
+          "export const calculateTaxCorrectionDelta = (request: TaxCorrectionRequest): TaxCorrectionOutcome => {"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/persistence/purchasing-approval-persistence.ts": [
+        [
+          52,
+          "import type { PurchaseApprovalOrderCommitmentPort } from '../../shared/domain/purchase-approval-order-commitment-port.ts';"
+        ],
+        [
+          733,
+          "export const purchasingApprovalOrderCommitmentForScope = ("
+        ],
+        [
+          736,
+          "): Effect.Effect<PurchaseApprovalOrderCommitmentPort> =>"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/src/actions/consume-purchase-approval.action.ts": [
+        [
+          22,
+          "import type { PurchaseApprovalOrderCommitmentPort } from '../../shared/domain/purchase-approval-order-commitment-port.ts';"
+        ],
+        [
+          24,
+          "import { purchasingApprovalOrderCommitmentForScope } from '../persistence/purchasing-approval-persistence.ts';"
+        ],
+        [
+          67,
+          "  readonly commitment: PurchaseApprovalOrderCommitmentPort;"
+        ],
+        [
+          231,
+          "    purchasingApprovalOrderCommitmentForScope(transaction, scope).pipe(Effect.map((commitment) => ({ commitment }))),"
+        ]
+      ],
+      "app/verticals/commerce-customer-context/shared/domain/purchase-approval-order-commitment-port.ts": [
+        [
+          18,
+          "export type PurchaseApprovalOrderCommitmentInput = Schema.Schema.Type<typeof ConsumePurchaseApprovalInputSchema>;"
+        ],
+        [
+          19,
+          "export type PurchaseApprovalOrderCommitmentResult = Schema.Schema.Type<typeof ConsumePurchaseApprovalResultSchema>;"
+        ],
+        [
+          29,
+          "export interface PurchaseApprovalOrderCommitmentPort {"
+        ],
+        [
+          35,
+          "    input: PurchaseApprovalOrderCommitmentInput,"
+        ],
+        [
+          38,
+          "    PurchaseApprovalOrderCommitmentResult,"
+        ],
+        [
+          43,
+          "export class PurchaseApprovalOrderCommitment extends Context.Service<"
+        ],
+        [
+          44,
+          "  PurchaseApprovalOrderCommitment,"
+        ],
+        [
+          45,
+          "  PurchaseApprovalOrderCommitmentPort"
+        ],
+        [
+          47,
+          "  '@app/commerce-customer-context/shared/domain/purchase-approval-order-commitment-port/PurchaseApprovalOrderCommitment',"
+        ]
+      ]
+    }
+  },
+  "SQL_supersession_search": {
+    "search": "all .sql under checkout excluding .git; no .env",
+    "other_definitions": []
+  },
+  "read_documents": [
+    "AGENTS.md",
+    "app/AGENTS.md",
+    "docs/README.md",
+    "app/README.md",
+    "app/docs/architecture/ACTIONS.md",
+    "docs/adr/0019-explicit-action-authorization.md",
+    "docs/adr/0017-commerce-application-boundaries.md",
+    "docs/PRODUCT.md",
+    "app/docs/architecture/DATA_ACCESS.md",
+    "app/docs/architecture/COMMERCE_APPLICATIONS.md",
+    "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+    "docs/contexts/commerce/CONTEXT.md"
+  ]
+}

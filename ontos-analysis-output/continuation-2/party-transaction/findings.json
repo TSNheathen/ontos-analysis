@@ -1,0 +1,198 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "findings": [
+    {
+      "candidate_id": "PARTY-TXN-REPLAY-01",
+      "title": "Replay vyřešeného MATCH_EXISTING porušuje PostgreSQL i recovery kontrakt Party Match Decision",
+      "summary": "Současný Create/Match replay oprávněně reuse vyřešeného ambiguity case, ale nový MATCHED decision ukládá zároveň Party reference i case reference. PostgreSQL CHECK i veřejné recovery schema připouštějí pro MATCHED pouze Party reference; replay proto místo potvrzené Party skončí persistence failure.",
+      "type": "implementace vs persistence/veřejné recovery schema; nedotažená náprava v merged PR",
+      "domains": [
+        "Party Registry",
+        "Core Action Runtime"
+      ],
+      "issues": [
+        179,
+        180,
+        185,
+        191,
+        235,
+        236,
+        237,
+        737
+      ],
+      "flow": "Party Create / durable Party Match → canonical recheck resolved MATCH_EXISTING case → persistDecision → PostgreSQL CHECK → Core canonical transaction; následně Party Match Decision read / committedCreateResult",
+      "history": "#191 požaduje idempotentní atomické identity rozhodnutí. #236 požaduje zachování historical resolution a reuse stejné materially unchanged ambiguity. Merged PR #865 (2026-10-12T18:35:04Z, merge SHA totožné s pinned main) výslovně deklaruje reuse unchanged resolved MATCH_EXISTING cases po canonical/archive/type/alias/claim recheck. Tato větev je na main, ale nezměněný result CHECK od původní migrace a veřejný decision schema jí odporují. Historical premerge tvrzení v body/komentáři nenahrazují aktuální merged metadata.",
+      "conflicting_assertions": [
+        "recordResolvedMatchDecision předá persistDecision candidateCaseId spolu s outcome MATCHED a partyId; matchParty vytváří stejné references přes matchDecisionReferences.",
+        "party_match_decisions_result_ck i validateDecisionReferences dovolují při MATCHED jen nenulovou Party a nulový case.",
+        "PR #865 deklaruje úspěšný replay na existující Party; aktuální replay větev nesplní vlastní store/public contract."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+          "symbol": "recordResolvedMatchDecision",
+          "lines": "728-756",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L728-L756",
+          "quote": "const recordResolvedMatchDecision = Effect.fn('PartyMatchingPersistenceService.recordResolvedMatchDecision')(\n  function* recordResolvedDecision(\n    transaction: Parameters<CreateOrMatchPartyOperation>[0],\n    input: Parameters<CreateOrMatchPartyOperation>[1],\n    partyIds: readonly string[],\n    claims: readonly ResolvedClaim[],\n    candidateCaseId: string,\n    selectedPartyId: string,\n  ) {\n    const decision = yield* persistDecision(transaction, {\n      actionInvocationId: input.actionInvocationId,\n      candidate: input.candidate,\n      candidateCaseId,\n      candidateFingerprint: candidateFingerprint(input.candidate),\n      claims,\n      operation: input.operation ?? 'CREATE',\n      outcome: 'MATCHED',\n      partyId: selectedPartyId,\n      partyIds,\n      tenantId: input.tenantId,\n    });\n    return {\n      decisionRef: makePartyMatchDecisionRef(input.tenantId, decision.matchDecisionId),\n      outcome: 'MATCHED_EXISTING',\n      partyRef: makePartyRef(input.tenantId, selectedPartyId),\n    } as const;\n  },\n);\n",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+          "symbol": "recordAmbiguousCreate → reusable resolved case",
+          "lines": "786-803",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L786-L803",
+          "quote": "      candidate: input.candidate,\n      claims,\n      evidenceExplanation,\n      partyIds,\n      tenantId: input.tenantId,\n    });\n    if (reusableCase?.selectedPartyId !== null && reusableCase?.selectedPartyId !== undefined) {\n      return yield* recordResolvedMatchDecision(\n        transaction,\n        input,\n        partyIds,\n        claims,\n        reusableCase.candidateCaseId,\n        reusableCase.selectedPartyId,\n      );\n    }\n    const candidateCase = yield* createOrReuseCase(\n      transaction,",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+          "symbol": "matchDecisionReferences",
+          "lines": "1067-1080",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L1067-L1080",
+          "quote": "const matchDecisionReferences = (\n  candidateCase: Effect.Success<ReturnType<typeof createOrReuseCase>> | undefined,\n  decisionOutcome: ReturnType<typeof initialMatchOutcome>,\n  solePartyId: string | undefined,\n): DecisionReferenceFields => {\n  const references: DecisionReferenceFields = {};\n  if (candidateCase !== undefined) {\n    references.candidateCaseId = candidateCase.candidateCaseId;\n  }\n  if (decisionOutcome === 'MATCHED' && solePartyId !== undefined) {\n    references.partyId = candidateCase?.selectedPartyId ?? solePartyId;\n  }\n  return references;\n};",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+          "symbol": "matchParty → persistDecision",
+          "lines": "1119-1137",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L1119-L1137",
+          "quote": "  const caseResolution =\n    outcome === 'AMBIGUOUS'\n      ? yield* resolveAmbiguousMatchCase(transaction, input, claims, partyIds, createCaseInput)\n      : undefined;\n  const candidateCase = caseResolution?.candidateCase;\n  const decisionOutcome = caseResolution?.decisionOutcome ?? outcome;\n  const decisionReferences = matchDecisionReferences(candidateCase, decisionOutcome, solePartyId);\n  const decision = yield* persistDecision(transaction, {\n    actionInvocationId: input.actionInvocationId,\n    candidate: input.candidate,\n    candidateFingerprint: candidateFingerprint(input.candidate),\n    claims,\n    operation: 'MATCH',\n    outcome: decisionOutcome,\n    partyIds,\n    tenantId: input.tenantId,\n    ...decisionReferences,\n  });\n  return {",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+          "symbol": "persistDecision",
+          "lines": "565-590",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L565-L590",
+          "quote": "    actionInvocationId: input.actionInvocationId,\n    candidateFingerprint: input.candidateFingerprint,\n    committedCreateOutcome: null,\n    evidenceEvaluation: evaluatePartySubjectEvidence(input.candidate),\n    evidenceExplanation: explainCandidateEvidence(input.tenantId, input.candidate, input.outcome, input.claims),\n    matchRuleVersion: MATCH_RULE_VERSION,\n    operation: input.operation,\n    outcome: input.outcome,\n    tenantId: input.tenantId,\n  };\n  if (input.operation === 'CREATE' || input.operation === 'REVIEW_CREATE') {\n    values.committedCreateOutcome = input.outcome === 'MATCHED' ? 'MATCHED_EXISTING' : input.outcome;\n  }\n  if (input.candidateCaseId !== undefined) {\n    values.candidateCaseId = input.candidateCaseId;\n  }\n  if (input.partyId !== undefined) {\n    values.partyId = input.partyId;\n  }\n  return transaction\n    .insert(partyMatchDecisions)\n    .values(values)\n    .returning()\n    .pipe(\n      Effect.mapError(unavailable),\n      Effect.flatMap(([decision]) => (decision === undefined ? Effect.fail(unavailable()) : Effect.succeed(decision))),",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/db/schema.ts",
+          "symbol": "party_match_decisions_result_ck",
+          "lines": "918-921",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/db/schema.ts#L918-L921",
+          "quote": "      check(\n        'party_match_decisions_result_ck',\n        sql`(${table.outcome} in ('CREATED', 'MATCHED') and ${table.partyId} is not null and ${table.candidateCaseId} is null) or (${table.outcome} = 'AMBIGUOUS' and ${table.partyId} is null and ${table.candidateCaseId} is not null) or (${table.outcome} = 'NO_MATCH' and ${table.partyId} is null and ${table.candidateCaseId} is null)`,\n      ),",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__db__schema.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/drizzle/20260903174425_yummy_glorian/migration.sql",
+          "symbol": "party_match_decisions_result_ck persisted migration",
+          "lines": "373-379",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/drizzle/20260903174425_yummy_glorian/migration.sql#L373-L379",
+          "quote": "\tCONSTRAINT \"party_match_decisions_tenant_id_uk\" UNIQUE(\"tenant_id\",\"match_decision_id\"),\n\tCONSTRAINT \"party_match_decisions_action_invocation_uk\" UNIQUE(\"tenant_id\",\"action_invocation_id\"),\n\tCONSTRAINT \"party_match_decisions_fingerprint_ck\" CHECK (\"party\".\"party_match_decisions\".\"candidate_fingerprint\" ~ '^[0-9a-f]{64}$'),\n\tCONSTRAINT \"party_match_decisions_outcome_ck\" CHECK (\"party\".\"party_match_decisions\".\"outcome\" in ('CREATED', 'MATCHED', 'NO_MATCH', 'AMBIGUOUS')),\n\tCONSTRAINT \"party_match_decisions_result_ck\" CHECK ((\"party\".\"party_match_decisions\".\"outcome\" in ('CREATED', 'MATCHED') and \"party\".\"party_match_decisions\".\"party_id\" is not null and \"party\".\"party_match_decisions\".\"candidate_case_id\" is null) or (\"party\".\"party_match_decisions\".\"outcome\" = 'AMBIGUOUS' and \"party\".\"party_match_decisions\".\"party_id\" is null and \"party\".\"party_match_decisions\".\"candidate_case_id\" is not null) or (\"party\".\"party_match_decisions\".\"outcome\" = 'NO_MATCH' and \"party\".\"party_match_decisions\".\"party_id\" is null and \"party\".\"party_match_decisions\".\"candidate_case_id\" is null))\n);\n--> statement-breakpoint",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__drizzle__20260903174425_yummy_glorian__migration.sql.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/shared/domain/matching-contracts.ts",
+          "symbol": "validateDecisionReferences / PartyMatchDecisionRecordSchema",
+          "lines": "157-173",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/matching-contracts.ts#L157-L173",
+          "quote": "const validateDecisionReferences = (record: DecisionRecord): string | undefined => {\n  if (record.outcome === 'AMBIGUOUS') {\n    return record.partyRef === null && record.caseRef !== null\n      ? undefined\n      : 'Ambiguity requires exactly one case reference';\n  }\n  if (record.outcome === 'NO_MATCH') {\n    return record.partyRef === null && record.caseRef === null ? undefined : 'NO_MATCH has no result reference';\n  }\n  return record.partyRef !== null && record.caseRef === null\n    ? undefined\n    : 'Resolved decisions require exactly one Party reference';\n};\n\nexport const PartyMatchDecisionRecordSchema = PartyMatchDecisionRecordFieldsSchema.check(\n  Schema.makeFilter((record) => validateCreateOutcome(record) ?? validateDecisionReferences(record)),\n);",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__shared__domain__matching-contracts.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/api/party-match-decision.read.ts",
+          "symbol": "partyMatchDecisionRead → response schema validation",
+          "lines": "70-79",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-match-decision.read.ts#L70-L79",
+          "quote": "      .pipe(\n        Effect.mapError(matchDecisionUnavailable),\n        Effect.flatMap((found) =>\n          Match.value(found).pipe(\n            Match.tag('found', ({ value }) =>\n              Schema.decodeEffect(PartyMatchDecisionResponseSchema)(value).pipe(\n                Effect.map((result) => ({\n                  evidence: { resultCount: 1 },\n                  result,\n                })),",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__src__api__party-match-decision.read.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/tests/unit/matching-persistence.test.ts",
+          "symbol": "Create replays an unchanged resolved MATCH_EXISTING case unit fixture",
+          "lines": "507-551",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/tests/unit/matching-persistence.test.ts#L507-L551",
+          "quote": "  testIt.effect('Create replays an unchanged resolved MATCH_EXISTING case without opening another case', () =>\n    Effect.gen(function* createReplaysResolvedMatch() {\n      const weakCandidate = candidate({\n        officialIdentifiers: [{ identifierType: 'ICO', value: '27074358', verification: 'UNVERIFIED' }],\n      });\n      const evidenceExplanation = [\n        {\n          evidenceRefs: [...weakCandidate.evidenceRefs].toSorted(),\n          outcome: 'AMBIGUOUS' as const,\n          reason:\n            'No qualifying exclusive identifier establishes one existing Party; bounded subject evidence requires the declared rule outcome',\n          ruleKey: 'party-exact-claims.v1',\n        },\n      ];\n      const resolvedCase = {\n        ...caseRow(),\n        candidateFingerprint: candidateFingerprint(weakCandidate),\n        evaluationFingerprint: caseEvaluationFingerprint(weakCandidate, [partyA], evidenceExplanation),\n        lifecycleState: 'RESOLVED',\n        resolutionOutcome: 'MATCH_EXISTING',\n        selectedPartyId: partyA,\n      };\n      const subject = harness(\n        new Map<unknown, readonly Rows[]>([\n          [partyOfficialIdentifiers, [[{ partyId: partyA }]]],\n          [duplicateCandidateCases, [[], [resolvedCase]]],\n          [partyAliases, [[]]],\n          [parties, [[activePartyRow(partyA)], [activePartyRow(partyA)], [activePartyRow(partyA)]]],\n        ]),\n      );\n      const result = yield* createOrMatchParty(subject.transaction, {\n        actionInvocationId: 'replay-create-invocation',\n        candidate: weakCandidate,\n        principalId,\n        tenantId,\n      });\n      expect(result.outcome).toBe('MATCHED_EXISTING');\n      if (!('partyRef' in result)) {\n        throw new Error('resolved replay did not return a Party');\n      }\n      expect(result.partyRef.resourceId).toBe(partyA);\n      expect(subject.inserts.filter(({ table }) => table === duplicateCandidateCases)).toEqual([]);\n      expect(subject.inserts.filter(({ table }) => table === partyMatchDecisions)).toHaveLength(1);\n    }),\n  );",
+          "source_snapshot": "continuation-2/party-transaction/app__verticals__party-registry__tests__unit__matching-persistence.test.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "Action handler failure cannot reach successful commit",
+          "lines": "1885-1904",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1904",
+          "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }\n          notifyStage('handler_executed');",
+          "source_snapshot": "continuation-2/party-transaction/app__packages__core-runtime__src__actions__runtime.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "canonical database transaction wrapper",
+          "lines": "2014-2022",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2014-L2022",
+          "quote": "              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;",
+          "source_snapshot": "continuation-2/party-transaction/app__packages__core-runtime__src__actions__runtime.ts.txt"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/191",
+          "section": "Implementation fix",
+          "quote": "PARTY_CREATE musí být jedna idempotentní Action s atomickým identity rozhodnutím.",
+          "source_snapshot": "continuation-2/party-transaction/191-body.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/236",
+          "section": "Implementační oprava",
+          "quote": "Stejná materially unchanged ambiguity nesmí otevřít paralelní cases. Nová materiální evidence po resolution zakládá nový navazující case, nepřepisuje historii.",
+          "source_snapshot": "continuation-2/party-transaction/236-body.json"
+        },
+        {
+          "kind": "pr",
+          "url": "https://github.com/TechsioCZ/ontos/pull/865",
+          "quote": "Reuse unchanged resolved MATCH_EXISTING cases after canonical, archive, type, alias, and claim checks.",
+          "source_snapshot": "continuation-2/party-evidence/pr-865.json",
+          "merge_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        }
+      ],
+      "expected_behavior": "Pro materially unchanged Candidate s bezpečně reuseable vyřešeným MATCH_EXISTING case vrátí nová Create invocation MATCHED_EXISTING a durable Match MATCHED; nový identity decision má být durable a veřejně čitelný. Stejný Core idempotency key nemá rerun handleru; zde jde o nové invocation stejného identity problému po reviewer resolution.",
+      "scenario": [
+        "Ve stejném tenantu existuje nearchived canonical ORGANIZATION Party P, typ kompatibilní s Candidate.",
+        "Candidate má explicitní subject evidence a weak UNVERIFIED ICO shodné s P; vytvoří AMBIGUOUS case C. Identity Reviewer C resolve jako MATCH_EXISTING→P.",
+        "Nová Create nebo durable Match invocation přijme přesně nezměněný Candidate. Evaluated evidence, candidateFingerprint a relevantní Party set jsou stejné; existující open case chybí, C je reusable podle současných safety checks.",
+        "Create větev recordResolvedMatchDecision / Match matchDecisionReferences připraví nový MATCHED decision: partyId=P, candidateCaseId=C.",
+        "PostgreSQL odmítne INSERT na party_match_decisions_result_ck. PartyPersistenceUnavailable se vrátí přes typed failure; canonical Action transaction nedokončí úspěšný result/evidence commit."
+      ],
+      "actual_behavior": "ODVOZENO Z KÓDU: obě replay větve deterministicky vytvářejí row odporující explicitnímu PostgreSQL CHECK. Běžná deployed migrace takový row odmítá; mapError(unavailable) převádí insert failure na PartyPersistenceUnavailable. Pokud by databáze CHECK neměla, uložený row by následně odmítl PartyMatchDecisionRecordSchema v recovery readu; committedCreateResult má také podmínku caseRef===null. TESTEM REPRODUKOVÁNO není tvrzeno.",
+      "impact": "Opakovaný již reviewed identity problém nedojde k očekávanému reuse a durable výsledku. Nevzniká chybný merge ani duplicate Party: transaction failure je fail-closed, ale opakované import/create consumers se zaseknou na nečekané unavailable. Za alternativního driftu DB bez CHECK by recovery nebylo schopné ověřit výsledek.",
+      "interstage_importance": "Party Registry je shared identity základ pro Commerce a jiné initiating/import flows. Navazující flow očekává, že vyřešená ambiguity je použitelná i při novém doručení téhož Candidate; zelený unit replay test ani merged repair claim tuto persistence hranici nepokrývají.",
+      "severity": "high",
+      "severity_rationale": "Deterministické odmítnutí standardní větve nově deklarované a implementované identity reuse; nikoli pouze budoucí funkcionalita. Dopad je dostupnost/recovery, ne doložené poškození dat.",
+      "confidence": "high",
+      "confidence_rationale": "Přímý rozpor INSERT values a PostgreSQL CHECK potvrzen v současném schema i migrated SQL; schema read nezávisle potvrzuje stejnou hranici.",
+      "existing_remediation": "Known repair PR #865 je již MERGED na auditovaném SHA a řeší právě resolved-case replay. Popsaný zbylý result-reference rozpor v PR summary není přiznaný. V bodies/comments #179/#180/#185/#191/#235/#236/#237/#737 a pinned code nebylo nalezeno novější explicitní supersession dovolující oba references; future main nepřimícháván.",
+      "counterevidence": [
+        "matching-persistence.test.ts L507-551 očekává MATCHED_EXISTING replay a zelené unit výsledky PR #865. Test má in-memory fluent harness bez PostgreSQL CHECK; nevyvrací row-shape rozpor.",
+        "Real PostgreSQL identity-concurrency.test.ts kontroluje concurrent Create, acceptance upgrade a changed-evidence successor; nekontroluje nové unchanged resolved-case replay invocation.",
+        "Resolved-case safety rechecks jsou robustní a před INSERT projdou jen tenant/canonical/archive/type/claim safe target. Právě po jejich úspěchu nastává rozpor.",
+        "Při reuse stejného již committed Core idempotency key se handler nererunuje. Nález je o nové invocation stejného unchanged Candidate po review, ne o prostém HTTP retry."
+      ],
+      "checks_and_limits": "Pouze read-only statická analýza na ověřeném SHA70519ca; žádné testy/PoC/opravy. Prohlédnut oba store/handler końce, migrated CHECK, veřejný decision read/schema a Core transaction wrapper. Runtime DB nebyla otevřena, tvrzení o konkrétním incidentu/HTTP statusu se nedělá. Personal GitHub profile fields nejsou v snapshots zachovány."
+    }
+  ]
+}

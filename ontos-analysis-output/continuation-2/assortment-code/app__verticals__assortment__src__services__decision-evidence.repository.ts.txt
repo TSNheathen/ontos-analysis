@@ -1,0 +1,290 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/src/services/decision-evidence.repository.ts
+1: import type { OperationalScope, ScopedTransactionExecutor } from '@app/core-runtime';
+2: import { Context, DateTime, Effect, Option, Result, Schema } from 'effect';
+3: import { and, eq } from 'drizzle-orm';
+4: import {
+5:   AssortmentDecisionEvidenceSchema,
+6:   AssortmentDecisionRequestSchema,
+7:   AssortmentGovernedDecisionSchema,
+8:   AssortmentDependencyFailureError,
+9:   AssortmentOwnerModuleIdSchema,
+10:   AssortmentPurchaseConstituentSchema,
+11:   AssortmentPurchaseRequestSchema,
+12: } from '../../shared/domain/decision-contracts.ts';
+13: import type {
+14:   AssortmentDecisionEvidence,
+15:   AssortmentDecisionRequest,
+16:   AssortmentGovernedDecision,
+17:   AssortmentOwnerResourceRef,
+18: } from '../../shared/domain/decision-contracts.ts';
+19: import { AssortmentConsumerDecisionEvidenceReferenceSchema } from '../../shared/domain/consumer-evidence.ts';
+20: import type {
+21:   AssortmentDecisionEvidenceStore,
+22:   AssortmentOwnedPurchaseConstituentDecision,
+23:   AssortmentOwnedVisibilityDecision,
+24: } from '../../shared/domain/ports/decision-evaluation.ts';
+25: import {
+26:   makeAssortmentDecisionEvaluation,
+27:   makeUnavailableAssortmentDecisionSource,
+28: } from '../../shared/domain/ports/decision-evaluation.ts';
+29: import type { AssortmentOwnerFailure } from '../../shared/domain/ports/owner-evidence.ts';
+30: import { assortmentDecisionMatchesRequest } from '../../shared/domain/decision-evidence.ts';
+31: import { assortmentMeaningFingerprint } from './policy-administration.service.ts';
+32: import { decisionEvidence } from '../database/schema.ts';
+33: 
+34: const DecisionJsonCodec = Schema.toCodecJson(AssortmentGovernedDecisionSchema);
+35: const RequestJsonCodec = Schema.toCodecJson(AssortmentDecisionRequestSchema);
+36: const constituentEquivalence = Schema.toEquivalence(AssortmentPurchaseConstituentSchema);
+37: const PurchaseInputIdentitySchema = Schema.Struct({
+38:   constituent: AssortmentPurchaseConstituentSchema,
+39:   request: AssortmentPurchaseRequestSchema,
+40: });
+41: const MODULE_ID = 'commerce.assortment' as const;
+42: const EVIDENCE_RESOURCE_TYPE = 'commerce.assortment.decision-evidence' as const;
+43: 
+44: export type AssortmentPersistedDecisionEvidence = Readonly<{
+45:   readonly evidence: AssortmentDecisionEvidence;
+46:   readonly outcome: 'ELIGIBLE' | 'INELIGIBLE';
+47:   readonly request: AssortmentDecisionRequest;
+48: }>;
+49: 
+50: export type AssortmentDecisionEvidenceInsert = Readonly<{
+51:   readonly decisionJson: Schema.Json;
+52:   readonly legalEntityId: string;
+53:   readonly outcome: 'ELIGIBLE' | 'INELIGIBLE';
+54:   readonly requestFingerprint: string;
+55:   readonly requestJson: Schema.Json;
+56:   readonly tenantId: string;
+57: }>;
+58: 
+59: export type AssortmentDecisionEvidenceRow = Readonly<{
+60:   readonly decisionEvidenceId: string;
+61:   readonly decisionJson: Schema.Json;
+62:   readonly legalEntityId: string;
+63:   readonly outcome: string;
+64:   readonly requestFingerprint: string;
+65:   readonly requestJson: Schema.Json;
+66:   readonly tenantId: string;
+67: }>;
+68: 
+69: /** Narrow transaction-scoped query seam for persistence behavior and owner-focused tests. */
+70: export interface AssortmentDecisionEvidencePersistencePort {
+71:   readonly find: (
+72:     query: Readonly<{ readonly id: string; readonly legalEntityId: string; readonly tenantId: string }>,
+73:   ) => Effect.Effect<readonly AssortmentDecisionEvidenceRow[], AssortmentOwnerFailure>;
+74:   readonly insert: (
+75:     record: AssortmentDecisionEvidenceInsert,
+76:   ) => Effect.Effect<Option.Option<string>, AssortmentOwnerFailure>;
+77: }
+78: 
+79: export class AssortmentDecisionEvidencePersistence extends Context.Service<
+80:   AssortmentDecisionEvidencePersistence,
+81:   AssortmentDecisionEvidencePersistencePort
+82: >()('@app/assortment/services/decision-evidence.repository/AssortmentDecisionEvidencePersistence') {}
+83: 
+84: const ownerModuleId = Result.getOrThrow(Schema.decodeResult(AssortmentOwnerModuleIdSchema)(MODULE_ID));
+85: 
+86: const unavailable = (cause?: unknown): InstanceType<typeof AssortmentDependencyFailureError> => {
+87:   const failure = new AssortmentDependencyFailureError({
+88:     code: 'DEPENDENCY_FAILURE',
+89:     ownerModuleId,
+90:     retryable: true,
+91:     safeReasonCode: 'DEPENDENCY_UNAVAILABLE',
+92:   });
+93:   if (cause !== undefined) {
+94:     Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+95:   }
+96:   return failure;
+97: };
+98: 
+99: export const assortmentDecisionRequestFingerprint = (request: AssortmentDecisionRequest): string => {
+100:   const normalized = {
+101:     ...request,
+102:     trustedContext: {
+103:       ...request.trustedContext,
+104:       operationTime: DateTime.formatIso(request.trustedContext.operationTime),
+105:     },
+106:   };
+107:   return assortmentMeaningFingerprint(normalized);
+108: };
+109: 
+110: const isScopedRequest = (request: AssortmentDecisionRequest, scope: OperationalScope): boolean =>
+111:   scope.legalEntityId !== undefined &&
+112:   request.trustedContext.tenantId === scope.tenantId &&
+113:   request.trustedContext.sellingLegalEntityRef.resourceId === scope.legalEntityId &&
+114:   request.trustedContext.sellingLegalEntityRef.tenantId === scope.tenantId;
+115: 
+116: const decisionEvidenceReference = (tenantId: string, resourceId: string) => ({
+117:   evidenceRef: {
+118:     moduleId: MODULE_ID,
+119:     resourceId,
+120:     resourceType: EVIDENCE_RESOURCE_TYPE,
+121:     tenantId,
+122:   },
+123:   ownerModuleId: 'commerce.assortment',
+124: });
+125: 
+126: type PersistableDecision = AssortmentOwnedPurchaseConstituentDecision | AssortmentOwnedVisibilityDecision;
+127: 
+128: const requestOf = (input: PersistableDecision): AssortmentDecisionRequest => input.request;
+129: 
+130: const evidenceOf = (input: PersistableDecision): AssortmentGovernedDecision => input.decision;
+131: 
+132: const inputHasExactConstituent = (input: PersistableDecision): boolean =>
+133:   input.request.decisionPurpose === 'VISIBILITY' ||
+134:   (Schema.is(PurchaseInputIdentitySchema)(input) &&
+135:     constituentEquivalence(input.constituent, input.request.constituent));
+136: 
+137: const encodeDecision = (decision: AssortmentGovernedDecision) =>
+138:   Schema.encodeUnknownEffect(DecisionJsonCodec)(decision).pipe(Effect.mapError(unavailable));
+139: 
+140: const encodeRequest = (request: AssortmentDecisionRequest) =>
+141:   Schema.encodeUnknownEffect(RequestJsonCodec)(request).pipe(Effect.mapError(unavailable));
+142: 
+143: const decodeDecision = (value: Schema.Json) =>
+144:   Schema.decodeEffect(DecisionJsonCodec)(value).pipe(Effect.mapError(unavailable));
+145: 
+146: const decodeRequest = (value: Schema.Json) =>
+147:   Schema.decodeEffect(RequestJsonCodec)(value).pipe(Effect.mapError(unavailable));
+148: 
+149: const storedEvidence = (
+150:   decision: AssortmentGovernedDecision,
+151:   request: AssortmentDecisionRequest,
+152:   row: Readonly<{ readonly outcome: string; readonly requestFingerprint: string }>,
+153: ): Effect.Effect<AssortmentPersistedDecisionEvidence, AssortmentOwnerFailure> => {
+154:   if (
+155:     (decision.outcome !== 'ELIGIBLE' && decision.outcome !== 'INELIGIBLE') ||
+156:     row.outcome !== decision.outcome ||
+157:     row.requestFingerprint !== assortmentDecisionRequestFingerprint(request) ||
+158:     decision.evidence === undefined ||
+159:     !Schema.is(AssortmentDecisionEvidenceSchema)(decision.evidence) ||
+160:     !assortmentDecisionMatchesRequest(request, decision)
+161:   ) {
+162:     return Effect.fail(unavailable());
+163:   }
+164:   return Effect.succeed({ evidence: decision.evidence, outcome: decision.outcome, request });
+165: };
+166: 
+167: const persistencePortForTransaction = (
+168:   transaction: ScopedTransactionExecutor,
+169: ): AssortmentDecisionEvidencePersistencePort => ({
+170:   find: ({ id, legalEntityId, tenantId }) =>
+171:     transaction
+172:       .select({
+173:         decisionEvidenceId: decisionEvidence.decisionEvidenceId,
+174:         decisionJson: decisionEvidence.decisionJson,
+175:         legalEntityId: decisionEvidence.legalEntityId,
+176:         outcome: decisionEvidence.outcome,
+177:         requestFingerprint: decisionEvidence.requestFingerprint,
+178:         requestJson: decisionEvidence.requestJson,
+179:         tenantId: decisionEvidence.tenantId,
+180:       })
+181:       .from(decisionEvidence)
+182:       .where(
+183:         and(
+184:           eq(decisionEvidence.decisionEvidenceId, id),
+185:           eq(decisionEvidence.tenantId, tenantId),
+186:           eq(decisionEvidence.legalEntityId, legalEntityId),
+187:         ),
+188:       )
+189:       .limit(1)
+190:       .pipe(Effect.mapError(unavailable)),
+191:   insert: (record) =>
+192:     transaction
+193:       .insert(decisionEvidence)
+194:       .values(record)
+195:       .returning({ decisionEvidenceId: decisionEvidence.decisionEvidenceId })
+196:       .pipe(
+197:         Effect.map((rows) => Option.fromUndefinedOr(rows[0]?.decisionEvidenceId)),
+198:         Effect.mapError(unavailable),
+199:       ),
+200: });
+201: 
+202: export const assortmentDecisionEvidenceRepositoryFromPort = (
+203:   persistence: AssortmentDecisionEvidencePersistencePort,
+204:   scope: OperationalScope,
+205: ): AssortmentDecisionEvidenceStore & {
+206:   readonly resolve: (
+207:     reference: AssortmentOwnerResourceRef,
+208:   ) => Effect.Effect<AssortmentPersistedDecisionEvidence, AssortmentOwnerFailure>;
+209: } => ({
+210:   persist: Effect.fn('assortmentDecisionEvidenceRepositoryForScope.persist')(function* persistDecisionEvidence(input) {
+211:     const request = requestOf(input);
+212:     const decision = evidenceOf(input);
+213:     const { legalEntityId } = scope;
+214:     if (
+215:       legalEntityId === undefined ||
+216:       !isScopedRequest(request, scope) ||
+217:       decision.outcome === 'INDETERMINATE' ||
+218:       decision.evidence === undefined ||
+219:       !Schema.is(AssortmentDecisionRequestSchema)(request) ||
+220:       !assortmentDecisionMatchesRequest(request, decision) ||
+221:       !inputHasExactConstituent(input)
+222:     ) {
+223:       return yield* unavailable();
+224:     }
+225:     const [decisionJson, requestJson] = yield* Effect.all([encodeDecision(decision), encodeRequest(request)], {
+226:       concurrency: 2,
+227:     });
+228:     const insertedId = yield* persistence.insert({
+229:       decisionJson,
+230:       legalEntityId,
+231:       outcome: decision.outcome,
+232:       requestFingerprint: assortmentDecisionRequestFingerprint(request),
+233:       requestJson,
+234:       tenantId: scope.tenantId,
+235:     });
+236:     if (Option.isNone(insertedId)) {
+237:       return yield* unavailable();
+238:     }
+239:     return yield* Schema.decodeEffect(AssortmentConsumerDecisionEvidenceReferenceSchema)(
+240:       decisionEvidenceReference(scope.tenantId, insertedId.value),
+241:     ).pipe(Effect.mapError(unavailable));
+242:   }),
+243:   resolve: Effect.fn('assortmentDecisionEvidenceRepositoryForScope.resolve')(
+244:     function* resolveDecisionEvidence(reference) {
+245:       if (
+246:         scope.legalEntityId === undefined ||
+247:         reference.tenantId !== scope.tenantId ||
+248:         reference.moduleId !== MODULE_ID ||
+249:         reference.resourceType !== EVIDENCE_RESOURCE_TYPE
+250:       ) {
+251:         return yield* unavailable();
+252:       }
+253:       const [row] = yield* persistence.find({
+254:         id: reference.resourceId,
+255:         legalEntityId: scope.legalEntityId,
+256:         tenantId: scope.tenantId,
+257:       });
+258:       if (row === undefined || row.tenantId !== scope.tenantId || row.legalEntityId !== scope.legalEntityId) {
+259:         return yield* unavailable();
+260:       }
+261:       const request = yield* decodeRequest(row.requestJson);
+262:       // Preserve decode order so malformed request data cannot be hidden by a valid decision payload.
+263:       // oxlint-disable-next-line effect-native/no-sequential-independent-yields
+264:       const decision = yield* decodeDecision(row.decisionJson);
+265:       return yield* storedEvidence(decision, request, row);
+266:     },
+267:   ),
+268: });
+269: 
+270: export const assortmentDecisionEvidenceRepositoryForScope = (
+271:   transaction: ScopedTransactionExecutor,
+272:   scope: OperationalScope,
+273: ) =>
+274:   assortmentDecisionEvidenceRepositoryFromPort(
+275:     AssortmentDecisionEvidencePersistence.of(persistencePortForTransaction(transaction)),
+276:     scope,
+277:   );
+278: 
+279: export const assortmentDecisionEvaluationForScope = (transaction: ScopedTransactionExecutor, scope: OperationalScope) =>
+280:   makeAssortmentDecisionEvaluation({
+281:     evidenceStore: assortmentDecisionEvidenceRepositoryForScope(transaction, scope),
+282:     source: makeUnavailableAssortmentDecisionSource(),
+283:   });
+284: 
+285: export const assortmentDecisionEvidenceReferenceForScope = (
+286:   transaction: ScopedTransactionExecutor,
+287:   scope: OperationalScope,
+288: ) => assortmentDecisionEvidenceRepositoryForScope(transaction, scope).resolve;

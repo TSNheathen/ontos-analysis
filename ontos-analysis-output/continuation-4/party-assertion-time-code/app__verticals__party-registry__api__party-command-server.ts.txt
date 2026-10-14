@@ -1,0 +1,245 @@
+1: import { ActionRuntime } from '@app/core-runtime';
+2: import { decodeActionEndpointHeaders } from '@app/core-runtime/http/action-runner';
+3: import type { ActionRegistration, DomainEventContractMap } from '@app/core-runtime';
+4: import { Effect, HttpApiBuilder, Layer } from '@modern-js/bff-effect/effect-edge';
+5: import { Redacted, Schema } from 'effect';
+6: import type { HttpServerRequest } from 'effect/unstable/http';
+7: 
+8: import { partyRegistryApi } from '../shared/api.ts';
+9: import type { ResolvePartyCommandCommitPayload, ResolvePartyCommandCommitResult } from '../shared/command-api.ts';
+10: import { ActionInvocationIdSchema } from '../shared/domain/correction-contracts.ts';
+11: import { bindActionHttpRunner } from './action-http-runner.ts';
+12: import { authenticateOperationPrincipal } from './auth/action-principal.ts';
+13: import {
+14:   failPartyCommandProblem,
+15:   isPartyCommandAuthenticationProblem,
+16:   mapPartyActionProblem,
+17:   partyCommandProblem,
+18:   partyCommandSchemaErrorLive,
+19: } from './party-command-problems.ts';
+20: import type { PartyActionError } from './party-command-problems.ts';
+21: import { partyCommandRegistrations } from './party-command-registrations.ts';
+22: 
+23: const verifyPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>
+24:   authenticateOperationPrincipal(authorization, {
+25:     authentication: partyCommandProblem.authentication,
+26:     unavailable: partyCommandProblem.unavailable,
+27:   });
+28: 
+29: const runActionHttp = bindActionHttpRunner({
+30:   authentication: partyCommandProblem.authentication,
+31:   unavailable: partyCommandProblem.unavailable,
+32: });
+33: 
+34: const runPartyCommand = Effect.fn('PartyCommandServer.runPartyCommand')(function* runPartyCommandEffect<
+35:   PayloadSchema extends Schema.ConstraintDecoder<unknown> & Schema.ConstraintEncoder<unknown>,
+36:   ResultSchema extends Schema.ConstraintDecoder<unknown>,
+37:   DomainErrorSchema extends Schema.ConstraintDecoder<PartyActionError>,
+38:   DomainEvents extends DomainEventContractMap,
+39:   Owner extends string,
+40:   Services,
+41:   Requirements,
+42: >(
+43:   registration: ActionRegistration<
+44:     PayloadSchema,
+45:     ResultSchema,
+46:     DomainErrorSchema,
+47:     DomainEvents,
+48:     Owner,
+49:     Services,
+50:     Requirements
+51:   >,
+52:   payload: PayloadSchema['Type'],
+53:   request: HttpServerRequest.HttpServerRequest,
+54: ) {
+55:   const correlationId = request.headers['x-correlation-id'];
+56:   if (correlationId !== undefined && correlationId.length > 200) {
+57:     return yield* Effect.fail(partyCommandProblem.invalid());
+58:   }
+59:   const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(
+60:     Effect.mapError(partyCommandProblem.invalid),
+61:   );
+62:   return yield* runActionHttp<
+63:     PayloadSchema,
+64:     ResultSchema,
+65:     DomainErrorSchema,
+66:     DomainEvents,
+67:     Owner,
+68:     Services,
+69:     Requirements,
+70:     ReturnType<typeof mapPartyActionProblem>,
+71:     ReturnType<typeof partyCommandProblem.invalid>,
+72:     ReturnType<typeof partyCommandProblem.internal>
+73:   >({
+74:     endpointHeaders,
+75:     internalProblem: partyCommandProblem.internal,
+76:     invalidCorrelationProblem: partyCommandProblem.invalid,
+77:     mapError: mapPartyActionProblem,
+78:     payload,
+79:     registration,
+80:     requestHeaders: {
+81:       authorization: Redacted.make(request.headers['authorization']),
+82:       'x-correlation-id': request.headers['x-correlation-id'],
+83:     },
+84:   }).pipe(Effect.catchIf(isPartyCommandAuthenticationProblem, failPartyCommandProblem));
+85: });
+86: 
+87: const runWirePayloadPartyCommand = Effect.fn('PartyCommandServer.runWirePayloadPartyCommand')(
+88:   function* runWirePayloadPartyCommandEffect<
+89:     PayloadSchema extends Schema.ConstraintDecoder<unknown> & Schema.ConstraintEncoder<unknown>,
+90:     ResultSchema extends Schema.ConstraintDecoder<unknown>,
+91:     DomainErrorSchema extends Schema.ConstraintDecoder<PartyActionError>,
+92:     DomainEvents extends DomainEventContractMap,
+93:     Owner extends string,
+94:     Services,
+95:     Requirements,
+96:   >(
+97:     registration: ActionRegistration<
+98:       PayloadSchema,
+99:       ResultSchema,
+100:       DomainErrorSchema,
+101:       DomainEvents,
+102:       Owner,
+103:       Services,
+104:       Requirements
+105:     >,
+106:     payload: PayloadSchema['Encoded'],
+107:     request: HttpServerRequest.HttpServerRequest,
+108:   ) {
+109:     const decodedPayload = yield* Schema.decodeUnknownEffect(registration.descriptor.payloadSchema)(payload).pipe(
+110:       Effect.mapError(partyCommandProblem.invalid),
+111:     );
+112:     return yield* runPartyCommand<
+113:       PayloadSchema,
+114:       ResultSchema,
+115:       DomainErrorSchema,
+116:       DomainEvents,
+117:       Owner,
+118:       Services,
+119:       Requirements
+120:     >(registration, decodedPayload, request);
+121:   },
+122: );
+123: 
+124: export const partyRegistryCommandsLive = HttpApiBuilder.group(partyRegistryApi, 'partyCommands', (handlers) =>
+125:   handlers
+126:     .handle('addContactPoint', ({ payload, request }) =>
+127:       runWirePayloadPartyCommand(partyCommandRegistrations.addContactPoint, payload, request),
+128:     )
+129:     .handle('addPartyOfficialIdentifier', ({ payload, request }) =>
+130:       runWirePayloadPartyCommand(partyCommandRegistrations.addPartyOfficialIdentifier, payload, request),
+131:     )
+132:     .handle('archiveParty', ({ payload, request }) =>
+133:       runPartyCommand(partyCommandRegistrations.archiveParty, payload, request),
+134:     )
+135:     .handle('confirmDuplicateParties', ({ payload, request }) =>
+136:       runPartyCommand(partyCommandRegistrations.confirmDuplicateParties, payload, request),
+137:     )
+138:     .handle('correctPartyFact', ({ payload, request }) =>
+139:       runPartyCommand(partyCommandRegistrations.correctPartyFact, payload, request),
+140:     )
+141:     .handle('counterpartyCreate', ({ payload, request }) =>
+142:       runPartyCommand(partyCommandRegistrations.counterpartyCreate, payload, request),
+143:     )
+144:     .handle('counterpartyCustomerOnboard', ({ payload, request }) =>
+145:       runPartyCommand(partyCommandRegistrations.counterpartyCustomerOnboard, payload, request),
+146:     )
+147:     .handle('counterpartyRoleAdd', ({ payload, request }) =>
+148:       runPartyCommand(partyCommandRegistrations.counterpartyRoleAdd, payload, request),
+149:     )
+150:     .handle('counterpartyRoleEnd', ({ payload, request }) =>
+151:       runPartyCommand(partyCommandRegistrations.counterpartyRoleEnd, payload, request),
+152:     )
+153:     .handle('createParty', ({ payload, request }) =>
+154:       runWirePayloadPartyCommand(partyCommandRegistrations.createParty, payload, request),
+155:     )
+156:     .handle('createPartyRelationship', ({ payload, request }) =>
+157:       runPartyCommand(partyCommandRegistrations.createPartyRelationship, payload, request),
+158:     )
+159:     .handle('dismissDuplicateCandidate', ({ payload, request }) =>
+160:       runPartyCommand(partyCommandRegistrations.dismissDuplicateCandidate, payload, request),
+161:     )
+162:     .handle('endContactPoint', ({ payload, request }) =>
+163:       runPartyCommand(partyCommandRegistrations.endContactPoint, payload, request),
+164:     )
+165:     .handle('endPartyOfficialIdentifier', ({ payload, request }) =>
+166:       runPartyCommand(partyCommandRegistrations.endPartyOfficialIdentifier, payload, request),
+167:     )
+168:     .handle('endPartyRelationship', ({ payload, request }) =>
+169:       runPartyCommand(partyCommandRegistrations.endPartyRelationship, payload, request),
+170:     )
+171:     .handle('markDuplicateCandidateNeedsEvidence', ({ payload, request }) =>
+172:       runPartyCommand(partyCommandRegistrations.markDuplicateCandidateNeedsEvidence, payload, request),
+173:     )
+174:     .handle('matchParty', ({ payload, request }) =>
+175:       runPartyCommand(partyCommandRegistrations.matchParty, payload, request),
+176:     )
+177:     .handle('requestSearchRebuild', ({ payload, request }) =>
+178:       runPartyCommand(partyCommandRegistrations.requestSearchRebuild, payload, request),
+179:     )
+180:     .handle('resolveDuplicateCandidateCreate', ({ payload, request }) =>
+181:       runPartyCommand(partyCommandRegistrations.resolveDuplicateCandidateCreate, payload, request),
+182:     )
+183:     .handle('resolveDuplicateCandidateMatch', ({ payload, request }) =>
+184:       runPartyCommand(partyCommandRegistrations.resolveDuplicateCandidateMatch, payload, request),
+185:     )
+186:     .handle('unarchiveParty', ({ payload, request }) =>
+187:       runPartyCommand(partyCommandRegistrations.unarchiveParty, payload, request),
+188:     )
+189:     .handle('updateContactPoint', ({ payload, request }) =>
+190:       runPartyCommand(partyCommandRegistrations.updateContactPoint, payload, request),
+191:     )
+192:     .handle('updateParty', ({ payload, request }) =>
+193:       runWirePayloadPartyCommand(partyCommandRegistrations.updateParty, payload, request),
+194:     )
+195:     .handle('updatePartyOfficialIdentifier', ({ payload, request }) =>
+196:       runPartyCommand(partyCommandRegistrations.updatePartyOfficialIdentifier, payload, request),
+197:     )
+198:     .handle('updatePartyRelationship', ({ payload, request }) =>
+199:       runPartyCommand(partyCommandRegistrations.updatePartyRelationship, payload, request),
+200:     ),
+201: ).pipe(Layer.provide(partyCommandSchemaErrorLive));
+202: 
+203: const resolvePartyCommandCommit = Effect.fn('PartyCommandServer.resolvePartyCommandCommit')(
+204:   function* resolvePartyCommandCommitEffect(
+205:     payload: ResolvePartyCommandCommitPayload,
+206:     request: HttpServerRequest.HttpServerRequest,
+207:   ) {
+208:     const correlationId = request.headers['x-correlation-id'];
+209:     if (correlationId === undefined || correlationId.trim().length === 0 || correlationId.length > 200) {
+210:       return yield* failPartyCommandProblem(partyCommandProblem.invalid());
+211:     }
+212:     const principal = yield* verifyPrincipal(Redacted.make(request.headers['authorization']));
+213:     const runtime = yield* ActionRuntime;
+214:     return yield* runtime.resolveActionCommit({ invocationId: payload.invocationId, principal }).pipe(
+215:       Effect.map((resolution): ResolvePartyCommandCommitResult => ({
+216:         _tag: 'PartyCommandCommitResolution',
+217:         invocationId: resolution.invocationId,
+218:         retryCommand: false,
+219:         state: 'OPEN',
+220:       })),
+221:       Effect.catchTag('ActionAlreadyCommitted', (committed) =>
+222:         Effect.succeed<ResolvePartyCommandCommitResult>({
+223:           _tag: 'PartyCommandCommitResolution',
+224:           invocationId: ActionInvocationIdSchema.make(committed.invocationId),
+225:           retryCommand: false,
+226:           state: 'COMMITTED',
+227:         }),
+228:       ),
+229:       Effect.catchTags({
+230:         ActionCommitIndeterminate: (failure) =>
+231:           failPartyCommandProblem(partyCommandProblem.indeterminate(failure.invocationId)),
+232:         ActionInvocationNotFound: () => failPartyCommandProblem(partyCommandProblem.notFound()),
+233:         ActionInvocationStateError: (failure) => failPartyCommandProblem(partyCommandProblem.conflict(failure.code)),
+234:         ActionPayloadValidationError: () => failPartyCommandProblem(partyCommandProblem.invalid()),
+235:         ActionTrustedContextValidationError: () => failPartyCommandProblem(partyCommandProblem.authentication()),
+236:       }),
+237:     );
+238:   },
+239: );
+240: 
+241: export const partyRegistryCommandRecoveryLive = HttpApiBuilder.group(
+242:   partyRegistryApi,
+243:   'partyCommandRecovery',
+244:   (handlers) => handlers.handle('resolve', ({ payload, request }) => resolvePartyCommandCommit(payload, request)),
+245: ).pipe(Layer.provide(partyCommandSchemaErrorLive));

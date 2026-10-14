@@ -1,0 +1,225 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/packages/payment-term-catalog-contracts/src/domain/payment-term.ts
+
+00001 import { DateTime, Option, Schema, SchemaGetter } from 'effect';
+00002 import { PaymentTermRefSchema } from '../resources/payment-term.ts';
+00003 
+00004 const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed());
+00005 const boundedText = (maximum: number) => nonEmptyText.check(Schema.isMaxLength(maximum));
+00006 
+00007 export const PaymentTermInstantSchema = Schema.String.check(
+00008   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u),
+00009   Schema.makeFilter((value) => {
+00010     const parsed = DateTime.make(value);
+00011     const canonicalInput = value.length === 20 ? value.replace(/Z$/u, '.000Z') : value;
+00012     return Option.isSome(parsed) && DateTime.formatIso(parsed.value) === canonicalInput
+00013       ? undefined
+00014       : 'Expected a canonical UTC timestamp';
+00015   }),
+00016 ).pipe(
+00017   Schema.decode({
+00018     decode: SchemaGetter.dateTimeUtcFromInput<string>().pipe(SchemaGetter.map(DateTime.formatIso)),
+00019     encode: SchemaGetter.dateTimeUtcFromInput<string>().pipe(SchemaGetter.map(DateTime.formatIso)),
+00020   }),
+00021 );
+00022 
+00023 export const PaymentTermMillisecondInstantSchema = Schema.toEncoded(PaymentTermInstantSchema).check(
+00024   Schema.makeFilter((value) =>
+00025     value.length === 24 ? undefined : 'Expected a canonical UTC timestamp with milliseconds',
+00026   ),
+00027 );
+00028 
+00029 export const PaymentTermCodeSchema = Schema.String.check(
+00030   Schema.isMinLength(1),
+00031   Schema.isMaxLength(64),
+00032   Schema.isPattern(/^[A-Z][A-Z0-9_]*$/u),
+00033 );
+00034 
+00035 export const PaymentTermNameSchema = boundedText(160);
+00036 export const PaymentTermDescriptionSchema = boundedText(2000);
+00037 export const PaymentTermReasonSchema = boundedText(1000);
+00038 const checkedRevisionId = Schema.String.check(Schema.isUUID());
+00039 export const PaymentTermDefinitionRevisionIdSchema = checkedRevisionId.pipe(
+00040   Schema.brand('PaymentTermDefinitionRevisionId'),
+00041   Schema.decodeTo(checkedRevisionId),
+00042 );
+00043 export const PaymentTermRevisionIdSchema = checkedRevisionId.pipe(
+00044   Schema.brand('PaymentTermRevisionId'),
+00045   Schema.decodeTo(checkedRevisionId),
+00046 );
+00047 const checkedCompatibilityId = Schema.String.check(
+00048   Schema.isMinLength(1),
+00049   Schema.isMaxLength(100),
+00050   Schema.isPattern(/^[a-z][a-z0-9._-]*$/u),
+00051 );
+00052 export const PaymentTermCompatibilityIdSchema = checkedCompatibilityId.pipe(
+00053   Schema.brand('PaymentTermCompatibilityId'),
+00054   Schema.decodeTo(checkedCompatibilityId),
+00055 );
+00056 export const PaymentTermSemanticFingerprintSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
+00057 
+00058 // Version 1 retains the original accepted-at/elapsed-UTC-day meaning for history.
+00059 // It must never be relabeled as version 2 or accepted as a new canonical definition.
+00060 export const LegacyImmediatePaymentTermSemanticsSchema = Schema.Struct({
+00061   calculationRuleVersion: Schema.Literal(1),
+00062   calendarRule: Schema.Literal('NOT_APPLICABLE'),
+00063   kind: Schema.Literal('IMMEDIATE'),
+00064 });
+00065 export const LegacyNetDaysPaymentTermSemanticsSchema = Schema.Struct({
+00066   calculationRuleVersion: Schema.Literal(1),
+00067   calendarRule: Schema.Literal('CALENDAR_DAYS_UTC'),
+00068   days: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+00069   dueDateAnchor: Schema.Literal('INVOICE_ISSUED_AT'),
+00070   kind: Schema.Literal('NET_DAYS'),
+00071 });
+00072 export const PaymentTermLegacySemanticsSchema = Schema.Union([
+00073   LegacyImmediatePaymentTermSemanticsSchema,
+00074   LegacyNetDaysPaymentTermSemanticsSchema,
+00075 ]);
+00076 export type PaymentTermLegacySemantics = typeof PaymentTermLegacySemanticsSchema.Type;
+00077 
+00078 // Version 2 describes reusable credit terms, without a collection instant or timezone.
+00079 export const ImmediatePaymentTermSemanticsSchema = Schema.Struct({
+00080   calculationRuleVersion: Schema.Literal(2),
+00081   calendarRule: Schema.Literal('NOT_APPLICABLE'),
+00082   kind: Schema.Literal('IMMEDIATE'),
+00083 });
+00084 export type ImmediatePaymentTermSemantics = typeof ImmediatePaymentTermSemanticsSchema.Type;
+00085 
+00086 export const NetDaysPaymentTermSemanticsSchema = Schema.Struct({
+00087   calculationRuleVersion: Schema.Literal(2),
+00088   calendarRule: Schema.Literal('CALENDAR_DAYS'),
+00089   days: Schema.Finite.check(Schema.isInt(), Schema.isBetween({ maximum: Number.MAX_SAFE_INTEGER, minimum: 0 })),
+00090   dueDateAnchor: Schema.Literal('INVOICE_ISSUE_DATE'),
+00091   kind: Schema.Literal('NET_DAYS'),
+00092 });
+00093 export type NetDaysPaymentTermSemantics = typeof NetDaysPaymentTermSemanticsSchema.Type;
+00094 
+00095 export const PaymentTermCanonicalSemanticsSchema = Schema.Union([
+00096   ImmediatePaymentTermSemanticsSchema,
+00097   NetDaysPaymentTermSemanticsSchema,
+00098 ]);
+00099 export type PaymentTermCanonicalSemantics = typeof PaymentTermCanonicalSemanticsSchema.Type;
+00100 export const PaymentTermSemanticsSchema = Schema.Union([
+00101   PaymentTermCanonicalSemanticsSchema,
+00102   PaymentTermLegacySemanticsSchema,
+00103 ]);
+00104 export type PaymentTermSemantics = typeof PaymentTermSemanticsSchema.Type;
+00105 
+00106 export const PaymentTermLifecycleSchema = Schema.Struct({
+00107   effectiveFrom: PaymentTermInstantSchema,
+00108   // oxlint-disable-next-line effect-native/no-nullable-schema-field -- null is the stable wire sentinel for an open-ended lifecycle; expires: 2027-03-31.
+00109   effectiveTo: Schema.NullOr(PaymentTermInstantSchema),
+00110   state: Schema.Literals(['ACTIVE', 'RETIRED']),
+00111 }).check(
+00112   Schema.makeFilter((lifecycle) => {
+00113     if ((lifecycle.state === 'ACTIVE') !== (lifecycle.effectiveTo === null)) {
+00114       return 'Lifecycle state and effective end must agree';
+00115     }
+00116     if (lifecycle.effectiveTo !== null && lifecycle.effectiveTo < lifecycle.effectiveFrom) {
+00117       return 'Payment Term retirement cannot precede activation';
+00118     }
+00119     return true;
+00120   }),
+00121 );
+00122 export type PaymentTermLifecycle = typeof PaymentTermLifecycleSchema.Type;
+00123 
+00124 export const PaymentTermProvenanceSchema = Schema.Struct({
+00125   actionInvocationId: Schema.toEncoded(nonEmptyText.pipe(Schema.brand('PaymentTermActionInvocationId'))),
+00126   actorPrincipalId: Schema.toEncoded(nonEmptyText.pipe(Schema.brand('PaymentTermActorPrincipalId'))),
+00127   at: PaymentTermInstantSchema,
+00128   reason: PaymentTermReasonSchema,
+00129 });
+00130 export type PaymentTermProvenance = typeof PaymentTermProvenanceSchema.Type;
+00131 
+00132 const PaymentTermDefinitionFieldsSchema = Schema.Struct({
+00133   code: PaymentTermCodeSchema,
+00134   compatibilityId: PaymentTermCompatibilityIdSchema,
+00135   created: PaymentTermProvenanceSchema,
+00136   definitionRevisionId: PaymentTermDefinitionRevisionIdSchema,
+00137   description: PaymentTermDescriptionSchema,
+00138   lifecycle: PaymentTermLifecycleSchema,
+00139   metadataRevision: Schema.Finite.check(Schema.isInt(), Schema.isBetween({ maximum: 2_147_483_647, minimum: 1 })),
+00140   name: PaymentTermNameSchema,
+00141   paymentTermRef: PaymentTermRefSchema,
+00142   // oxlint-disable-next-line effect-native/no-nullable-schema-field -- null is the stable public wire sentinel for a definition that has not been retired; expires: 2027-03-31.
+00143   retired: Schema.NullOr(PaymentTermProvenanceSchema),
+00144   semanticFingerprint: PaymentTermSemanticFingerprintSchema,
+00145   semanticRevisionId: PaymentTermRevisionIdSchema,
+00146   semantics: PaymentTermSemanticsSchema,
+00147   updated: PaymentTermProvenanceSchema,
+00148 });
+00149 export const PaymentTermDefinitionSchema = PaymentTermDefinitionFieldsSchema.check(
+00150   Schema.makeFilter((definition) => {
+00151     const scheduledOrRetired =
+00152       definition.lifecycle.state === 'RETIRED' &&
+00153       definition.lifecycle.effectiveTo !== null &&
+00154       definition.retired !== null;
+00155     const active =
+00156       definition.lifecycle.state === 'ACTIVE' &&
+00157       definition.lifecycle.effectiveTo === null &&
+00158       definition.retired === null;
+00159     if (!active && !scheduledOrRetired) {
+00160       return 'Lifecycle state, effective end, and retirement provenance must agree';
+00161     }
+00162     return true;
+00163   }),
+00164 );
+00165 export type PaymentTermDefinition = typeof PaymentTermDefinitionSchema.Type;
+00166 
+00167 // Consumers share the owner's field and lifecycle validators instead of redefining them.
+00168 export const PaymentTermDefinitionSnapshotSchema = Schema.Struct({
+00169   code: PaymentTermDefinitionFieldsSchema.fields.code,
+00170   compatibilityId: PaymentTermDefinitionFieldsSchema.fields.compatibilityId,
+00171   definitionRevisionId: PaymentTermDefinitionFieldsSchema.fields.definitionRevisionId,
+00172   lifecycle: PaymentTermDefinitionFieldsSchema.fields.lifecycle,
+00173   metadataRevision: PaymentTermDefinitionFieldsSchema.fields.metadataRevision,
+00174   name: PaymentTermDefinitionFieldsSchema.fields.name,
+00175   paymentTermRef: PaymentTermDefinitionFieldsSchema.fields.paymentTermRef,
+00176   semanticFingerprint: PaymentTermDefinitionFieldsSchema.fields.semanticFingerprint,
+00177   semanticRevisionId: PaymentTermDefinitionFieldsSchema.fields.semanticRevisionId,
+00178   semantics: PaymentTermDefinitionFieldsSchema.fields.semantics,
+00179 });
+00180 export type PaymentTermDefinitionSnapshot = typeof PaymentTermDefinitionSnapshotSchema.Type;
+00181 
+00182 export const PaymentTermAliasSchema = Schema.Struct({
+00183   aliasRef: PaymentTermRefSchema,
+00184   canonicalRef: PaymentTermRefSchema,
+00185   reconciled: PaymentTermProvenanceSchema,
+00186 });
+00187 export type PaymentTermAlias = typeof PaymentTermAliasSchema.Type;
+00188 
+00189 export const PaymentTermAuditEvidenceSchema = Schema.Struct({
+00190   affectedUseDispositionKind: Schema.optionalKey(
+00191     Schema.Literals(['REJECT_IF_IN_USE', 'EXPLICIT_MIGRATION', 'GRACE_POLICY']),
+00192   ),
+00193   affectedUseEvidenceReference: Schema.optionalKey(nonEmptyText),
+00194   affectedUseHandlingReference: Schema.optionalKey(nonEmptyText),
+00195   affectedUseObservedAt: Schema.optionalKey(PaymentTermInstantSchema),
+00196   currentCustomerEntitlementCount: Schema.optionalKey(
+00197     Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+00198   ),
+00199   openPurchaseCount: Schema.optionalKey(Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+00200   reason: PaymentTermReasonSchema,
+00201 });
+00202 
+00203 export const PaymentTermAffectedUseAssessmentSchema = Schema.Struct({
+00204   currentCustomerEntitlementCount: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+00205   evidenceReference: nonEmptyText,
+00206   observedAt: PaymentTermMillisecondInstantSchema,
+00207   openPurchaseCount: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+00208 });
+00209 export type PaymentTermAffectedUseAssessment = typeof PaymentTermAffectedUseAssessmentSchema.Type;
+00210 
+00211 export const PaymentTermAffectedUseDispositionSchema = Schema.Union([
+00212   Schema.Struct({ kind: Schema.Literal('REJECT_IF_IN_USE') }),
+00213   Schema.Struct({
+00214     kind: Schema.Literal('EXPLICIT_MIGRATION'),
+00215     migrationReference: nonEmptyText,
+00216   }),
+00217   Schema.Struct({
+00218     gracePolicyReference: nonEmptyText,
+00219     kind: Schema.Literal('GRACE_POLICY'),
+00220   }),
+00221 ]);
+00222 export type PaymentTermAffectedUseDisposition = typeof PaymentTermAffectedUseDispositionSchema.Type;

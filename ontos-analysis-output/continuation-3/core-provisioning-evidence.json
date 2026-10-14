@@ -1,0 +1,782 @@
+{
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "path": "app/DEVELOPMENT.md",
+      "symbol": "Fail-closed Action authorization checkpoint",
+      "lines": [
+        65,
+        78
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/DEVELOPMENT.md#L65-L78",
+      "excerpt": "65: \n66: ### Fail-closed Action authorization checkpoint\n67: \n68: Sandbox preparation creates the fixed development context and Tenant membership but does not provision Action executor relationships. For authorization changes, keep one sandbox unchanged and verify this order:\n69: \n70: 1. invoke a representative Party Registry engagement mutation as `demo@test.com`;\n71: 2. confirm a localized error Toast and `403`, one rejected invocation/audit record, and no business write or handler effect;\n72: 3. run `mise exec -- pnpm authorization:provision-current-actions` twice to prove idempotence;\n73: 4. retry the mutation and confirm normal success without a denial Toast;\n74: 5. confirm a Principal outside the fixed development Tenant remains denied.\n75: \n76: The provisioning command discovers current Actions and grants executor relations only to the fixed development Tenant membership set. It accepts no caller-supplied scope and never writes stage from a development sandbox.\n77: \n78: When the feature sandbox is no longer needed, stop its running processes and remove it:"
+    },
+    {
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "development provisioning target",
+      "lines": [
+        127,
+        146
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L127-L146",
+      "excerpt": "127:       failure('action_authorization_configuration_invalid', `${STAGE_ACCOUNTS_FILE_ENVIRONMENT_KEY} is required`),\n128:     ),\n129:     Effect.flatMap((filePath) =>\n130:       readStageAccountsFileContents(filePath).pipe(\n131:         Effect.flatMap(parseStageAccountsFile),\n132:         Effect.mapError(({ reason }) => failure('action_authorization_configuration_invalid', reason)),\n133:       ),\n134:     ),\n135:     Effect.map(stageAccountsAuthorization),\n136:   );\n137: \n138: export const selectActionAuthorizationProvisioningTarget = (\n139:   configuration: SpiceDbConfigValue,\n140:   stageAuthorization?: StageAccountsAuthorization,\n141: ): Effect.Effect<ActionAuthorizationProvisioningTarget, ActionAuthorizationProvisioningError> => {\n142:   if (\n143:     (configuration.deploymentEnvironment === undefined || configuration.deploymentEnvironment === 'development') &&\n144:     isLoopbackSpiceDb(configuration)\n145:   ) {\n146:     return Effect.succeed({"
+    },
+    {
+      "path": "app/scripts/provision-current-action-authorization.mts",
+      "symbol": "explicitAuthorization stage-only",
+      "lines": [
+        361,
+        372
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/provision-current-action-authorization.mts#L361-L372",
+      "excerpt": "361:     const target = yield* selectActionAuthorizationProvisioningTarget(configuration, stageAuthorization);\n362:     const actions = yield* discoverCurrentActions(workspaceRoot);\n363:     const explicitAuthorization =\n364:       target.environment === 'stage'\n365:         ? yield* deriveExplicitActionAuthorization(actions, target.contexts, target.explicitAccountGrants)\n366:         : {};\n367:     const client = yield* acquireProvisioningClient(target.configuration);\n368:     const result = yield* provisionActionAuthorization(client, {\n369:       actions,\n370:       contexts: target.contexts,\n371:       ...explicitAuthorization,\n372:     });"
+    },
+    {
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "symbol": "assertProvisioningInput explicit assertions",
+      "lines": [
+        167,
+        194
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/install/action-authorization-provisioning.ts#L167-L194",
+      "excerpt": "167:       'Authorization provisioning requires unique fixed Tenant contexts',\n168:     );\n169:   }\n170:   const deniedPrincipalId = input.deniedPrincipalId ?? ACTION_AUTHORIZATION_DENIED_PRINCIPAL_ID;\n171:   if (deniedPrincipalId.length === 0 || contexts.some(({ principalId }) => principalId === deniedPrincipalId)) {\n172:     throw failure(\n173:       'action_authorization_input_invalid',\n174:       'The denied verification Principal must be outside the fixed context set',\n175:     );\n176:   }\n177:   const explicitActionKeys = new Set<string>();\n178:   for (const { actionKey, provisioning } of actions) {\n179:     if (provisioning === 'explicit') {\n180:       explicitActionKeys.add(actionKey);\n181:     }\n182:   }\n183:   const explicitActionAssertions = (input.explicitActionAssertions ?? []).toSorted((left, right) =>\n184:     left.actionKey.localeCompare(right.actionKey),\n185:   );\n186:   if (hasInvalidExplicitAssertions(explicitActionAssertions, explicitActionKeys)) {\n187:     throw failure(\n188:       'action_authorization_input_invalid',\n189:       'Each explicit Action requires unique recorded allowed and denied verification assertions',\n190:     );\n191:   }\n192:   const explicitActionGrants = (input.explicitActionGrants ?? []).toSorted((left, right) =>\n193:     left.actionKey.localeCompare(right.actionKey),\n194:   );"
+    },
+    {
+      "path": "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+      "symbol": "assertion validation before schema/write",
+      "lines": [
+        406,
+        419
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/install/action-authorization-provisioning.ts#L406-L419",
+      "excerpt": "406: export const provisionActionAuthorization = Effect.fn('ActionAuthorizationProvisioning.provisionActionAuthorization')(\n407:   function* provisionActionAuthorizationEffect(\n408:     client: ActionAuthorizationProvisioningClient,\n409:     input: ActionAuthorizationProvisioningInput,\n410:   ): Effect.fn.Return<ActionAuthorizationProvisioningResult, ActionAuthorizationProvisioningError> {\n411:     const { actions, contexts, deniedPrincipalId, explicitActionAssertions, explicitActionGrants } = yield* Effect.try({\n412:       catch: (error) => (Schema.is(ActionAuthorizationProvisioningError)(error) ? error : serviceFailure(error)),\n413:       try: () => assertProvisioningInput(input),\n414:     });\n415: \n416:     yield* callClient(client.writeSchema(v1.WriteSchemaRequest.create({ schema: ONTOS_SPICEDB_SCHEMA })));\n417: \n418:     yield* Effect.forEach(\n419:       contexts,"
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/src/actions/start-portal-enrollment.action.ts",
+      "symbol": "implemented explicit Action entrypoint",
+      "lines": [
+        73,
+        81
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/start-portal-enrollment.action.ts#L73-L81",
+      "excerpt": "73:     domainErrorSchema: CommerceEnrollmentAttemptActionErrorSchema,\n74:     domainEvents,\n75:     entrypoint: defineTenantModuleEntrypoint({\n76:       access: 'write',\n77:       authorization: { kind: 'action_execution', provisioning: 'explicit' },\n78:       entrypointKey: 'commerce.customer-context.start-portal-enrollment',\n79:       moduleKey: 'commerce.customer-context',\n80:       role: 'action',\n81:     }),"
+    },
+    {
+      "path": "app/scripts/application-composition-authority-publication.mts",
+      "symbol": "prepareApplicationCompositionDrain",
+      "lines": [
+        122,
+        163
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/scripts/application-composition-authority-publication.mts#L122-L163",
+      "excerpt": "122: const prepareApplicationCompositionDrain = Effect.fn('ApplicationCompositionAuthority.prepareDrain')(\n123:   function* prepareApplicationCompositionDrain(current: CurrentApplicationCompositionAuthority) {\n124:     const database = yield* CoreDatabase;\n125:     const [lease] = yield* database.executor.execute<{ readonly remaining: number }>(\n126:       sql`select (extract(epoch from (${current.validUntil}::timestamptz - clock_timestamp())) * 1000)::double precision as remaining`,\n127:       'objects',\n128:     );\n129:     if (lease === undefined || !Number.isFinite(lease.remaining) || lease.remaining <= 30_000) {\n130:       return yield* unavailable('The old Application Composition lease must be renewed before draining');\n131:     }\n132:     yield* Effect.gen(function* finishOldCompositionWork() {\n133:       if (current.phase === 'active') {\n134:         yield* database.executor.transaction((transaction) =>\n135:           closeApplicationCompositionDurableAdmission(transaction, current.revision),\n136:         );\n137:         while (\n138:           !(yield* database.executor.transaction((transaction) =>\n139:             isApplicationCompositionDurableWorkDrained(transaction, current.revision),\n140:           ))\n141:         ) {\n142:           yield* Effect.sleep(Duration.seconds(3));\n143:         }\n144:         yield* database.executor.transaction((transaction) =>\n145:           drainApplicationCompositionAuthority(transaction, current.revision),\n146:         );\n147:       }\n148:       while (\n149:         !(yield* database.executor.transaction((transaction) =>\n150:           isApplicationCompositionWorkDrained(transaction, current.revision),\n151:         ))\n152:       ) {\n153:         yield* Effect.sleep(Duration.seconds(3));\n154:       }\n155:     }).pipe(\n156:       Effect.timeoutOrElse({\n157:         duration: Duration.millis(Math.min(Duration.toMillis(Duration.minutes(20)), lease.remaining - 30_000)),\n158:         orElse: () =>\n159:           Effect.fail(unavailable('Old Application Composition work did not finish within its freshness lease')),\n160:       }),\n161:     );\n162:     return yield* Effect.void;\n163:   },"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+      "symbol": "lockApplicationCompositionAuthority",
+      "lines": [
+        46,
+        81
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L46-L81",
+      "excerpt": "46: export const lockApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.lock')(\n47:   function* lockApplicationCompositionAuthorityEffect(\n48:     transaction: CoreTransaction,\n49:     expectedRevision: string,\n50:     operation: 'match' | 'read' | 'worker' | 'write',\n51:   ) {\n52:     yield* requireReadCommitted(transaction);\n53:     yield* transaction.execute(\n54:       sql`select pg_advisory_xact_lock_shared(hashtextextended('ontos.application-composition-authority', 0))`,\n55:       'objects',\n56:     );\n57:     const [authority] = yield* transaction\n58:       .select({\n59:         phase: applicationCompositionAuthority.phase,\n60:         revision: applicationCompositionAuthority.revision,\n61:         subscriptionsJson: applicationCompositionAuthority.subscriptionsJson,\n62:         unexpired: sql<boolean>`${applicationCompositionAuthority.validUntil} > clock_timestamp()`,\n63:       })\n64:       .from(applicationCompositionAuthority)\n65:       .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n66:     if (authority === undefined || !authority.unexpired || authority.revision !== expectedRevision) {\n67:       return yield* unavailable('The requested Application Composition is missing, expired, or no longer active');\n68:     }\n69:     if (authority.phase === 'sealed' || authority.phase === 'migrated') {\n70:       return yield* unavailable('Application Composition is sealed for schema migration and replacement');\n71:     }\n72:     if ((operation === 'write' || operation === 'read') && authority.phase !== 'active') {\n73:       return yield* unavailable('Application Composition promotion is draining outstanding work');\n74:     }\n75:     const decodedSubscriptions = yield* Schema.decodeUnknownEffect(\n76:       Schema.Array(OntosOutboxSubscriptionContractSchema),\n77:       { onExcessProperty: 'error' },\n78:     )(authority.subscriptionsJson).pipe(\n79:       Effect.mapError((cause) => unavailable('The approved Outbox subscription authority is invalid', cause)),\n80:     );\n81:     return yield* Effect.try({"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+      "symbol": "isApplicationCompositionDurableWorkDrained",
+      "lines": [
+        164,
+        204
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L164-L204",
+      "excerpt": "164:     .returning({ revision: applicationCompositionAuthority.revision });\n165:   if (changed.length !== 1) {\n166:     return yield* unavailable('Only the exact unexpired active Application Composition can resume durable admission');\n167:   }\n168:   return yield* Effect.void;\n169: });\n170: \n171: /** Polls existing durable jobs after new durable admission has been closed. */\n172: export const isApplicationCompositionDurableWorkDrained = Effect.fn(\n173:   'ApplicationCompositionAuthority.isDurableWorkDrained',\n174: )(function* isApplicationCompositionDurableWorkDrainedEffect(transaction: CoreTransaction, expectedRevision: string) {\n175:   yield* lockApplicationCompositionPublication(transaction);\n176:   const [authority] = yield* transaction\n177:     .select({\n178:       durableWorkAdmission: applicationCompositionAuthority.durableWorkAdmission,\n179:       phase: applicationCompositionAuthority.phase,\n180:       revision: applicationCompositionAuthority.revision,\n181:     })\n182:     .from(applicationCompositionAuthority)\n183:     .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n184:   if (\n185:     authority?.revision !== expectedRevision ||\n186:     authority.phase !== 'active' ||\n187:     authority.durableWorkAdmission !== 'closed'\n188:   ) {\n189:     return yield* unavailable(\n190:       'Only the exact active Application Composition with closed durable admission can report durable drain progress',\n191:     );\n192:   }\n193:   const [work] = yield* transaction.execute<{ readonly blocked: boolean }>(\n194:     sql`select exists(select 1 from ${applicationCompositionDurableWork}) as blocked`,\n195:     'objects',\n196:   );\n197:   if (work === undefined) {\n198:     return yield* unavailable('Application Composition durable drain progress is unavailable');\n199:   }\n200:   return !work.blocked;\n201: });\n202: \n203: /** Stops new owner writes only after all previously admitted owner transactions have committed. */\n204: export const drainApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.drain')("
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+      "symbol": "requireDrainedWork/isWorkDrained",
+      "lines": [
+        234,
+        280
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/application-composition-authority.ts#L234-L280",
+      "excerpt": "234:     if (work?.blocked !== false) {\n235:       return yield* unavailable('Outstanding Outbox work must finish or be explicitly reconciled before promotion');\n236:     }\n237:     return yield* Effect.void;\n238:   },\n239: );\n240: \n241: /** Polls committed drain progress without admitting any operation on the retired release. */\n242: export const isApplicationCompositionWorkDrained = Effect.fn('ApplicationCompositionAuthority.isWorkDrained')(\n243:   function* isApplicationCompositionWorkDrainedEffect(transaction: CoreTransaction, expectedRevision: string) {\n244:     yield* lockApplicationCompositionPublication(transaction);\n245:     const [authority] = yield* transaction\n246:       .select({ phase: applicationCompositionAuthority.phase, revision: applicationCompositionAuthority.revision })\n247:       .from(applicationCompositionAuthority)\n248:       .where(eq(applicationCompositionAuthority.authorityKey, 'active'));\n249:     if (authority?.revision !== expectedRevision || (authority.phase !== 'draining' && authority.phase !== 'sealed')) {\n250:       return yield* unavailable('Only the exact draining or sealed Application Composition can report drain progress');\n251:     }\n252:     const [work] = yield* transaction.execute<{ readonly blocked: boolean }>(\n253:       sql`select exists(select 1 from ${applicationCompositionDurableWork}) or exists(select 1 from ${outboxMessages} where ${outboxMessages.matchedAt} is null) or exists(select 1 from ${outboxDeliveries} where ${outboxDeliveries.status} <> 'done') as blocked`,\n254:       'objects',\n255:     );\n256:     if (work === undefined) {\n257:       return yield* unavailable('Application Composition drain progress is unavailable');\n258:     }\n259:     return !work.blocked;\n260:   },\n261: );\n262: \n263: /** Retires every old-release admission before schema migration, after old work has fully finished. */\n264: export const sealApplicationCompositionAuthority = Effect.fn('ApplicationCompositionAuthority.seal')(\n265:   function* sealApplicationCompositionAuthorityEffect(transaction: CoreTransaction, expectedRevision: string) {\n266:     yield* lockApplicationCompositionPublication(transaction);\n267:     yield* requireDrainedWork(transaction);\n268:     const changed = yield* transaction\n269:       .update(applicationCompositionAuthority)\n270:       .set({ phase: 'sealed', updatedAt: sql`clock_timestamp()` })\n271:       .where(\n272:         and(\n273:           eq(applicationCompositionAuthority.authorityKey, 'active'),\n274:           eq(applicationCompositionAuthority.revision, expectedRevision),\n275:           eq(applicationCompositionAuthority.phase, 'draining'),\n276:         ),\n277:       )\n278:       .returning({ revision: applicationCompositionAuthority.revision })\n279:       .pipe(Effect.mapError((cause) => unavailable('Application Composition sealing is unavailable', cause)));\n280:     if (changed.length !== 1) {"
+    },
+    {
+      "path": "app/verticals/party-registry/src/workers/index.ts",
+      "symbol": "registered executePrivacyMeasureWorker",
+      "lines": [
+        1,
+        41
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/index.ts#L1-L41",
+      "excerpt": "1: import type { AnyOutboxWorkerRegistration } from '@app/core-runtime';\n2: \n3: // <generated-outbox-worker-imports>\n4: import { executePrivacyMeasureWorker } from './execute-privacy-measure.worker.ts';\n5: import { projectContactPointAddedToSearchWorker } from './project-contact-point-added-to-search.worker.ts';\n6: import { projectContactPointEndedToSearchWorker } from './project-contact-point-ended-to-search.worker.ts';\n7: import { projectContactPointUpdatedToSearchWorker } from './project-contact-point-updated-to-search.worker.ts';\n8: import { projectCounterpartyCreatedToSearchWorker } from './project-counterparty-created-to-search.worker.ts';\n9: import { projectCounterpartyRoleAddedToSearchWorker } from './project-counterparty-role-added-to-search.worker.ts';\n10: import { projectCounterpartyRoleEndedToSearchWorker } from './project-counterparty-role-ended-to-search.worker.ts';\n11: import { projectOfficialIdentifierAddedToSearchWorker } from './project-official-identifier-added-to-search.worker.ts';\n12: import { projectOfficialIdentifierEndedToSearchWorker } from './project-official-identifier-ended-to-search.worker.ts';\n13: import { projectOfficialIdentifierUpdatedToSearchWorker } from './project-official-identifier-updated-to-search.worker.ts';\n14: import { projectPartyArchivedToSearchWorker } from './project-party-archived-to-search.worker.ts';\n15: import { projectPartyCreatedToSearchWorker } from './project-party-created-to-search.worker.ts';\n16: import { projectPartyFactCorrectedToSearchWorker } from './project-party-fact-corrected-to-search.worker.ts';\n17: import { projectPartyUnarchivedToSearchWorker } from './project-party-unarchived-to-search.worker.ts';\n18: import { projectPartyUpdatedToSearchWorker } from './project-party-updated-to-search.worker.ts';\n19: import { rebuildSearchWorker } from './rebuild-search.worker.ts';\n20: // </generated-outbox-worker-imports>\n21: \n22: export const outboxWorkers = Object.freeze([\n23:   // <generated-outbox-worker-registrations>\n24:   executePrivacyMeasureWorker,\n25:   projectContactPointAddedToSearchWorker,\n26:   projectContactPointEndedToSearchWorker,\n27:   projectContactPointUpdatedToSearchWorker,\n28:   projectCounterpartyCreatedToSearchWorker,\n29:   projectCounterpartyRoleAddedToSearchWorker,\n30:   projectCounterpartyRoleEndedToSearchWorker,\n31:   projectOfficialIdentifierAddedToSearchWorker,\n32:   projectOfficialIdentifierEndedToSearchWorker,\n33:   projectOfficialIdentifierUpdatedToSearchWorker,\n34:   projectPartyArchivedToSearchWorker,\n35:   projectPartyCreatedToSearchWorker,\n36:   projectPartyFactCorrectedToSearchWorker,\n37:   projectPartyUnarchivedToSearchWorker,\n38:   projectPartyUpdatedToSearchWorker,\n39:   rebuildSearchWorker,\n40:   // </generated-outbox-worker-registrations>\n41: ]) satisfies readonly AnyOutboxWorkerRegistration[];"
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/src/workers/index.ts",
+      "symbol": "registered executePrivacyMeasureWorker",
+      "lines": [
+        1,
+        27
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/index.ts#L1-L27",
+      "excerpt": "1: import type { AnyOutboxWorkerRegistration } from '@app/core-runtime';\n2: \n3: // <generated-outbox-worker-imports>\n4: import { executePrivacyMeasureWorker } from './execute-privacy-measure.worker.ts';\n5: import { reconcileCounterpartyAccessAdministratorBootstrapAuthorizationMutationWorker } from './reconcile-counterparty-access-administrator-bootstrap-authorization-mutation.worker.ts';\n6: import { reconcileCounterpartyAccessGrantAuthorizationMutationWorker } from './reconcile-counterparty-access-grant-authorization-mutation.worker.ts';\n7: import { reconcileCounterpartyAccessInvitationClaimAuthorizationMutationWorker } from './reconcile-counterparty-access-invitation-claim-authorization-mutation.worker.ts';\n8: import { reconcileCounterpartyAccessRevokeAuthorizationMutationWorker } from './reconcile-counterparty-access-revoke-authorization-mutation.worker.ts';\n9: import { reconcilePartyMergeWorker } from './reconcile-party-merge.worker.ts';\n10: import { reconcileRetailPortalProfileBindingActivationAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-activation-authorization-mutation.worker.ts';\n11: import { reconcileRetailPortalProfileBindingRecoveryAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-recovery-authorization-mutation.worker.ts';\n12: import { reconcileRetailPortalProfileBindingRevocationAuthorizationMutationWorker } from './reconcile-retail-portal-profile-binding-revocation-authorization-mutation.worker.ts';\n13: // </generated-outbox-worker-imports>\n14: \n15: export const outboxWorkers = Object.freeze([\n16:   // <generated-outbox-worker-registrations>\n17:   executePrivacyMeasureWorker,\n18:   reconcileCounterpartyAccessAdministratorBootstrapAuthorizationMutationWorker,\n19:   reconcileCounterpartyAccessGrantAuthorizationMutationWorker,\n20:   reconcileCounterpartyAccessInvitationClaimAuthorizationMutationWorker,\n21:   reconcileCounterpartyAccessRevokeAuthorizationMutationWorker,\n22:   reconcilePartyMergeWorker,\n23:   reconcileRetailPortalProfileBindingActivationAuthorizationMutationWorker,\n24:   reconcileRetailPortalProfileBindingRecoveryAuthorizationMutationWorker,\n25:   reconcileRetailPortalProfileBindingRevocationAuthorizationMutationWorker,\n26:   // </generated-outbox-worker-registrations>\n27: ]) satisfies readonly AnyOutboxWorkerRegistration[];"
+    },
+    {
+      "path": "app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts",
+      "symbol": "handleExecutePrivacyMeasure",
+      "lines": [
+        56,
+        92
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts#L56-L92",
+      "excerpt": "56: export const handleExecutePrivacyMeasure = Effect.fn('PartyExecutePrivacyMeasureWorker.handle')(function* handle(\n57:   payload: OutboxPayload,\n58:   context: OutboxWorkerHandlerContext,\n59: ) {\n60:   if (payload.handoff.owningCapability !== OWNER) {\n61:     return yield* Effect.void;\n62:   }\n63:   if (!contextIsExact(payload, context)) {\n64:     return yield* invalid('Core delivery evidence does not match this owner handoff');\n65:   }\n66:   const refs = payload.handoff.resourceRefs.map(parseOwnerResourceRef);\n67:   const legalEntityId = refs[0]?.legalEntityId;\n68:   if (\n69:     legalEntityId === undefined ||\n70:     refs.some((ref) => ref === undefined || ref.moduleId !== OWNER || ref.legalEntityId !== legalEntityId)\n71:   ) {\n72:     return yield* invalid('Owner scope is INDETERMINATE because resource references do not identify one Legal Entity');\n73:   }\n74:   const gateway = yield* PrivacyMeasureOwnerGateway;\n75:   const correlation = context.correlationId ?? context.messageId;\n76:   const fingerprint = fingerprintPrivacyMeasureHandoff(payload.handoff);\n77:   const receipt = yield* gateway.load(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n78:   let outcome: OwnerExecutionOutcome;\n79:   if (Option.isNone(receipt)) {\n80:     outcome = yield* gateway.execute(payload.handoff, legalEntityId, correlation, context.compositionRevision);\n81:   } else {\n82:     const { handoffFingerprint, outcome: durableOutcome } = receipt.value;\n83:     if (handoffFingerprint !== fingerprint) {\n84:       return yield* conflict('The durable owner receipt is bound to a different handoff');\n85:     }\n86:     outcome = durableOutcome;\n87:   }\n88:   if (!outcomeMatches(payload, outcome)) {\n89:     return yield* conflict('The owner outcome does not exactly partition the approved resource scope');\n90:   }\n91:   yield* gateway.report(outcome, legalEntityId, correlation, context.compositionRevision);\n92:   return yield* Effect.void;"
+    },
+    {
+      "path": "app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts",
+      "symbol": "credential/load/execute/report public HTTP calls",
+      "lines": [
+        89,
+        142
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts#L89-L142",
+      "excerpt": "89:   const credential = (\n90:     audience: 'party-registry' | 'privacy',\n91:     legalEntityId: string,\n92:     correlation: string,\n93:     compositionRevision: string,\n94:   ) =>\n95:     issueApiKeyGatewayContext(\n96:       { audience, legalEntityId, compositionRevision },\n97:       { apiKey: configured.apiKey, baseUrl: configured.shellBaseUrl, requestCorrelation: correlation },\n98:     ).pipe(\n99:       Effect.map(({ token }) => `Bearer ${token}`),\n100:       Effect.mapError((cause) => workerFailure(cause, 'Credential issuance')),\n101:     );\n102:   return {\n103:     execute: (handoff, legalEntityId, correlation, compositionRevision) =>\n104:       credential('party-registry', legalEntityId, correlation, compositionRevision).pipe(\n105:         Effect.flatMap((authorization) =>\n106:           executeExecutePrivacyMeasureWithAuthorization({ handoff }, authorization, correlation, {\n107:             baseUrl: configured.ownerBaseUrl,\n108:             compositionRevision,\n109:             idempotencyKey: handoff.idempotencyKey,\n110:           }),\n111:         ),\n112:         Effect.mapError((cause) => workerFailure(cause, 'Party Registry Privacy Measure Action')),\n113:       ),\n114:     load: (handoff, legalEntityId, correlation, compositionRevision) =>\n115:       credential('party-registry', legalEntityId, correlation, compositionRevision).pipe(\n116:         Effect.flatMap((authorization) =>\n117:           executePrivacyMeasureExecutionWithAuthorization(\n118:             { idempotencyKey: handoff.idempotencyKey },\n119:             authorization,\n120:             correlation,\n121:             { baseUrl: configured.ownerBaseUrl, compositionRevision },\n122:           ),\n123:         ),\n124:         Effect.mapError((cause) => workerFailure(cause, 'Party Registry receipt read')),\n125:       ),\n126:     report: (outcome, legalEntityId, correlation, compositionRevision) =>\n127:       credential('privacy', legalEntityId, correlation, compositionRevision).pipe(\n128:         Effect.flatMap((authorization) =>\n129:           executeRecordOwnerExecutionOutcomeWithAuthorization(\n130:             { request: { attempt: outcome.attempt, measureId: outcome.measureId, taskId: outcome.taskId } },\n131:             authorization,\n132:             correlation,\n133:             {\n134:               baseUrl: configured.privacyBaseUrl,\n135:               compositionRevision,\n136:               idempotencyKey: reportIdempotencyKey(outcome),\n137:             },\n138:           ),\n139:         ),\n140:         Effect.asVoid,\n141:         Effect.catchIf(isAlreadyRecorded, () => Effect.void),\n142:         Effect.mapError((cause) => workerFailure(cause, 'Privacy owner-outcome recording')),"
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts",
+      "symbol": "credential/load/execute/report public HTTP calls",
+      "lines": [
+        91,
+        144
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts#L91-L144",
+      "excerpt": "91:   const credential = (\n92:     audience: 'commerce-customer-context' | 'privacy',\n93:     legalEntityId: string,\n94:     correlation: string,\n95:     compositionRevision: string,\n96:   ) =>\n97:     issueApiKeyGatewayContext(\n98:       { audience, compositionRevision, legalEntityId },\n99:       { apiKey: configured.apiKey, baseUrl: configured.shellBaseUrl, requestCorrelation: correlation },\n100:     ).pipe(\n101:       Effect.map(({ token }) => `Bearer ${token}`),\n102:       Effect.mapError((cause) => workerFailure(cause, 'Credential issuance')),\n103:     );\n104:   return {\n105:     execute: (handoff, legalEntityId, correlation, compositionRevision) =>\n106:       credential('commerce-customer-context', legalEntityId, correlation, compositionRevision).pipe(\n107:         Effect.flatMap((authorization) =>\n108:           executeExecutePrivacyMeasureWithAuthorization({ handoff }, authorization, correlation, {\n109:             baseUrl: configured.ownerBaseUrl,\n110:             compositionRevision,\n111:             idempotencyKey: handoff.idempotencyKey,\n112:           }),\n113:         ),\n114:         Effect.mapError((cause) => workerFailure(cause, 'Commerce Privacy Measure Action')),\n115:       ),\n116:     load: (handoff, legalEntityId, correlation, compositionRevision) =>\n117:       credential('commerce-customer-context', legalEntityId, correlation, compositionRevision).pipe(\n118:         Effect.flatMap((authorization) =>\n119:           executePrivacyMeasureExecutionWithAuthorization(\n120:             { idempotencyKey: handoff.idempotencyKey },\n121:             authorization,\n122:             correlation,\n123:             { baseUrl: configured.ownerBaseUrl, compositionRevision },\n124:           ),\n125:         ),\n126:         Effect.mapError((cause) => workerFailure(cause, 'Commerce receipt read')),\n127:       ),\n128:     report: (outcome, legalEntityId, correlation, compositionRevision) =>\n129:       credential('privacy', legalEntityId, correlation, compositionRevision).pipe(\n130:         Effect.flatMap((authorization) =>\n131:           executeRecordOwnerExecutionOutcomeWithAuthorization(\n132:             { request: { attempt: outcome.attempt, measureId: outcome.measureId, taskId: outcome.taskId } },\n133:             authorization,\n134:             correlation,\n135:             {\n136:               baseUrl: configured.privacyBaseUrl,\n137:               compositionRevision,\n138:               idempotencyKey: reportIdempotencyKey(outcome),\n139:             },\n140:           ),\n141:         ),\n142:         Effect.asVoid,\n143:         Effect.catchIf(isAlreadyRecorded, () => Effect.void),\n144:         Effect.mapError((cause) => workerFailure(cause, 'Privacy owner-outcome recording')),"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "symbol": "governedReadTransaction locks revision for read",
+      "lines": [
+        1565,
+        1584
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1565-L1584",
+      "excerpt": "1565:     if (compositionRevision === undefined) {\n1566:       return yield* executeTrustedRead(database.executor);\n1567:     }\n1568:     const governedExit = yield* database.executor\n1569:       .transaction(\n1570:         Effect.fn('ReadRuntime.governedReadTransaction')(function* governedReadTransaction(\n1571:           transaction: CoreTransaction,\n1572:         ) {\n1573:           yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'read').pipe(\n1574:             Effect.mapError((cause) =>\n1575:               preserveFailureCause(\n1576:                 new ReadHandlerUnavailable({\n1577:                   code: 'read_handler_unavailable',\n1578:                   reason: 'The approved Application Composition no longer admits this Read',\n1579:                 }),\n1580:                 cause,\n1581:               ),\n1582:             ),\n1583:           );\n1584:           const executionExit = yield* Effect.exit(executeTrustedRead(transaction));"
+    },
+    {
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "symbol": "executeTransaction locks revision for write",
+      "lines": [
+        1787,
+        1802
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1787-L1802",
+      "excerpt": "1787:           ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>,\n1788:           ActionCoreError | DomainErrorSchema['Type'],\n1789:           HandlerRequirements\n1790:         > = Effect.fn('ActionRuntime.transaction')(function* executeTransaction(drizzleTransaction: CoreTransaction) {\n1791:           yield* lockCompositionAuthority(drizzleTransaction, admittedCompositionRevision, 'write').pipe(\n1792:             Effect.mapError((cause) =>\n1793:               createActionTransactionErrorWithCause(\n1794:                 {\n1795:                   code: 'action_transaction_failed',\n1796:                   reason: 'The approved Application Composition no longer admits owner writes',\n1797:                 },\n1798:                 cause,\n1799:               ),\n1800:             ),\n1801:           );\n1802:           notifyStage('composition_authority_locked');"
+    },
+    {
+      "path": "app/packages/core-runtime/src/outbox/repository.ts",
+      "symbol": "claimNext worker admission",
+      "lines": [
+        134,
+        150
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/outbox/repository.ts#L134-L150",
+      "excerpt": "134:   claimNext: (registrations, claimOwner, now, compositionRevision) => {\n135:     if (registrations.length === 0) {\n136:       return Effect.succeedNone;\n137:     }\n138:     const byWorkerKey = new Map(registrations.map((registration) => [registration.descriptor.workerKey, registration]));\n139:     return executor\n140:       .transaction(\n141:         Effect.fn('claimNextEffect')(function* claimNextEffect(transaction: CoreTransaction) {\n142:           yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'worker');\n143:           const candidates = yield* transaction\n144:             .select({\n145:               actionInvocationId: domainEvents.actionInvocationId,\n146:               attemptsCount: outboxDeliveries.attemptsCount,\n147:               consumerModuleKey: outboxDeliveries.consumerModuleKey,\n148:               deliveryId: outboxDeliveries.outboxDeliveryId,\n149:               domainEventId: domainEvents.domainEventId,\n150:               messageId: outboxMessages.outboxMessageId,"
+    },
+    {
+      "path": "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+      "symbol": "dispatchMeasure and committed self event/outbox",
+      "lines": [
+        42,
+        58
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts#L42-L58",
+      "excerpt": "42:     const result = yield* context.services.dispatchMeasure(\n43:       scope.tenantId,\n44:       scope.legalEntityId,\n45:       context.actionInvocationId,\n46:       payload.handoff,\n47:     );\n48:     const eventPayload = { handoff: result };\n49:     const event = yield* context.addDomainEvent({\n50:       eventType: 'privacy.measure.dispatched',\n51:       payloadJson: eventPayload,\n52:       producerModuleKey: MODULE_KEY,\n53:       subjectModuleKey: MODULE_KEY,\n54:       subjectResourceId: result.measureId,\n55:       subjectResourceType: 'privacy.core.privacy-measure',\n56:     });\n57:     yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n58:     return yield* completePrivacyAction(context, 'dispatch-privacy-measure', result.measureId, result);"
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+      "symbol": "only owner track_application_composition_durable_work hooks",
+      "lines": [
+        70,
+        100
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql#L70-L100",
+      "excerpt": "70:       RAISE EXCEPTION 'Enrollment cannot finish while an owner operation needs reconciliation' USING ERRCODE = '55000';\n71:     END IF;\n72:     work_id := 'enrollment-attempt:' || NEW.tenant_id || ':' || NEW.portal_enrollment_attempt_id;\n73:     pending := NEW.state NOT IN ('COMPLETE', 'TERMINATED');\n74:     -- The Attempt conservatively accounts for every child owner effect until the native\n75:     -- terminal guard above proves that no unresolved operation or live claim remains.\n76:     -- Closing new durable admission must still allow its existing owner transitions.\n77:     PERFORM core.track_application_composition_durable_work(\n78:       'commerce.customer-context', expected_revision, work_id, pending\n79:     );\n80:   ELSE\n81:     pending := NEW.status IN ('IN_PROGRESS', 'INDETERMINATE', 'RECONCILIATION_REQUIRED')\n82:       OR (NEW.status = 'FAILED' AND NEW.failure_code = 'owner_reconciliation_required')\n83:       OR coalesce(NEW.lease_expires_at > clock_timestamp(), false);\n84:     IF pending AND attempt_state IN ('COMPLETE', 'TERMINATED') THEN\n85:       RAISE EXCEPTION 'A terminal Enrollment Attempt cannot create unresolved owner work' USING ERRCODE = '55000';\n86:     END IF;\n87:   END IF;\n88:   RETURN NEW;\n89: END;\n90: $function$;\n91: --> statement-breakpoint\n92: REVOKE ALL ON FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"() FROM PUBLIC, ontos_runtime;\n93: --> statement-breakpoint\n94: CREATE TRIGGER \"ccc_portal_enrollment_attempts_composition_fence\"\n95: BEFORE INSERT OR UPDATE ON \"commerce_customer_context\".\"portal_enrollment_attempts\"\n96: FOR EACH ROW EXECUTE FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"();\n97: --> statement-breakpoint\n98: CREATE TRIGGER \"ccc_portal_enrollment_owner_operations_composition_fence\"\n99: BEFORE INSERT OR UPDATE ON \"commerce_customer_context\".\"portal_enrollment_owner_operations\"\n100: FOR EACH ROW EXECUTE FUNCTION \"commerce_customer_context\".\"guard_enrollment_composition_revision\"();"
+    },
+    {
+      "path": "app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts",
+      "symbol": "routine-based worker draining test is not public BFF flow",
+      "lines": [
+        77,
+        118
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts#L77-L118",
+      "excerpt": "77: it.effect('permits already approved Workers to finish owner effects while the release drains', () =>\n78:   Effect.gen(function* finishDrainingWorkerScopes() {\n79:     const statements: string[] = [];\n80:     const database = yield* makeTestDatabase((statement) => {\n81:       statements.push(statement);\n82:       if (statement.includes(\"current_setting('transaction_isolation')\")) {\n83:         return Effect.succeed([{ isolation: 'read committed' }]);\n84:       }\n85:       if (statement.includes('from \"core\".\"application_composition_authority\"')) {\n86:         return Effect.succeed([{ phase: 'draining', revision, subscriptionsJson: [], unexpired: true }]);\n87:       }\n88:       if (statement.includes('set_config')) {\n89:         return Effect.succeed([\n90:           {\n91:             legal_entity_id: statement.includes(\"set_config('ontos.legal_entity_id', '', true)\") ? '' : legalEntityId,\n92:             tenant_id: tenantId,\n93:           },\n94:         ]);\n95:       }\n96:       if (statement.includes('from \"core\".\"legal_entities\"')) {\n97:         return Effect.succeed([{ legalEntityId, status: 'active', tenantId }]);\n98:       }\n99:       return Effect.succeed(statement.includes('from \"core\".\"tenants\"') ? [{ status: 'active', tenantId }] : []);\n100:     });\n101:     let callbacks = 0;\n102:     const owner = (scope: { readonly tenantId: string }) =>\n103:       Effect.sync(() => {\n104:         expect(scope.tenantId).toBe(tenantId);\n105:         callbacks += 1;\n106:       });\n107:     const services = yield* Layer.build(\n108:       OutboxWorkerTenantScopeLive.pipe(Layer.provide(Layer.succeed(CoreDatabase, { executor: database }))),\n109:     );\n110:     yield* Context.get(services, OutboxWorkerTenantScope).run(\n111:       attestOutboxWorkerHandlerContext({ ...context, legalEntityScope: 'forbidden' }),\n112:       owner,\n113:     );\n114:     yield* makeOutboxWorkerLegalEntityScopeFanout(\n115:       makePostgresOutboxWorkerLegalEntityScopeBackend({ executor: database }),\n116:     ).forEachScope(attestOutboxWorkerHandlerContext({ ...context, legalEntityScope: 'required' }), owner);\n117:     expect(callbacks).toBe(2);\n118:     expect(statements.filter((statement) => statement.includes('pg_advisory_xact_lock_shared'))).toHaveLength(2);"
+    },
+    {
+      "path": "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+      "symbol": "load exact owner receipt / replay fingerprint",
+      "lines": [
+        94,
+        126
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/privacy-measure-execution.service.ts#L94-L126",
+      "excerpt": "94:   const load: PrivacyMeasureExecutionService['load'] = (idempotencyKey) =>\n95:     transaction\n96:       .select({\n97:         actionInvocationId: privacyMeasureExecutions.actionInvocationId,\n98:         handoffFingerprint: privacyMeasureExecutions.handoffFingerprint,\n99:         outcome: privacyMeasureExecutions.outcome,\n100:       })\n101:       .from(privacyMeasureExecutions)\n102:       .where(\n103:         and(\n104:           eq(privacyMeasureExecutions.tenantId, scope.tenantId),\n105:           eq(privacyMeasureExecutions.legalEntityId, legalEntityId),\n106:           eq(privacyMeasureExecutions.idempotencyKey, idempotencyKey),\n107:         ),\n108:       )\n109:       .limit(1)\n110:       .pipe(\n111:         Effect.map((rows) => Option.fromUndefinedOr(rows[0])),\n112:         Effect.mapError(persistenceUnavailable),\n113:       );\n114: \n115:   const execute: PrivacyMeasureExecutionService['execute'] = Effect.fn('PartyPrivacyMeasureExecution.execute')(\n116:     function* executePrivacyMeasure(handoff, actionInvocationId) {\n117:       const fingerprint = fingerprintPrivacyMeasureHandoff(handoff);\n118:       const prior = yield* load(handoff.idempotencyKey);\n119:       if (Option.isSome(prior)) {\n120:         if (prior.value.handoffFingerprint !== fingerprint) {\n121:           return yield* rejected(\n122:             'PRIVACY_MEASURE_IDEMPOTENCY_CONFLICT',\n123:             'The idempotency identity is already bound to a different Privacy Measure handoff',\n124:             false,\n125:           );\n126:         }"
+    },
+    {
+      "path": "app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql",
+      "symbol": "immutable owner receipt idempotency schema",
+      "lines": [
+        1,
+        24
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql#L1-L24",
+      "excerpt": "1: CREATE TABLE \"party\".\"privacy_measure_executions\" (\n2: \t\"outcome_id\" uuid PRIMARY KEY,\n3: \t\"tenant_id\" uuid NOT NULL,\n4: \t\"legal_entity_id\" uuid NOT NULL,\n5: \t\"measure_id\" text NOT NULL,\n6: \t\"task_id\" text NOT NULL,\n7: \t\"owning_capability\" text NOT NULL,\n8: \t\"idempotency_key\" text NOT NULL,\n9: \t\"source_decision_ref\" text NOT NULL,\n10: \t\"source_decision_revision\" integer NOT NULL,\n11: \t\"handoff_fingerprint\" text NOT NULL,\n12: \t\"handoff\" jsonb NOT NULL,\n13: \t\"outcome\" jsonb NOT NULL,\n14: \t\"action_invocation_id\" uuid NOT NULL,\n15: \t\"actor_principal_id\" uuid NOT NULL,\n16: \t\"occurred_at\" timestamp with time zone NOT NULL,\n17: \t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n18: \tCONSTRAINT \"party_privacy_measure_executions_scope_outcome_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"outcome_id\"),\n19: \tCONSTRAINT \"party_privacy_measure_executions_idempotency_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"idempotency_key\"),\n20: \tCONSTRAINT \"party_privacy_measure_executions_measure_owner_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"measure_id\",\"owning_capability\"),\n21: \tCONSTRAINT \"party_privacy_measure_executions_revision_ck\" CHECK (\"source_decision_revision\" > 0),\n22: \tCONSTRAINT \"party_privacy_measure_executions_handoff_ck\" CHECK (jsonb_typeof(\"handoff\") = 'object'),\n23: \tCONSTRAINT \"party_privacy_measure_executions_outcome_ck\" CHECK (jsonb_typeof(\"outcome\") = 'object'),\n24: \tCONSTRAINT \"party_privacy_measure_executions_fingerprint_ck\" CHECK (\"handoff_fingerprint\" ~ '^[a-f0-9]{64}$')"
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql",
+      "symbol": "scoped SQL receipt read/insert exact business identity",
+      "lines": [
+        137,
+        193
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql#L137-L193",
+      "excerpt": "137:   p_tenant_id uuid,\n138:   p_legal_entity_id uuid,\n139:   p_idempotency_key text\n140: ) RETURNS TABLE(action_invocation_id uuid, handoff_fingerprint text, outcome jsonb)\n141: LANGUAGE plpgsql\n142: SECURITY DEFINER\n143: SET search_path = pg_catalog, commerce_customer_context, pg_temp\n144: AS $routine$\n145: BEGIN\n146:   PERFORM assert_profile_operation_scope(p_tenant_id, p_legal_entity_id);\n147:   RETURN QUERY\n148:   SELECT execution.action_invocation_id, execution.handoff_fingerprint, execution.outcome\n149:   FROM privacy_measure_executions execution\n150:   WHERE execution.tenant_id = p_tenant_id AND execution.legal_entity_id = p_legal_entity_id\n151:     AND execution.idempotency_key = p_idempotency_key\n152:   LIMIT 1;\n153: END\n154: $routine$;\n155: --> statement-breakpoint\n156: CREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"record_privacy_measure_execution\"(\n157:   p_tenant_id uuid,\n158:   p_legal_entity_id uuid,\n159:   p_outcome_id uuid,\n160:   p_measure_id text,\n161:   p_task_id text,\n162:   p_owning_capability text,\n163:   p_idempotency_key text,\n164:   p_source_decision_ref text,\n165:   p_source_decision_revision integer,\n166:   p_handoff_fingerprint text,\n167:   p_handoff jsonb,\n168:   p_outcome jsonb,\n169:   p_action_invocation_id uuid,\n170:   p_actor_principal_id uuid,\n171:   p_occurred_at timestamptz\n172: ) RETURNS TABLE(action_invocation_id uuid, handoff_fingerprint text, outcome jsonb)\n173: LANGUAGE plpgsql\n174: SECURITY DEFINER\n175: SET search_path = pg_catalog, commerce_customer_context, pg_temp\n176: AS $routine$\n177: BEGIN\n178:   PERFORM assert_profile_operation_scope(p_tenant_id, p_legal_entity_id);\n179:   INSERT INTO privacy_measure_executions(\n180:     outcome_id, tenant_id, legal_entity_id, measure_id, task_id, owning_capability,\n181:     idempotency_key, source_decision_ref, source_decision_revision, handoff_fingerprint,\n182:     handoff, outcome, action_invocation_id, actor_principal_id, occurred_at, recorded_at\n183:   ) VALUES (\n184:     p_outcome_id, p_tenant_id, p_legal_entity_id, p_measure_id, p_task_id, p_owning_capability,\n185:     p_idempotency_key, p_source_decision_ref, p_source_decision_revision, p_handoff_fingerprint,\n186:     p_handoff, p_outcome, p_action_invocation_id, p_actor_principal_id, p_occurred_at, p_occurred_at\n187:   ) ON CONFLICT (tenant_id, legal_entity_id, idempotency_key) DO NOTHING;\n188:   RETURN QUERY\n189:   SELECT execution.action_invocation_id, execution.handoff_fingerprint, execution.outcome\n190:   FROM privacy_measure_executions execution\n191:   WHERE execution.tenant_id = p_tenant_id AND execution.legal_entity_id = p_legal_entity_id\n192:     AND execution.idempotency_key = p_idempotency_key\n193:   LIMIT 1;"
+    }
+  ],
+  "inspected_authority_documents": [
+    "docs/adr/0019-explicit-action-authorization.md",
+    "docs/adr/0020-governed-application-composition.md",
+    "docs/adr/0009-postgres-outbox-idempotent-workers.md",
+    "docs/adr/0013-broadcast-outbox-deliveries.md",
+    "app/scripts/provision-current-action-authorization.mts",
+    "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+    "app/docs/architecture/ACTIONS.md",
+    "app/docs/architecture/ERRORS.md",
+    "app/docs/architecture/OUTBOX_WORKERS.md",
+    "app/packages/core-runtime/src/permissions/service.ts",
+    "app/packages/core-runtime/src/permissions/client.ts",
+    "app/packages/core-runtime/src/authorization/rollout-decision.ts",
+    "app/scripts/authorization/rollout-contract.mts",
+    "app/packages/core-runtime/src/outbox/worker-entrypoint.ts",
+    "app/scripts/tests/provision-current-action-authorization.test.mts",
+    "app/scripts/initialize-local-development.mts",
+    "app/packages/core-runtime/src/modules/actions/catalog.ts",
+    "app/verticals/commerce-customer-context/shared/actions/start-portal-enrollment.ts",
+    "app/verticals/commerce-customer-context/src/actions/start-portal-enrollment.action.ts",
+    "app/packages/core-runtime/src/reads/runtime.ts",
+    "app/packages/core-runtime/drizzle/20261002172202_track-application-composition-durable-work/migration.sql",
+    "app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql",
+    "app/packages/core-runtime/drizzle/20261002181122_seal-application-composition-durable-work/migration.sql",
+    "app/verticals/inventory/src/worker-host/entry.ts",
+    "app/verticals/privacy/src/worker-host/entry.ts",
+    "app/verticals/inventory/src/workers/execute-stock-receipt.worker.ts",
+    "app/packages/core-runtime/src/outbox/runtime.ts",
+    "app/scripts/application-composition-authority-publication.mts",
+    "app/packages/core-runtime/src/outbox/repository.ts",
+    "app/verticals/privacy/src/workers/retention-evaluation.worker.ts",
+    "app/verticals/privacy/src/workers/privacy-measure-dispatch.worker.ts",
+    "app/packages/core-runtime/src/modules/application-composition-authority.ts",
+    "app/verticals/inventory/src/services/physical-stock-effects.service.ts",
+    "app/verticals/inventory/src/worker-host/layer.ts",
+    "app/packages/core-runtime/src/permissions/context-access.ts",
+    "app/packages/core-runtime/src/actions/errors.ts",
+    "app/packages/core-runtime/src/reads/errors.ts",
+    "app/verticals/party-registry/src/workers/execute-privacy-measure.worker.ts",
+    "app/verticals/commerce-customer-context/src/workers/execute-privacy-measure.worker.ts",
+    "app/verticals/price-group-catalog/src/workers/reconcile-price-group-containment-projection.worker.ts",
+    "app/verticals/party-registry/src/workers/privacy-measure-owner-gateway.ts",
+    "app/verticals/party-registry/src/worker-host/layer.ts",
+    "app/verticals/commerce-customer-context/src/workers/privacy-measure-owner-gateway.ts",
+    "app/verticals/privacy/src/worker-host/layer.ts",
+    "docs/adr/0028-stage-accounts-from-operator-data.md",
+    "app/DEVELOPMENT.md",
+    "docs/contexts/ontos/CONTEXT.md",
+    "docs/contexts/privacy/CONTEXT.md",
+    "docs/adr/0016-independently-deployable-microverticals.md",
+    "app/packages/core-runtime/src/outbox/legal-entity-scope-fanout.ts",
+    "app/packages/core-runtime/src/outbox/tenant-scope.ts",
+    "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+    "app/packages/core-runtime/src/actions/runtime.ts",
+    "app/verticals/party-registry/api/execute-privacy-measure-action-problems.ts",
+    "app/verticals/party-registry/api/privacy-measure-execution-read-server.ts",
+    "app/verticals/privacy/api/record-owner-execution-outcome-action-problems.ts",
+    "app/packages/core-runtime/src/http/governed-read.ts",
+    "app/docs/architecture/DEPLOYMENT.md",
+    "app/verticals/party-registry/src/actions/execute-privacy-measure.action.ts",
+    "app/verticals/party-registry/src/api/privacy-measure-execution.read.ts",
+    "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+    "app/apps/shell-super-app/api/index.ts",
+    "app/packages/core-runtime/tests/integration/application-composition-seal.test.ts",
+    "app/packages/core-runtime/tests/unit/outbox-worker-composition-fence.test.ts",
+    "app/scripts/tests/application-composition-authority-publication.test.mts",
+    "app/verticals/privacy/drizzle/20260915083027_confused_blazing_skull/migration.sql",
+    "app/verticals/commerce-customer-context/drizzle/20260909112229_profile-routines/migration.sql",
+    "docs/adr/0005-betterauth-spicedb-policy-layer.md",
+    "docs/adr/0014-authenticated-principal-session.md",
+    "docs/adr/0003-action-driven-core-evented-side-effects.md",
+    "app/docs/architecture/DATA_ACCESS.md",
+    "app/verticals/party-registry/drizzle/20260914161805_marvelous_spirit/migration.sql",
+    "app/verticals/commerce-customer-context/drizzle/20261009082903_privacy-owner-main-merge/migration.sql",
+    "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+    "app/verticals/party-registry/src/workers/index.ts",
+    "app/verticals/commerce-customer-context/src/workers/index.ts"
+  ],
+  "tracking_search_result": [
+    {
+      "path": "app/verticals/commerce-customer-context/tests/unit/profile-reconciliation-owner-verification.test.ts",
+      "matches": [
+        {
+          "line": 16,
+          "text": "const originalCompositionRevision = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';"
+        },
+        {
+          "line": 74,
+          "text": "      compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 174,
+          "text": "      compositionRevision: originalCompositionRevision,"
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/tests/unit/profile-actions-contract.test.ts",
+      "matches": [
+        {
+          "line": 24,
+          "text": "const originalCompositionRevision = 'a'.repeat(64);"
+        },
+        {
+          "line": 148,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 198,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/tests/unit/price-group-currentness-regressions.test.ts",
+      "matches": [
+        {
+          "line": 25,
+          "text": "const originalCompositionRevision = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';"
+        },
+        {
+          "line": 257,
+          "text": "    compositionRevision: originalCompositionRevision,"
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/tests/unit/history-actions.test.ts",
+      "matches": [
+        {
+          "line": 24,
+          "text": "const originalCompositionRevision = 'a'.repeat(64);"
+        },
+        {
+          "line": 285,
+          "text": "      compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 337,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 380,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 418,
+          "text": "          compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 469,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 539,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 580,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        },
+        {
+          "line": 675,
+          "text": "        compositionRevision: originalCompositionRevision,"
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/tests/support/enrollment-acceptance-fixture.ts",
+      "matches": [
+        {
+          "line": 149,
+          "text": "            delete from core.application_composition_durable_work"
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/tests/integration/enrollment-attempts.test.ts",
+      "matches": [
+        {
+          "line": 217,
+          "text": "        delete from core.application_composition_durable_work"
+        },
+        {
+          "line": 793,
+          "text": "        delete from core.application_composition_durable_work"
+        },
+        {
+          "line": 1060,
+          "text": "        \"select work_id from core.application_composition_durable_work where owner_module_key = 'commerce.customer-context' and original_revision = $1 and (work_id like $2 or work_id like $3) order by work_id\","
+        }
+      ]
+    },
+    {
+      "path": "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+      "matches": [
+        {
+          "line": 77,
+          "text": "    PERFORM core.track_application_composition_durable_work("
+        }
+      ]
+    },
+    {
+      "path": "app/scripts/tests/bootstrap-runtime-role.test.mts",
+      "matches": [
+        {
+          "line": 250,
+          "text": "    'revoke all on table core.application_composition_durable_work from public, ontos_runtime',"
+        },
+        {
+          "line": 253,
+          "text": "    'grant select on table core.application_composition_durable_work to ontos_runtime',"
+        },
+        {
+          "line": 258,
+          "text": "    'revoke all on function core.track_application_composition_durable_work(text,text,text,boolean) from public, ontos_runtime',"
+        }
+      ]
+    },
+    {
+      "path": "app/scripts/tests/application-composition-release-lifecycle.test.mts",
+      "matches": [
+        {
+          "line": 375,
+          "text": "    const durableWork = sql.includes('application_composition_durable_work');"
+        }
+      ]
+    },
+    {
+      "path": "app/scripts/postgres/bootstrap-runtime-role.mts",
+      "matches": [
+        {
+          "line": 114,
+          "text": "      'core.application_composition_durable_work',"
+        },
+        {
+          "line": 117,
+          "text": "      yield* query(client, 'revoke all on table core.application_composition_durable_work from public, ontos_runtime');"
+        },
+        {
+          "line": 118,
+          "text": "      yield* query(client, 'grant select on table core.application_composition_durable_work to ontos_runtime');"
+        },
+        {
+          "line": 123,
+          "text": "      ['core.track_application_composition_durable_work(text,text,text,boolean)'],"
+        },
+        {
+          "line": 128,
+          "text": "        'revoke all on function core.track_application_composition_durable_work(text,text,text,boolean) from public, ontos_runtime',"
+        }
+      ]
+    },
+    {
+      "path": "app/scripts/integration/application-composition-authority-publication.test.mts",
+      "matches": [
+        {
+          "line": 577,
+          "text": "        sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${durableWorkId}, true)`,"
+        },
+        {
+          "line": 612,
+          "text": "          sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${rejectedDurableWorkId}, true)`,"
+        },
+        {
+          "line": 639,
+          "text": "        sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${rejectedDurableWorkId}, true)`,"
+        },
+        {
+          "line": 643,
+          "text": "        sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${rejectedDurableWorkId}, false)`,"
+        },
+        {
+          "line": 714,
+          "text": "        sql`select core.track_application_composition_durable_work(${PRODUCER_MODULE}, ${fourth.composition.revision}, ${durableWorkId}, false)`,"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/tests/unit/schema-contract.test.ts",
+      "matches": [
+        {
+          "line": 90,
+          "text": "  expect(config.policies[0]?.name).toBe('core_application_composition_durable_work_select');"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/tests/integration/application-composition-seal.test.ts",
+      "matches": [
+        {
+          "line": 174,
+          "text": "          sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${workId}, true)`,"
+        },
+        {
+          "line": 196,
+          "text": "            sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, true)`,"
+        },
+        {
+          "line": 203,
+          "text": "      sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${workId}, true)`,"
+        },
+        {
+          "line": 225,
+          "text": "      sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${workId}, false)`,"
+        },
+        {
+          "line": 248,
+          "text": "      sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, true)`,"
+        },
+        {
+          "line": 252,
+          "text": "      sql`select core.track_application_composition_durable_work('seal.fixture', ${composition.revision}, ${rejectedWorkId}, false)`,"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/tests/integration/application-composition-durable-work.test.ts",
+      "matches": [
+        {
+          "line": 54,
+          "text": "      sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, true)`,"
+        },
+        {
+          "line": 72,
+          "text": "      sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, false)`,"
+        },
+        {
+          "line": 95,
+          "text": "      sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, true)`,"
+        },
+        {
+          "line": 110,
+          "text": "        sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, false)`,"
+        },
+        {
+          "line": 144,
+          "text": "          sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, true)`,"
+        },
+        {
+          "line": 170,
+          "text": "      sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, false)`,"
+        },
+        {
+          "line": 176,
+          "text": "        sql`select core.track_application_composition_durable_work(${ownerModuleKey}, ${revision}, ${workId}, true)`,"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/tests/integration/application-composition-durable-work-migration.test.ts",
+      "matches": [
+        {
+          "line": 32,
+          "text": "          const ledger = `${schema}.application_composition_durable_work`;"
+        },
+        {
+          "line": 33,
+          "text": "          const routine = `${schema}.track_application_composition_durable_work`;"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/src/db/schema.ts",
+      "matches": [
+        {
+          "line": 25,
+          "text": "  'application_composition_durable_work',"
+        },
+        {
+          "line": 120,
+          "text": "    'application_composition_durable_work',"
+        },
+        {
+          "line": 130,
+          "text": "        name: 'core_application_composition_durable_work_pk',"
+        },
+        {
+          "line": 133,
+          "text": "        'core_application_composition_durable_work_owner_ck',"
+        },
+        {
+          "line": 136,
+          "text": "      check('core_application_composition_durable_work_revision_ck', sql`${table.originalRevision} ~ '^[a-f0-9]{64}$'`),"
+        },
+        {
+          "line": 137,
+          "text": "      check('core_application_composition_durable_work_id_ck', sql`length(${table.workId}) between 1 and 500`),"
+        },
+        {
+          "line": 138,
+          "text": "      pgPolicy('core_application_composition_durable_work_select', {"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/scripts/verify-db-schema.mts",
+      "matches": [
+        {
+          "line": 237,
+          "text": "    where routine.oid = to_regprocedure('core.track_application_composition_durable_work(text,text,text,boolean)')"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/drizzle/20261002182953_fence-closed-application-composition-durable-work/migration.sql",
+      "matches": [
+        {
+          "line": 1,
+          "text": "CREATE OR REPLACE FUNCTION core.track_application_composition_durable_work("
+        },
+        {
+          "line": 34,
+          "text": "         SELECT 1 FROM core.application_composition_durable_work"
+        },
+        {
+          "line": 39,
+          "text": "    INSERT INTO core.application_composition_durable_work (owner_module_key, original_revision, work_id)"
+        },
+        {
+          "line": 43,
+          "text": "    DELETE FROM core.application_composition_durable_work"
+        },
+        {
+          "line": 49,
+          "text": "REVOKE ALL ON FUNCTION core.track_application_composition_durable_work(text, text, text, boolean) FROM PUBLIC, ontos_runtime;"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/drizzle/20261002181122_seal-application-composition-durable-work/migration.sql",
+      "matches": [
+        {
+          "line": 1,
+          "text": "CREATE OR REPLACE FUNCTION core.track_application_composition_durable_work("
+        },
+        {
+          "line": 35,
+          "text": "    INSERT INTO core.application_composition_durable_work (owner_module_key, original_revision, work_id)"
+        },
+        {
+          "line": 39,
+          "text": "    DELETE FROM core.application_composition_durable_work"
+        },
+        {
+          "line": 45,
+          "text": "REVOKE ALL ON FUNCTION core.track_application_composition_durable_work(text, text, text, boolean) FROM PUBLIC, ontos_runtime;"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/drizzle/20261002172202_track-application-composition-durable-work/migration.sql",
+      "matches": [
+        {
+          "line": 1,
+          "text": "CREATE FUNCTION core.track_application_composition_durable_work("
+        },
+        {
+          "line": 32,
+          "text": "    INSERT INTO core.application_composition_durable_work (owner_module_key, original_revision, work_id)"
+        },
+        {
+          "line": 36,
+          "text": "    DELETE FROM core.application_composition_durable_work"
+        },
+        {
+          "line": 42,
+          "text": "REVOKE ALL ON FUNCTION core.track_application_composition_durable_work(text, text, text, boolean) FROM PUBLIC, ontos_runtime;"
+        }
+      ]
+    },
+    {
+      "path": "app/packages/core-runtime/drizzle/20261002172150_application-composition-durable-work/migration.sql",
+      "matches": [
+        {
+          "line": 1,
+          "text": "CREATE TABLE \"core\".\"application_composition_durable_work\" ("
+        },
+        {
+          "line": 6,
+          "text": "\tCONSTRAINT \"core_application_composition_durable_work_pk\" PRIMARY KEY(\"owner_module_key\",\"original_revision\",\"work_id\"),"
+        },
+        {
+          "line": 7,
+          "text": "\tCONSTRAINT \"core_application_composition_durable_work_owner_ck\" CHECK (\"owner_module_key\" ~ '^[a-z][a-z0-9]*([.-][a-z0-9]+)*$'),"
+        },
+        {
+          "line": 8,
+          "text": "\tCONSTRAINT \"core_application_composition_durable_work_revision_ck\" CHECK (\"original_revision\" ~ '^[a-f0-9]{64}$'),"
+        },
+        {
+          "line": 9,
+          "text": "\tCONSTRAINT \"core_application_composition_durable_work_id_ck\" CHECK (length(\"work_id\") between 1 and 500)"
+        },
+        {
+          "line": 12,
+          "text": "ALTER TABLE \"core\".\"application_composition_durable_work\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint"
+        },
+        {
+          "line": 13,
+          "text": "CREATE POLICY \"core_application_composition_durable_work_select\" ON \"core\".\"application_composition_durable_work\" AS PERMISSIVE FOR SELECT TO \"ontos_runtime\" USING (true);--> statement-breakpoint"
+        },
+        {
+          "line": 14,
+          "text": "REVOKE ALL ON TABLE \"core\".\"application_composition_durable_work\" FROM PUBLIC, \"ontos_runtime\";--> statement-breakpoint"
+        },
+        {
+          "line": 15,
+          "text": "GRANT SELECT ON TABLE \"core\".\"application_composition_durable_work\" TO \"ontos_runtime\";"
+        }
+      ]
+    }
+  ]
+}

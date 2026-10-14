@@ -1,0 +1,33 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/payment-term-catalog/src/domain/payment-term-behavior.ts
+
+00001 import { PaymentTermCompatibilityIdSchema } from '../../shared/domain/payment-term.ts';
+00002 import type { PaymentTermDefinition, PaymentTermSemantics } from '../../shared/domain/payment-term.ts';
+00003 
+00004 export const canonicalPaymentTermSemantics = (semantics: PaymentTermSemantics): string =>
+00005   semantics.kind === 'IMMEDIATE'
+00006     ? `IMMEDIATE/NONE/${semantics.calculationRuleVersion}`
+00007     : `NET_DAYS/${semantics.days}/${semantics.dueDateAnchor}/${semantics.calendarRule}/${semantics.calculationRuleVersion}`;
+00008 
+00009 export const paymentTermCompatibilityId = (
+00010   semantics: PaymentTermSemantics,
+00011 ): typeof PaymentTermCompatibilityIdSchema.Type => {
+00012   if (semantics.kind === 'IMMEDIATE') {
+00013     return PaymentTermCompatibilityIdSchema.make(`immediate.v${semantics.calculationRuleVersion}`);
+00014   }
+00015   return PaymentTermCompatibilityIdSchema.make(
+00016     semantics.calculationRuleVersion === 2
+00017       ? 'net_days.invoice_issue_date.calendar_days.v2'
+00018       : 'net_days.invoice_issued_at.calendar_days_utc.v1',
+00019   );
+00020 };
+00021 
+00022 export const paymentTermIsCurrentAt = (
+00023   definition: Pick<PaymentTermDefinition, 'lifecycle'>,
+00024   instant: string,
+00025 ): boolean =>
+00026   definition.lifecycle.effectiveFrom <= instant &&
+00027   (definition.lifecycle.effectiveTo === null || instant < definition.lifecycle.effectiveTo);
+00028 
+00029 export const paymentTermSemanticsAreEquivalent = (left: PaymentTermSemantics, right: PaymentTermSemantics): boolean =>
+00030   canonicalPaymentTermSemantics(left) === canonicalPaymentTermSemantics(right);

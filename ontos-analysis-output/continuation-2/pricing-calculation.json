@@ -1,0 +1,2117 @@
+{
+  "schema_version": 1,
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "audit_package": "continuation-2/pricing-calculation",
+  "completed_at": "2026-10-13T12:47:12.746232+00:00",
+  "scope_note": "Ohraničený audit Pricing vnitřní arithmetic/allocation/publication a Current evidence. Nejde o dokončení všech leaf contracts #755–#787. Produktové soubory ani finální reporty nebyly měněny.",
+  "assumptions_and_constants": {
+    "assumptions": [
+      "Validní upstream gates pro podmíněný runtime scénář PRCALC-01. Auditovaný checkout baseline source není důkaz deployment state."
+    ],
+    "constants_changed": []
+  },
+  "findings": [
+    {
+      "candidate_id": "PRCALC-01",
+      "title": "Commercial Fee kalkulace odmítá skutečný SQL observedAt při běžné latenci",
+      "summary": "SQL již odděluje requested effectiveAt od skutečné observation; kalkulační service a sdílené input schema dosud vyžadují jejich rovnost. Validní Fee set proto bez změny faktů nesplní vstup ordinary Current Pricing.",
+      "type": "implementační chyba / provider-consumer kontraktový rozpor",
+      "scope": {
+        "root": 738,
+        "leaf_issues": [
+          773,
+          786,
+          787
+        ],
+        "provider": "pricing.read_current_commercial_fee_set_v1 → CommercialFeePersistence.readCurrentSet",
+        "consumer": "makeFeeReader → calculatePricingCommercialFees → evaluateWholeAttempt → CurrentPricingDecision veřejný response",
+        "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "boundary": "Fee set evidence vs čas rozhodnutí; nejde o commitment-time glossary ONT-AUD-0004, nejde o COMM-01 Catalog equivalence"
+      },
+      "history": {
+        "root_state": "closed",
+        "root_labels": [
+          "specified",
+          "status:tracking"
+        ],
+        "leaf_state_labels": [
+          {
+            "number": 773,
+            "state": "open",
+            "labels": [
+              "specified",
+              "status:done"
+            ]
+          },
+          {
+            "number": 786,
+            "state": "open",
+            "labels": [
+              "specified",
+              "status:done"
+            ]
+          },
+          {
+            "number": 787,
+            "state": "open",
+            "labels": [
+              "specified",
+              "status:done"
+            ]
+          }
+        ],
+        "source_fact": "Body + jediný GOLD comment každého leaf byly znovu načteny; GOLD se liší jen hlavičkou, žádná věcná supersession. Status closed/status:done nejsou důkazem funkčního consumeru.",
+        "known_delivery": "PR #1072 merged 2026-10-02; merge a6741ac119c28ec5b174711b92b233eed29a37e1; relevantní kód v checkoutu přidal commit 0c73e4ead.",
+        "supersession_check": "Prohledány všechny Pricing migrations pro jméno read_current_commercial_fee_set_v1: po wrapperu 20260928110015 žádná další redefinice. Starý unobserved routine již není veřejně používané jméno. PR #1072 tvrzení o dokončení není náhrada ověření; nová snapshot bodies beze změny oproti původním."
+      },
+      "conflicting_assertions": [
+        {
+          "source": "#786 body / Coherent časový kontrakt",
+          "url": "https://github.com/TechsioCZ/ontos/issues/786",
+          "quote": "Samotné **observedAt > requested effectiveAt při běžné latenci není STALE**."
+        },
+        {
+          "source": "#787 body / Oprava časové interpretace",
+          "url": "https://github.com/TechsioCZ/ontos/issues/787",
+          "quote": "Skutečné observation/evaluation/effectivity timestamps se zachovají. Nekopírovat effectiveAt do observedAt, nevypínat stale checks a nefabrikovat dřívější proof."
+        },
+        {
+          "source": "SQL wrapper",
+          "assertion": "feeSet observedAt, completeness observedAt a currentness observedAt/revalidatedAt = statement_timestamp()"
+        },
+        {
+          "source": "kalkulační service + schema",
+          "assertion": "feeSet observedAt, completeness observedAt a currentness observedAt musí přesně == decision.operationTime"
+        }
+      ],
+      "evidence": [
+        {
+          "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+          "symbol": "pricing.read_current_commercial_fee_set_v1",
+          "start_line": 126,
+          "end_line": 168,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql#L126-L168",
+          "quote": "126: ALTER FUNCTION pricing.read_current_commercial_fee_set_v1(uuid, uuid, jsonb)\n127:   RENAME TO read_current_commercial_fee_set_unobserved_v1;\n128: REVOKE ALL ON FUNCTION pricing.read_current_commercial_fee_set_unobserved_v1(uuid, uuid, jsonb)\n129:   FROM PUBLIC, ontos_runtime;\n130: CREATE FUNCTION pricing.read_current_commercial_fee_set_v1(\n131:   p_tenant_id uuid, p_legal_entity_id uuid, p_input jsonb\n132: )\n133: RETURNS TABLE(payload jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n134: SET search_path = pg_catalog, pg_temp AS $function$\n135: DECLARE\n136:   v_observed timestamptz := statement_timestamp();\n137:   v_observed_text text := to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n138:   v_at timestamptz := (p_input ->> 'effectiveAt')::timestamptz;\n139:   v_payload jsonb;\n140:   v_authority jsonb;\n141:   v_facts jsonb;\n142:   v_record pricing.material_evidence_proof_receipts%ROWTYPE;\n143: BEGIN\n144:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n145:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n146:   THEN RAISE EXCEPTION 'Commercial Fee proof scope mismatch' USING ERRCODE = '42501'; END IF;\n147:   SELECT prior.payload INTO v_payload\n148:     FROM pricing.read_current_commercial_fee_set_unobserved_v1(p_tenant_id, p_legal_entity_id, p_input) AS prior;\n149:   IF v_at IS NULL OR v_at > v_observed THEN\n150:     RAISE EXCEPTION 'Commercial Fee requested instant follows owner observation' USING ERRCODE = '22023';\n151:   END IF;\n152:   IF v_payload ->> 'outcome' <> 'COMMERCIAL_FEE_SET_CURRENT' THEN\n153:     RETURN QUERY SELECT v_payload;\n154:     RETURN;\n155:   END IF;\n156:   IF v_payload #>> '{authority,nextApplicabilityBoundary}' IS NOT NULL\n157:     AND (v_payload #>> '{authority,nextApplicabilityBoundary}')::timestamptz <= v_observed\n158:   THEN\n159:     RETURN QUERY SELECT jsonb_build_object(\n160:       'outcome', 'COMMERCIAL_FEE_SET_UNVERIFIABLE',\n161:       'reason', 'Commercial Fee applicability changed before owner observation');\n162:     RETURN;\n163:   END IF;\n164:   v_payload := jsonb_set(v_payload, '{authority,observedAt}', to_jsonb(v_observed_text));\n165:   v_payload := jsonb_set(v_payload, '{feeSet,observedAt}', to_jsonb(v_observed_text));\n166:   v_payload := jsonb_set(v_payload, '{feeSet,completenessEvidence,observedAt}', to_jsonb(v_observed_text));\n167:   v_payload := jsonb_set(v_payload, '{feeSet,currentnessEvidence,observedAt}', to_jsonb(v_observed_text));\n168:   v_payload := jsonb_set(v_payload, '{feeSet,currentnessEvidence,revalidatedAt}', to_jsonb(v_observed_text));"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+          "symbol": "readCurrentCommercialFeeSetRoutine / readCurrentSet",
+          "start_line": 58,
+          "end_line": 65,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-persistence.service.ts#L58-L65",
+          "quote": "58: export const readCurrentCommercialFeeSetRoutine = defineScopedRoutine({\n59:   name: 'read_current_commercial_fee_set_v1',\n60:   ownerModuleKey,\n61:   parameters: [...scopeParameters, { source: 'input', type: 'jsonb' }],\n62:   resultSchema: CommercialFeeRoutineRowSchema,\n63:   routineKey: 'pricing.read-current-commercial-fee-set-v1',\n64:   schema,\n65: });"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+          "symbol": "readCurrentSet",
+          "start_line": 401,
+          "end_line": 405,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-persistence.service.ts#L401-L405",
+          "quote": "401:     readCurrentSet: (query) =>\n402:       transaction.invoke(readCurrentCommercialFeeSetRoutine, [query]).pipe(\n403:         Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n404:         Effect.flatMap((rows) => decodePayload(ReadCurrentCommercialFeeSetPersistenceOutcomeSchema, rows)),\n405:       ),"
+        },
+        {
+          "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+          "symbol": "makeFeeReader",
+          "start_line": 712,
+          "end_line": 765,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L712-L765",
+          "quote": "712: const makeFeeReader = (persistence: CommercialFeePersistence): CurrentPricingDecisionFeeSetReaderPort => ({\n713:   loadCurrent: (request, _attempt, unitPrice) =>\n714:     persistence\n715:       .readCurrentSet({\n716:         commercialScope: request.decision.commercialScope,\n717:         currencyCode: request.decision.currencyCode,\n718:         effectiveAt: request.decision.operationTime,\n719:         target: { variantRef: unitPrice.input.line.catalog.selection.variantRef },\n720:       })\n721:       .pipe(\n722:         Effect.mapError(unavailable('pricing-commercial-fee:current-set', 'Commercial Fee authority is unavailable')),\n723:         Effect.flatMap((result) => {\n724:           if (result.outcome !== 'COMMERCIAL_FEE_SET_CURRENT') {\n725:             return Effect.fail(\n726:               failure(\n727:                 result.outcome === 'COMMERCIAL_FEE_SET_CONFLICT' ? 'CONFLICT' : 'UNVERIFIABLE',\n728:                 'pricing-commercial-fee:current-set',\n729:                 result.outcome,\n730:               ),\n731:             );\n732:           }\n733:           const found = foundFromUnitPrice(unitPrice);\n734:           if (found === undefined) {\n735:             return Effect.fail(failure('UNVERIFIABLE', EXACT_PRICE_OWNER_REF, 'Unit Price lost exact Price evidence'));\n736:           }\n737:           const decision =\n738:             unitPrice.input.tierSelection.outcome === 'QUANTITY_TIER_APPLIED'\n739:               ? unitPrice.input.tierSelection.evidence.decision\n740:               : undefined;\n741:           const winningTier = decision?.kind === 'HIGHEST_REACHED_THRESHOLD' ? decision.winningTier : undefined;\n742:           const feeInput = {\n743:             baseLineValue: unitPrice.baseLineValue,\n744:             currencySupport: unitPrice.input.exactPrice.currencySupport,\n745:             decision: request.decision,\n746:             feeSet: result.feeSet,\n747:             occurrenceId: unitPrice.input.line.occurrenceId,\n748:             pricePath: {\n749:               priceRef: found.priceRef,\n750:               priceRevisionId: found.priceRevision.revisionId,\n751:               source:\n752:                 found.request.exactKey.priceGroupSelector.kind === 'NO_GROUP'\n753:                   ? ('NO_GROUP_PRICE' as const)\n754:                   : ('PRICE_GROUP_PRICE' as const),\n755:             },\n756:           };\n757:           if (winningTier !== undefined) {\n758:             Object.assign(feeInput, { quantityTierRevisionId: winningTier.definition.revision.revisionId });\n759:           }\n760:           return Effect.succeed({\n761:             authority: result.authority,\n762:             factProofs: result.factProofs,\n763:             input: feeInput,\n764:           });\n765:         }),"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+          "symbol": "currentSetEvidenceFailure",
+          "start_line": 163,
+          "end_line": 189,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-calculation.service.ts#L163-L189",
+          "quote": "163: const currentSetEvidenceFailure = (\n164:   input: PricingCommercialFeeCalculationInput,\n165: ): PricingCommercialFeeCalculationFailureReason | undefined => {\n166:   const expectedPredicate = pricingCommercialFeeCurrentSetPredicateRef({\n167:     commercialScope: input.feeSet.commercialScope,\n168:     currencyCode: input.feeSet.currencyCode,\n169:     target: input.feeSet.target,\n170:   });\n171:   if (input.feeSet.completenessEvidence.scope.kind !== 'EXACT_PREDICATE') {\n172:     return 'INCOMPLETE_CURRENT_SET';\n173:   }\n174:   if (\n175:     input.feeSet.completenessEvidence.scope.predicateRef !== expectedPredicate ||\n176:     input.feeSet.currentnessEvidence.predicateRef !== expectedPredicate ||\n177:     input.feeSet.completenessEvidence.ownerRevision !== input.feeSet.currentnessEvidence.ownerRevision ||\n178:     input.feeSet.currentnessEvidence.verificationMode !== 'OWNER_CURRENT_SET_REVALIDATED'\n179:   ) {\n180:     return 'UNVERIFIABLE_CURRENT_SET';\n181:   }\n182:   return input.feeSet.observedAt !== input.decision.operationTime ||\n183:     input.feeSet.completenessEvidence.observedAt !== input.decision.operationTime ||\n184:     input.feeSet.currentnessEvidence.observedAt !== input.decision.operationTime ||\n185:     input.feeSet.currentnessEvidence.revalidatedAt < input.feeSet.observedAt ||\n186:     (input.feeSet.completenessEvidence.nextApplicabilityBoundary !== undefined &&\n187:       input.feeSet.currentnessEvidence.revalidatedAt >= input.feeSet.completenessEvidence.nextApplicabilityBoundary)\n188:     ? 'STALE_CURRENT_SET'\n189:     : undefined;"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+          "symbol": "calculatePricingCommercialFees",
+          "start_line": 264,
+          "end_line": 277,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-calculation.service.ts#L264-L277",
+          "quote": "264: export const calculatePricingCommercialFees = (\n265:   rawInput: PricingCommercialFeeCalculationInput,\n266: ): Effect.Effect<PricingCommercialFeeCalculationResult, PricingCommercialFeeCalculationRejected> => {\n267:   const line = rawInput.decision.lines.find(({ occurrenceId }) => occurrenceId === rawInput.occurrenceId);\n268:   if (line === undefined) {\n269:     return Effect.fail(reject('CALCULATION_REQUEST_INVALID', 'Commercial Fee calculation lost its original line'));\n270:   }\n271:   const evidenceFailure = currentSetEvidenceFailure(rawInput);\n272:   if (evidenceFailure !== undefined) {\n273:     return Effect.succeed(failed(rawInput.occurrenceId, evidenceFailure));\n274:   }\n275:   if (currencySupportIsStale(rawInput)) {\n276:     return Effect.succeed(failed(rawInput.occurrenceId, 'STALE_CURRENT_SET'));\n277:   }"
+        },
+        {
+          "path": "app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+          "symbol": "PricingCommercialFeeCalculationInputSchema",
+          "start_line": 573,
+          "end_line": 612,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/commercial-fee.ts#L573-L612",
+          "quote": "573: export const PricingCommercialFeeCalculationInputSchema = Schema.Struct({\n574:   baseLineValue: Schema.Struct({\n575:     amount: PricingNonNegativeDecimalSchema,\n576:     currencyCode: PricingCurrencyCodeSchema,\n577:   }),\n578:   currencySupport: CurrentSupportedCurrenciesSuccessSchema,\n579:   decision: PricingDecisionSchema,\n580:   feeSet: PricingCommercialFeeCurrentSetSchema,\n581:   occurrenceId: PricingPurchaseDemandOccurrenceIdSchema,\n582:   pricePath: PricingCommercialFeeExactPricePathSchema,\n583:   quantityTierRevisionId: Schema.optionalKey(QuantityTierRevisionIdSchema),\n584: }).check(\n585:   Schema.makeFilter(({ baseLineValue, currencySupport, decision, feeSet, occurrenceId, pricePath }) => {\n586:     const line = decision.lines.find((candidate) => candidate.occurrenceId === occurrenceId);\n587:     if (line === undefined) {\n588:       return 'Commercial Fee calculation must identify one original Pricing Line';\n589:     }\n590:     if (\n591:       baseLineValue.currencyCode !== decision.currencyCode ||\n592:       feeSet.currencyCode !== decision.currencyCode ||\n593:       pricePath.priceRef.tenantId !== decision.tenantId\n594:     ) {\n595:       return 'Commercial Fee calculation monetary facts must use the exact Decision currency and Tenant';\n596:     }\n597:     if (\n598:       currencySupport.tenantId !== decision.tenantId ||\n599:       currencySupport.effectiveAt !== decision.operationTime ||\n600:       !currencySupport.supportedCurrencies.includes(decision.currencyCode)\n601:     ) {\n602:       return 'Commercial Fee calculation requires Current Tenant currency-support evidence';\n603:     }\n604:     if (\n605:       feeSet.observedAt !== decision.operationTime ||\n606:       !sameCommercialScope(feeSet.commercialScope, decision.commercialScope) ||\n607:       !sameResourceRef(feeSet.target.variantRef, line.catalog.selection.variantRef)\n608:     ) {\n609:       return 'Commercial Fee set must bind the exact original Variant line, scope, and operation time';\n610:     }\n611:     return [];\n612:   }),"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+          "symbol": "evaluateWholeAttempt",
+          "start_line": 983,
+          "end_line": 999,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L983-L999",
+          "quote": "983:     const feeInputs = yield* Effect.forEach(\n984:       readyUnitPrices,\n985:       (unitPrice) => dependencies.feeReader.loadCurrent(request, attempt, unitPrice),\n986:       { concurrency: 16 },\n987:     ).pipe(effectEither);\n988:     if (feeInputs.failed) {\n989:       return yield* closeFailure(feeInputs.failure);\n990:     }\n991:     const feeResults = yield* Effect.forEach(feeInputs.success, ({ input }) => calculatePricingCommercialFees(input), {\n992:       concurrency: 16,\n993:     }).pipe(effectEither);\n994:     if (feeResults.failed) {\n995:       return yield* closeFailure(malformed(requiredOwnerRefs, 'Commercial Fee calculation rejected owner inputs'));\n996:     }\n997:     if (feeResults.success.some(({ outcome }) => outcome !== 'COMMERCIAL_FEES_APPLIED')) {\n998:       return yield* closeFailure(malformed(requiredOwnerRefs, 'Commercial Fee Current set was not usable'));\n999:     }"
+        },
+        {
+          "path": "app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts",
+          "symbol": "evaluateCurrentPricingDecision",
+          "start_line": 413,
+          "end_line": 443,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts#L413-L443",
+          "quote": "413:       return yield* evaluation.evaluate.pipe(\n414:         Effect.match({\n415:           onFailure: (failure: PricingOrdinaryCurrentTerminalFailure) => {\n416:             let finalAttempt: PricingEvaluationAttempt | undefined;\n417:             if (Schema.is(PricingRetryExhaustedOutcomeSchema)(failure)) {\n418:               const { finalAttempt: retryFinalAttempt } = failure;\n419:               finalAttempt = retryFinalAttempt;\n420:             } else if (Schema.is(PricingKnownInvalidOrConflictOutcomeSchema)(failure)) {\n421:               finalAttempt = failure.attempt;\n422:             }\n423:             if (finalAttempt !== undefined) {\n424:               const whole = retained.get(finalAttempt.attemptId);\n425:               if (\n426:                 whole !== undefined &&\n427:                 Schema.is(PricingKnownInvalidOrConflictOutcomeSchema)(failure) &&\n428:                 (whole.outcome.outcome === 'PRICING_CONFIGURATION_ERROR' ||\n429:                   whole.outcome.outcome === 'PRICING_CONFLICT')\n430:               ) {\n431:                 return Effect.succeed<CurrentPricingDecisionEvaluationResult>(nonResolvedEvaluation(whole.outcome));\n432:               }\n433:               if (whole !== undefined && whole.outcome.outcome === 'PRICING_STALE') {\n434:                 return Effect.succeed<CurrentPricingDecisionEvaluationResult>(nonResolvedEvaluation(whole.outcome));\n435:               }\n436:               if (whole !== undefined && whole.outcome.outcome === 'PRICING_INDETERMINATE') {\n437:                 return Effect.succeed<CurrentPricingDecisionEvaluationResult>(\n438:                   nonResolvedEvaluation({\n439:                     ...whole.outcome,\n440:                     inabilityEvidence: { ...whole.outcome.inabilityEvidence, attempts: 2 },\n441:                   }),\n442:                 );\n443:               }"
+        },
+        {
+          "path": "app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+          "symbol": "test fixture",
+          "start_line": 249,
+          "end_line": 268,
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts#L249-L268",
+          "quote": "249:     currencySupport,\n250:     decision,\n251:     feeSet: {\n252:       ...feeSetIdentity,\n253:       completenessEvidence: {\n254:         observedAt: operationTime,\n255:         ownerRevision: 'commercial-fees:773',\n256:         scope: { kind: 'EXACT_PREDICATE', predicateRef },\n257:       },\n258:       currentnessEvidence: {\n259:         observedAt: operationTime,\n260:         ownerRevision: 'commercial-fees:773',\n261:         predicateRef,\n262:         revalidatedAt: '2026-09-27T10:00:01.000Z',\n263:         verificationMode: 'OWNER_CURRENT_SET_REVALIDATED',\n264:       },\n265:       fees,\n266:       observedAt: operationTime,\n267:     },\n268:     occurrenceId,"
+        }
+      ],
+      "issue_urls": [
+        "https://github.com/TechsioCZ/ontos/issues/738",
+        "https://github.com/TechsioCZ/ontos/issues/773",
+        "https://github.com/TechsioCZ/ontos/issues/786",
+        "https://github.com/TechsioCZ/ontos/issues/787",
+        "https://github.com/TechsioCZ/ontos/issues/773#issuecomment-5677871494",
+        "https://github.com/TechsioCZ/ontos/issues/786#issuecomment-5677085694",
+        "https://github.com/TechsioCZ/ontos/issues/787#issuecomment-5677094136",
+        "https://github.com/TechsioCZ/ontos/pull/1072"
+      ],
+      "expected_behavior": "Stabilní owner-proven Fee facts/set při běžné nenulové read latenci zůstanou použitelné pro celý exact Pricing; skutečné observation zůstanou zachovány a material boundary/change ověří final validation.",
+      "scenario": {
+        "kind": "statická kontraktová cesta, nikoli spouštěný PoC",
+        "preconditions": "Platný CZK exact candidate; upstream Catalog/Price/Tier/subject/support ověřeny; existující Fee root/head vrací COMMERCIAL_FEE_SET_CURRENT, bez revision/effectivity change a bez crossing next boundary. Set může obsahovat Fee nebo být owner-proven prázdný.",
+        "steps": [
+          "Decision má operationTime T. makeFeeReader požádá persistence s effectiveAt=T.",
+          "SQL statement se začne v T+δ (δ>0, odlišný ms timestamp); wrapper zachová skutečný observedAt=T+δ v authority i Fee setu.",
+          "Consumer dostane nepozměněný feeSet. currentSetEvidenceFailure zkontroluje observedAt != T.",
+          "Kalkulace vrátí COMMERCIAL_FEE_CALCULATION_FAILED / STALE_CURRENT_SET ještě před arithmetic. Whole attempt označí neusable Fee set jako UNVERIFIABLE; bounded retry mění attempt, ne původní decision.operationTime."
+        ]
+      },
+      "actual_behavior": {
+        "derived": "ODVOZENO Z KÓDU: pro jakýkoliv decoded Current Fee set s observedAt != decision.operationTime vyhodnotí 182–188 STALE_CURRENT_SET; fee evidence se v adaptéru nepřepisuje. Input schema independently zakazuje stejnou nerovnost. Whole evaluation přijme jen COMMERCIAL_FEES_APPLIED (997–998), takže tato cesta nemůže publikovat cenu.",
+        "prediction": "PODMÍNĚNÁ PREDIKCE: při připraveném validním DB stavu a normální pozdější SQL observation bude public CurrentPricingDecision ne-resolved/PRICING_INDETERMINATE po bounded attempts místo PRICE_RESOLVED. Runtime zde nebyl spuštěn; jiné dřívější blockers mohou cestu zakrýt.",
+        "search_scope": "Celé app pro exact consumer symbols; pricing src + pricing-contracts pro observedAt/operationTime comparisons; všechny Pricing migrations pro routine redefinitions; žádné externí systémy."
+      },
+      "verification_type": "statické SQL + schema + production adapter + whole-evaluation tracing; existující tests pouze přečteny",
+      "impact": "Chyba dostupnosti/correctness: i stabilní validní oceňování s Fee set authority se odmítne. Nejde o chybný numerický výsledek nebo únik; blokuje authoritative cenu. Rovnost může náhodou projít při stejném ms, což ale není kontrakt běžné latence.",
+      "interstage_importance": "Pricing krok 10 vydává pre-Tax lines/total pro TAX a pozdější Bundle/Purchase Value. Odmítnutí owner resultu blokuje handoff bez ohledu na numerickou správnost Discount/allocation/rounding. PARK consumery nebyly implementačně auditovány.",
+      "severity": "high (podmíněný blocker hlavní ordinary Current Pricing cesty)",
+      "confidence": {
+        "code_contract": "vysoká",
+        "runtime_reachability": "středně vysoká, podmíněná průchodem upstream gates; bez runtime důkazu"
+      },
+      "existing_remediation": {
+        "status": "Částečná známá náprava provideru je v baseline; consumer zůstal nesladěn. Žádná konkrétní existující náprava tohoto consumer checku nalezena v načtených sources.",
+        "known_fix": "Wrapper výslovně opravuje původní effectiveAt-as-observedAt a vydává receipt actual DB času. Shared source-revision-evidence schema již povoluje nenulovou latenci.",
+        "checked_sources": [
+          "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/pr-1072.json",
+          "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/fee-git-history.txt"
+        ],
+        "recommendations": "žádné — audit pouze analyzuje"
+      },
+      "counterevidence": [
+        "SQL správně odmítá future effectiveAt a crossing next applicability boundary; nález tyto kontroly nezpochybňuje.",
+        "PR #1072 uvádí zelené focused suites; přečtené commercial-fee fixtures nastavují observedAt == operationTime, tedy nepokrývají tento provider/consumer průchod.",
+        "Final owner fence umí actual times a generation-through checks. Fee rejection nastane před final fence, takže tato pozdější správnost rozpor neodstraňuje.",
+        "V jedné ms nebo mock persistence s observedAt=T může consumer projít. Nález netvrdí absolutní selhání každého requestu.",
+        "Přečtená commercial-fee-postgres integration nevolá calculatePricingCommercialFees; není runtime akceptací této composed cesty."
+      ],
+      "limitations": [
+        "Bez podporovaného mise + dependencies + izolované DB nebyly spuštěny testy ani produktový runtime. Žádný nový test/PoC.",
+        "Neověřena nasazená migrační historie ani reálný provoz; důkaz míří na baseline zdrojový kontrakt.",
+        "Nejde o audit všech Pricing management/scheduling variant nebo úplnou end-to-end maturity všech leaf issues."
+      ],
+      "thirteen_field_map": {
+        "1": "title",
+        "2": "type",
+        "3": "scope",
+        "4": "history",
+        "5": "conflicting_assertions",
+        "6": "evidence + issue_urls",
+        "7": "expected_behavior",
+        "8": "scenario",
+        "9": "actual_behavior + verification_type",
+        "10": "impact",
+        "11": "interstage_importance",
+        "12": "severity + confidence",
+        "13": "existing_remediation + counterevidence + limitations"
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "coverage_id": "PRCALC-C01",
+      "contract": "Exact base-10 arithmetic + explicit currency + typed scale/range envelope",
+      "issue_branches": [
+        777,
+        778
+      ],
+      "provider": "pricing-contracts exact-decimal parse/binaryDecimalOperation profiles",
+      "consumer": "ExactDecimalProfileService → UnitPriceCalculationService",
+      "type": "statická schema/service kontrola + čtení existujících test fixtures",
+      "status": "checked-no-new-findings",
+      "checked": [
+        "BigInt coefficient/scale bez binary money floats",
+        "source scale9/precision38, intermediate scale18/precision76, typed overflow",
+        "Unit×quantity bez publication roundingu, explicit currency compatibility",
+        "CZK-only publication není generalized identity schema"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/exact-decimal-profile.service.ts",
+        "app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+        "app/packages/pricing-contracts/src/domain/exact-decimal.ts",
+        "app/verticals/pricing/src/services/unit-price-material-evidence.service.ts",
+        "app/verticals/pricing/tests/unit/exact-decimal-and-precision-issue-777-acceptance.test.ts"
+      ],
+      "limits": "Není úplná arbitrární fuzz; neověřeny všechny source schema maxima, conversion katalog ani všechny quantity range combinations; nezprovozněno."
+    },
+    {
+      "coverage_id": "PRCALC-C02",
+      "contract": "Independent Discount layers ze společného fee-inclusive basis; fixed once per stable line/Decision; cardinality conflicts",
+      "issue_branches": [
+        770,
+        771,
+        772,
+        773
+      ],
+      "provider": "PricingDiscountCompositionRequestSchema + already-applicable candidates",
+      "consumer": "composePricingDiscounts → composePricingDiscountFeeAllocations → composePricingRawLines",
+      "type": "statická formula/cardinality/wiring",
+      "status": "částečně prověřeno; Fee currentness PRCALC-01",
+      "checked": [
+        "percentage každý ze stejné line basis; ne sekvenční compounding",
+        "Catalog/Group/Counterparty line path layer map, collision typed",
+        "fixed VARIANT_LINE jednou; whole contribution jednou",
+        "Fee line basis + Fee contributions zahrnuty právě jednou"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/discount-fee-allocation-composition.service.ts",
+        "app/verticals/pricing/src/services/discount-composition.service.ts",
+        "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+        "app/verticals/pricing/src/services/line-value-composition.service.ts",
+        "app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+        "app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+        "app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+        "app/verticals/pricing/tests/unit/commercial-fee-calculation-issue-773-acceptance.test.ts",
+        "app/verticals/pricing/tests/integration/commercial-fee-postgres.test.ts",
+        "app/packages/pricing-contracts/src/domain/discount-composition.ts"
+      ],
+      "limits": "Applicability/storage management a logical key schedule uniqueness jen vybrané callsites, ne úplný leaf #770/#771/#773; child status:done není proof."
+    },
+    {
+      "coverage_id": "PRCALC-C03",
+      "contract": "Generic Base Line Value proportional allocation / owner exact preservation / Whole-purchase B>D full sum + recipient capacity / deterministic remainder",
+      "issue_branches": [
+        774,
+        777,
+        781
+      ],
+      "provider": "PricingAllocationRequestSchema + exact owner contribution/capacity evidence",
+      "consumer": "allocatePricingDiscountsAndFees → allocation composition → raw line composition",
+      "type": "statický BigInt allocation algoritmus + schema invariants + existující required fixture source",
+      "status": "checked-no-new-findings v bounded ordinary scope",
+      "checked": [
+        "generic weights Base Line Value a zero basis failure",
+        "whole eligible positive merchandise intermediate values; Shipping excluded",
+        "stable occurrence ID tie-break a allocation scale18 wiring",
+        "sum invariant + explicit capacity check; nedostatečná precision fail-closed",
+        "required 9.7097/90.2975 B100.0072 D100 fixture existuje s sum/capacity assertions",
+        "raw composition explicitně odmítá allocation-induced negative místo ZERO_FLOOR repair"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/exact-decimal-profile.service.ts",
+        "app/verticals/pricing/src/services/discount-fee-allocation.service.ts",
+        "app/verticals/pricing/src/services/discount-fee-allocation-composition.service.ts",
+        "app/verticals/pricing/src/services/line-value-composition.service.ts",
+        "app/packages/pricing-contracts/src/domain/exact-decimal.ts",
+        "app/packages/pricing-contracts/src/domain/discount-fee-allocation.ts",
+        "app/verticals/pricing/tests/unit/exact-decimal-and-precision-issue-777-acceptance.test.ts",
+        "app/verticals/pricing/tests/unit/discount-fee-allocation-issue-774-acceptance.test.ts"
+      ],
+      "limits": "Fixture test nebyl spuštěn; žádné nové fuzz či důkaz všech bounded rational ratios; generic contributions nejsou tímto tvrzeny jako public exposed capability."
+    },
+    {
+      "coverage_id": "PRCALC-C04",
+      "contract": "Guard před one final HALF_UP .01 CZK; total = exact sum published lines; reconciliation bez duplicate fee/whole/voucher deduction",
+      "issue_branches": [
+        779,
+        780,
+        781
+      ],
+      "provider": "PricingFinalPreRoundReady → rounding-boundary HALF_UP + published line schema",
+      "consumer": "publishPricingLineValues → calculatePricingCommercialTotals → projectPricingCommercialTotal",
+      "type": "statický producer/consumer dataflow a existující acceptance fixtures",
+      "status": "checked-no-new-findings v algebra/publication boundary",
+      "checked": [
+        "HALF_UP BigInt quotient/remainder",
+        "signed delta published-preRound",
+        "sum published lines ne independent total rounding",
+        "33.335/66.665 fixture očekává100.01",
+        "breakdown zahrnuje fee/discount/whole allocations/promotion/floor/rounding právě jednou"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/line-value-calculation.service.ts",
+        "app/verticals/pricing/src/services/commercial-totals.service.ts",
+        "app/verticals/pricing/src/services/commercial-total-projection.service.ts",
+        "app/verticals/pricing/src/services/line-value-publication.service.ts",
+        "app/packages/pricing-contracts/src/domain/rounding-boundary.ts",
+        "app/verticals/pricing/tests/unit/commercial-totals-issue-780-acceptance.test.ts",
+        "app/packages/pricing-contracts/src/domain/commercial-total.ts"
+      ],
+      "limits": "ZERO_FLOOR authorization scope/bounds storage nebyl plně auditován; platform transport roundtrip i všechny schemas nested invariants nejsou exhaustivní; tests pouze čteny."
+    },
+    {
+      "coverage_id": "PRCALC-C05",
+      "contract": "Skutečný Fee Current-set observation vs requested effective instant; coherent final validation + whole-attempt bounded retry",
+      "issue_branches": [
+        773,
+        786,
+        787,
+        790
+      ],
+      "provider": "SQL read_current_commercial_fee_set_v1 (actual DB observation) + CommercialFeePersistence",
+      "consumer": "makeFeeReader → calculatePricingCommercialFees input schema/service → whole attempt/public projection",
+      "type": "statická kontraktová negativní evidence přes SQL/schema/production wiring; historie routine supersession",
+      "status": "finding PRCALC-01",
+      "checked": [
+        "všechny SQL redefinice a latest wrapper",
+        "lossless receipt dataflow",
+        "strict observedAt equality v schema i arithmetic service",
+        "public nonresolved handling; retry nezmění rozhodnutí T",
+        "source-revision-evidence temporal schema podporuje latenci; final fence actual observations/generation-through"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+        "app/verticals/pricing/src/services/ordinary-current-pricing-evaluation.service.ts",
+        "app/verticals/pricing/src/services/material-evidence-final-validation.service.ts",
+        "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+        "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-owner-final-fence.ts",
+        "app/verticals/pricing/src/integrations/material-evidence-owner-final-fence.ts",
+        "app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+        "app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+        "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+        "app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+        "app/verticals/pricing/tests/unit/commercial-fee-calculation-issue-773-acceptance.test.ts",
+        "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+        "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-service.test.ts",
+        "app/verticals/pricing/tests/unit/ordinary-current-pricing-retry-issue-787-acceptance.test.ts",
+        "app/verticals/pricing/tests/unit/material-evidence-owner-final-fence-production-issue-786.test.ts",
+        "app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts",
+        "app/verticals/pricing/tests/integration/commercial-fee-postgres.test.ts",
+        "app/packages/pricing-contracts/src/domain/source-revision-evidence.ts",
+        "app/packages/pricing-contracts/src/apis/current-pricing-decision.ts"
+      ],
+      "limits": "Validní upstream path assumed; DB migration execution/real service not run. Externí provider owner contracts až po final fence jen vybrané adapters, ne úplná owner audit.",
+      "finding_ids": [
+        "PRCALC-01"
+      ]
+    },
+    {
+      "coverage_id": "PRCALC-C06",
+      "contract": "Pricing-side Promotion handoff, no invented allocation owner, module-not-installed boundary",
+      "issue_branches": [
+        775,
+        776,
+        894
+      ],
+      "provider": "Promotion owner-issued typed contribution/allocation; accepted no-provider composition evidence",
+      "consumer": "Pricing promotion composition/raw line boundary",
+      "type": "issue body/comments + raw composition boundary + no-provider final fence",
+      "status": "boundary-only; checked-no-new-findings",
+      "checked": [
+        "Pricing Discounts/whole allocation před Promotion",
+        "original owner exact allocation nealokovat znovu",
+        "PARK non-positive Voucher safe outcome nerozpracován",
+        "No-module fence není tvrzení owner campaign absence"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/line-value-composition.service.ts",
+        "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+        "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-service.test.ts",
+        "app/verticals/pricing/src/services/promotion-current-evaluation.service.ts",
+        "app/verticals/pricing/src/integrations/promotion-module-not-installed-final-fence.ts"
+      ],
+      "limits": "Neprověřena plná selected Promotion execution ani owning Promotion runtime; neaktivujeme PARK #894. Některé strict time equality v promotion-composition pouze suspicion bez potvrzeného provider runtime."
+    },
+    {
+      "coverage_id": "PRCALC-C07",
+      "contract": "Leaf Price/Tier identity, Group fallback, source provenance a Catalog unit/equivalence — pouze příslušný kontext pro arithmetic",
+      "issue_branches": [
+        755,
+        756,
+        757,
+        758,
+        759,
+        760,
+        761,
+        762,
+        763,
+        764,
+        765,
+        766,
+        767,
+        768,
+        769
+      ],
+      "provider": "Price/Quantity Tier/ Catalog evidence owners",
+      "consumer": "unit arithmetic a Current whole wiring",
+      "type": "body/comment sources + vybrané interface/callsites, prior dedup",
+      "status": "částečné kontextové čtení; není nová úplná leaf akceptace",
+      "checked": [
+        "aktuální exact key/Group path požadavky z bodies",
+        "one selected Price/Tier před arithmetic",
+        "COMM-01 neduplikován",
+        "Commercial fee root vytvoření Price triggerem prověřeno jako counterevidence missing-fee-root suspicion"
+      ],
+      "files": [
+        "app/verticals/pricing/src/services/exact-price-resolution.service.ts",
+        "app/verticals/pricing/src/services/unit-price-material-evidence.service.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql"
+      ],
+      "limits": "#755–#765 persistence/concurrency/source authority, #766–#769 všechna aggregation/basis pravidla nebyla znovu plně auditována; dosavadní report neznamená plné ověření."
+    }
+  ],
+  "leaf_coverage": [
+    {
+      "number": 755,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-755.json",
+      "comment_ids": [
+        5677384711
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 756,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-756.json",
+      "comment_ids": [
+        5677378171
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 757,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-757.json",
+      "comment_ids": [
+        5677304376
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 758,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-758.json",
+      "comment_ids": [
+        5677310852
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 759,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-759.json",
+      "comment_ids": [
+        5677374391
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 760,
+      "actual_parent": 740,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-760.json",
+      "comment_ids": [
+        5677319455
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 761,
+      "actual_parent": 741,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-761.json",
+      "comment_ids": [
+        5677647752
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 762,
+      "actual_parent": 741,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-762.json",
+      "comment_ids": [
+        5677713293
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 763,
+      "actual_parent": 741,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-763.json",
+      "comment_ids": [
+        5677721728
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 764,
+      "actual_parent": 741,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-764.json",
+      "comment_ids": [
+        5677729212
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 765,
+      "actual_parent": 741,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-765.json",
+      "comment_ids": [
+        5677652858
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 766,
+      "actual_parent": 742,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-766.json",
+      "comment_ids": [
+        5676689669
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 767,
+      "actual_parent": 742,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-767.json",
+      "comment_ids": [
+        5676695216
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 768,
+      "actual_parent": 742,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-768.json",
+      "comment_ids": [
+        5676699691
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 769,
+      "actual_parent": 742,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-769.json",
+      "comment_ids": [
+        5676704602
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C07"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 770,
+      "actual_parent": 743,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-770.json",
+      "comment_ids": [
+        5677003261
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C02"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 771,
+      "actual_parent": 743,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-771.json",
+      "comment_ids": [
+        5677011407
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C02"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 772,
+      "actual_parent": 743,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-772.json",
+      "comment_ids": [
+        5677043886
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C02"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 773,
+      "actual_parent": 743,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-773.json",
+      "comment_ids": [
+        5677871494
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C02",
+        "PRCALC-C05"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 774,
+      "actual_parent": 743,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-774.json",
+      "comment_ids": [
+        5677881735
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C03"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 775,
+      "actual_parent": 744,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-775.json",
+      "comment_ids": [
+        5676856764
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C06"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 776,
+      "actual_parent": 744,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-776.json",
+      "comment_ids": [
+        5676866159
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C06"
+      ],
+      "depth": "context/boundary; incomplete implementation review",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 777,
+      "actual_parent": 745,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-777.json",
+      "comment_ids": [
+        5676988386
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C01",
+        "PRCALC-C03"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 778,
+      "actual_parent": 745,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-778.json",
+      "comment_ids": [
+        5677035653
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C01"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 779,
+      "actual_parent": 745,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-779.json",
+      "comment_ids": [
+        5676994512
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C04"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 780,
+      "actual_parent": 745,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-780.json",
+      "comment_ids": [
+        5677041005
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C04"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 781,
+      "actual_parent": 745,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-781.json",
+      "comment_ids": [
+        5677046530
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C03",
+        "PRCALC-C04"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 786,
+      "actual_parent": 747,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-786.json",
+      "comment_ids": [
+        5677085694
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C05"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    },
+    {
+      "number": 787,
+      "actual_parent": 747,
+      "body_comments_snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-787.json",
+      "comment_ids": [
+        5677094136
+      ],
+      "source_review": "Body/comment věcný diff pouze hlavičky; acquired exact sources + selected semantic sections, nikoli rovno full implementation review",
+      "contract_coverage_ids": [
+        "PRCALC-C05"
+      ],
+      "depth": "focused arithmetic/currentness code",
+      "state": "open",
+      "labels": [
+        "specified",
+        "status:done"
+      ]
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue+comments",
+      "number": 738,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T14:46:21Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/738",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-738.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T14:46:21Z",
+      "body_changed": false,
+      "comment_ids": [
+        5678401289
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 755,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:20:49Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/755",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-755.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:20:49Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677384711
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 756,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:20:55Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/756",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-756.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:20:55Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677378171
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 757,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:02Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/757",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-757.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:02Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677304376
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 758,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:08Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/758",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-758.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:08Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677310852
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 759,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:16Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/759",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-759.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:16Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677374391
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 760,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:29Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/760",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-760.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:29Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677319455
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 761,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:35Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/761",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-761.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:35Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677647752
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 762,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:42Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/762",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-762.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:42Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677713293
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 763,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:49Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/763",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-763.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:49Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677721728
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 764,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:21:55Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/764",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-764.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:21:55Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677729212
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 765,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:08Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/765",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-765.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:08Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677652858
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 766,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:15Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/766",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-766.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:15Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676689669
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 767,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:20Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/767",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-767.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:20Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676695216
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 768,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:26Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/768",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-768.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:26Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676699691
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 769,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:33Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/769",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-769.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:33Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676704602
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 770,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:46Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/770",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-770.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:46Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677003261
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 771,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:52Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/771",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-771.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:52Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677011407
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 772,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:22:59Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/772",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-772.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:22:59Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677043886
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 773,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:13Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/773",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-773.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:13Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677871494
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 774,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:20Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/774",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-774.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:20Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677881735
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 775,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:26Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/775",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-775.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:26Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676856764
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 776,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:33Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/776",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-776.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:33Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676866159
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 777,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:39Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/777",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-777.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:39Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676988386
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 778,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:45Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/778",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-778.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:45Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677035653
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 779,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:52Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/779",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-779.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:52Z",
+      "body_changed": false,
+      "comment_ids": [
+        5676994512
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 780,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:23:58Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/780",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-780.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:23:58Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677041005
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 781,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:24:05Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/781",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-781.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:24:05Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677046530
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 786,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:24:39Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/786",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-786.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:24:39Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677085694
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "issue+comments",
+      "number": 787,
+      "fetched_at": "2026-10-13T12:36:20.985097+00:00",
+      "updated_at": "2026-10-02T16:24:45Z",
+      "url": "https://github.com/TechsioCZ/ontos/issues/787",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/issue-787.json",
+      "previous_fetched_at": "2026-10-13T10:50:41.675752+00:00",
+      "previous_updated_at": "2026-10-02T16:24:45Z",
+      "body_changed": false,
+      "comment_ids": [
+        5677094136
+      ],
+      "profiles_included": false
+    },
+    {
+      "kind": "pull request + comments + reviews",
+      "number": 1072,
+      "fetched_at": "2026-10-13T12:39:51.100207+00:00",
+      "updated_at": "2026-10-02T14:46:20Z",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1072",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/pr-1072.json",
+      "profiles_included": false
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 738,
+      "fetched_at": "2026-10-13T10:51:56.000281+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/738/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-738.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 740,
+      "fetched_at": "2026-10-13T10:53:27.886931+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/740/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-740.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 741,
+      "fetched_at": "2026-10-13T10:53:28.488322+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/741/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-741.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 742,
+      "fetched_at": "2026-10-13T10:53:28.394938+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/742/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-742.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 743,
+      "fetched_at": "2026-10-13T10:53:28.380335+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/743/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-743.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 744,
+      "fetched_at": "2026-10-13T10:53:28.511549+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/744/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-744.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "prior REST actual-children snapshot",
+      "number": 745,
+      "fetched_at": "2026-10-13T10:53:28.665932+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/745/sub_issues",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/prior-tree-745.json",
+      "meaning": "REST children nikoli cross refs"
+    },
+    {
+      "kind": "roadmap sequence authority",
+      "comment_id": 5661414584,
+      "fetched_at": "2026-10-13T10:48:54.785564+00:00",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/roadmap-sequence-5661414584.json"
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/exact-decimal-profile.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/exact-decimal-profile.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/exact-decimal-profile.service.ts",
+      "lines": 220
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/discount-fee-allocation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/discount-fee-allocation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/discount-fee-allocation.service.ts",
+      "lines": 279
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/discount-fee-allocation-composition.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/discount-fee-allocation-composition.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/discount-fee-allocation-composition.service.ts",
+      "lines": 650
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/discount-composition.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/discount-composition.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/discount-composition.service.ts",
+      "lines": 206
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+      "lines": 356
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/line-value-calculation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/line-value-calculation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/line-value-calculation.service.ts",
+      "lines": 136
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/line-value-composition.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/line-value-composition.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/line-value-composition.service.ts",
+      "lines": 582
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/commercial-totals.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-totals.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/commercial-totals.service.ts",
+      "lines": 259
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/commercial-total-projection.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-total-projection.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/commercial-total-projection.service.ts",
+      "lines": 74
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+      "lines": 91
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/exact-decimal.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/exact-decimal.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/exact-decimal.ts",
+      "lines": 449
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/ordinary-current-pricing-evaluation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/ordinary-current-pricing-evaluation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/ordinary-current-pricing-evaluation.service.ts",
+      "lines": 387
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/material-evidence-final-validation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/material-evidence-final-validation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/material-evidence-final-validation.service.ts",
+      "lines": 430
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+      "lines": 1219
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+      "lines": 282
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "lines": 2522
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/line-value-publication.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/line-value-publication.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/line-value-publication.service.ts",
+      "lines": 218
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/exact-price-resolution.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/exact-price-resolution.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/exact-price-resolution.service.ts",
+      "lines": 276
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/source-evidence-projection.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/source-evidence-projection.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/source-evidence-projection.service.ts",
+      "lines": 107
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/scheduled-material-state-detection.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/scheduled-material-state-detection.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/scheduled-material-state-detection.service.ts",
+      "lines": 401
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-owner-final-fence.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-owner-final-fence.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/integrations/current-pricing-decision-owner-final-fence.ts",
+      "lines": 2176
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/integrations/material-evidence-owner-final-fence.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/material-evidence-owner-final-fence.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/integrations/material-evidence-owner-final-fence.ts",
+      "lines": 555
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/commercial-fee-persistence.service.ts",
+      "lines": 428
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/discount-fee-allocation.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/discount-fee-allocation.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/discount-fee-allocation.ts",
+      "lines": 524
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+      "lines": 920
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+      "lines": 325
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+      "lines": 1279
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/rounding-boundary.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/rounding-boundary.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/rounding-boundary.ts",
+      "lines": 243
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "lines": 687
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/unit-price-material-evidence.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/unit-price-material-evidence.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/unit-price-material-evidence.service.ts",
+      "lines": 308
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/commercial-fee-calculation-service.test.ts",
+      "lines": 501
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/commercial-fee-calculation-issue-773-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/commercial-fee-calculation-issue-773-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/commercial-fee-calculation-issue-773-acceptance.test.ts",
+      "lines": 415
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+      "lines": 773
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-service.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-service.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-service.test.ts",
+      "lines": 742
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/exact-decimal-and-precision-issue-777-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/exact-decimal-and-precision-issue-777-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/exact-decimal-and-precision-issue-777-acceptance.test.ts",
+      "lines": 367
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/discount-fee-allocation-issue-774-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/discount-fee-allocation-issue-774-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/discount-fee-allocation-issue-774-acceptance.test.ts",
+      "lines": 1092
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/rounding-boundaries-issue-781-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/rounding-boundaries-issue-781-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/rounding-boundaries-issue-781-acceptance.test.ts",
+      "lines": 336
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/ordinary-current-pricing-retry-issue-787-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/ordinary-current-pricing-retry-issue-787-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/ordinary-current-pricing-retry-issue-787-acceptance.test.ts",
+      "lines": 379
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/material-evidence-owner-final-fence-production-issue-786.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/material-evidence-owner-final-fence-production-issue-786.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/material-evidence-owner-final-fence-production-issue-786.test.ts",
+      "lines": 261
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/unit/commercial-totals-issue-780-acceptance.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/commercial-totals-issue-780-acceptance.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/unit/commercial-totals-issue-780-acceptance.test.ts",
+      "lines": 724
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/current-pricing-decision-evaluation.service.ts",
+      "lines": 523
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/tests/integration/commercial-fee-postgres.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/integration/commercial-fee-postgres.test.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/tests/integration/commercial-fee-postgres.test.ts",
+      "lines": 1093
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/discount-composition.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/discount-composition.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/discount-composition.ts",
+      "lines": 504
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/line-composition.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/line-composition.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/line-composition.ts",
+      "lines": 366
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/commercial-total.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/commercial-total.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/commercial-total.ts",
+      "lines": 499
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/domain/source-revision-evidence.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/source-revision-evidence.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/domain/source-revision-evidence.ts",
+      "lines": 268
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/packages/pricing-contracts/src/apis/current-pricing-decision.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/apis/current-pricing-decision.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/packages/pricing-contracts/src/apis/current-pricing-decision.ts",
+      "lines": 264
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/services/promotion-current-evaluation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/promotion-current-evaluation.service.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/services/promotion-current-evaluation.service.ts",
+      "lines": 126
+    },
+    {
+      "kind": "code exact snapshot",
+      "path": "app/verticals/pricing/src/integrations/promotion-module-not-installed-final-fence.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/promotion-module-not-installed-final-fence.ts",
+      "snapshot": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/pricing-calculation-sources/code/app/verticals/pricing/src/integrations/promotion-module-not-installed-final-fence.ts",
+      "lines": 113
+    }
+  ],
+  "tests": {
+    "executed": [],
+    "new_tests_or_poc": [],
+    "reason_not_run": "Supported workflow mise exec -- pnpm v Locki izolaci; host mise dle parenta chybí a checkout nemá app/node_modules ani pricing/node_modules. Setup dokumentace/config zkontrolovány staticky. Žádný fallback install ani runtime.",
+    "read_only_existing_sources": [
+      "commercial-fee-calculation-service",
+      "commercial-fee-calculation-issue-773-acceptance",
+      "current-pricing-decision-whole-evaluation-adapters",
+      "current-pricing-decision-whole-evaluation-service",
+      "exact-decimal-and-precision-issue-777-acceptance",
+      "discount-fee-allocation-issue-774-acceptance",
+      "rounding-boundaries-issue-781-acceptance",
+      "ordinary-current-pricing-retry-issue-787-acceptance",
+      "material-evidence-owner-final-fence-production-issue-786",
+      "commercial-totals-issue-780-acceptance",
+      "commercial-fee-postgres.test.ts"
+    ],
+    "status": "statické důkazy; existující tests nebyly prohlášeny za passed"
+  },
+  "unresolved": [
+    {
+      "concern": "Plná leaf implementační coverage #755–#771 a veřejný selected Promotion runtime",
+      "reason": "Mimo bounded continuation; sources se uchovaly, vybrané kontrakty částečně čteny, ne exhaustive review."
+    },
+    {
+      "concern": "Deployed DB migrated state a composed public path",
+      "reason": "Bez supported isolated environment; PRCALC-01 runtime dopad je podmíněná predikce."
+    }
+  ],
+  "suspicions": [
+    {
+      "candidate_id": "PRCALC-S01",
+      "concern": "Selected Promotion schemas/services používají equality observedAt/revalidatedAt s decision.operationTime",
+      "evidence": [
+        [
+          "app/verticals/pricing/src/services/quantity-unit-package-basis.service.ts",
+          65,
+          "ownerEvidence.observedAt >= ownerEvidence.effectiveAt &&"
+        ],
+        [
+          "app/verticals/pricing/src/services/promotion-contribution-composition.service.ts",
+          287,
+          "input.subjectEvidence.revalidatedAt !== input.decision.operationTime ||"
+        ],
+        [
+          "app/verticals/pricing/src/services/promotion-contribution-composition.service.ts",
+          290,
+          "input.currencyCompatibility.observedAt !== input.decision.operationTime"
+        ],
+        [
+          "app/verticals/pricing/src/services/promotion-contribution-composition.service.ts",
+          345,
+          "outcome.ownerEvidence.currentness.revalidatedAt === request.candidate.decision.operationTime &&"
+        ],
+        [
+          "app/verticals/pricing/src/services/promotion-contribution-composition.service.ts",
+          346,
+          "outcome.ownerEvidence.completenessEvidence.observedAt === request.candidate.decision.operationTime &&"
+        ],
+        [
+          "app/verticals/pricing/src/services/discount-applicability.service.ts",
+          435,
+          "currencySupport.value.effectiveAt !== binding.value.applicabilityBasis.observedAt"
+        ],
+        [
+          "app/verticals/pricing/src/services/contractual-discount-persistence.service.ts",
+          245,
+          "query.predicate.effectiveAt <= query.authority.observedAt &&"
+        ],
+        [
+          "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+          182,
+          "return input.feeSet.observedAt !== input.decision.operationTime ||"
+        ],
+        [
+          "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+          183,
+          "input.feeSet.completenessEvidence.observedAt !== input.decision.operationTime ||"
+        ],
+        [
+          "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+          184,
+          "input.feeSet.currentnessEvidence.observedAt !== input.decision.operationTime ||"
+        ],
+        [
+          "app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+          189,
+          "if (currencySupport.observedAt > context.effectiveAt) {"
+        ],
+        [
+          "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+          980,
+          "observedAt: request.decision.operationTime,"
+        ],
+        [
+          "app/verticals/pricing/src/integrations/catalog-quantity-basis-compatibility.ts",
+          83,
+          "instantAtOrAfter(decision.observedAt, decision.effectiveAt) &&"
+        ],
+        [
+          "app/verticals/pricing/src/database/schema.ts",
+          244,
+          "sql`${table.effectiveAt} <= ${table.observedAt} and ${table.observedAt} <= ${table.recordedAt}`,"
+        ],
+        [
+          "app/verticals/pricing/src/database/schema.ts",
+          675,
+          "sql`${table.effectiveFrom} <= ${table.effectiveAt} and (${table.effectiveTo} is null or ${table.effectiveAt} < ${table.effectiveTo}) and ${table.effectiveAt} <= ${table.observedAt}`,"
+        ],
+        [
+          "app/verticals/pricing/src/api/commercial-fee-definition.read.ts",
+          54,
+          "observedAt: input.effectiveAt ?? DateTime.formatIso(DateTime.makeUnsafe(trusted.trustedOperationAt)),"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/source-revision-evidence.ts",
+          58,
+          "Schema.makeFilter(({ effectiveAt, evaluatedAt, evaluationMode, nextMaterialBoundary, observedAt, requestedAt }) => {"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/quantity-tier-aggregation.ts",
+          126,
+          "Schema.makeFilter(({ effectiveAt, observedAt, validThrough }) => {"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/quantity-tier-aggregation.ts",
+          127,
+          "if (observedAt < effectiveAt) {"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/promotion-composition.ts",
+          342,
+          "decision.operationTime === currentnessEvidence.currencySupport.observedAt &&"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/promotion-composition.ts",
+          343,
+          "decision.operationTime === currentnessEvidence.subjectEvidence.revalidatedAt &&"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/exact-price-lookup.ts",
+          33,
+          "Schema.makeFilter(({ effectiveAt, nextApplicabilityBoundary, observedAt }) => {"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/exact-price-lookup.ts",
+          34,
+          "if (observedAt < effectiveAt) {"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/contractual-discount-set.ts",
+          215,
+          "predicate.effectiveAt > authority.observedAt ||"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/contractual-discount-set.ts",
+          296,
+          "return predicate.effectiveAt <= authority.observedAt &&"
+        ],
+        [
+          "app/packages/pricing-contracts/src/domain/commercial-fee.ts",
+          605,
+          "feeSet.observedAt !== decision.operationTime ||"
+        ]
+      ],
+      "status": "nepovýšeno na nález",
+      "limits": "Actual Promotion provider je PARK/not installed boundary. Bez current owning produceru není potvrzen provider-consumer rozpor. Žádný design budoucího provideru."
+    }
+  ],
+  "resolved": [
+    {
+      "candidate_id": "PRCALC-R01",
+      "concern": "Povinný sub-cent whole-purchase allocation fixture je implementován",
+      "disposition": "Nenalezen další defect ve focused code; explicit scale18, BigInt remainder a capacity check; existující fixture má sum/capacity assertions. Neznamená full fuzz proof."
+    },
+    {
+      "candidate_id": "PRCALC-R02",
+      "concern": "Missing Fee set root pro Price bez definovaného Fee",
+      "disposition": "Price insert trigger v runtime migration vytváří Fee root/head; bez samostatného důkazu nehlásit absence jako hlavní defect. Konkrétní PRCALC-01 předpokládá existující root/head."
+    },
+    {
+      "candidate_id": "PRCALC-R03",
+      "concern": "COMM-01 a ONT-AUD-0004",
+      "disposition": "Canonical findings přečteny kvůli dedup. Catalog whole-equivalence nevytváříme znovu. PRCALC-01 je implementační SQL/schema/service time rozpor, nikoli dokumentační all-commitment-times glossary issue."
+    }
+  ]
+}

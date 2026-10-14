@@ -1,0 +1,468 @@
+{
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/shared/actions/attribute-value-mutations.ts",
+      "symbol": "VariantAttributeChangeClassificationSchema / requireVariantAttributeChange",
+      "lines": [
+        41,
+        86
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/actions/attribute-value-mutations.ts#L41-L86",
+      "excerpt": "41: /** Classify the change in the selected Variant's meaning, not by the attribute's name. */\n42: export const VariantAttributeChangeClassificationSchema = Schema.Union([\n43:   Schema.Struct({\n44:     evidenceRefs: Schema.NonEmptyArray(ProductEvidenceReferenceSchema),\n45:     kind: Schema.Literal('NON_MATERIAL'),\n46:     reason: ProductReasonSchema,\n47:   }),\n48:   Schema.Struct({\n49:     evidenceRefs: Schema.NonEmptyArray(ProductEvidenceReferenceSchema),\n50:     kind: Schema.Literal('EVIDENCED_CORRECTION'),\n51:     originalDataErrorEvidenceRef: ProductEvidenceReferenceSchema,\n52:     reason: ProductReasonSchema,\n53:   }),\n54:   Schema.Struct({\n55:     evidenceRefs: Schema.NonEmptyArray(ProductEvidenceReferenceSchema),\n56:     kind: Schema.Literal('NEW_REALIZATION'),\n57:     newVariantRef: VariantRefSchema,\n58:     reason: ProductReasonSchema,\n59:   }),\n60: ]);\n61: export type VariantAttributeChangeClassification = typeof VariantAttributeChangeClassificationSchema.Type;\n62: \n63: export const requireVariantAttributeChange = (\n64:   classification: VariantAttributeChangeClassification,\n65: ): Effect.Effect<'NON_MATERIAL' | 'REVALIDATION_REQUIRED', VariantAttributeChangeConflict> => {\n66:   if (classification.kind === 'NEW_REALIZATION') {\n67:     return Effect.fail(\n68:       new VariantAttributeChangeConflict({\n69:         code: 'variant_attribute_change_conflict',\n70:         reason: 'A new atomic realization requires a distinct Variant identity, not an in-place override',\n71:       }),\n72:     );\n73:   }\n74:   if (\n75:     classification.kind === 'EVIDENCED_CORRECTION' &&\n76:     !classification.evidenceRefs.includes(classification.originalDataErrorEvidenceRef)\n77:   ) {\n78:     return Effect.fail(\n79:       new VariantAttributeChangeConflict({\n80:         code: 'variant_attribute_change_conflict',\n81:         reason: 'Correction evidence must identify the original data error',\n82:       }),\n83:     );\n84:   }\n85:   return Effect.succeed(classification.kind === 'NON_MATERIAL' ? 'NON_MATERIAL' : 'REVALIDATION_REQUIRED');\n86: };"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/actions/set-variant-attribute-override.action.ts",
+      "symbol": "handleSetVariantAttributeOverride",
+      "lines": [
+        43,
+        56
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/set-variant-attribute-override.action.ts#L43-L56",
+      "excerpt": "43: export const handleSetVariantAttributeOverride = Effect.fn('SetVariantAttributeOverrideAction.handle')(\n44:   function* handleSetVariantAttributeOverride(\n45:     payload: SetVariantAttributeOverridePayload,\n46:     context: ActionHandlerContext<typeof domainEvents, VariantAttributeServices>,\n47:   ) {\n48:     const impact = yield* requireVariantAttributeChange(payload.classification);\n49:     if (impact === 'REVALIDATION_REQUIRED') {\n50:       yield* context.services.assessOpenSelectionImpact(payload.productRef);\n51:     }\n52:     const committed = yield* context.services.setVariantOverride({\n53:       ...payload,\n54:       actionInvocationId: context.actionInvocationId,\n55:       principalId: context.scope.principalId,\n56:     });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/attribute-values-persistence.ts",
+      "symbol": "validateSubject",
+      "lines": [
+        232,
+        269
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/attribute-values-persistence.ts#L232-L269",
+      "excerpt": "232:     const validateSubject = Effect.fn('AttributeValuesPersistence.validateSubject')(function* validateSubject() {\n233:       const [product] = yield* transaction\n234:         .select()\n235:         .from(products)\n236:         .where(and(eq(products.tenantId, tenantId), eq(products.productId, productId)))\n237:         .for('update')\n238:         .limit(1)\n239:         .pipe(Effect.mapError(unavailable));\n240:       if (product === undefined) {\n241:         return yield* conflict('NOT_FOUND', 'Product not found');\n242:       }\n243:       if (product.lifecycleState === 'RETIRED') {\n244:         return yield* conflict('INVALID_STATE', 'Retired Product cannot change values');\n245:       }\n246:       if (variantId !== undefined) {\n247:         const [variant] = yield* transaction\n248:           .select()\n249:           .from(productVariants)\n250:           .where(\n251:             and(\n252:               eq(productVariants.tenantId, tenantId),\n253:               eq(productVariants.productId, productId),\n254:               eq(productVariants.variantId, variantId),\n255:             ),\n256:           )\n257:           .for('update')\n258:           .limit(1)\n259:           .pipe(Effect.mapError(unavailable));\n260:         if (variant === undefined) {\n261:           return yield* conflict('NOT_FOUND', 'Variant does not belong to Product');\n262:         }\n263:         if (variant.lifecycleState === 'RETIRED') {\n264:           return yield* conflict('INVALID_STATE', 'Retired Variant cannot change values');\n265:         }\n266:       }\n267:       return null;\n268:     });\n269:     yield* validateSubject();"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/attribute-values-persistence.ts",
+      "symbol": "validateBasis",
+      "lines": [
+        270,
+        383
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/attribute-values-persistence.ts#L270-L383",
+      "excerpt": "270:     const validateBasis = Effect.fn('AttributeValuesPersistence.validateBasis')(function* validateBasis() {\n271:       const [definition] = yield* transaction\n272:         .select()\n273:         .from(attributeDefinitions)\n274:         .where(\n275:           and(\n276:             eq(attributeDefinitions.tenantId, tenantId),\n277:             eq(attributeDefinitions.attributeDefinitionId, definitionId),\n278:           ),\n279:         )\n280:         .for('share')\n281:         .limit(1)\n282:         .pipe(Effect.mapError(unavailable));\n283:       if (definition === undefined) {\n284:         return yield* conflict('NOT_FOUND', 'Attribute Definition not found');\n285:       }\n286:       const level = variantId === undefined ? 'PRODUCT' : 'VARIANT';\n287:       if (!definition.applicableLevels.includes(level)) {\n288:         return yield* conflict('INAPPLICABLE', 'Definition does not permit this level');\n289:       }\n290: \n291:       const [assignment] = yield* transaction\n292:         .select()\n293:         .from(productTypeAssignments)\n294:         .where(and(eq(productTypeAssignments.tenantId, tenantId), eq(productTypeAssignments.productId, productId)))\n295:         .for('share')\n296:         .limit(1)\n297:         .pipe(Effect.mapError(unavailable));\n298:       if (assignment === undefined) {\n299:         return yield* conflict('INAPPLICABLE', 'Product has no authoritative Product Type');\n300:       }\n301:       const [productType] = yield* transaction\n302:         .select()\n303:         .from(productTypes)\n304:         .where(and(eq(productTypes.tenantId, tenantId), eq(productTypes.productTypeId, assignment.productTypeId)))\n305:         .for('share')\n306:         .limit(1)\n307:         .pipe(Effect.mapError(unavailable));\n308:       if (productType === undefined) {\n309:         return yield* conflict('INAPPLICABLE', 'Product Type basis is missing');\n310:       }\n311:       const [rule] = yield* transaction\n312:         .select()\n313:         .from(productTypeRevisionAttributes)\n314:         .where(\n315:           and(\n316:             eq(productTypeRevisionAttributes.tenantId, tenantId),\n317:             eq(productTypeRevisionAttributes.productTypeId, assignment.productTypeId),\n318:             eq(productTypeRevisionAttributes.revision, productType.currentRevision),\n319:             eq(productTypeRevisionAttributes.attributeDefinitionId, definitionId),\n320:             eq(productTypeRevisionAttributes.level, level),\n321:           ),\n322:         )\n323:         .limit(1)\n324:         .pipe(Effect.mapError(unavailable));\n325:       if (rule === undefined) {\n326:         return yield* conflict('INAPPLICABLE', 'Attribute is not allowed by Current Product Type');\n327:       }\n328: \n329:       const [applicability] = yield* transaction\n330:         .select()\n331:         .from(productAttributeApplicability)\n332:         .where(\n333:           and(\n334:             eq(productAttributeApplicability.tenantId, tenantId),\n335:             eq(productAttributeApplicability.productId, productId),\n336:             eq(productAttributeApplicability.attributeDefinitionId, definitionId),\n337:           ),\n338:         )\n339:         .for('share')\n340:         .limit(1)\n341:         .pipe(Effect.mapError(unavailable));\n342:       if (\n343:         applicability === undefined ||\n344:         (level === 'PRODUCT' ? !applicability.productLevel : !applicability.variantLevel)\n345:       ) {\n346:         return yield* conflict('INAPPLICABLE', 'Attribute is not declared for this Product at this level');\n347:       }\n348: \n349:       const [axis] = yield* transaction\n350:         .select()\n351:         .from(productVariantAxes)\n352:         .where(\n353:           and(\n354:             eq(productVariantAxes.tenantId, tenantId),\n355:             eq(productVariantAxes.productId, productId),\n356:             eq(productVariantAxes.attributeDefinitionId, definitionId),\n357:           ),\n358:         )\n359:         .limit(1)\n360:         .pipe(Effect.mapError(unavailable));\n361:       if (axis !== undefined) {\n362:         return yield* conflict('IDENTITY_IMPACT', 'Variant Axis needs explicit identity revalidation');\n363:       }\n364:       let inheritedVariantRule: typeof productTypeRevisionAttributes.$inferSelect | undefined;\n365:       if (variantId === undefined && definition.applicableLevels.includes('VARIANT') && applicability.variantLevel) {\n366:         [inheritedVariantRule] = yield* transaction\n367:           .select()\n368:           .from(productTypeRevisionAttributes)\n369:           .where(\n370:             and(\n371:               eq(productTypeRevisionAttributes.tenantId, tenantId),\n372:               eq(productTypeRevisionAttributes.productTypeId, assignment.productTypeId),\n373:               eq(productTypeRevisionAttributes.revision, productType.currentRevision),\n374:               eq(productTypeRevisionAttributes.attributeDefinitionId, definitionId),\n375:               eq(productTypeRevisionAttributes.level, 'VARIANT'),\n376:             ),\n377:           )\n378:           .limit(1)\n379:           .pipe(Effect.mapError(unavailable));\n380:       }\n381:       return { assignment, definition, inheritedVariantRule, productType, rule };\n382:     });\n383:     const { assignment, definition, inheritedVariantRule, productType, rule } = yield* validateBasis();"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/attribute-values-persistence.ts",
+      "symbol": "persist",
+      "lines": [
+        579,
+        638
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/attribute-values-persistence.ts#L579-L638",
+      "excerpt": "579:     const setId = current?.attributeValueSetId ?? randomUUID();\n580:     const revision = (current?.currentRevision ?? 0) + 1;\n581:     const persist = Effect.fn('AttributeValuesPersistence.persist')(function* persist() {\n582:       if (current === undefined) {\n583:         yield* transaction.insert(attributeValueSets).values({\n584:           attributeDefinitionId: definitionId,\n585:           attributeValueSetId: setId,\n586:           currentRevision: revision,\n587:           currentState: state,\n588:           productId,\n589:           tenantId,\n590:           variantId: variantId ?? null,\n591:         });\n592:       } else {\n593:         yield* transaction\n594:           .update(attributeValueSets)\n595:           .set({ currentRevision: revision, currentState: state })\n596:           .where(and(eq(attributeValueSets.tenantId, tenantId), eq(attributeValueSets.attributeValueSetId, setId)));\n597:         yield* transaction\n598:           .delete(attributeValueItems)\n599:           .where(and(eq(attributeValueItems.tenantId, tenantId), eq(attributeValueItems.attributeValueSetId, setId)));\n600:       }\n601:       if (state === 'SET') {\n602:         yield* transaction.insert(attributeValueItems).values(\n603:           values.map((value, ordinal) => ({\n604:             attributeDefinitionId: definitionId,\n605:             attributeValueSetId: setId,\n606:             controlledAttributeValueId: value.kind === 'CONTROLLED' ? value.valueRef.resourceId : null,\n607:             numericValue: value.kind === 'MEASUREMENT' ? String(value.amount) : null,\n608:             ordinal,\n609:             specialState: value.kind === 'SPECIAL' ? value.state : null,\n610:             tenantId,\n611:             textValue: value.kind === 'TEXT' ? value.text : null,\n612:             unit: value.kind === 'MEASUREMENT' ? value.unit : null,\n613:             valueKind: value.kind,\n614:           })),\n615:         );\n616:       }\n617:       yield* transaction.insert(attributeValueRevisions).values({\n618:         actingPrincipalId: input.principalId,\n619:         actionInvocationId: input.actionInvocationId,\n620:         attributeValueSetId: setId,\n621:         changeKind: state,\n622:         evidenceRefs: [...(input.evidenceRefs ?? [])],\n623:         reason: input.reason,\n624:         revision,\n625:         tenantId,\n626:         valueSnapshot: {\n627:           attributeDefinitionRevision: definition.currentRevision,\n628:           classification: input.classification ?? null,\n629:           productTypeId: assignment.productTypeId,\n630:           productTypeRevision: productType.currentRevision,\n631:           sourceProductValueRevision: variantId === undefined ? null : (input.expectedProductValueRevision ?? null),\n632:           values,\n633:         },\n634:       });\n635:       const result = { attributeValueSetId: setId, revision, state };\n636:       return affectedVariantRefs === null ? result : { ...result, affectedVariantRefs };\n637:     }, Effect.mapError(mapAttributeValuesWriteError));\n638:     return yield* persist();"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/attribute-values-persistence.ts",
+      "symbol": "setVariantOverride",
+      "lines": [
+        641,
+        651
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/attribute-values-persistence.ts#L641-L651",
+      "excerpt": "641:   return Effect.succeed({\n642:     removeProductValues: (input) => change(input, 'REMOVED'),\n643:     removeVariantOverride: (input) =>\n644:       input.classification.kind === 'NEW_REALIZATION'\n645:         ? Effect.fail(conflict('IDENTITY_IMPACT', 'A new realization requires a distinct Variant'))\n646:         : change(input, 'REMOVED'),\n647:     setProductValues: (input) => change(input, 'SET'),\n648:     setVariantOverride: (input) =>\n649:       input.classification.kind === 'NEW_REALIZATION'\n650:         ? Effect.fail(conflict('IDENTITY_IMPACT', 'A new realization requires a distinct Variant'))\n651:         : change(input, 'SET'),"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/actions/retire-variant.action.ts",
+      "symbol": "handleRetireVariant",
+      "lines": [
+        39,
+        64
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/actions/retire-variant.action.ts#L39-L64",
+      "excerpt": "39: export const handleRetireVariant = Effect.fn('RetireVariantAction.handle')(function* handleRetireVariant(\n40:   payload: RetireVariantPayload,\n41:   context: ActionHandlerContext<Readonly<Record<string, never>>, VariantPersistence>,\n42: ) {\n43:   yield* checkVariantTenant(context.scope.tenantId, payload.variantRef);\n44:   const outcome = yield* context.services.retire({\n45:     actionInvocationId: context.actionInvocationId,\n46:     evidenceRefs: [],\n47:     expectedRevision: payload.expectedVariantRevision,\n48:     principalId: context.scope.principalId,\n49:     reason: payload.reason,\n50:     variantRef: payload.variantRef,\n51:   });\n52:   const result = yield* Match.value(outcome).pipe(\n53:     Match.tag('retired', ({ variant }) => Effect.succeed({ variant })),\n54:     Match.tag('not_found', () => Effect.fail(variantNotFound())),\n55:     Match.tag('revision_conflict', () => Effect.fail(conflictForOutcome('revision_conflict'))),\n56:     Match.tag('lifecycle_conflict', () => Effect.fail(conflictForOutcome('lifecycle_conflict'))),\n57:     Match.tag('identity_conflict', () => Effect.fail(conflictForOutcome('identity_conflict'))),\n58:     Match.tag('invalid_change', () => Effect.fail(conflictForOutcome('invalid_change'))),\n59:     Match.exhaustive,\n60:   );\n61:   yield* context.recordAuditEvidence({ reason: payload.reason });\n62:   yield* recordVariantAccess(context, result.variant.variantRef.resourceId);\n63:   return result;\n64: });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/variant-persistence.ts",
+      "symbol": "retire",
+      "lines": [
+        465,
+        502
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/variant-persistence.ts#L465-L502",
+      "excerpt": "465:   const retire: VariantPersistence['retire'] = Effect.fn('VariantPersistence.retire')(function* retire(input) {\n466:     if (!isRef(input.variantRef, tenantId, VARIANT_RESOURCE) || !validEvidence(input)) {\n467:       return { _tag: 'invalid_change' };\n468:     }\n469:     const [row] = yield* getVariant(input.variantRef.resourceId);\n470:     if (row === undefined) {\n471:       return { _tag: 'not_found' };\n472:     }\n473:     if (row.currentRevision !== input.expectedRevision) {\n474:       return { _tag: 'revision_conflict', actualRevision: row.currentRevision };\n475:     }\n476:     if (row.lifecycleState === 'RETIRED') {\n477:       return { _tag: 'lifecycle_conflict' };\n478:     }\n479:     const [updated] = yield* transaction\n480:       .update(productVariants)\n481:       .set({\n482:         combinationAxisRevision: null,\n483:         combinationKey: null,\n484:         currentRevision: row.currentRevision + 1,\n485:         lifecycleState: 'RETIRED',\n486:         updatedAt: DateTime.toDateUtc(yield* DateTime.now),\n487:       })\n488:       .where(\n489:         and(\n490:           eq(productVariants.tenantId, tenantId),\n491:           eq(productVariants.variantId, row.variantId),\n492:           eq(productVariants.currentRevision, row.currentRevision),\n493:         ),\n494:       )\n495:       .returning()\n496:       .pipe(Effect.mapError(unavailable));\n497:     if (updated === undefined) {\n498:       return yield* unavailable();\n499:     }\n500:     yield* revision(updated, input, 'LIFECYCLE');\n501:     return { _tag: 'retired', revision: updated.currentRevision, variant: variant(updated) };\n502:   });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/variant-persistence.ts",
+      "symbol": "reactivate",
+      "lines": [
+        504,
+        579
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/variant-persistence.ts#L504-L579",
+      "excerpt": "504:   const reactivate: VariantPersistence['reactivate'] = Effect.fn('VariantPersistence.reactivate')(\n505:     function* reactivate(input) {\n506:       if (!isRef(input.variantRef, tenantId, VARIANT_RESOURCE) || !validEvidence(input)) {\n507:         return { _tag: 'invalid_change' };\n508:       }\n509:       const [row] = yield* getVariant(input.variantRef.resourceId);\n510:       if (row === undefined) {\n511:         return { _tag: 'not_found' };\n512:       }\n513:       if (row.currentRevision !== input.expectedRevision) {\n514:         return { _tag: 'revision_conflict', actualRevision: row.currentRevision };\n515:       }\n516:       if (row.lifecycleState !== 'RETIRED') {\n517:         return { _tag: 'lifecycle_conflict' };\n518:       }\n519:       const [parent] = yield* getProduct(row.productId);\n520:       if (parent === undefined) {\n521:         return yield* unavailable();\n522:       }\n523:       if (parent.lifecycleState === 'RETIRED') {\n524:         return { _tag: 'lifecycle_conflict' };\n525:       }\n526:       if (reactivation === undefined) {\n527:         return yield* basisUnavailable();\n528:       }\n529:       const assessed = yield* reactivation\n530:         .assessReactivation({\n531:           productRef: {\n532:             moduleId: CATALOG_MODULE,\n533:             resourceId: row.productId,\n534:             resourceType: PRODUCT_RESOURCE,\n535:             tenantId,\n536:           },\n537:           variantRef: input.variantRef,\n538:         })\n539:         .pipe(\n540:           Effect.map((assessment) => ({ assessment, kind: 'PROVEN' as const })),\n541:           Effect.catchTags({\n542:             VariantUseChangeBasisUnavailable: () => Effect.fail(basisUnavailable()),\n543:             VariantUseChangeConflict: (failure) =>\n544:               Effect.succeed({ kind: reactivationConflictOutcome(failure.conflict) }),\n545:           }),\n546:         );\n547:       if (assessed.kind !== 'PROVEN') {\n548:         return { _tag: assessed.kind };\n549:       }\n550:       const { assessment } = assessed;\n551:       const updated = yield* transaction\n552:         .update(productVariants)\n553:         .set({\n554:           combinationAxisRevision: assessment.combinationAxisRevision,\n555:           combinationKey: assessment.combinationKey,\n556:           currentRevision: row.currentRevision + 1,\n557:           lifecycleState: 'ACTIVE',\n558:           updatedAt: DateTime.toDateUtc(yield* DateTime.now),\n559:         })\n560:         .where(\n561:           and(\n562:             eq(productVariants.tenantId, tenantId),\n563:             eq(productVariants.variantId, row.variantId),\n564:             eq(productVariants.currentRevision, row.currentRevision),\n565:           ),\n566:         )\n567:         .returning()\n568:         .pipe(\n569:           Effect.mapError(mapCombinationError),\n570:           Effect.catchTag('CombinationDuplicateSignal', () => Effect.succeed<VariantRow[]>([])),\n571:         );\n572:       const [written] = updated;\n573:       if (written === undefined) {\n574:         return { _tag: 'identity_conflict' };\n575:       }\n576:       yield* revision(written, input, 'LIFECYCLE');\n577:       return { _tag: 'changed', revision: written.currentRevision, variant: variant(written) };\n578:     },\n579:   );"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/database/schema.ts",
+      "symbol": "attributeValueSets",
+      "lines": [
+        2673,
+        2716
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/database/schema.ts#L2673-L2716",
+      "excerpt": "2673: export const attributeValueSets = catalogSchema.table.withRLS(\n2674:   'attribute_value_sets',\n2675:   {\n2676:     attributeValueSetId: uuid('attribute_value_set_id').defaultRandom().primaryKey(),\n2677:     tenantId: uuid('tenant_id').notNull(),\n2678:     productId: uuid('product_id').notNull(),\n2679:     variantId: uuid('variant_id'),\n2680:     attributeDefinitionId: uuid('attribute_definition_id').notNull(),\n2681:     currentRevision: integer('current_revision').default(1).notNull(),\n2682:     currentState: text('current_state').default('SET').notNull(),\n2683:     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n2684:   },\n2685:   (table) => [\n2686:     unique('catalog_attribute_value_sets_scope_id_uk').on(table.tenantId, table.attributeValueSetId),\n2687:     unique('catalog_attribute_value_sets_definition_id_uk').on(\n2688:       table.tenantId,\n2689:       table.attributeValueSetId,\n2690:       table.attributeDefinitionId,\n2691:     ),\n2692:     uniqueIndex('catalog_attribute_value_sets_product_uk')\n2693:       .on(table.tenantId, table.productId, table.attributeDefinitionId)\n2694:       .where(sql`${table.variantId} is null`),\n2695:     uniqueIndex('catalog_attribute_value_sets_variant_uk')\n2696:       .on(table.tenantId, table.variantId, table.attributeDefinitionId)\n2697:       .where(sql`${table.variantId} is not null`),\n2698:     foreignKey({\n2699:       columns: [table.tenantId, table.productId],\n2700:       foreignColumns: [products.tenantId, products.productId],\n2701:       name: 'catalog_attribute_value_sets_product_fk',\n2702:     }).onDelete('restrict'),\n2703:     foreignKey({\n2704:       columns: [table.tenantId, table.productId, table.variantId],\n2705:       foreignColumns: [productVariants.tenantId, productVariants.productId, productVariants.variantId],\n2706:       name: 'catalog_attribute_value_sets_variant_fk',\n2707:     }).onDelete('restrict'),\n2708:     foreignKey({\n2709:       columns: [table.tenantId, table.attributeDefinitionId],\n2710:       foreignColumns: [attributeDefinitions.tenantId, attributeDefinitions.attributeDefinitionId],\n2711:       name: 'catalog_attribute_value_sets_definition_fk',\n2712:     }).onDelete('restrict'),\n2713:     check('catalog_attribute_value_sets_revision_ck', sql`${table.currentRevision} > 0`),\n2714:     check('catalog_attribute_value_sets_state_ck', sql`${table.currentState} in ('SET', 'REMOVED')`),\n2715:     ...tenantRlsPolicies('catalog_attribute_value_sets_tenant', table.tenantId),\n2716:   ],"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/effective-attribute-value-reads.ts",
+      "symbol": "readValidityEntry",
+      "lines": [
+        413,
+        511
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/effective-attribute-value-reads.ts#L413-L511",
+      "excerpt": "413: const readValidityEntry = Effect.fn('EffectiveAttributeValueReads.readValidityEntry')(function* readValidityEntry(\n414:   transaction: ScopedTransaction,\n415:   tenantId: string,\n416:   set: ValueSetRow,\n417: ) {\n418:   const definition = yield* readCurrentDefinition(transaction, tenantId, set.attributeDefinitionId);\n419:   if (Option.isNone(definition) || (set.currentState !== 'SET' && set.currentState !== 'REMOVED')) {\n420:     return Option.none<AttributeValueSetValidityEntry>();\n421:   }\n422:   const [records, items] = yield* Effect.all(\n423:     [\n424:       transaction\n425:         .select()\n426:         .from(attributeValueRevisions)\n427:         .where(\n428:           and(\n429:             eq(attributeValueRevisions.tenantId, tenantId),\n430:             eq(attributeValueRevisions.attributeValueSetId, set.attributeValueSetId),\n431:             eq(attributeValueRevisions.revision, set.currentRevision),\n432:           ),\n433:         )\n434:         .limit(2)\n435:         .pipe(Effect.mapError(unavailable)),\n436:       transaction\n437:         .select()\n438:         .from(attributeValueItems)\n439:         .where(\n440:           and(\n441:             eq(attributeValueItems.tenantId, tenantId),\n442:             eq(attributeValueItems.attributeValueSetId, set.attributeValueSetId),\n443:           ),\n444:         )\n445:         .orderBy(attributeValueItems.ordinal)\n446:         .pipe(Effect.mapError(unavailable)),\n447:     ],\n448:     { concurrency: 2 },\n449:   );\n450:   if (\n451:     malformedSetSnapshot(set, records, items, tenantId, set.productId, set.attributeDefinitionId, set.variantId ?? '')\n452:   ) {\n453:     return Option.none<AttributeValueSetValidityEntry>();\n454:   }\n455:   const snapshot = Schema.decodeUnknownOption(ValueRevisionSnapshotSchema)(records[0]?.valueSnapshot);\n456:   if (Option.isNone(snapshot)) {\n457:     return Option.none<AttributeValueSetValidityEntry>();\n458:   }\n459:   const dependencies = yield* Effect.forEach(\n460:     items.filter((item) => item.valueKind === 'CONTROLLED'),\n461:     (item) =>\n462:       readControlledDependency(transaction, tenantId, set.attributeDefinitionId, item.controlledAttributeValueId),\n463:     { concurrency: 1 },\n464:   );\n465:   if (dependencies.some(Option.isNone)) {\n466:     return Option.none<AttributeValueSetValidityEntry>();\n467:   }\n468:   const decoded = yield* Effect.forEach(\n469:     items,\n470:     (item) => decodeItem(transaction, tenantId, set.attributeDefinitionId, definition.value.controlledValueKind, item),\n471:     { concurrency: 1 },\n472:   );\n473:   if (decoded.some(Option.isNone)) {\n474:     return Option.none<AttributeValueSetValidityEntry>();\n475:   }\n476:   const values = Option.all(decoded);\n477:   const currentDefinition = decodeDefinition(definition.value, {\n478:     moduleId: CATALOG_MODULE_ID,\n479:     resourceId: set.attributeDefinitionId,\n480:     resourceType: 'commerce.catalog.attribute-definition',\n481:     tenantId,\n482:   });\n483:   if (Option.isNone(values) || Option.isNone(currentDefinition)) {\n484:     return Option.none<AttributeValueSetValidityEntry>();\n485:   }\n486:   if (!isDeepStrictEqual(snapshot.value.values, values.value)) {\n487:     return Option.none<AttributeValueSetValidityEntry>();\n488:   }\n489:   const checked =\n490:     set.currentState === 'REMOVED' || validateAttributeValues(currentDefinition.value, values.value).valid;\n491:   const dependencyTokens = dependencies.flatMap((dependency) => (Option.isSome(dependency) ? [dependency.value] : []));\n492:   return Option.some<AttributeValueSetValidityEntry>({\n493:     attributeDefinitionId: set.attributeDefinitionId,\n494:     attributeValueSetId: set.attributeValueSetId,\n495:     confirmsRequiredFact:\n496:       set.currentState === 'SET' && checked && values.value.some((value) => value.kind !== 'SPECIAL'),\n497:     currentState: set.currentState,\n498:     definitionRevision: definition.value.currentRevision,\n499:     productId: set.productId,\n500:     revision: set.currentRevision,\n501:     sourceRevisionToken: [\n502:       set.attributeValueSetId,\n503:       set.currentRevision,\n504:       set.attributeDefinitionId,\n505:       definition.value.currentRevision,\n506:       snapshot.value.attributeDefinitionRevision,\n507:       ...dependencyTokens.toSorted(),\n508:     ].join(':'),\n509:     valid: checked,\n510:     variantId: set.variantId,\n511:   });"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/effective-attribute-value-reads.ts",
+      "symbol": "readProductTypeValidity",
+      "lines": [
+        539,
+        582
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/effective-attribute-value-reads.ts#L539-L582",
+      "excerpt": "539:     readProductTypeValidity: Effect.fn('EffectiveAttributeValueReads.readProductTypeValidity')(\n540:       function* readProductTypeValidity(productIds) {\n541:         const { tenantId } = scope;\n542:         const invalidBasis = (): AttributeValueSetValidityBasis => ({ complete: false, entries: [], tenantId });\n543:         if (\n544:           new Set(productIds).size !== productIds.length ||\n545:           productIds.some(\n546:             (id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id),\n547:           )\n548:         ) {\n549:           return invalidBasis();\n550:         }\n551:         if (productIds.length === 0) {\n552:           return { complete: true, entries: [], tenantId };\n553:         }\n554:         const [subjects, sets] = yield* Effect.all(\n555:           [\n556:             transaction\n557:               .select({ productId: products.productId })\n558:               .from(products)\n559:               .where(and(eq(products.tenantId, tenantId), inArray(products.productId, [...productIds])))\n560:               .pipe(Effect.mapError(unavailable)),\n561:             transaction\n562:               .select()\n563:               .from(attributeValueSets)\n564:               .where(\n565:                 and(eq(attributeValueSets.tenantId, tenantId), inArray(attributeValueSets.productId, [...productIds])),\n566:               )\n567:               .pipe(Effect.mapError(unavailable)),\n568:           ],\n569:           { concurrency: 2 },\n570:         );\n571:         if (subjects.length !== productIds.length) {\n572:           return invalidBasis();\n573:         }\n574:         const loaded = yield* Effect.forEach(sets, (set) => readValidityEntry(transaction, tenantId, set), {\n575:           concurrency: 1,\n576:         });\n577:         if (loaded.some(Option.isNone)) {\n578:           return invalidBasis();\n579:         }\n580:         const entries = Option.all(loaded);\n581:         return Option.isSome(entries) ? { complete: true, entries: entries.value, tenantId } : invalidBasis();\n582:       },"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/product-type-readiness-source.ts",
+      "symbol": "inventoryProblem",
+      "lines": [
+        111,
+        137
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/product-type-readiness-source.ts#L111-L137",
+      "excerpt": "111: const inventoryProblem = (\n112:   inventory: AttributeValueSetValidityBasis,\n113:   variants: readonly {\n114:     readonly lifecycleState: string;\n115:     readonly productId: string;\n116:     readonly tenantId: string;\n117:     readonly variantId: string;\n118:   }[],\n119:   productRef: ProductRef,\n120: ): string | null => {\n121:   if (\n122:     !inventory.complete ||\n123:     inventory.tenantId !== productRef.tenantId ||\n124:     inventory.entries.some((entry) => entry.productId !== productRef.resourceId)\n125:   ) {\n126:     return 'Complete Current attribute value inventory is unavailable';\n127:   }\n128:   if (variants.some((row) => row.tenantId !== productRef.tenantId || row.productId !== productRef.resourceId)) {\n129:     return 'Current Variant inventory is foreign';\n130:   }\n131:   const currentVariants = variants.filter((row) => row.lifecycleState !== 'RETIRED');\n132:   const ids = new Set(currentVariants.map((row) => row.variantId));\n133:   return ids.size !== currentVariants.length ||\n134:     inventory.entries.some((entry) => entry.variantId !== null && !ids.has(entry.variantId))\n135:     ? 'Current Variant value inventory is incomplete or inconsistent'\n136:     : null;\n137: };"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/product-type-readiness-source.ts",
+      "symbol": "evaluate",
+      "lines": [
+        225,
+        300
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/product-type-readiness-source.ts#L225-L300",
+      "excerpt": "225:   evaluate: Effect.fn('ProductTypeReadinessSource.evaluate')(function* evaluate(\n226:     productRef: ProductRef,\n227:     evaluatedAt: DateTime.Utc,\n228:     selectedVariantRef?: VariantRef,\n229:   ) {\n230:     const [source, reads] = yield* Effect.all(\n231:       [\n232:         productTypeReadinessSourceForScope(transaction, scope).load(productRef, evaluatedAt),\n233:         effectiveAttributeValueReadsForScope(transaction, scope),\n234:       ],\n235:       { concurrency: 2 },\n236:     );\n237:     const [inventory, variantRows] = yield* Effect.all(\n238:       [\n239:         reads.readProductTypeValidity([productRef.resourceId]),\n240:         transaction\n241:           .select({\n242:             currentRevision: productVariants.currentRevision,\n243:             lifecycleState: productVariants.lifecycleState,\n244:             productId: productVariants.productId,\n245:             tenantId: productVariants.tenantId,\n246:             variantId: productVariants.variantId,\n247:           })\n248:           .from(productVariants)\n249:           .where(\n250:             and(eq(productVariants.tenantId, scope.tenantId), eq(productVariants.productId, productRef.resourceId)),\n251:           )\n252:           .for('share')\n253:           .pipe(Effect.mapError(unavailable)),\n254:       ],\n255:       { concurrency: 1 },\n256:     );\n257:     const problem = inventoryProblem(inventory, variantRows, productRef);\n258:     if (problem !== null) {\n259:       return { reason: problem, status: 'INDETERMINATE' };\n260:     }\n261:     const currentVariants = variantRows.filter((row) => row.lifecycleState !== 'RETIRED');\n262:     const productEntries = inventory.entries.filter((entry) => entry.variantId === null);\n263:     const requiredProductDefinitionIds = new Set<string>();\n264:     if (source.status === 'VERIFIED') {\n265:       for (const rule of source.rulesRevision.rules) {\n266:         if (rule.level === 'PRODUCT' && rule.required) {\n267:           requiredProductDefinitionIds.add(rule.attributeDefinitionRef.resourceId);\n268:         }\n269:       }\n270:     }\n271:     const productValues = [];\n272:     for (const entry of productEntries) {\n273:       if (entry.currentState === 'SET') {\n274:         productValues.push({\n275:           attributeDefinitionRef: {\n276:             moduleId: catalogModuleId,\n277:             resourceId: entry.attributeDefinitionId,\n278:             resourceType: attributeDefinitionResourceType,\n279:             tenantId: scope.tenantId,\n280:           },\n281:           valid:\n282:             entry.valid &&\n283:             (!requiredProductDefinitionIds.has(entry.attributeDefinitionId) || entry.confirmsRequiredFact),\n284:         });\n285:       }\n286:     }\n287:     const evaluationVariants =\n288:       source.status === 'VERIFIED' && selectedVariantRef !== undefined\n289:         ? currentVariants.filter((row) => row.variantId === selectedVariantRef.resourceId)\n290:         : currentVariants;\n291:     const variantRefs = evaluationVariants.map((row) => ({\n292:       moduleId: catalogModuleId,\n293:       resourceId: row.variantId,\n294:       resourceType: 'commerce.catalog.variant' as const,\n295:       tenantId: scope.tenantId,\n296:     }));\n297:     const variants = yield* Effect.forEach(\n298:       variantRefs,\n299:       (variantRef) => readVariantSnapshot(reads, inventory, source, productRef, variantRef),\n300:       { concurrency: 1 },"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts",
+      "symbol": "readProductValueValidity",
+      "lines": [
+        306,
+        328
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts#L306-L328",
+      "excerpt": "306: const readProductValueValidity = Effect.fn('CatalogSelectionCurrentBasis.readProductValueValidity')(\n307:   function* readProductValueValidity(\n308:     transaction: ScopedTransaction,\n309:     scope: OperationalScope,\n310:     productId: string,\n311:     variantId: string,\n312:   ) {\n313:     const reads = yield* effectiveAttributeValueReadsForScope(transaction, scope);\n314:     const validity = yield* reads.readProductTypeValidity([productId]).pipe(Effect.orElseSucceed(() => null));\n315:     if (validity === null || !validity.complete || validity.tenantId !== scope.tenantId) {\n316:       return { reason: 'Current Product Attribute value inventory is unavailable', status: 'INDETERMINATE' as const };\n317:     }\n318:     if (validity.entries.some((entry) => entry.productId !== productId)) {\n319:       return {\n320:         reason: 'Current Product Attribute inventory contains a foreign Product',\n321:         status: 'INDETERMINATE' as const,\n322:       };\n323:     }\n324:     if (validity.entries.some((entry) => (entry.variantId === null || entry.variantId === variantId) && !entry.valid)) {\n325:       return { reason: 'Current Product Attribute value is invalid', status: 'INVALID' as const };\n326:     }\n327:     return validity.entries.filter((entry) => entry.variantId === null || entry.variantId === variantId);\n328:   },"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts",
+      "symbol": "verifyProductTypeReadiness",
+      "lines": [
+        455,
+        495
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts#L455-L495",
+      "excerpt": "455: const verifyProductTypeReadiness = Effect.fn('CatalogSelectionCurrentBasis.verifyProductTypeReadiness')(\n456:   function* verifyProductTypeReadiness(\n457:     transaction: ScopedTransaction,\n458:     scope: OperationalScope,\n459:     selection: CatalogSelection,\n460:     now: DateTime.Utc,\n461:     source: { readonly rulesRevision: number; readonly status: 'VERIFIED' } | { readonly status: 'UNTYPED' },\n462:   ) {\n463:     const readiness = yield* productTypeReadinessSourceForScope(transaction, scope)\n464:       .evaluate(selection.productRef, now, selection.variantRef)\n465:       .pipe(Effect.orElseSucceed(() => null));\n466:     if (readiness === null || readiness.status === 'INDETERMINATE') {\n467:       return { reason: 'Current Product Type readiness cannot be proved', status: 'INDETERMINATE' as const };\n468:     }\n469:     if (readiness.status === 'INVALID') {\n470:       return { reason: 'Current Product Type requirements are invalid', status: 'INVALID' as const };\n471:     }\n472:     if (source.status === 'UNTYPED') {\n473:       if (readiness.status !== 'CONFIRMED_UNTYPED_MINIMUM') {\n474:         return {\n475:           reason: 'Current confirmed-untyped decision is not completely attested',\n476:           status: 'INDETERMINATE' as const,\n477:         };\n478:       }\n479:       const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(readiness.decisionRevision);\n480:       return Option.isNone(revision)\n481:         ? { reason: 'Current untyped decision revision is unavailable', status: 'INDETERMINATE' as const }\n482:         : { decisionRevision: revision.value, reason: null };\n483:     }\n484:     if (readiness.status !== 'VERIFIED_TYPE_MINIMUM' || readiness.rulesRevision !== source.rulesRevision) {\n485:       return {\n486:         reason: 'Current Product Type requirements are not completely attested',\n487:         status: 'INDETERMINATE' as const,\n488:       };\n489:     }\n490:     const revision = Schema.decodeOption(CatalogRevisionNumberSchema)(readiness.assignmentRevision);\n491:     return Option.isNone(revision)\n492:       ? { reason: 'Current Product Type assignment revision is unavailable', status: 'INDETERMINATE' as const }\n493:       : { reason: null };\n494:   },\n495: );"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts",
+      "symbol": "readIndirectDependencies",
+      "lines": [
+        998,
+        1025
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts#L998-L1025",
+      "excerpt": "998:     if (typeSource.status === 'VERIFIED') {\n999:       const readiness = yield* verifyProductTypeReadiness(transaction, scope, selection, now, {\n1000:         rulesRevision: typeSource.basis.revision,\n1001:         status: 'VERIFIED',\n1002:       });\n1003:       if (readiness.reason !== null) {\n1004:         return { basis, reason: readiness.reason, status: readiness.status };\n1005:       }\n1006:     }\n1007:     const category = yield* readPurposeCategoryBasis(transaction, scope, selection.productRef.resourceId, purpose);\n1008:     basis.push(...category.basis);\n1009:     // Assignment revision is a row counter, not the Product Resource revision.\n1010:     // Do not publish it as a ResourceRef basis until Catalog defines that identity.\n1011:     return {\n1012:       basis: basis.filter(\n1013:         (fact, index) => !basis.slice(0, index).some((prior) => sameCatalogSelectionBasis(prior, fact)),\n1014:       ),\n1015:       dependentFactsComplete: category.complete,\n1016:       reason: null,\n1017:     };\n1018:   },\n1019: );\n1020: /* oxlint-enable eslint/complexity */\n1021: \n1022: /**\n1023:  * Core supplies one tenant-scoped transaction. An OBSERVED result is a complete\n1024:  * point-in-time Catalog candidate, not an Order acceptance or validity lease.\n1025:  */"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts",
+      "symbol": "read",
+      "lines": [
+        1110,
+        1137
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-current-basis.ts#L1110-L1137",
+      "excerpt": "1110:     if (product.lifecycleState === 'RETIRED' || variant.lifecycleState === 'RETIRED') {\n1111:       return result('INVALID', 'Selected Product or Variant is retired');\n1112:     }\n1113:     if (product.lifecycleState !== 'ACTIVE' || variant.lifecycleState !== 'ACTIVE') {\n1114:       return result('INVALID', 'Selected Product or Variant is not active');\n1115:     }\n1116:     const dependent = yield* readSelectedDependencies(transaction, scope, selection, DateTime.toDateUtc(now));\n1117:     basis.push(...dependent.basis);\n1118:     if (dependent.reason !== null) {\n1119:       return result(dependent.status, dependent.reason);\n1120:     }\n1121:     const indirect = yield* readIndirectDependencies(\n1122:       transaction,\n1123:       scope,\n1124:       selection,\n1125:       now,\n1126:       product.revision,\n1127:       variant.revision,\n1128:       purpose,\n1129:     );\n1130:     for (const fact of indirect.basis) {\n1131:       if (!basis.some((existing) => sameCatalogSelectionBasis(existing, fact))) {\n1132:         basis.push(fact);\n1133:       }\n1134:     }\n1135:     if (indirect.reason !== null) {\n1136:       return result(indirect.status, indirect.reason);\n1137:     }"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-evidence-service.ts",
+      "symbol": "assembleCatalogSelectionEvidence",
+      "lines": [
+        92,
+        140
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-evidence-service.ts#L92-L140",
+      "excerpt": "92: export const assembleCatalogSelectionEvidence = (\n93:   input: CatalogSelectionEvidenceAssemblyInput,\n94: ): CatalogSelectionEvidenceAssembly => {\n95:   const { current, injectedOwnerEvidence, purpose, requestedAt, selection, validUntil } = input;\n96:   const assessed = assessCatalogSelection({ assessedAt: current.assessedAt, current, purpose, selection });\n97:   const minimalisation = selectSmallestCompleteCatalogSelectionBasis({ basis: assessed.basis, purpose, selection });\n98: \n99:   let evidence: CatalogSelectionEvidence = assessed;\n100:   if (minimalisation.status === 'COMPLETE') {\n101:     evidence = { ...assessed, basis: minimalisation.basis };\n102:   } else if (assessed.status === 'VALID') {\n103:     evidence = {\n104:       assessedAt: assessed.assessedAt,\n105:       basis: assessed.basis,\n106:       purpose,\n107:       reason: `Smallest complete Catalog basis is missing deciding roles: ${minimalisation.missingRoles.join(', ')}`,\n108:       selection,\n109:       status: 'INDETERMINATE',\n110:     };\n111:   }\n112: \n113:   const ownerEvidence =\n114:     injectedOwnerEvidence === undefined\n115:       ? undefined\n116:       : catalogSelectionInjectedOwnerEvidenceResult(\n117:           { owner: injectedOwnerEvidence.owner, purpose, selection },\n118:           injectedOwnerEvidence,\n119:         );\n120: \n121:   const minted =\n122:     evidence.status === 'VALID' ? catalogSelectionValidityAttestationFor({ evidence, purpose, validUntil }) : undefined;\n123:   const at = requestedAt ?? current.assessedAt;\n124:   const validity =\n125:     minted !== undefined &&\n126:     catalogSelectionValidityCovers(minted, { at, purpose, selection, sourceToken: evidence.basis })\n127:       ? minted\n128:       : undefined;\n129: \n130:   const assembly: CatalogSelectionEvidenceAssemblyDraft = {\n131:     evidence,\n132:     missingRoles: minimalisation.status === 'INCOMPLETE' ? minimalisation.missingRoles : [],\n133:   };\n134:   if (ownerEvidence !== undefined) {\n135:     assembly.ownerEvidence = ownerEvidence;\n136:   }\n137:   if (validity !== undefined) {\n138:     assembly.validity = validity;\n139:   }\n140:   return assembly;"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/shared/domain/catalog-selection-assessment.ts",
+      "symbol": "assessCatalogSelection",
+      "lines": [
+        124,
+        145
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/domain/catalog-selection-assessment.ts#L124-L145",
+      "excerpt": "124: export const assessCatalogSelection = (input: CatalogSelectionAssessmentInput): CatalogSelectionEvidence => {\n125:   const { assessedAt, current, purpose, selection } = input;\n126:   const base = { assessedAt, basis: current.basis, purpose, selection };\n127:   const indeterminate = (reason: string): CatalogSelectionEvidence => ({ ...base, reason, status: 'INDETERMINATE' });\n128:   const invalid = (reason: string): CatalogSelectionEvidence => ({ ...base, reason, status: 'INVALID' });\n129: \n130:   if (!matchesObservation(input)) {\n131:     return indeterminate('Current read does not attest this exact selection, purpose, and assessment time');\n132:   }\n133:   if (current.status !== 'OBSERVED') {\n134:     return current.status === 'INVALID' ? invalid(current.reason) : indeterminate(current.reason);\n135:   }\n136: \n137:   const { basis, membership } = current;\n138:   if (!matchesMembership(membership, selection, basis, assessedAt)) {\n139:     return indeterminate('Exact Product–Variant membership is not owner-attested at this assessment time');\n140:   }\n141:   if (!hasRoleForRef(basis, 'PRODUCT', selection.productRef)) {\n142:     return indeterminate('Current Product revision is missing');\n143:   }\n144:   if (!hasExclusiveTypeProof(basis, selection) || !current.dependentFactsComplete) {\n145:     return indeterminate('Required direct or indirect Catalog facts are not completely attested');"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/src/api/selection-evidence.read.ts",
+      "symbol": "readSelectionEvidence / selectionEvidenceRead",
+      "lines": [
+        66,
+        101
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/api/selection-evidence.read.ts#L66-L101",
+      "excerpt": "66: export const readSelectionEvidence = Effect.fn('SelectionEvidenceRead.read')(function* readSelectionEvidence(\n67:   input: SelectionEvidenceRequest,\n68:   tenantId: string,\n69:   services: SelectionEvidenceServices,\n70: ): Effect.fn.Return<SelectionEvidenceResponse, ReadHandlerUnavailable> {\n71:   if (input.selection.productRef.tenantId !== tenantId) {\n72:     return yield* unavailable('Cross-Tenant selection');\n73:   }\n74:   if (input.purpose === 'PRICING') {\n75:     return yield* services.assess(input).pipe(Effect.mapError(unavailable));\n76:   }\n77:   const ownerEvidence = yield* services.readCartEvidence(input).pipe(Effect.mapError(unavailable));\n78:   return yield* services.assess(input, ownerEvidence).pipe(Effect.mapError(unavailable));\n79: });\n80: \n81: /** Cart-qualified purposes remain unbound until Cart publishes its owner read; PRICING is Catalog-local. */\n82: export const selectionEvidenceRead = defineRead(\n83:   {\n84:     accessKind: 'detail',\n85:     entrypoint: selectionEvidenceEntrypoint,\n86:     evidencePolicy: { captureMode: 'metadata_only', policyKey: `${readKey}.evidence.v1` },\n87:     inputSchema: SelectionEvidenceRequestSchema,\n88:     legalEntityScope: 'forbidden',\n89:     owningModuleKey: moduleKey,\n90:     permissionTarget: 'tenant',\n91:     policies: [],\n92:     readKey: 'commerce.catalog.api.selection-evidence',\n93:     resultSchema: SelectionEvidenceResponseSchema,\n94:     schemaVersion: '1',\n95:   },\n96:   (input, context: ReadHandlerContext<SelectionEvidenceServices>) =>\n97:     readSelectionEvidence(input, context.scope.tenantId, context.services).pipe(\n98:       Effect.map((result) => ({ evidence: { resultCount: 1 }, result })),\n99:     ),\n100:   (transaction, scope) => Effect.succeed(selectionEvidenceServices(transaction, scope, unavailableOwnerEvidence)),\n101:   () => ({ kind: 'tenant', permission: 'access' }),"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/pricing/src/integrations/catalog-selection-evidence.ts",
+      "symbol": "makeCatalogSelectionAssessmentPort",
+      "lines": [
+        79,
+        118
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/catalog-selection-evidence.ts#L79-L118",
+      "excerpt": "79: }): CatalogSelectionAssessmentPort =>\n80:   CatalogSelectionAssessmentService.of({\n81:     assess: (selection) =>\n82:       dependencies.issuer\n83:         .issue({\n84:           audience: 'catalog',\n85:           compositionRevision: dependencies.context.compositionRevision,\n86:           legalEntityId: dependencies.context.legalEntityId,\n87:           requestCorrelation: dependencies.context.requestCorrelation,\n88:         })\n89:         .pipe(\n90:           Effect.flatMap(({ baseUrl, credential }) =>\n91:             dependencies.execute(\n92:               { purpose: 'PRICING', selection },\n93:               credential,\n94:               dependencies.context.requestCorrelation,\n95:               {\n96:                 baseUrl,\n97:                 compositionRevision: dependencies.context.compositionRevision,\n98:               },\n99:             ),\n100:           ),\n101:           Effect.mapError((cause) =>\n102:             Schema.is(PricingCatalogSelectionUnavailable)(cause)\n103:               ? cause\n104:               : unavailable('Catalog selection assessment is unavailable', cause),\n105:           ),\n106:           Effect.flatMap((response) => {\n107:             if (!assessmentMatchesRequest(response.evidence, selection)) {\n108:               return Effect.fail(unavailable('Catalog returned an assessment for a different selection or purpose'));\n109:             }\n110:             if (\n111:               'status' in response.evidence &&\n112:               response.evidence.status === 'VALID' &&\n113:               response.missingRoles.length > 0\n114:             ) {\n115:               return Effect.fail(unavailable('Catalog returned incomplete evidence for a VALID selection assessment'));\n116:             }\n117:             return Effect.succeed(response.evidence);\n118:           }),"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/pricing/src/actions/define-price.action.ts",
+      "symbol": "requireValidCatalogSelection",
+      "lines": [
+        118,
+        141
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/define-price.action.ts#L118-L141",
+      "excerpt": "118: const requireValidCatalogSelection = Effect.fn('DefinePriceAction.requireValidCatalogSelection')(\n119:   function* requireValidCatalogSelection(\n120:     selection: CatalogSelection,\n121:     sourceAssertionId: PriceSourceAssertionId,\n122:     assess: DefinePriceActionServices['assessCatalogSelection'],\n123:   ) {\n124:     const assessment = yield* assess(selection).pipe(\n125:       Effect.map((result) => ({ available: true as const, result })),\n126:       Effect.catchTag('PricingCatalogSelectionUnavailable', () => Effect.succeed({ available: false as const })),\n127:     );\n128:     if (!assessment.available) {\n129:       return sourceDependencyUnavailable(sourceAssertionId, 'CATALOG');\n130:     }\n131:     const { result } = assessment;\n132:     if ('status' in result && result.status === 'VALID') {\n133:       return undefined;\n134:     }\n135:     if ('status' in result && result.status === 'INVALID') {\n136:       return sourceInvalid(sourceAssertionId, 'VARIANT_AMBIGUOUS');\n137:     }\n138:     return 'kind' in result && result.kind === 'NOT_FOUND'\n139:       ? sourceHeld(sourceAssertionId, 'TARGET_UNRESOLVED')\n140:       : sourceDependencyUnavailable(sourceAssertionId, 'CATALOG');\n141:   },"
+    },
+    {
+      "kind": "context",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "symbol": "Catalog-ready",
+      "lines": [
+        440,
+        443
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L440-L443",
+      "excerpt": "440: **Catalog-ready** — Current condition that the concrete selection and its Product satisfy all\n441: applicable Catalog-owned minimum rules. Readiness is assessed for the required use and realization;\n442: it is not merely a manually set flag and is not Assortment, Price, stock, Availability, publication,\n443: or Permission. Draft, retirement and incomplete data are distinct from this derived condition."
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/drizzle/20260917081831_fixed_wrecking_crew/migration.sql",
+      "symbol": "attribute_value_sets FKs / history append-only",
+      "lines": [
+        108,
+        120
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/drizzle/20260917081831_fixed_wrecking_crew/migration.sql#L108-L120",
+      "excerpt": "108: ALTER TABLE \"catalog\".\"attribute_value_items\" ADD CONSTRAINT \"catalog_attribute_value_items_set_fk\" FOREIGN KEY (\"tenant_id\",\"attribute_value_set_id\") REFERENCES \"catalog\".\"attribute_value_sets\"(\"tenant_id\",\"attribute_value_set_id\") ON DELETE CASCADE;--> statement-breakpoint\n109: ALTER TABLE \"catalog\".\"attribute_value_items\" ADD CONSTRAINT \"catalog_attribute_value_items_controlled_fk\" FOREIGN KEY (\"tenant_id\",\"attribute_definition_id\",\"controlled_attribute_value_id\") REFERENCES \"catalog\".\"controlled_attribute_values\"(\"tenant_id\",\"attribute_definition_id\",\"controlled_attribute_value_id\") ON DELETE RESTRICT;--> statement-breakpoint\n110: ALTER TABLE \"catalog\".\"attribute_value_revisions\" ADD CONSTRAINT \"catalog_attribute_value_revisions_set_fk\" FOREIGN KEY (\"tenant_id\",\"attribute_value_set_id\") REFERENCES \"catalog\".\"attribute_value_sets\"(\"tenant_id\",\"attribute_value_set_id\") ON DELETE RESTRICT;--> statement-breakpoint\n111: ALTER TABLE \"catalog\".\"attribute_value_sets\" ADD CONSTRAINT \"catalog_attribute_value_sets_product_fk\" FOREIGN KEY (\"tenant_id\",\"product_id\") REFERENCES \"catalog\".\"products\"(\"tenant_id\",\"product_id\") ON DELETE RESTRICT;--> statement-breakpoint\n112: ALTER TABLE \"catalog\".\"attribute_value_sets\" ADD CONSTRAINT \"catalog_attribute_value_sets_variant_fk\" FOREIGN KEY (\"tenant_id\",\"product_id\",\"variant_id\") REFERENCES \"catalog\".\"product_variants\"(\"tenant_id\",\"product_id\",\"variant_id\") ON DELETE RESTRICT;--> statement-breakpoint\n113: ALTER TABLE \"catalog\".\"attribute_value_sets\" ADD CONSTRAINT \"catalog_attribute_value_sets_definition_fk\" FOREIGN KEY (\"tenant_id\",\"attribute_definition_id\") REFERENCES \"catalog\".\"attribute_definitions\"(\"tenant_id\",\"attribute_definition_id\") ON DELETE RESTRICT;--> statement-breakpoint\n114: ALTER TABLE \"catalog\".\"product_variant_axes\" ADD CONSTRAINT \"catalog_product_variant_axes_product_fk\" FOREIGN KEY (\"tenant_id\",\"product_id\") REFERENCES \"catalog\".\"products\"(\"tenant_id\",\"product_id\") ON DELETE RESTRICT;--> statement-breakpoint\n115: ALTER TABLE \"catalog\".\"product_variant_axes\" ADD CONSTRAINT \"catalog_product_variant_axes_definition_fk\" FOREIGN KEY (\"tenant_id\",\"attribute_definition_id\") REFERENCES \"catalog\".\"attribute_definitions\"(\"tenant_id\",\"attribute_definition_id\") ON DELETE RESTRICT;--> statement-breakpoint\n116: ALTER TABLE \"catalog\".\"product_variant_axis_events\" ADD CONSTRAINT \"catalog_product_variant_axis_events_product_fk\" FOREIGN KEY (\"tenant_id\",\"product_id\") REFERENCES \"catalog\".\"products\"(\"tenant_id\",\"product_id\") ON DELETE RESTRICT;--> statement-breakpoint\n117: ALTER TABLE \"catalog\".\"product_variant_revisions\" ADD CONSTRAINT \"catalog_product_variant_revisions_variant_fk\" FOREIGN KEY (\"tenant_id\",\"variant_id\") REFERENCES \"catalog\".\"product_variants\"(\"tenant_id\",\"variant_id\") ON DELETE RESTRICT;--> statement-breakpoint\n118: ALTER TABLE \"catalog\".\"product_variants\" ADD CONSTRAINT \"catalog_product_variants_revision_ck\" CHECK (\"current_revision\" > 0);--> statement-breakpoint\n119: ALTER TABLE \"catalog\".\"product_variants\" ADD CONSTRAINT \"catalog_product_variants_axis_revision_ck\" CHECK (\"combination_axis_revision\" is null or \"combination_axis_revision\" > 0);--> statement-breakpoint\n120: ALTER TABLE \"catalog\".\"product_variants\" ADD CONSTRAINT \"catalog_product_variants_combination_ck\" CHECK ((\"lifecycle_state\" = 'ACTIVE' and \"combination_key\" is not null and \"combination_axis_revision\" is not null and length(\"combination_key\") = 64 and \"combination_key\" ~ '^[0-9a-f]{64}$') or (\"lifecycle_state\" <> 'ACTIVE' and \"combination_key\" is null and \"combination_axis_revision\" is null)) NOT VALID;--> statement-breakpoint"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/drizzle/20260917084408_quick_the_call/migration.sql",
+      "symbol": "constraint triggers axis_current",
+      "lines": [
+        68,
+        134
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/drizzle/20260917084408_quick_the_call/migration.sql#L68-L134",
+      "excerpt": "68: RETURNS trigger\n69: LANGUAGE plpgsql\n70: SECURITY DEFINER\n71: SET search_path = pg_catalog, pg_temp\n72: AS $$\n73: DECLARE\n74:   target_tenant uuid;\n75:   target_product uuid;\n76:   latest_revision integer;\n77:   latest_ids uuid[];\n78:   current_ids uuid[];\n79:   revisions_match boolean;\n80: BEGIN\n81:   IF TG_OP = 'DELETE' THEN\n82:     target_tenant := OLD.tenant_id;\n83:     target_product := OLD.product_id;\n84:   ELSE\n85:     target_tenant := NEW.tenant_id;\n86:     target_product := NEW.product_id;\n87:   END IF;\n88: \n89:   -- Serialize whole-Product axis and Variant changes, including concurrent commits.\n90:   PERFORM 1 FROM catalog.products p\n91:   WHERE p.tenant_id = target_tenant AND p.product_id = target_product FOR UPDATE;\n92:   SELECT e.axis_revision, e.attribute_definition_ids INTO latest_revision, latest_ids\n93:   FROM catalog.product_variant_axis_events e\n94:   WHERE e.tenant_id = target_tenant AND e.product_id = target_product\n95:   ORDER BY e.axis_revision DESC LIMIT 1;\n96:   SELECT coalesce(array_agg(a.attribute_definition_id ORDER BY a.ordinal), ARRAY[]::uuid[]),\n97:     coalesce(bool_and(a.axis_revision = latest_revision), true)\n98:     INTO current_ids, revisions_match\n99:   FROM catalog.product_variant_axes a\n100:   WHERE a.tenant_id = target_tenant AND a.product_id = target_product;\n101:   IF latest_revision IS NULL THEN\n102:     IF cardinality(current_ids) <> 0 THEN\n103:       RAISE EXCEPTION 'Catalog Variant Axes lack a revision event' USING ERRCODE = '23514';\n104:     END IF;\n105:   ELSIF current_ids IS DISTINCT FROM latest_ids OR NOT revisions_match THEN\n106:     RAISE EXCEPTION 'Catalog Variant Axes differ from latest revision event' USING ERRCODE = '23514';\n107:   END IF;\n108:   IF EXISTS (\n109:     SELECT 1 FROM catalog.product_variants v\n110:     WHERE v.tenant_id = target_tenant AND v.product_id = target_product\n111:       AND v.lifecycle_state = 'ACTIVE'\n112:       AND v.combination_axis_revision IS DISTINCT FROM latest_revision\n113:   ) THEN\n114:     RAISE EXCEPTION 'Catalog ACTIVE Variant uses stale Axis revision' USING ERRCODE = '23514';\n115:   END IF;\n116:   RETURN NULL;\n117: END;\n118: $$;\n119: --> statement-breakpoint\n120: CREATE CONSTRAINT TRIGGER \"catalog_product_variants_axis_current\"\n121: AFTER INSERT OR UPDATE ON \"catalog\".\"product_variants\"\n122: DEFERRABLE INITIALLY DEFERRED\n123: FOR EACH ROW EXECUTE FUNCTION \"catalog\".\"enforce_variant_axis_current\"();\n124: --> statement-breakpoint\n125: CREATE CONSTRAINT TRIGGER \"catalog_product_variant_axes_current\"\n126: AFTER INSERT OR UPDATE OR DELETE ON \"catalog\".\"product_variant_axes\"\n127: DEFERRABLE INITIALLY DEFERRED\n128: FOR EACH ROW EXECUTE FUNCTION \"catalog\".\"enforce_variant_axis_current\"();\n129: --> statement-breakpoint\n130: CREATE CONSTRAINT TRIGGER \"catalog_product_variant_axis_events_current\"\n131: AFTER INSERT ON \"catalog\".\"product_variant_axis_events\"\n132: DEFERRABLE INITIALLY DEFERRED\n133: FOR EACH ROW EXECUTE FUNCTION \"catalog\".\"enforce_variant_axis_current\"();\n134: --> statement-breakpoint"
+    },
+    {
+      "kind": "code",
+      "path": "app/verticals/catalog/tests/unit/variant-persistence.test.ts",
+      "symbol": "retire unit test (read-only)",
+      "lines": [
+        531,
+        585
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/tests/unit/variant-persistence.test.ts#L531-L585",
+      "excerpt": "531:   it.effect('retires the targeted Variant and appends its lifecycle revision', () =>\n532:     Effect.gen(function* retireVariant() {\n533:       const revisions: unknown[] = [];\n534:       const transaction = {\n535:         insert: (table: typeof productVariantRevisions) => {\n536:           expect(table).toBe(productVariantRevisions);\n537:           return {\n538:             values: (value: typeof productVariantRevisions.$inferInsert) => {\n539:               revisions.push(value);\n540:               return Effect.succeed([]);\n541:             },\n542:           };\n543:         },\n544:         select: () => ({\n545:           from: (table: typeof productVariants) => {\n546:             expect(table).toBe(productVariants);\n547:             return lockedRow({\n548:               ...row,\n549:               combinationAxisRevision: 3,\n550:               combinationKey: 'a'.repeat(64),\n551:               lifecycleState: 'ACTIVE',\n552:             });\n553:           },\n554:         }),\n555:         update: (table: typeof productVariants) => {\n556:           expect(table).toBe(productVariants);\n557:           return {\n558:             set: (values: Partial<typeof productVariants.$inferInsert>) => returnedRow({ ...row, ...values }),\n559:           };\n560:         },\n561:       };\n562:       // @ts-expect-error Only the exercised Drizzle query chains are mocked.\n563:       const service = variantPersistenceForScope(transaction, scope);\n564:       const outcome = yield* service.retire({ ...evidence, expectedRevision: 1, variantRef });\n565:       expect(\n566:         Match.value(outcome).pipe(\n567:           Match.tag('retired', () => true),\n568:           Match.orElse(() => false),\n569:         ),\n570:       ).toBe(true);\n571:       expect(revisions).toEqual([\n572:         expect.objectContaining({\n573:           changeKind: 'LIFECYCLE',\n574:           combinationAxisRevision: null,\n575:           combinationKey: null,\n576:           lifecycleState: 'RETIRED',\n577:           productId,\n578:           revision: 2,\n579:           variantId,\n580:         }),\n581:       ]);\n582:     }),\n583:   );\n584: \n585:   it.effect('rejects cross-tenant draft creation before querying or writing', () =>"
+    }
+  ],
+  "migration_search": [
+    {
+      "file": "app/verticals/catalog/drizzle/20260918185931_flawless_tarantula/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260918092820_whole_zaladane/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260918064050_product-attribute-applicability-hardening/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260918063857_free_thaddeus_ross/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260918061735_configuration_continuity_decisions/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260918050031_lethal_black_tom/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917102416_lonely_flatman/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917100244_past_living_lightning/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917095153_tranquil_leper_queen/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917094545_messy_young_avengers/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917094213_workable_smasher/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917092846_lean_bishop/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917091943_elite_tomas/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917090644_past_angel/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917085737_remarkable_praxagora/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917085109_rapid_triton/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917084408_quick_the_call/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917083453_fat_selene/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917082725_productive_toro/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917082054_faithful_sprite/migration.sql",
+      "has_trigger": false,
+      "has_sets": true
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917081934_mighty_puma/migration.sql",
+      "has_trigger": false,
+      "has_sets": true
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917081831_fixed_wrecking_crew/migration.sql",
+      "has_trigger": true,
+      "has_sets": true
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917075837_tearful_living_mummy/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917075601_marvelous_vanisher/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917074455_outstanding_landau/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260917072824_brown_pestilence/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    },
+    {
+      "file": "app/verticals/catalog/drizzle/20260916135000_enforce-catalog-history/migration.sql",
+      "has_trigger": true,
+      "has_sets": false
+    }
+  ],
+  "git_history": "9390119bf1e43040dda4b7ad6a336a1e4847b9ea fix(catalog): exact-Variant readiness and capped attestation expiry (#398 F3, F5 partial) (#992)\ncf4036a5ca507911630888bfdbe757c3eb111b3d fix(catalog): remediate #398 headless audit findings (#985)\n215693d22187a745da3f3cb25f91c59714124354 chore(lint): delete repeated false-positive lint suppressions\n84a556acda5ab29d76efe123d31033f40008d8de fix(quality): model catalog public consumers\n145dc677247dc77227fe22752a4572b749202191 fix(catalog): expose Action persistence inputs\n411a6ddaabe1073b9e19a6f2f954979d6d43567d fix(catalog): recover classified creation results\n",
+  "pr992_ancestor": true
+}

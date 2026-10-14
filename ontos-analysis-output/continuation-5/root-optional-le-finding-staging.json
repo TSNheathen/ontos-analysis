@@ -1,0 +1,334 @@
+{
+  "candidate_id": "ROOT-C5-OPTIONAL-LE-01",
+  "title": "Tenant-scoped Party Read bez Legal Entity končí na module.access jako unavailable",
+  "status": "root candidate reviewed; pending admission QA",
+  "type": "implementovaný scope–authorization kontrakt",
+  "domains": [
+    "Core governed Read",
+    "Party Registry",
+    "Shell API-key gateway"
+  ],
+  "issues": [
+    179,
+    173,
+    369,
+    353
+  ],
+  "scope": "Supported noLE APIkey issuance→Party detail optionalLE/Tenant authority→Core entrypoint module permission→HTTP; 14 optional Party Read registrations scanned, detailed exemplar only.",
+  "flow": "Trusted assertion(noLE)→optional OperationalScope→Tenant permission allowed→module.access unavailable→ReadPermissionUnavailable→public unavailable",
+  "history": "PinnedSHA only. AcceptedADR18/current PartyRegistry scope matrix and DATA_ACCESS inspected. Current module access backend LE-scoped is counterevidence. Fresh scoped issue/comments and PRs saved; scopes not generalized. Independent final saved root-optional-legal-entity-independent.json confirms specific optional norm in DATA_ACCESS17–22/PartyRegistry65–79, native receiverproduction path, declared503 and scoped counterevidence. Rootnorm verified exactADR18/Party matrix and module gate; full auditnotclosed.",
+  "conflicting_assertions": [
+    "Party Read is optionalLE and tenant-authorized; Optional OperationScope accepts noLE.",
+    "Tenant entrypoint module.access target requiresLE even when operation scope optional."
+  ],
+  "evidence": [
+    {
+      "path": "app/verticals/party-registry/src/api/party-detail.read.ts",
+      "lines": [
+        103,
+        147
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const partyDetailEntrypoint = defineTenantModuleEntrypoint({\n  authorization: { kind: 'context_permission', permission: 'module.access' },\n  access: 'read',\n  entrypointKey: 'party.registry.api.party-detail',\n  moduleKey: 'party.registry',\n  role: 'api',\n});\n\nexport const partyDetailPermissionTarget = (input: PartyDetailRequest) => ({\n  kind: 'tenant' as const,\n  permission: input.includeFactHistory === true ? ('review_party_identity' as const) : ('read_party_identity' as const),\n});\n\nexport const partyDetailRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: partyDetailEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.api.party-detail.evidence.v1',\n    },\n    inputSchema: PartyDetailRequestSchema,\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    permissionTarget: 'tenant',\n    policies: [],\n    readKey: 'party.registry.api.party-detail',\n    resultSchema: PartyDetailResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<Services>) =>\n    readPartyDetailFromServices(\n      input.partyRef,\n      context.scope.tenantId,\n      context.services,\n      input.includeFactHistory,\n    ).pipe(Effect.map((result) => ({ evidence: { resultCount: 1 }, result }))),\n  (transaction, scope) =>\n    Effect.succeed({\n      facts: (partyId: string, includeFactHistory: boolean) =>\n        findPartyDetailAssertions(transaction, scope.tenantId, partyId, includeFactHistory),\n      find: (partyId: string) => findPartyRecord(transaction, scope.tenantId, partyId),\n      resolve: (partyId: string) => resolvePartyAlias(transaction, scope.tenantId, partyId),\n    }),\n  partyDetailPermissionTarget,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-detail.read.ts#L103-L147"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        658,
+        708
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const checkAtomicPermissionTarget = <AccessValue extends (typeof ContextAccess)['Service']>(\n  contextAccess: AccessValue,\n  scope: OperationalScope,\n  target: AtomicResolvedReadPermissionTarget,\n  allowMissingLegalEntity: boolean,\n): Effect.Effect<PermissionDecision> => {\n  if (target.kind === 'assortment_permission') {\n    return checkAssortmentPermissionTarget(contextAccess, scope, target);\n  }\n  if (target.kind === 'business_permission') {\n    return checkBusinessPermissionTarget(contextAccess, scope, target);\n  }\n  if (target.kind === 'tenant') {\n    return contextAccess\n      .tenants({\n        permission: target.permission,\n        principalId: scope.principalId,\n        tenantIds: [scope.tenantId],\n      })\n      .pipe(Effect.map((decisions) => decisionFor(decisions, scope.tenantId)));\n  }\n  if (scope.legalEntityId === undefined && !(target.kind === 'legal_entity' && target.legalEntityId !== undefined)) {\n    return Effect.succeed(allowMissingLegalEntity ? 'allowed' : 'unavailable');\n  }\n  const legalEntityId =\n    target.kind === 'legal_entity' ? (target.legalEntityId ?? scope.legalEntityId ?? '') : (scope.legalEntityId ?? '');\n  if (target.kind === 'legal_entity') {\n    const decision =\n      target.permission === undefined\n        ? contextAccess.legalEntities({\n            legalEntityIds: [legalEntityId],\n            principalId: scope.principalId,\n            tenantId: scope.tenantId,\n          })\n        : contextAccess.legalEntities({\n            legalEntityIds: [legalEntityId],\n            permission: target.permission,\n            principalId: scope.principalId,\n            tenantId: scope.tenantId,\n          });\n    return decision.pipe(Effect.map((decisions) => decisionFor(decisions, legalEntityId)));\n  }\n  if (target.kind === 'module') {\n    return contextAccess\n      .modules({\n        legalEntityId,\n        moduleIds: [target.moduleId],\n        principalId: scope.principalId,\n        tenantId: scope.tenantId,\n      })\n      .pipe(Effect.map((decisions) => decisionFor(decisions, target.moduleId)));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L658-L708"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        748,
+        803
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  entrypoint: ReadRegistration<\n    Schema.ConstraintDecoder<unknown>,\n    Schema.ConstraintDecoder<unknown>,\n    string,\n    unknown,\n    unknown\n  >['descriptor']['entrypoint'],\n  permissionTarget: AtomicResolvedReadPermissionTarget,\n  primaryDecision: PermissionDecision,\n): Effect.Effect<PermissionDecision> => {\n  const { authorization } = entrypoint;\n  if (authorization.kind !== 'context_permission') {\n    return Effect.succeed('allowed');\n  }\n  if (\n    (authorization.permission === 'module.access' &&\n      permissionTarget.kind === 'module' &&\n      permissionTarget.moduleId === entrypoint.moduleKey) ||\n    (permissionTarget.kind === 'business_permission' &&\n      permissionTarget.businessPermission.permission === authorization.permission) ||\n    (permissionTarget.kind === 'assortment_permission' &&\n      permissionTarget.assortmentPermission.permission === authorization.permission)\n  ) {\n    return Effect.succeed(primaryDecision);\n  }\n  if (authorization.permission === 'module.access') {\n    return checkAtomicPermissionTarget(\n      contextAccess,\n      scope,\n      { kind: 'module', moduleId: entrypoint.moduleKey },\n      entrypoint.scope === 'system',\n    );\n  }\n  if (contextAccess.contextPermissions === undefined) {\n    return Effect.succeed('unavailable');\n  }\n  const target = {\n    moduleId: entrypoint.moduleKey,\n    permission: authorization.permission,\n  };\n  const request =\n    scope.legalEntityId === undefined\n      ? {\n          principalId: scope.principalId,\n          targets: [target],\n          tenantId: scope.tenantId,\n        }\n      : {\n          legalEntityId: scope.legalEntityId,\n          principalId: scope.principalId,\n          targets: [target],\n          tenantId: scope.tenantId,\n        };\n  return contextAccess\n    .contextPermissions(request)\n    .pipe(Effect.map((decisions) => decisionFor(decisions, toContextPermissionAccessKey(target))));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L748-L803"
+    },
+    {
+      "path": "app/apps/shell-super-app/api/index.ts",
+      "lines": [
+        1673,
+        1726
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    .handle('issueApiKeyGatewayContext', ({ headers, payload, request }) =>\n      Effect.gen(function* issueApiKeyGatewayContextHandler() {\n        yield* requireGatewayRelease(payload.compositionRevision);\n        const keys = yield* ApiKeyService;\n        const resolver = yield* PrincipalResolver;\n        const { 'x-api-key': rawKey } = headers;\n        if (rawKey === undefined || rawKey.trim().length === 0) {\n          return yield* failApiKeyGatewayProblem(gatewayAuthenticationRequiredProblem());\n        }\n        const verified = yield* keys\n          .verify(rawKey)\n          .pipe(Effect.catch((error) => failApiKeyGatewayProblem(apiKeyProviderGatewayProblem(error))));\n        const identity = yield* resolver\n          .resolveBetterAuthApiKey(verified.providerKeyId)\n          .pipe(Effect.catch((error) => pipe(error, principalResolutionGatewayProblem, failApiKeyGatewayProblem)));\n        let legalEntityId: string | undefined;\n        if (payload.legalEntityId !== undefined) {\n          const selected = yield* validateAuthorizedLegalEntity({\n            legalEntityId: payload.legalEntityId,\n            principalId: identity.principalId,\n            tenantId: identity.tenantId,\n          }).pipe(\n            Effect.catch((error) =>\n              failApiKeyGatewayProblem(\n                Predicate.isTagged(error, 'LegalEntitySelectionUnavailableError')\n                  ? gatewayAuthorizationUnavailableProblem()\n                  : gatewayForbiddenProblem(),\n              ),\n            ),\n          );\n          ({ legalEntityId } = selected);\n        }\n        const principal = withOptionalProperty(\n          {\n            authBindingId: identity.authBindingId,\n            authContextRef: `better-auth-api-key:${verified.providerKeyId}`,\n            authenticationNamespaceId: STAFF_AUTHENTICATION_NAMESPACE_ID,\n            authMethod: 'api_key' as const,\n            principalId: identity.principalId,\n            tenantId: identity.tenantId,\n          },\n          legalEntityId !== undefined,\n          'legalEntityId',\n          legalEntityId,\n          {},\n        );\n        return yield* issueGatewayContextAssertion({\n          audience: payload.audience,\n          compositionRevision: payload.compositionRevision,\n          principal,\n        }).pipe(\n          Effect.tapError((error) => logGatewayIssuerFailure('api_key', request, error)),\n          Effect.catch((error) => pipe(error, gatewayIssuerProblem, failGatewayProblem)),\n        );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/index.ts#L1673-L1726"
+    },
+    {
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "lines": [
+        61,
+        79
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "## Action and Read scope\n\nAll state changes use declared Actions and require idempotency unless the general Action rules explicitly justify otherwise.\n\n| Capability                            | Legal Entity scope | Permission target            | Required authority                  |\n| ------------------------------------- | ------------------ | ---------------------------- | ----------------------------------- |\n| Party create/update/archive/unarchive | optional           | Tenant                       | manage Party identity               |\n| Official Identifier add/end/correct   | optional           | Tenant                       | manage Party identity               |\n| Contact Point add/end/correct         | optional           | Tenant                       | manage Party identity/contact data  |\n| Party Relationship create/end/correct | optional           | Tenant                       | manage Party relationships          |\n| Party Matching review                 | optional           | Tenant                       | review Party identity               |\n| Party Merge                           | optional           | Tenant                       | merge Party identity                |\n| Party Read/Search                     | optional           | Tenant                       | read Party identity/contact data    |\n| Counterparty create/read/search       | required           | Legal Entity or Counterparty | read/manage that commercial context |\n| Counterparty Role add/end             | required           | Counterparty                 | manage that commercial context      |\n\n`legalEntityScope: optional` means trusted session context may contain a selected Legal Entity. It does not scope the Party fact or grant authority. The Action payload never supplies or overrides trusted Tenant or Legal Entity context.\n\nA caller authorized only for one Legal Entity does not receive tenant-wide Party Search. It reaches a Party through an authorized Counterparty Read and receives the explicitly declared minimum Party projection required by that contract. Adding a field to that projection is an authorization and privacy change, not a serializer convenience.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L61-L79"
+    },
+    {
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "lines": [
+        15,
+        30
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "authorization target but can never promote that target into trusted Storefront scope.\n\nEvery descriptor declares both dimensions explicitly:\n\n- entrypoint scope `tenant` or `system` controls tenant module-state gating;\n- legal-entity scope `required`, `optional`, or `forbidden` controls whether a selected legal entity must be present, is validated when present, or must be absent.\n\nTenant scope does not imply legal-entity scope. Omitted, malformed, stale, inactive, cross-tenant, denied, conditional, or indeterminate context fails closed before module state, permission, Policy, owner service factory, or private handler resolution. Definite authentication/context failures are typed separately from retryable database or authorization unavailability.\n\nCore rechecks the active tenant and principal, verifies an optional auth binding is active and belongs to that tenant/principal, verifies an optional legal entity is active and belongs to the tenant, and checks the principal's legal-entity access. System/background operations must use an explicit system entrypoint and `forbidden` legal-entity scope unless their approved descriptor and runtime contract state otherwise; they are not reachable through business handler capabilities.\n\nMode-specific trusted context is closed and revalidated: sessions require an active user binding and `better-auth-session:` reference; API keys require the single active key binding and `better-auth-api-key:` reference; support impersonation uses the target as effective principal and binding while retaining the active original administrator plus continuing tenant `impersonate` permission; system work requires a branded registration and `job:{job}:run:{run}` reference with no binding, impersonator, or legal entity. Raw credentials and provider ownership never enter the scope, read evidence, gateway claims, or Core tables.\n\nIdentity list endpoints are governed Core reads. Shell may join their authorized binding IDs to Auth-owned non-secret metadata, including terminal revoked bindings for administration, but strips the stable provider key ID before encoding a response. The one-key-one-binding database invariant prevents an API key from selecting another tenant or principal.\n\nIdentity operations are tenant-level and use `legalEntityScope = optional`; resolving their trusted session context does not require an unrelated legal-entity selection. When a legal entity is present it remains subject to normal Core revalidation. API-key list responses derive provider cleanup debt from Core binding status versus Auth enabled state rather than hiding a partially completed transition.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md#L15-L30"
+    },
+    {
+      "path": "app/packages/core-runtime/src/operations/context.ts",
+      "lines": [
+        171,
+        193
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  legalEntityScope: LegalEntityScope,\n  principal: TrustedPrincipalContext,\n): OperationContextError | undefined => {\n  if (request.correlationId.length === 0) {\n    return new OperationContextInvalid({\n      code: 'operation_context_invalid',\n      reason: 'The operation context is incomplete',\n    });\n  }\n  if (legalEntityScope === 'required' && principal.legalEntityId === undefined) {\n    return new OperationContextDenied({\n      code: 'operation_context_denied',\n      reason: 'An active legal entity is required for this operation',\n    });\n  }\n  if (legalEntityScope === 'forbidden' && principal.legalEntityId !== undefined) {\n    return new OperationContextInvalid({\n      code: 'operation_context_invalid',\n      reason: 'This operation does not accept legal-entity context',\n    });\n  }\n  if (principal.authMethod === 'system' && !isTrustedSystemPrincipalContext(principal)) {\n    return new OperationAuthenticationRequired({",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L171-L193"
+    },
+    {
+      "path": "app/packages/core-runtime/src/operations/context.ts",
+      "lines": [
+        314,
+        344
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  },\n);\n\nconst validateLegalEntity = Effect.fn('OperationalScopeResolver.validateLegalEntity')(\n  function* validateLegalEntityEffect(\n    contextAccess: LegalEntityScopeAccess,\n    principal: TrustedPrincipalContext,\n    persisted: PersistedScopeRecord,\n  ) {\n    if (principal.legalEntityId === undefined) {\n      return yield* Effect.void;\n    }\n    if (persisted.legalEntityStatus !== 'active' || persisted.legalEntityTenantId !== principal.tenantId) {\n      return yield* new OperationContextDenied({\n        code: 'operation_context_denied',\n        reason: 'The selected legal entity is unavailable in this tenant',\n      });\n    }\n\n    const [decision] = yield* contextAccess.legalEntities({\n      legalEntityIds: [principal.legalEntityId],\n      principalId: principal.principalId,\n      tenantId: principal.tenantId,\n    });\n    if (decision?.decision === 'denied') {\n      return yield* new OperationContextDenied({\n        code: 'operation_context_denied',\n        reason: 'The principal cannot access the selected legal entity',\n      });\n    }\n    if (decision?.decision !== 'allowed') {",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L314-L344"
+    },
+    {
+      "path": "app/verticals/party-registry/api/auth/action-principal.ts",
+      "lines": [
+        14,
+        51
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const ACTION_GATEWAY_AUDIENCE = 'party-registry' as const;\n/**\n * What this runtime needs to accept a Shell-issued assertion for its audience: the gateway\n * verification material, and the staff namespace registration Core revalidates the asserted\n * principal's binding against (without it every governed route answers\n * `operation_context_unavailable`).\n */\nexport const ActionPrincipalVerifierLive: Layer.Layer<\n  Layer.Success<\n    | typeof GatewayPrincipalVerifierLive\n    | typeof ActiveApplicationCompositionConfigLive\n    | ReturnType<typeof staffAuthenticationNamespaceRegistryLayer>\n  >,\n  Layer.Error<\n    | typeof GatewayPrincipalVerifierLive\n    | typeof ActiveApplicationCompositionConfigLive\n    | ReturnType<typeof staffAuthenticationNamespaceRegistryLayer>\n  >,\n  Layer.Services<\n    | typeof GatewayPrincipalVerifierLive\n    | typeof ActiveApplicationCompositionConfigLive\n    | ReturnType<typeof staffAuthenticationNamespaceRegistryLayer>\n  >\n> = Layer.mergeAll(\n  GatewayPrincipalVerifierLive,\n  ActiveApplicationCompositionConfigLive,\n  staffAuthenticationNamespaceRegistryLayer([ACTION_GATEWAY_AUDIENCE]),\n);\n\nconst principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n\nconst verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n  GatewayAssertionRedemptionService.pipe(\n    Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n  );\n\n/** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\nexport const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/auth/action-principal.ts#L14-L51"
+    },
+    {
+      "path": "app/verticals/party-registry/api/index.ts",
+      "lines": [
+        75,
+        89
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const gatewayAssertionRedemptionLive = GatewayAssertionRedemptionLive.pipe(\n  Layer.provide(GatewayAssertionRedemptionDatabaseLive),\n  Layer.provide(DatabaseConfigLive),\n);\nconst runtimeObservabilityLive = Layer.mergeAll(\n  Logger.layer([Logger.defaultLogger, Logger.tracerLogger]),\n  Layer.succeed(Tracer.Tracer, Tracer.make({ span: (options) => new Tracer.NativeSpan(options) })),\n  Layer.succeed(References.MinimumLogLevel, 'Info'),\n);\n\nconst productionReadRuntimeLive = partyRegistryReadRuntimeLive.pipe(Layer.provide(DatabaseConfigLive));\nconst productionSearchProjectionGatewayLive = partyRegistrySearchProjectionGatewayLive.pipe(\n  Layer.provide(DatabaseConfigLive),\n);\nconst productionActionRuntimeLive = partyRegistryActionRuntimeLive.pipe(Layer.provide(DatabaseConfigLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/index.ts#L75-L89"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        1274,
+        1286
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "      const entrypointPermissionDecision = yield* checkEntrypointContextPermission(\n        contextAccess,\n        scope,\n        input.registration.descriptor.entrypoint,\n        canonicalPermissionTarget(permissionTarget),\n        permissionDecision,\n      );\n      const authorizationDecisions = [\n        permissionDecision,\n        resourcePermissionDecision,\n        ...conditionalAdditionalDecisions,\n        entrypointPermissionDecision,\n      ];",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1274-L1286"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        1308,
+        1344
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "              ...permissionTargetMetadata,\n            },\n          ),\n        );\n        return yield* new ReadPermissionDenied({\n          code: 'read_permission_denied',\n          reason: 'The principal is not permitted to perform this read',\n        });\n      }\n      if (authorizationDecisions.some((decision) => decision !== 'allowed')) {\n        return yield* new ReadPermissionUnavailable({\n          code: 'read_permission_unavailable',\n          reason: 'Read authorization is temporarily unavailable',\n        });\n      }\n\n      const policies = getReadPolicyImplementations(input.registration);\n      yield* Effect.forEach(\n        input.registration.descriptor.policies.entries(),\n        ([index, policyDescriptor]): Effect.Effect<void, ReadCoreError> => {\n          const policy = policies[index];\n          if (policy === undefined) {\n            return Effect.fail(\n              new ReadPolicyEvaluationError({\n                code: 'read_policy_evaluation_failed',\n                reason: 'A required read Policy is unavailable',\n              }),\n            );\n          }\n          const { descriptor } = input.registration;\n          return policy\n            .evaluate({\n              action: {\n                actionKey: descriptor.readKey,\n                owningModuleKey: descriptor.owningModuleKey,\n                schemaVersion: descriptor.schemaVersion,\n              },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1308-L1344"
+    },
+    {
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "lines": [
+        61,
+        79
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "## Action and Read scope\n\nAll state changes use declared Actions and require idempotency unless the general Action rules explicitly justify otherwise.\n\n| Capability                            | Legal Entity scope | Permission target            | Required authority                  |\n| ------------------------------------- | ------------------ | ---------------------------- | ----------------------------------- |\n| Party create/update/archive/unarchive | optional           | Tenant                       | manage Party identity               |\n| Official Identifier add/end/correct   | optional           | Tenant                       | manage Party identity               |\n| Contact Point add/end/correct         | optional           | Tenant                       | manage Party identity/contact data  |\n| Party Relationship create/end/correct | optional           | Tenant                       | manage Party relationships          |\n| Party Matching review                 | optional           | Tenant                       | review Party identity               |\n| Party Merge                           | optional           | Tenant                       | merge Party identity                |\n| Party Read/Search                     | optional           | Tenant                       | read Party identity/contact data    |\n| Counterparty create/read/search       | required           | Legal Entity or Counterparty | read/manage that commercial context |\n| Counterparty Role add/end             | required           | Counterparty                 | manage that commercial context      |\n\n`legalEntityScope: optional` means trusted session context may contain a selected Legal Entity. It does not scope the Party fact or grant authority. The Action payload never supplies or overrides trusted Tenant or Legal Entity context.\n\nA caller authorized only for one Legal Entity does not receive tenant-wide Party Search. It reaches a Party through an authorized Counterparty Read and receives the explicitly declared minimum Party projection required by that contract. Adding a field to that projection is an authorization and privacy change, not a serializer convenience.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L61-L79"
+    },
+    {
+      "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+      "lines": [
+        49,
+        61
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "### Party and Counterparty authorization are different\n\nParty identity is tenant-scoped. Party create, update, archive, correction, matching review, and\nmerge Actions declare `legalEntityScope: optional` and target a Tenant permission. Their public\ncontracts never accept a caller-supplied trusted Tenant or Legal Entity identity.\n\nCounterparty and Counterparty Role Actions declare `legalEntityScope: required` and target the\nselected Legal Entity or the Counterparty Resource as required by the operation.\n\nA Principal with access to one Legal Entity does not automatically gain tenant-wide Party search or\nunrestricted Party Contact Point access. Tenant-wide Party Read/Search requires an explicit Tenant\npermission. A Legal-Entity-scoped flow reaches a Party through an authorized Counterparty contract\nand receives only the Party fields declared by that contract. Party Registry does not create a",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L49-L61"
+    },
+    {
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "lines": [
+        15,
+        30
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "authorization target but can never promote that target into trusted Storefront scope.\n\nEvery descriptor declares both dimensions explicitly:\n\n- entrypoint scope `tenant` or `system` controls tenant module-state gating;\n- legal-entity scope `required`, `optional`, or `forbidden` controls whether a selected legal entity must be present, is validated when present, or must be absent.\n\nTenant scope does not imply legal-entity scope. Omitted, malformed, stale, inactive, cross-tenant, denied, conditional, or indeterminate context fails closed before module state, permission, Policy, owner service factory, or private handler resolution. Definite authentication/context failures are typed separately from retryable database or authorization unavailability.\n\nCore rechecks the active tenant and principal, verifies an optional auth binding is active and belongs to that tenant/principal, verifies an optional legal entity is active and belongs to the tenant, and checks the principal's legal-entity access. System/background operations must use an explicit system entrypoint and `forbidden` legal-entity scope unless their approved descriptor and runtime contract state otherwise; they are not reachable through business handler capabilities.\n\nMode-specific trusted context is closed and revalidated: sessions require an active user binding and `better-auth-session:` reference; API keys require the single active key binding and `better-auth-api-key:` reference; support impersonation uses the target as effective principal and binding while retaining the active original administrator plus continuing tenant `impersonate` permission; system work requires a branded registration and `job:{job}:run:{run}` reference with no binding, impersonator, or legal entity. Raw credentials and provider ownership never enter the scope, read evidence, gateway claims, or Core tables.\n\nIdentity list endpoints are governed Core reads. Shell may join their authorized binding IDs to Auth-owned non-secret metadata, including terminal revoked bindings for administration, but strips the stable provider key ID before encoding a response. The one-key-one-binding database invariant prevents an API key from selecting another tenant or principal.\n\nIdentity operations are tenant-level and use `legalEntityScope = optional`; resolving their trusted session context does not require an unrelated legal-entity selection. When a legal entity is present it remains subject to normal Core revalidation. API-key list responses derive provider cleanup debt from Core binding status versus Auth enabled state rather than hiding a partially completed transition.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md#L15-L30"
+    },
+    {
+      "path": "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "lines": [
+        1,
+        18
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# Module Entrypoints and Tenant State\n\nEntrypoint `tenant`/`system` scope is independent from the descriptor's required/optional/forbidden legal-entity scope. Both must be explicit. Missing, malformed, denied, or indeterminate operation context fails closed before private implementation resolution as defined by [Governed Data Access and Operation Scope](./DATA_ACCESS.md).\n\nThis document defines the Core-owned invariant for loading or dispatching OntOS Business Module entrypoints. It applies to Actions, pages, public components, module APIs, search providers, reports, and Outbox Workers. The gate is separate from authentication, SpiceDB authorization, and business Policy; passing module state never grants another kind of access.\n\n## Structured entrypoints\n\nEvery entrypoint is an immutable Effect Schema-backed value containing a stable entrypoint key, owning module key, role, access class, and explicit scope.\n\n| Role                                 | Permitted access                                             |\n| ------------------------------------ | ------------------------------------------------------------ |\n| `action`                             | `write`                                                      |\n| `worker`                             | `background`                                                 |\n| `page`, `public_component`, `search` | `read` or an explicit `historical_read`                      |\n| `api`, `report`                      | an explicitly selected `read`, `historical_read`, or `write` |\n\nTenant entrypoints are created only with the tenant constructor. Core capabilities use the system constructor explicitly; a `core.*` prefix does not imply a bypass. A system entrypoint bypasses tenant module-state acquisition only and still passes every applicable authentication, permission, Policy, transaction, and evidence control.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MODULE_ENTRYPOINTS.md#L1-L18"
+    },
+    {
+      "path": "app/verticals/party-registry/api/party-detail-read-server.ts",
+      "lines": [
+        20,
+        39
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const problems = makeGovernedReadProblems({\n  authentication: PartyDetailAuthenticationProblemSchema,\n  forbidden: PartyDetailForbiddenProblemSchema,\n  internal: PartyDetailInternalProblemSchema,\n  invalid: PartyDetailInvalidProblemSchema,\n  notFound: PartyDetailNotFoundProblemSchema,\n  policyConflict: PartyDetailPolicyConflictProblemSchema,\n  policyIneligible: PartyDetailPolicyProblemSchema,\n  unavailable: PartyDetailUnavailableProblemSchema,\n});\n\nexport const partyDetailReadApiLive = HttpApiBuilder.group(partyRegistryApi, 'partyDetail', (handlers) =>\n  handlers.handle(\n    'execute',\n    makeGovernedReadHttpHandler({\n      authenticatePrincipal: authenticateOperationPrincipal,\n      problems,\n      registration: partyDetailRead,\n    }),\n  ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-detail-read-server.ts#L20-L39"
+    },
+    {
+      "path": "app/packages/core-runtime/src/http/governed-read.ts",
+      "lines": [
+        157,
+        172
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "      ModuleStateCheckUnavailableError: problems.unavailable,\n      ModuleStateDeniedError: problems.forbidden,\n      OperationAuthenticationRequired: problems.authentication,\n      OperationContextDenied: problems.forbidden,\n      OperationContextInvalid: problems.forbidden,\n      OperationContextUnavailable: problems.unavailable,\n      ReadEvidencePersistenceError: problems.unavailable,\n      ReadEvidenceValidationError: problems.internal,\n      ReadHandlerExecutionError: problems.internal,\n      ReadHandlerNotFound: problems.notFound,\n      ReadHandlerUnavailable: problems.unavailable,\n      ReadInputValidationError: problems.invalid,\n      ReadPermissionDenied: problems.forbidden,\n      ReadPermissionUnavailable: problems.unavailable,\n      ReadPolicyDenied: readPolicyDenied,\n      ReadPolicyEvaluationError: problems.unavailable,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/governed-read.ts#L157-L172"
+    },
+    {
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        393,
+        398
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  readonly modules: (input: {\n    readonly legalEntityId: string;\n    readonly moduleIds: readonly string[];\n    readonly principalId: string;\n    readonly tenantId: string;\n  }) => Effect.Effect<readonly ContextAccessResult[]>;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L393-L398"
+    },
+    {
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        456,
+        460
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const toLegalEntityAccessObjectId = (tenantId: string, legalEntityId: string): string | undefined =>\n  encodeObjectId([tenantId, legalEntityId]);\n\nexport const toModuleAccessObjectId = (tenantId: string, legalEntityId: string, moduleId: string): string | undefined =>\n  encodeObjectId([tenantId, legalEntityId, moduleId]);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L456-L460"
+    }
+  ],
+  "expected_behavior": "If current tenant-wide Party optionalLE norm covers supported APIkey execution, legitimate Tenant authority must not require unrelatedLE to reach read; no claim permission checks can be bypassed.",
+  "scenario": [
+    "Configured active APIkey/authbinding/Principal/Tenant + currentaudience/release allow valid assertion issued withoutLE.",
+    "Party detail validsameTenantref+correlation; optional OperationScope accepts noLE; Tenantread_party_identity granted.",
+    "Entrypoint module.access noLE target check returnsunavailable beforebackend/handler.",
+    "Public adapter mapsReadPermissionUnavailable to declaredunavailable."
+  ],
+  "actual_behavior": {
+    "static": "Mechanism direct; noLE issuer and nativeParty DBredeemer/staffnamespace wiring exist.",
+    "runtime": "Unexecuted conditional public unavailable; exactscopepermission/composition prerequisites assumed."
+  },
+  "verification_type": "Statická, 0 producttests/PoC/live calls; independentpending",
+  "impact": "Bounded tenant-only read liveness; no disclosure, mutation, universaloutage or AcceptedOrder claim.",
+  "interstage_importance": "Foundational tenantidentity read consumed across domains must keep Tenant versusLEcommercial context separate.",
+  "severity": "střední",
+  "severity_rationale": "Qualified validnoLEpath unavailable, selectedLE alternatives may work; no observedincident.",
+  "confidence": {
+    "mechanism": "vysoká statická",
+    "normative": "střední až vysoká — explicit current optional scope matrix, ne Tenantpermission alone",
+    "runtime": "podmíněná predikce, neověřeno"
+  },
+  "remediation": "Scoped PR1009staffnamespace/482principalboundary/495adapter/865Partyrepair/1074composition not presumed noLEfix.",
+  "counterevidence": [
+    "Moduleaccess interface/SpiceDBobjectidentity explicitlyLEscoped; could be intentionalprerequisite.",
+    "BrowserShell ordinarilyrequiresLE; noLEAPIkey producer is distinct.",
+    "Unavailable deployment/permissions may prevent earlierprogress; no universalreachability claim.",
+    "Privateownerread unitfixture lacks Core entrypointauthorization."
+  ],
+  "limitations": [
+    "Independent norm interpretation and rootQA pending; no stableID assigned.",
+    "Configured legitauth/composition/Tenantgrant prerequisite, DB/provider runtime unverified.",
+    "Not allPartyreadmatrix."
+  ],
+  "source_records": [
+    {
+      "path": "continuation-5/root-optional-le-sources/issue-173.json",
+      "sha256": "fa2b08cd0bd1fcdc4991ce7ac59f8af7d85bda416e2b64bb7f84fd9e7b740232"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-482.json",
+      "sha256": "e8327d21e782a677b62f83d0d50dc3132fb6f1d0fd9ce3847ae450a28e2a4c87"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/comments-179.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-387.json",
+      "sha256": "c3bb64cc4f74eac46e86c668df39c31f21598bc7099f3dc864c1bff387b684bd"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-1009.json",
+      "sha256": "d512df2d221c9fc332b3fc353357ec4a26d92aa7506d9d2c2d654506778eee51"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-495.json",
+      "sha256": "179096a91603961898c2a813acd1ebaeb07b1e15978a312ef7eb886cdb15473d"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-865.json",
+      "sha256": "82cb262e14da0a84128ece8b3bbb259319249399833d6d9ffe2de0bc594158ed"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/issue-179.json",
+      "sha256": "9e661b143505a11549a0efc8265d215c115de41e1dffab69c2069f28876b4d92"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/comments-173.json",
+      "sha256": "37968c1bfb6b34cdb11c24c3a861eb9e6509b9f29534188af6db9f4a3bcf7770"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/issue-181.json",
+      "sha256": "ddf0fc9591c3d8f78141cffd68e35284e05f7d2c90fa120214168f129feccdee"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/pr-1074.json",
+      "sha256": "6ea9b5d72dbf55c1ea70a353638aa86c3356ef219dad2ea7d935ec17b8df0001"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/comments-353.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/comments-369.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/issue-369.json",
+      "sha256": "46de5b1ee01e5e5d6774a94e768f6a723a6502077ea3539b5083201f413998bf"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/issue-353.json",
+      "sha256": "2678ca52dbeb0e98e7b9e6d854c568b659e008e43d99f4d9ba40724fb5c663d2"
+    },
+    {
+      "path": "continuation-5/root-optional-le-sources/comments-181.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  ],
+  "tests": {
+    "executed": [],
+    "product_tests": 0,
+    "poc": 0,
+    "services": 0,
+    "product_changes": 0,
+    "constants_changed": [],
+    "verification": "Statická kontrola supported APIkey producer→Party registration→Corecontext/permissions→public response, no native deployment."
+  }
+}

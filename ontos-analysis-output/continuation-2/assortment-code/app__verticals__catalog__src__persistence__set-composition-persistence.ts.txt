@@ -1,0 +1,588 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/src/persistence/set-composition-persistence.ts
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { and, eq } from 'drizzle-orm';
+3: import { DateTime, Effect, Option, Schema } from 'effect';
+4: 
+5: import type { SetCompositionRevision } from '../../shared/domain/set-composition.ts';
+6: import { SetCompositionRevisionSchema, classifySetCompositionChange } from '../../shared/domain/set-composition.ts';
+7: import {
+8:   setCompositionComponents,
+9:   setCompositionRevisions,
+10:   setCompositions,
+11:   productVariants,
+12:   products,
+13: } from '../database/schema.ts';
+14: 
+15: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+16: type RevisionRow = typeof setCompositionRevisions.$inferSelect;
+17: interface ComponentSelectionInput {
+18:   configuration?: unknown;
+19:   packageOption?: {
+20:     contentRevision: { resourceRef: ReturnType<typeof refForRow>; revision: number };
+21:     optionRef: ReturnType<typeof refForRow>;
+22:   };
+23:   productRef: ReturnType<typeof refForRow>;
+24:   variantRef: ReturnType<typeof refForRow>;
+25: }
+26: interface ReconstructedRevision {
+27:   components: unknown[];
+28:   predecessor?: { resourceRef: ReturnType<typeof refForRow>; revision: number };
+29:   productRef: ReturnType<typeof refForRow>;
+30:   provenance: { changeKind: string; evidenceRefs: string[]; reason: string };
+31:   reference: { resourceRef: ReturnType<typeof refForRow>; revision: number };
+32:   variantRef: ReturnType<typeof refForRow>;
+33: }
+34: const refForRow = (tenantId: string, resourceType: string, resourceId: string) => ({
+35:   moduleId: 'commerce.catalog' as const,
+36:   resourceId,
+37:   resourceType,
+38:   tenantId,
+39: });
+40: const compositionType = 'commerce.catalog.set-composition';
+41: const productType = 'commerce.catalog.product';
+42: const variantType = 'commerce.catalog.variant';
+43: 
+44: export class SetCompositionPersistenceUnavailable extends Schema.TaggedError<SetCompositionPersistenceUnavailable>()(
+45:   'SetCompositionPersistenceUnavailable',
+46:   { code: Schema.Literal('set_composition_persistence_unavailable'), reason: Schema.String },
+47: ) {}
+48: 
+49: /** The owner-local Current-basis service must prove complete exact non-Set selections and Units. */
+50: export interface SetCompositionBasis {
+51:   readonly verify: (input: {
+52:     readonly at: Date;
+53:     readonly revision: SetCompositionRevision;
+54:   }) => Effect.Effect<boolean, SetCompositionPersistenceUnavailable>;
+55: }
+56: 
+57: /**
+58:  * #479 open-selection impact authority for an original-data-error correction. It must prove the
+59:  * complete owner-confirmed open-selection population and its Catalog Current evidence; absent
+60:  * owner evidence is a typed failure, never an assumed-empty population.
+61:  */
+62: export interface SetCompositionSelectionImpact {
+63:   readonly verify: (input: {
+64:     readonly at: Date;
+65:     readonly compositionId: string;
+66:     readonly previousRevision: number;
+67:     readonly tenantId: string;
+68:   }) => Effect.Effect<boolean, SetCompositionPersistenceUnavailable>;
+69: }
+70: 
+71: export interface PublishSetCompositionInput {
+72:   readonly actingPrincipalId: string;
+73:   readonly actionInvocationId: string;
+74:   readonly effectiveFrom: Date;
+75:   readonly effectiveTo?: Date;
+76:   readonly expectedRevision: number;
+77:   readonly lifecycleState: 'DRAFT' | 'ACTIVE' | 'RETIRED';
+78:   readonly revision: SetCompositionRevision;
+79: }
+80: 
+81: const PublishSetCompositionOutcomeSchema = Schema.Union([
+82:   Schema.TaggedStruct('published', { revision: Schema.Int }),
+83:   Schema.TaggedStruct('invalid', { reason: Schema.String }),
+84:   Schema.TaggedStruct('not_found', {}),
+85:   Schema.TaggedStruct('stale', { actualRevision: Schema.Int }),
+86: ]);
+87: type PublishSetCompositionOutcome = typeof PublishSetCompositionOutcomeSchema.Type;
+88: 
+89: interface StoredSetCompositionRevision {
+90:   readonly effectiveFrom: Date;
+91:   readonly effectiveTo?: Date;
+92:   readonly lifecycleState: 'DRAFT' | 'ACTIVE' | 'RETIRED';
+93:   readonly revision: SetCompositionRevision;
+94: }
+95: 
+96: export interface SetCompositionPersistence {
+97:   readonly publish: (
+98:     input: PublishSetCompositionInput,
+99:   ) => Effect.Effect<PublishSetCompositionOutcome, SetCompositionPersistenceUnavailable>;
+100:   readonly readCurrent: (input: {
+101:     readonly at: Date;
+102:     readonly compositionId: string;
+103:   }) => Effect.Effect<Option.Option<StoredSetCompositionRevision>, SetCompositionPersistenceUnavailable>;
+104:   readonly readRevision: (input: {
+105:     readonly compositionId: string;
+106:     readonly revision: number;
+107:   }) => Effect.Effect<Option.Option<StoredSetCompositionRevision>, SetCompositionPersistenceUnavailable>;
+108: }
+109: 
+110: const unavailable = (cause?: unknown): SetCompositionPersistenceUnavailable => {
+111:   const failure = new SetCompositionPersistenceUnavailable({
+112:     code: 'set_composition_persistence_unavailable',
+113:     reason: 'Authoritative Set composition basis or persistence is unavailable',
+114:   });
+115:   if (cause !== undefined) {
+116:     Object.defineProperty(failure, 'cause', { configurable: true, value: cause });
+117:   }
+118:   return failure;
+119: };
+120: 
+121: const sameRef = (
+122:   ref: { readonly moduleId: string; readonly resourceType: string; readonly tenantId: string },
+123:   tenantId: string,
+124:   type: string,
+125: ) => ref.moduleId === 'commerce.catalog' && ref.tenantId === tenantId && ref.resourceType === type;
+126: const validDate = (date: Date) => Option.isSome(DateTime.make(date));
+127: const sameInstant = (left: Date | undefined, right: Date | undefined) =>
+128:   left === undefined
+129:     ? right === undefined
+130:     : right !== undefined &&
+131:       DateTime.toEpochMillis(DateTime.makeUnsafe(left)) === DateTime.toEpochMillis(DateTime.makeUnsafe(right));
+132: const validEvidence = (values: readonly string[]) =>
+133:   values.length > 0 && values.every((value) => value.length > 0 && value.length <= 300 && value.trim() === value);
+134: const classificationFailure = (previous: SetCompositionRevision, next: SetCompositionRevision): string | undefined => {
+135:   const changed = classifySetCompositionChange(previous, next);
+136:   return (changed === 'MATERIAL_CHANGE' && next.provenance.changeKind !== 'MATERIAL_CHANGE') ||
+137:     (changed === 'SAME_CONTENT' && next.provenance.changeKind !== 'EVIDENCE_CORRECTION')
+138:     ? 'Change kind does not match exact component content'
+139:     : undefined;
+140: };
+141: /**
+142:  * #479 must authoritatively assess already-open selections before an original-data-error
+143:  * correction can advance Current. An absent authority fails closed; never assume an empty set.
+144:  */
+145: const correctionImpactOutcome = Effect.fn('SetCompositionPersistence.correctionImpactOutcome')(
+146:   function* correctionImpact(
+147:     classification: ReturnType<typeof classifySetCompositionChange> | undefined,
+148:     input: PublishSetCompositionInput,
+149:     tenantId: string,
+150:     selectionImpact: SetCompositionSelectionImpact | undefined,
+151:   ): Effect.fn.Return<Option.Option<PublishSetCompositionOutcome>, SetCompositionPersistenceUnavailable> {
+152:     if (classification !== 'EVIDENCE_CORRECTION') {
+153:       return Option.none();
+154:     }
+155:     if (selectionImpact === undefined) {
+156:       return Option.some({
+157:         _tag: 'invalid',
+158:         reason: 'Original-data-error correction requires open-selection impact authority',
+159:       } as const);
+160:     }
+161:     const preserved = yield* selectionImpact
+162:       .verify({
+163:         at: input.effectiveFrom,
+164:         compositionId: input.revision.reference.resourceRef.resourceId,
+165:         previousRevision: input.expectedRevision,
+166:         tenantId,
+167:       })
+168:       .pipe(Effect.mapError(unavailable));
+169:     return preserved
+170:       ? Option.none()
+171:       : Option.some({
+172:           _tag: 'invalid',
+173:           reason: 'Original-data-error correction requires open-selection impact authority',
+174:         } as const);
+175:   },
+176: );
+177: 
+178: const validPublishLineage = (input: PublishSetCompositionInput): boolean => {
+179:   const { revision } = input;
+180:   return (
+181:     (input.expectedRevision === 0) === (revision.predecessor === undefined) &&
+182:     (input.expectedRevision === 0 || revision.predecessor?.revision === input.expectedRevision) &&
+183:     (input.expectedRevision === 0
+184:       ? revision.provenance.changeKind === 'INITIAL'
+185:       : revision.provenance.changeKind !== 'INITIAL')
+186:   );
+187: };
+188: const validPublishInput = (input: PublishSetCompositionInput, tenantId: string): boolean => {
+189:   const { revision } = input;
+190:   return (
+191:     Schema.is(SetCompositionRevisionSchema)(revision) &&
+192:     sameRef(revision.reference.resourceRef, tenantId, compositionType) &&
+193:     sameRef(revision.productRef, tenantId, productType) &&
+194:     sameRef(revision.variantRef, tenantId, variantType) &&
+195:     revision.reference.revisionId === undefined &&
+196:     revision.predecessor?.revisionId === undefined &&
+197:     Number.isSafeInteger(input.expectedRevision) &&
+198:     input.expectedRevision >= 0 &&
+199:     (input.lifecycleState !== 'RETIRED' || input.expectedRevision > 0) &&
+200:     revision.reference.revision === input.expectedRevision + 1 &&
+201:     validDate(input.effectiveFrom) &&
+202:     (input.effectiveTo === undefined || (validDate(input.effectiveTo) && input.effectiveTo > input.effectiveFrom)) &&
+203:     validEvidence(revision.provenance.evidenceRefs) &&
+204:     input.actionInvocationId.length > 0 &&
+205:     input.actingPrincipalId.length > 0 &&
+206:     validPublishLineage(input)
+207:   );
+208: };
+209: 
+210: /** Core owns the transaction. All reads and writes retain an explicit trusted Tenant predicate. */
+211: export const setCompositionPersistenceForScope = (
+212:   transaction: ScopedTransaction,
+213:   scope: OperationalScope,
+214:   basis?: SetCompositionBasis,
+215:   selectionImpact?: SetCompositionSelectionImpact,
+216: ): SetCompositionPersistence => {
+217:   const { tenantId } = scope;
+218:   const load = Effect.fn('SetCompositionPersistence.load')(function* load(compositionId: string, revision: number) {
+219:     const [owner] = yield* transaction
+220:       .select()
+221:       .from(setCompositions)
+222:       .where(and(eq(setCompositions.tenantId, tenantId), eq(setCompositions.compositionId, compositionId)))
+223:       .limit(1)
+224:       .pipe(Effect.mapError(unavailable));
+225:     if (owner === undefined) {
+226:       return Option.none<StoredSetCompositionRevision>();
+227:     }
+228:     const [row] = yield* transaction
+229:       .select()
+230:       .from(setCompositionRevisions)
+231:       .where(
+232:         and(
+233:           eq(setCompositionRevisions.tenantId, tenantId),
+234:           eq(setCompositionRevisions.compositionId, compositionId),
+235:           eq(setCompositionRevisions.revision, revision),
+236:         ),
+237:       )
+238:       .limit(1)
+239:       .pipe(Effect.mapError(unavailable));
+240:     if (row === undefined) {
+241:       return Option.none<StoredSetCompositionRevision>();
+242:     }
+243:     if (
+244:       row.productId !== owner.productId ||
+245:       row.variantId !== owner.variantId ||
+246:       !['DRAFT', 'ACTIVE', 'RETIRED'].includes(row.lifecycleState)
+247:     ) {
+248:       return yield* unavailable();
+249:     }
+250:     const components = yield* transaction
+251:       .select()
+252:       .from(setCompositionComponents)
+253:       .where(
+254:         and(
+255:           eq(setCompositionComponents.tenantId, tenantId),
+256:           eq(setCompositionComponents.compositionId, compositionId),
+257:           eq(setCompositionComponents.revision, revision),
+258:         ),
+259:       )
+260:       .pipe(Effect.mapError(unavailable));
+261:     const ref = (resourceType: string, resourceId: string) => refForRow(tenantId, resourceType, resourceId);
+262:     const reconstructed: ReconstructedRevision = {
+263:       components: components.map((component) => {
+264:         const selection: ComponentSelectionInput = {
+265:           productRef: ref(productType, component.componentProductId),
+266:           variantRef: ref(variantType, component.componentVariantId),
+267:         };
+268:         if (component.packageDefinitionId !== null && component.packageContentRevision !== null) {
+269:           selection.packageOption = {
+270:             contentRevision: {
+271:               resourceRef: ref('commerce.catalog.package-definition', component.packageDefinitionId),
+272:               revision: component.packageContentRevision,
+273:             },
+274:             optionRef: ref('commerce.catalog.package-definition', component.packageDefinitionId),
+275:           };
+276:         }
+277:         if (component.configuration !== null) {
+278:           selection.configuration = component.configuration;
+279:         }
+280:         return {
+281:           componentId: component.componentId,
+282:           quantity: {
+283:             amount: component.quantityAmount,
+284:             unitRef: ref('commerce.catalog.product-unit', component.quantityUnitId),
+285:           },
+286:           selection,
+287:         };
+288:       }),
+289:       productRef: ref(productType, owner.productId),
+290:       provenance: { changeKind: row.changeKind, evidenceRefs: row.evidenceRefs, reason: row.reason },
+291:       reference: { resourceRef: ref(compositionType, compositionId), revision: row.revision },
+292:       variantRef: ref(variantType, owner.variantId),
+293:     };
+294:     if (row.predecessorRevision !== null) {
+295:       reconstructed.predecessor = {
+296:         resourceRef: ref(compositionType, compositionId),
+297:         revision: row.predecessorRevision,
+298:       };
+299:     }
+300:     const decoded = yield* Schema.decodeUnknownEffect(SetCompositionRevisionSchema)(reconstructed).pipe(
+301:       Effect.mapError(unavailable),
+302:     );
+303:     let lifecycleState: StoredSetCompositionRevision['lifecycleState'] = 'RETIRED';
+304:     if (row.lifecycleState === 'ACTIVE') {
+305:       lifecycleState = 'ACTIVE';
+306:     }
+307:     if (row.lifecycleState === 'DRAFT') {
+308:       lifecycleState = 'DRAFT';
+309:     }
+310:     const stored: StoredSetCompositionRevision = {
+311:       effectiveFrom: row.effectiveFrom,
+312:       lifecycleState,
+313:       revision: decoded,
+314:     };
+315:     return Option.some(row.effectiveTo === null ? stored : { ...stored, effectiveTo: row.effectiveTo });
+316:   });
+317: 
+318:   const inspectTarget = Effect.fn('SetCompositionPersistence.inspectTarget')(function* inspectTarget(
+319:     input: PublishSetCompositionInput,
+320:   ) {
+321:     const { revision } = input;
+322:     const compositionId = revision.reference.resourceRef.resourceId;
+323:     const productId = revision.productRef.resourceId;
+324:     const variantId = revision.variantRef.resourceId;
+325:     const [product] = yield* transaction
+326:       .select()
+327:       .from(products)
+328:       .where(and(eq(products.tenantId, tenantId), eq(products.productId, productId)))
+329:       .for('update')
+330:       .limit(1)
+331:       .pipe(Effect.mapError(unavailable));
+332:     if (product === undefined) {
+333:       return { outcome: { _tag: 'not_found' } satisfies PublishSetCompositionOutcome };
+334:     }
+335:     // The lock order is deliberate: Variant is locked after its Product on the same transaction.
+336:     const [variant] = yield* transaction
+337:       .select()
+338:       .from(productVariants)
+339:       .where(
+340:         and(
+341:           eq(productVariants.tenantId, tenantId),
+342:           eq(productVariants.productId, productId),
+343:           eq(productVariants.variantId, variantId),
+344:         ),
+345:       )
+346:       .for('update')
+347:       .limit(1)
+348:       .pipe(Effect.mapError(unavailable));
+349:     if (variant === undefined) {
+350:       return { outcome: { _tag: 'not_found' } satisfies PublishSetCompositionOutcome };
+351:     }
+352:     if (product.lifecycleState === 'RETIRED' || variant.lifecycleState === 'RETIRED') {
+353:       return {
+354:         outcome: { _tag: 'invalid', reason: 'Retired Set Product or Variant' } satisfies PublishSetCompositionOutcome,
+355:       };
+356:     }
+357:     const [existing] = yield* transaction
+358:       .select()
+359:       .from(setCompositions)
+360:       .where(and(eq(setCompositions.tenantId, tenantId), eq(setCompositions.compositionId, compositionId)))
+361:       .for('update')
+362:       .limit(1)
+363:       .pipe(Effect.mapError(unavailable));
+364:     if (input.expectedRevision === 0 && existing !== undefined) {
+365:       return {
+366:         outcome: { _tag: 'stale', actualRevision: existing.currentRevision } satisfies PublishSetCompositionOutcome,
+367:       };
+368:     }
+369:     if (input.expectedRevision > 0 && existing === undefined) {
+370:       return { outcome: { _tag: 'not_found' } satisfies PublishSetCompositionOutcome };
+371:     }
+372:     if (existing !== undefined && (existing.productId !== productId || existing.variantId !== variantId)) {
+373:       return {
+374:         outcome: {
+375:           _tag: 'invalid',
+376:           reason: 'Composition belongs to another exact Variant',
+377:         } satisfies PublishSetCompositionOutcome,
+378:       };
+379:     }
+380:     if (existing !== undefined && existing.currentRevision !== input.expectedRevision) {
+381:       return {
+382:         outcome: { _tag: 'stale', actualRevision: existing.currentRevision } satisfies PublishSetCompositionOutcome,
+383:       };
+384:     }
+385:     let classification: ReturnType<typeof classifySetCompositionChange> | undefined;
+386:     if (existing !== undefined) {
+387:       const previous = yield* load(compositionId, input.expectedRevision);
+388:       if (Option.isNone(previous)) {
+389:         return yield* unavailable();
+390:       }
+391:       classification = classifySetCompositionChange(previous.value.revision, revision);
+392:       const failure = classificationFailure(previous.value.revision, revision);
+393:       if (failure !== undefined) {
+394:         return {
+395:           outcome: {
+396:             _tag: 'invalid',
+397:             reason: failure,
+398:           } satisfies PublishSetCompositionOutcome,
+399:         };
+400:       }
+401:       if (input.effectiveFrom <= previous.value.effectiveFrom) {
+402:         return {
+403:           outcome: {
+404:             _tag: 'invalid',
+405:             reason: 'Successor effectiveness must advance',
+406:           } satisfies PublishSetCompositionOutcome,
+407:         };
+408:       }
+409:     }
+410:     return { classification, existing };
+411:   });
+412: 
+413:   const publish: SetCompositionPersistence['publish'] = Effect.fn('SetCompositionPersistence.publish')(
+414:     function* publish(input) {
+415:       const { revision } = input;
+416:       const compositionId = revision.reference.resourceRef.resourceId;
+417:       const productId = revision.productRef.resourceId;
+418:       const variantId = revision.variantRef.resourceId;
+419:       if (!validPublishInput(input, tenantId)) {
+420:         return { _tag: 'invalid', reason: 'Invalid Set identity, revision, effectiveness, or evidence' };
+421:       }
+422:       if (basis === undefined) {
+423:         return yield* unavailable();
+424:       }
+425:       const [priorInvocation] = yield* transaction
+426:         .select()
+427:         .from(setCompositionRevisions)
+428:         .where(
+429:           and(
+430:             eq(setCompositionRevisions.tenantId, tenantId),
+431:             eq(setCompositionRevisions.actionInvocationId, input.actionInvocationId),
+432:           ),
+433:         )
+434:         .limit(1)
+435:         .pipe(Effect.mapError(unavailable));
+436:       if (priorInvocation !== undefined) {
+437:         if (
+438:           priorInvocation.compositionId !== compositionId ||
+439:           priorInvocation.revision !== revision.reference.revision
+440:         ) {
+441:           return { _tag: 'invalid', reason: 'Action invocation already belongs to another Set revision' };
+442:         }
+443:         const retained = yield* load(compositionId, priorInvocation.revision);
+444:         if (Option.isNone(retained)) {
+445:           return yield* unavailable();
+446:         }
+447:         const same = Schema.toEquivalence(SetCompositionRevisionSchema)(retained.value.revision, revision);
+448:         if (
+449:           !same ||
+450:           priorInvocation.actingPrincipalId !== input.actingPrincipalId ||
+451:           !sameInstant(retained.value.effectiveFrom, input.effectiveFrom) ||
+452:           !sameInstant(retained.value.effectiveTo, input.effectiveTo) ||
+453:           retained.value.lifecycleState !== input.lifecycleState
+454:         ) {
+455:           return { _tag: 'invalid', reason: 'Action invocation payload differs from retained Set revision' };
+456:         }
+457:         return { _tag: 'published', revision: priorInvocation.revision };
+458:       }
+459:       const inspected = yield* inspectTarget(input);
+460:       if ('outcome' in inspected) {
+461:         return inspected.outcome;
+462:       }
+463:       const { classification, existing } = inspected;
+464:       const impactOutcome = yield* correctionImpactOutcome(classification, input, tenantId, selectionImpact);
+465:       if (Option.isSome(impactOutcome)) {
+466:         return impactOutcome.value;
+467:       }
+468:       if (
+469:         !(yield* basis.verify({
+470:           at: input.effectiveFrom,
+471:           revision,
+472:         }))
+473:       ) {
+474:         return { _tag: 'invalid', reason: 'Component Current basis is invalid' };
+475:       }
+476:       if (existing === undefined) {
+477:         yield* transaction
+478:           .insert(setCompositions)
+479:           .values({ compositionId, currentRevision: 1, productId, tenantId, variantId })
+480:           .pipe(Effect.mapError(unavailable));
+481:       } else {
+482:         const updated = yield* transaction
+483:           .update(setCompositions)
+484:           .set({ currentRevision: revision.reference.revision, updatedAt: DateTime.toDateUtc(yield* DateTime.now) })
+485:           .where(
+486:             and(
+487:               eq(setCompositions.tenantId, tenantId),
+488:               eq(setCompositions.compositionId, compositionId),
+489:               eq(setCompositions.currentRevision, input.expectedRevision),
+490:             ),
+491:           )
+492:           .returning()
+493:           .pipe(Effect.mapError(unavailable));
+494:         if (updated.length !== 1) {
+495:           return yield* unavailable();
+496:         }
+497:       }
+498:       yield* transaction
+499:         .insert(setCompositionRevisions)
+500:         .values({
+501:           actingPrincipalId: input.actingPrincipalId,
+502:           actionInvocationId: input.actionInvocationId,
+503:           changeKind: revision.provenance.changeKind,
+504:           compositionId,
+505:           effectiveFrom: input.effectiveFrom,
+506:           effectiveTo: input.effectiveTo ?? null,
+507:           evidenceRefs: [...revision.provenance.evidenceRefs],
+508:           lifecycleState: input.lifecycleState,
+509:           predecessorRevision: revision.predecessor?.revision ?? null,
+510:           productId,
+511:           reason: revision.provenance.reason,
+512:           revision: revision.reference.revision,
+513:           tenantId,
+514:           variantId,
+515:         })
+516:         .pipe(Effect.mapError(unavailable));
+517:       yield* Effect.forEach(
+518:         revision.components,
+519:         (component) =>
+520:           transaction
+521:             .insert(setCompositionComponents)
+522:             .values({
+523:               componentId: component.componentId,
+524:               componentProductId: component.selection.productRef.resourceId,
+525:               componentVariantId: component.selection.variantRef.resourceId,
+526:               compositionId,
+527:               configuration: component.selection.configuration ?? null,
+528:               packageContentRevision: component.selection.packageOption?.contentRevision.revision ?? null,
+529:               packageDefinitionId: component.selection.packageOption?.optionRef.resourceId ?? null,
+530:               quantityAmount: component.quantity.amount,
+531:               quantityUnitId: component.quantity.unitRef.resourceId,
+532:               revision: revision.reference.revision,
+533:               tenantId,
+534:             })
+535:             .pipe(Effect.mapError(unavailable)),
+536:         { concurrency: 1 },
+537:       );
+538:       return { _tag: 'published', revision: revision.reference.revision };
+539:     },
+540:   );
+541: 
+542:   const readCurrent: SetCompositionPersistence['readCurrent'] = Effect.fn('SetCompositionPersistence.readCurrent')(
+543:     function* readCurrent({ at, compositionId }) {
+544:       if (!validDate(at)) {
+545:         return yield* unavailable();
+546:       }
+547:       const [owner] = yield* transaction
+548:         .select()
+549:         .from(setCompositions)
+550:         .where(and(eq(setCompositions.tenantId, tenantId), eq(setCompositions.compositionId, compositionId)))
+551:         .limit(1)
+552:         .pipe(Effect.mapError(unavailable));
+553:       if (owner === undefined) {
+554:         return Option.none<StoredSetCompositionRevision>();
+555:       }
+556:       const rows = yield* transaction
+557:         .select()
+558:         .from(setCompositionRevisions)
+559:         .where(
+560:           and(eq(setCompositionRevisions.tenantId, tenantId), eq(setCompositionRevisions.compositionId, compositionId)),
+561:         )
+562:         .pipe(Effect.mapError(unavailable));
+563:       // The numbered CAS chain is the explicit successor order, not arrival order.
+564:       // A later DRAFT/RETIRED revision cannot resurrect an older ACTIVE revision.
+565:       const effective = rows.filter((row: RevisionRow) => row.effectiveFrom <= at);
+566:       let latest: RevisionRow | undefined;
+567:       for (const row of effective) {
+568:         if (latest === undefined || row.revision > latest.revision) {
+569:           latest = row;
+570:         }
+571:       }
+572:       if (
+573:         latest === undefined ||
+574:         latest.lifecycleState !== 'ACTIVE' ||
+575:         (latest.effectiveTo !== null && at >= latest.effectiveTo)
+576:       ) {
+577:         return Option.none<StoredSetCompositionRevision>();
+578:       }
+579:       if (latest.revision > owner.currentRevision) {
+580:         return yield* unavailable();
+581:       }
+582:       return yield* load(compositionId, latest.revision);
+583:     },
+584:   );
+585:   return { publish, readCurrent, readRevision: ({ compositionId, revision }) => load(compositionId, revision) };
+586: };

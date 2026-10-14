@@ -1,0 +1,950 @@
+1: import { createHash, randomUUID } from 'node:crypto';
+2: 
+3: import { and, eq, inArray, isNull } from 'drizzle-orm';
+4: import type { Cause } from 'effect';
+5: import { Context, DateTime, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
+6: import { isSqlError } from 'effect/unstable/sql/SqlError';
+7: 
+8: import type { ActionInvocationStatus } from '../db/schema.ts';
+9: import {
+10:   actionInvocations,
+11:   auditEvents,
+12:   dataAccessEvents,
+13:   domainEvents,
+14:   outboxMessages,
+15:   tenants,
+16: } from '../db/schema.ts';
+17: import type { CoreDatabaseExecutor, CoreTransaction } from '../db/types.ts';
+18: import type { ActionTransportMetadata, TrustedPrincipalContext } from './context.ts';
+19: import type { ActionAuditProfile } from './definition.ts';
+20: import type { ActionInvocationPersistenceError, ActionTransactionError } from './errors.ts';
+21: import {
+22:   ActionInvocationNotFound,
+23:   ActionInvocationStateError,
+24:   createActionInvocationPersistenceErrorWithCause,
+25:   getActionInvocationPersistenceErrorCause,
+26: } from './errors.ts';
+27: import type { ActionEvidenceSnapshot } from './events.ts';
+28: import { createActionTransactionErrorWithCause, getActionTransactionErrorCause } from './transaction-error.ts';
+29: 
+30: const withOptionalProperty = <Base extends object, Key extends PropertyKey, Value, Trailing extends object>(
+31:   base: Base,
+32:   condition: boolean,
+33:   key: Key,
+34:   value: Value,
+35:   trailing: Trailing,
+36: ) => (condition ? { ...base, [key]: value, ...trailing } : { ...base, ...trailing });
+37: 
+38: export interface ActionRequestHashInput {
+39:   readonly actionKey: string;
+40:   readonly normalizedPayload: unknown;
+41:   readonly owningModuleKey: string;
+42:   readonly principal: TrustedPrincipalContext;
+43:   readonly schemaVersion: string;
+44:   readonly target: Pick<ActionTransportMetadata, 'targetModuleKey' | 'targetResourceId' | 'targetResourceType'>;
+45: }
+46: 
+47: type CanonicalValue =
+48:   | readonly ['array', readonly CanonicalValue[]]
+49:   | readonly ['bigint', string]
+50:   | readonly ['boolean', boolean]
+51:   | readonly ['date', string]
+52:   | readonly ['null']
+53:   | readonly ['number', string]
+54:   | readonly ['object', readonly (readonly [string, CanonicalValue])[]]
+55:   | readonly ['string', string]
+56:   | readonly ['undefined'];
+57: 
+58: const CanonicalValueError = Schema.TaggedError<unknown>()('CanonicalValueError', {
+59:   reason: Schema.String,
+60: });
+61: 
+62: const RepositoryInvariantError = Schema.TaggedError<unknown>()('RepositoryInvariantError', {
+63:   reason: Schema.String,
+64: });
+65: 
+66: const canonicalValueCodec = Schema.fromJsonString(Schema.Any);
+67: 
+68: const encodeCanonicalValue = (value: CanonicalValue): string =>
+69:   Result.getOrThrow(Schema.encodeResult(canonicalValueCodec)(value));
+70: 
+71: const compareCodeUnits = (left: string, right: string): number => {
+72:   if (left < right) {
+73:     return -1;
+74:   }
+75:   if (left > right) {
+76:     return 1;
+77:   }
+78:   return 0;
+79: };
+80: 
+81: const normalizeObjectForHash = <Value extends object>(
+82:   value: Value,
+83:   seen: WeakSet<object>,
+84:   normalize: <Item>(value: Item, seen: WeakSet<object>) => CanonicalValue,
+85: ): CanonicalValue => {
+86:   if (Array.isArray(value)) {
+87:     if (seen.has(value)) {
+88:       throw new CanonicalValueError({
+89:         reason: 'Action payloads must not contain cyclic values',
+90:       });
+91:     }
+92:     seen.add(value);
+93:     const normalized = value.map((item) => normalize(item, seen));
+94:     seen.delete(value);
+95:     return ['array', normalized];
+96:   }
+97:   if (seen.has(value)) {
+98:     throw new CanonicalValueError({
+99:       reason: 'Action payloads must not contain cyclic values',
+100:     });
+101:   }
+102:   const prototype = Object.getPrototypeOf(value);
+103:   if (prototype !== Object.prototype && prototype !== null) {
+104:     throw new CanonicalValueError({
+105:       reason: 'Action payloads must contain only canonical data values',
+106:     });
+107:   }
+108:   seen.add(value);
+109:   const entries = Object.entries(value)
+110:     .toSorted(([left], [right]) => compareCodeUnits(left, right))
+111:     .map(([key, item]) => [key, normalize(item, seen)] as const);
+112:   seen.delete(value);
+113:   return ['object', entries];
+114: };
+115: 
+116: const normalizeNumberForHash = (value: number): CanonicalValue => [
+117:   'number',
+118:   Object.is(value, -0) ? '-0' : String(value),
+119: ];
+120: 
+121: const normalizeForHash = <Value>(value: Value, seen: WeakSet<object>): CanonicalValue => {
+122:   if (value === undefined) {
+123:     return ['undefined'];
+124:   }
+125:   if (value === null) {
+126:     return ['null'];
+127:   }
+128:   if (Predicate.isBoolean(value)) {
+129:     return ['boolean', value];
+130:   }
+131:   if (Predicate.isString(value)) {
+132:     return ['string', value];
+133:   }
+134:   if (Predicate.isNumber(value)) {
+135:     return normalizeNumberForHash(value);
+136:   }
+137:   if (Predicate.isBigInt(value)) {
+138:     return ['bigint', value.toString(10)];
+139:   }
+140:   if (Predicate.isDate(value)) {
+141:     return ['date', value.toISOString()];
+142:   }
+143:   if (Predicate.isObjectKeyword(value)) {
+144:     return normalizeObjectForHash(value, seen, normalizeForHash);
+145:   }
+146:   const unsupportedKind = Predicate.isFunction(value) ? 'function' : 'symbol';
+147:   throw new CanonicalValueError({
+148:     reason: `Action payloads cannot contain ${unsupportedKind} values`,
+149:   });
+150: };
+151: 
+152: const markInvocationRejected = Effect.fnUntraced(function* markInvocationRejected(
+153:   transaction: CoreTransaction,
+154:   actionInvocationId: string,
+155: ) {
+156:   const completedAt = yield* DateTime.nowAsDate;
+157:   const rejected = yield* transaction
+158:     .update(actionInvocations)
+159:     .set({ completedAt, status: 'rejected' })
+160:     .where(
+161:       and(
+162:         eq(actionInvocations.actionInvocationId, actionInvocationId),
+163:         eq(actionInvocations.status, 'received'),
+164:         isNull(actionInvocations.completedAt),
+165:       ),
+166:     )
+167:     .returning({ actionInvocationId: actionInvocations.actionInvocationId });
+168:   if (rejected.length !== 1) {
+169:     return yield* new RepositoryInvariantError({
+170:       reason: 'The Action invocation could not be marked rejected',
+171:     });
+172:   }
+173:   return yield* Effect.void;
+174: });
+175: 
+176: export const computeActionRequestHash = (input: ActionRequestHashInput): string => {
+177:   const canonicalEnvelope = normalizeForHash(
+178:     {
+179:       actionKey: input.actionKey,
+180:       normalizedPayload: input.normalizedPayload,
+181:       owningModuleKey: input.owningModuleKey,
+182:       principal: {
+183:         legalEntityId: input.principal.legalEntityId,
+184:         principalId: input.principal.principalId,
+185:         tenantId: input.principal.tenantId,
+186:       },
+187:       schemaVersion: input.schemaVersion,
+188:       target: input.target,
+189:     },
+190:     new WeakSet(),
+191:   );
+192: 
+193:   return createHash('sha256').update(encodeCanonicalValue(canonicalEnvelope)).digest('hex');
+194: };
+195: 
+196: export const computeCanonicalValueHash = <Value>(value?: Value): string =>
+197:   createHash('sha256')
+198:     .update(encodeCanonicalValue(normalizeForHash(value, new WeakSet())))
+199:     .digest('hex');
+200: 
+201: export interface PrepareActionInvocationInput {
+202:   readonly actionKey: string;
+203:   readonly idempotencyKey: string | undefined;
+204:   readonly principal: TrustedPrincipalContext;
+205:   readonly requestHash: string;
+206:   readonly transport: ActionTransportMetadata;
+207: }
+208: 
+209: interface ResolveActionInvocationInput {
+210:   readonly invocationId: string;
+211:   readonly principal: TrustedPrincipalContext;
+212: }
+213: 
+214: export interface ActionInvocationRecord {
+215:   readonly actionInvocationId: string;
+216:   readonly completedAt: Date | null;
+217:   readonly requestHash: string;
+218:   readonly status: ActionInvocationStatus;
+219: }
+220: 
+221: /** The recorded reason a terminal `rejected` invocation was refused. */
+222: export type ActionRecordedRejection =
+223:   | { readonly stage: 'authz' }
+224:   | { readonly policyReasonCode: string; readonly stage: 'policy' };
+225: 
+226: export interface ActionPolicyEvidence {
+227:   readonly owningModuleKey?: string;
+228:   readonly policyKey: string;
+229:   readonly scope: 'global' | 'microvertical';
+230: }
+231: 
+232: export interface FinalizeActionPolicyDenialInput {
+233:   readonly actionInvocationId: string;
+234:   readonly actionKey: string;
+235:   readonly auditProfile: ActionAuditProfile;
+236:   readonly deniedAuditEvidence?: Readonly<Record<string, Schema.Schema.Type<typeof Schema.Json>>>;
+237:   readonly policy: ActionPolicyEvidence;
+238:   readonly principal: TrustedPrincipalContext;
+239:   readonly reasonCode: string;
+240:   readonly transport: ActionTransportMetadata;
+241: }
+242: 
+243: export interface FlushActionSuccessInput {
+244:   readonly actionInvocationId: string;
+245:   readonly actionKey: string;
+246:   readonly allowedPolicies: readonly ActionPolicyEvidence[];
+247:   readonly auditProfile: ActionAuditProfile;
+248:   readonly evidence: ActionEvidenceSnapshot;
+249:   readonly principal: TrustedPrincipalContext;
+250:   readonly resultHash: string;
+251:   readonly transport: ActionTransportMetadata;
+252: }
+253: 
+254: export interface RejectPermissionDeniedInput {
+255:   readonly actionInvocationId: string;
+256:   readonly actionKey: string;
+257:   readonly auditProfile: ActionAuditProfile;
+258:   readonly deniedAuditEvidence?: Readonly<Record<string, Schema.Schema.Type<typeof Schema.Json>>>;
+259:   readonly principal: TrustedPrincipalContext;
+260:   readonly transport: ActionTransportMetadata;
+261: }
+262: 
+263: type ActionInvocationStateExecutor = Pick<CoreDatabaseExecutor, 'select' | 'update'>;
+264: 
+265: export interface ActionRepositoryService {
+266:   readonly createOrResolveInvocation: (
+267:     executor: CoreDatabaseExecutor,
+268:     input: PrepareActionInvocationInput,
+269:   ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+270:   readonly finalizePolicyDenial: (
+271:     executor: CoreDatabaseExecutor,
+272:     input: FinalizeActionPolicyDenialInput,
+273:   ) => Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>;
+274:   readonly flushSuccess: (
+275:     transaction: CoreTransaction,
+276:     input: FlushActionSuccessInput,
+277:   ) => Effect.Effect<void, ActionTransactionError>;
+278:   readonly loadRecordedRejection: (
+279:     executor: Pick<CoreDatabaseExecutor, 'select'>,
+280:     invocationId: string,
+281:   ) => Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>;
+282:   readonly lockInvocation: (
+283:     transaction: CoreTransaction,
+284:     invocationId: string,
+285:   ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+286:   readonly rejectPermissionDenied: (
+287:     executor: CoreDatabaseExecutor,
+288:     input: RejectPermissionDeniedInput,
+289:   ) => Effect.Effect<
+290:     Option.Option<ActionRecordedRejection>,
+291:     ActionInvocationPersistenceError | ActionInvocationStateError | ActionTransactionError
+292:   >;
+293:   readonly resolveInvocation: (
+294:     executor: CoreDatabaseExecutor,
+295:     input: ResolveActionInvocationInput,
+296:   ) => Effect.Effect<ActionInvocationRecord, ActionInvocationNotFound | ActionInvocationPersistenceError>;
+297:   readonly transitionInvocationToRunning: (
+298:     executor: ActionInvocationStateExecutor,
+299:     invocationId: string,
+300:   ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+301: }
+302: 
+303: const invocationSelection = {
+304:   actionInvocationId: actionInvocations.actionInvocationId,
+305:   completedAt: actionInvocations.completedAt,
+306:   requestHash: actionInvocations.requestHash,
+307:   status: actionInvocations.status,
+308: } as const;
+309: 
+310: const persistenceFailure = <FailureCause>(reason: string, cause?: FailureCause) => {
+311:   const failure = createActionInvocationPersistenceErrorWithCause(
+312:     {
+313:       code: 'action_invocation_persistence_failed',
+314:       reason,
+315:     },
+316:     cause,
+317:   );
+318:   return failure;
+319: };
+320: 
+321: /**
+322:  * Bridge used by the transaction boundary to preserve the original defect.
+323:  *
+324:  * @internal
+325:  */
+326: export const getActionInvocationPersistenceFailureCause = (
+327:   failure: ActionInvocationPersistenceError,
+328: ): Cause.Cause<never> | undefined => getActionInvocationPersistenceErrorCause(failure);
+329: 
+330: /**
+331:  * Logs the privately retained persistence defect.
+332:  *
+333:  * @internal
+334:  */
+335: export const logActionInvocationPersistenceFailureCause = (
+336:   failure: ActionInvocationPersistenceError,
+337:   annotations: Readonly<Record<string, string>>,
+338: ): Effect.Effect<void> => {
+339:   const cause = getActionInvocationPersistenceErrorCause(failure);
+340:   return cause === undefined
+341:     ? Effect.void
+342:     : Effect.annotateLogs(Effect.logError('Unexpected Action invocation persistence failure', cause), annotations);
+343: };
+344: 
+345: const transactionFailure = <FailureCause>(reason: string, cause?: FailureCause) => {
+346:   const failure = createActionTransactionErrorWithCause(
+347:     {
+348:       code: 'action_transaction_failed',
+349:       reason,
+350:     },
+351:     cause,
+352:   );
+353:   return failure;
+354: };
+355: 
+356: /**
+357:  * Bridge used by the transaction boundary to preserve the original defect.
+358:  *
+359:  * @internal
+360:  */
+361: export const getActionTransactionFailureCause = (failure: ActionTransactionError): Cause.Cause<never> | undefined =>
+362:   getActionTransactionErrorCause(failure);
+363: 
+364: /**
+365:  * Logs the privately retained transaction defect.
+366:  *
+367:  * @internal
+368:  */
+369: export const logActionTransactionFailureCause = (
+370:   failure: ActionTransactionError,
+371:   message: string,
+372:   annotations: Readonly<Record<string, string>>,
+373: ): Effect.Effect<void> => {
+374:   const cause = getActionTransactionErrorCause(failure);
+375:   return cause === undefined ? Effect.void : Effect.annotateLogs(Effect.logError(message, cause), annotations);
+376: };
+377: 
+378: export const makeActionRepository = (): ActionRepositoryService => {
+379:   const createOrResolveInvocation: ActionRepositoryService['createOrResolveInvocation'] = Effect.fn(
+380:     'makeActionRepository.createOrResolveInvocation',
+381:   )(function* createOrResolveInvocationEffect(executor: CoreDatabaseExecutor, input: PrepareActionInvocationInput) {
+382:     const failureReason = 'Unable to create or resolve the Action invocation';
+383:     const resolveExisting = (idempotencyKey: string) =>
+384:       executor
+385:         .select(invocationSelection)
+386:         .from(actionInvocations)
+387:         .where(
+388:           and(
+389:             eq(actionInvocations.tenantId, input.principal.tenantId),
+390:             eq(actionInvocations.actionKey, input.actionKey),
+391:             eq(actionInvocations.principalId, input.principal.principalId),
+392:             eq(actionInvocations.idempotencyKey, idempotencyKey),
+393:           ),
+394:         )
+395:         .limit(1)
+396:         .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+397:     const { idempotencyKey } = input;
+398:     if (idempotencyKey !== undefined) {
+399:       const [existing] = yield* resolveExisting(idempotencyKey);
+400:       if (existing !== undefined) {
+401:         return existing;
+402:       }
+403:     }
+404: 
+405:     const inserted = yield* executor
+406:       .insert(actionInvocations)
+407:       .values({
+408:         actionKey: input.actionKey,
+409:         authBindingId: input.principal.authBindingId,
+410:         authContextRef: input.principal.authContextRef,
+411:         authMethod: input.principal.authMethod,
+412:         correlationId: input.transport.correlationId,
+413:         idempotencyKey: input.idempotencyKey,
+414:         impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+415:         legalEntityId: input.principal.legalEntityId,
+416:         principalId: input.principal.principalId,
+417:         requestHash: input.requestHash,
+418:         status: 'received',
+419:         targetModuleKey: input.transport.targetModuleKey,
+420:         targetResourceId: input.transport.targetResourceId,
+421:         targetResourceType: input.transport.targetResourceType,
+422:         tenantId: input.principal.tenantId,
+423:         traceId: input.transport.traceId,
+424:       })
+425:       .onConflictDoNothing()
+426:       .returning(invocationSelection)
+427:       .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+428: 
+429:     const [created] = inserted;
+430:     if (created !== undefined) {
+431:       return created;
+432:     }
+433: 
+434:     if (idempotencyKey === undefined) {
+435:       return yield* persistenceFailure(
+436:         failureReason,
+437:         new RepositoryInvariantError({
+438:           reason: 'A non-idempotent invocation insert unexpectedly conflicted',
+439:         }),
+440:       );
+441:     }
+442: 
+443:     const existing = yield* resolveExisting(idempotencyKey);
+444: 
+445:     const [resolved] = existing;
+446:     if (resolved === undefined) {
+447:       return yield* persistenceFailure(
+448:         failureReason,
+449:         new RepositoryInvariantError({
+450:           reason: 'The conflicting Action invocation could not be resolved',
+451:         }),
+452:       );
+453:     }
+454:     return resolved;
+455:   });
+456: 
+457:   const lockInvocation: ActionRepositoryService['lockInvocation'] = Effect.fn('makeActionRepository.lockInvocation')(
+458:     function* lockInvocationEffect(transaction: CoreTransaction, invocationId: string) {
+459:       const failureReason = 'Unable to lock the Action invocation';
+460:       const rows = yield* transaction
+461:         .select(invocationSelection)
+462:         .from(actionInvocations)
+463:         .where(eq(actionInvocations.actionInvocationId, invocationId))
+464:         .for('update')
+465:         .limit(1)
+466:         .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+467:       const [invocation] = rows;
+468:       if (invocation === undefined) {
+469:         return yield* persistenceFailure(
+470:           failureReason,
+471:           new RepositoryInvariantError({
+472:             reason: 'The Action invocation no longer exists',
+473:           }),
+474:         );
+475:       }
+476:       return invocation;
+477:     },
+478:   );
+479: 
+480:   // The `action.rejected` Audit Event commits atomically with the `rejected` status, so any reader
+481:   // that observed that status can read the recorded rejection reason without another lock.
+482:   const loadRecordedRejection: ActionRepositoryService['loadRecordedRejection'] = Effect.fn(
+483:     'makeActionRepository.loadRecordedRejection',
+484:   )(function* loadRecordedRejectionEffect(executor: Pick<CoreDatabaseExecutor, 'select'>, invocationId: string) {
+485:     const rows = yield* executor
+486:       .select({ outcomeCode: auditEvents.outcomeCode, outcomeStage: auditEvents.outcomeStage })
+487:       .from(auditEvents)
+488:       .where(and(eq(auditEvents.actionInvocationId, invocationId), eq(auditEvents.eventType, 'action.rejected')))
+489:       .limit(1)
+490:       .pipe(Effect.mapError((cause) => persistenceFailure('Unable to load the recorded Action rejection', cause)));
+491:     const [rejection] = rows;
+492:     if (rejection?.outcomeStage === 'authz') {
+493:       return Option.some<ActionRecordedRejection>({ stage: 'authz' });
+494:     }
+495:     if (rejection?.outcomeStage === 'policy') {
+496:       return Option.some<ActionRecordedRejection>({ policyReasonCode: rejection.outcomeCode, stage: 'policy' });
+497:     }
+498:     return Option.none();
+499:   });
+500: 
+501:   // A denial finalizer that finds the invocation already rejected reports the rejection that won,
+502:   // so a concurrent loser returns the durable outcome rather than its own decision.
+503:   const earlierRejection = (transaction: CoreTransaction, invocationId: string) =>
+504:     loadRecordedRejection(transaction, invocationId).pipe(
+505:       Effect.filterOrFail(Option.isSome, () =>
+506:         persistenceFailure(
+507:           'The rejected Action invocation has no recorded rejection',
+508:           new RepositoryInvariantError({ reason: 'The action.rejected Audit Event is missing' }),
+509:         ),
+510:       ),
+511:     );
+512: 
+513:   const resolveInvocation: ActionRepositoryService['resolveInvocation'] = (executor, input) =>
+514:     executor
+515:       .select(invocationSelection)
+516:       .from(actionInvocations)
+517:       .where(
+518:         and(
+519:           eq(actionInvocations.actionInvocationId, input.invocationId),
+520:           eq(actionInvocations.tenantId, input.principal.tenantId),
+521:           eq(actionInvocations.principalId, input.principal.principalId),
+522:         ),
+523:       )
+524:       .for('update')
+525:       .limit(1)
+526:       .pipe(
+527:         Effect.mapError((cause) => persistenceFailure('Unable to resolve the Action invocation commit state', cause)),
+528:         Effect.flatMap(([invocation]) =>
+529:           invocation === undefined
+530:             ? Effect.fail(
+531:                 new ActionInvocationNotFound({
+532:                   code: 'action_invocation_not_found',
+533:                   reason: 'The Action invocation does not exist in this principal scope',
+534:                 }),
+535:               )
+536:             : Effect.succeed(invocation),
+537:         ),
+538:       );
+539: 
+540:   const transitionInvocationToRunning: ActionRepositoryService['transitionInvocationToRunning'] = Effect.fn(
+541:     'makeActionRepository.transitionInvocationToRunning',
+542:   )(function* transitionInvocationToRunningEffect(executor: ActionInvocationStateExecutor, invocationId: string) {
+543:     const failureReason = 'Unable to transition the Action invocation to running';
+544:     const transitioned = yield* executor
+545:       .update(actionInvocations)
+546:       .set({ status: 'running' })
+547:       .where(
+548:         and(
+549:           eq(actionInvocations.actionInvocationId, invocationId),
+550:           inArray(actionInvocations.status, ['received', 'running']),
+551:           isNull(actionInvocations.completedAt),
+552:         ),
+553:       )
+554:       .returning(invocationSelection)
+555:       .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+556:     const [invocation] = transitioned;
+557:     if (invocation !== undefined) {
+558:       return invocation;
+559:     }
+560:     const current = yield* executor
+561:       .select(invocationSelection)
+562:       .from(actionInvocations)
+563:       .where(eq(actionInvocations.actionInvocationId, invocationId))
+564:       .limit(1)
+565:       .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+566:     const [resolved] = current;
+567:     if (resolved === undefined) {
+568:       return yield* persistenceFailure(
+569:         failureReason,
+570:         new RepositoryInvariantError({ reason: 'The Action invocation no longer exists' }),
+571:       );
+572:     }
+573:     return resolved;
+574:   });
+575: 
+576:   const rejectPermissionDenied: ActionRepositoryService['rejectPermissionDenied'] = Effect.fn(
+577:     'makeActionRepository.rejectPermissionDenied',
+578:   )(function* rejectPermissionDeniedEffect(executor: CoreDatabaseExecutor, input: RejectPermissionDeniedInput) {
+579:     const failureReason = 'Unable to persist Action permission denial evidence';
+580:     const transactionBody = Effect.fn('rejectPermissionDenied.transactionBody')(
+581:       function* rejectPermissionDeniedTransaction(transaction: CoreTransaction) {
+582:         const rows = yield* transaction
+583:           .select(invocationSelection)
+584:           .from(actionInvocations)
+585:           .where(
+586:             and(
+587:               eq(actionInvocations.actionInvocationId, input.actionInvocationId),
+588:               eq(actionInvocations.actionKey, input.actionKey),
+589:               eq(actionInvocations.principalId, input.principal.principalId),
+590:               eq(actionInvocations.tenantId, input.principal.tenantId),
+591:             ),
+592:           )
+593:           .for('update')
+594:           .limit(1)
+595:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+596:         const [invocation] = rows;
+597:         if (invocation === undefined) {
+598:           return yield* persistenceFailure('The denied Action invocation no longer exists');
+599:         }
+600: 
+601:         if (invocation.status === 'rejected' && invocation.completedAt !== null) {
+602:           return yield* earlierRejection(transaction, input.actionInvocationId);
+603:         }
+604:         if (invocation.status !== 'received' || invocation.completedAt !== null) {
+605:           return yield* new ActionInvocationStateError({
+606:             code: 'action_invocation_state_invalid',
+607:             reason: 'The Action invocation cannot be rejected from its current state',
+608:           });
+609:         }
+610: 
+611:         yield* transaction
+612:           .insert(auditEvents)
+613:           .values({
+614:             actionInvocationId: input.actionInvocationId,
+615:             auditProfile: input.auditProfile,
+616:             authBindingId: input.principal.authBindingId,
+617:             authContextRef: input.principal.authContextRef,
+618:             authMethod: input.principal.authMethod,
+619:             eventType: 'action.rejected',
+620:             evidenceJson: { ...input.deniedAuditEvidence, actionKey: input.actionKey },
+621:             impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+622:             legalEntityId: input.principal.legalEntityId,
+623:             outcome: 'denied',
+624:             outcomeCode: 'spicedb_permission_denied',
+625:             outcomeStage: 'authz',
+626:             principalId: input.principal.principalId,
+627:             targetModuleKey: input.transport.targetModuleKey,
+628:             targetResourceId: input.transport.targetResourceId,
+629:             targetResourceType: input.transport.targetResourceType,
+630:             tenantId: input.principal.tenantId,
+631:           })
+632:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+633: 
+634:         yield* markInvocationRejected(transaction, input.actionInvocationId).pipe(
+635:           Effect.mapError((cause) => transactionFailure(failureReason, cause)),
+636:         );
+637:         return Option.none<ActionRecordedRejection>();
+638:       },
+639:     );
+640: 
+641:     return yield* executor.transaction(transactionBody).pipe(
+642:       Effect.catchTag('SqlError', (failure) => Effect.fail(transactionFailure(failureReason, failure))),
+643:       Effect.catchDefect((defect) =>
+644:         isSqlError(defect) ? Effect.fail(transactionFailure(failureReason, defect)) : Effect.die(defect),
+645:       ),
+646:     );
+647:   });
+648: 
+649:   const finalizePolicyDenial: ActionRepositoryService['finalizePolicyDenial'] = Effect.fn(
+650:     'makeActionRepository.finalizePolicyDenial',
+651:   )(function* finalizePolicyDenialEffect(executor: CoreDatabaseExecutor, input: FinalizeActionPolicyDenialInput) {
+652:     const failureReason = 'Unable to persist the rejected Action invocation';
+653:     const transactionBody = Effect.fn('finalizePolicyDenial.transactionBody')(function* finalizePolicyDenialTransaction(
+654:       transaction: CoreTransaction,
+655:     ) {
+656:       const rows = yield* transaction
+657:         .select(invocationSelection)
+658:         .from(actionInvocations)
+659:         .where(eq(actionInvocations.actionInvocationId, input.actionInvocationId))
+660:         .for('update')
+661:         .limit(1)
+662:         .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+663:       const [invocation] = rows;
+664:       if (invocation === undefined) {
+665:         return yield* persistenceFailure(
+666:           failureReason,
+667:           new RepositoryInvariantError({
+668:             reason: 'The Action invocation no longer exists',
+669:           }),
+670:         );
+671:       }
+672:       if (invocation.status === 'rejected' && invocation.completedAt !== null) {
+673:         return yield* earlierRejection(transaction, input.actionInvocationId);
+674:       }
+675:       if (invocation.status !== 'received' || invocation.completedAt !== null) {
+676:         return yield* persistenceFailure(
+677:           failureReason,
+678:           new RepositoryInvariantError({
+679:             reason: 'The Action invocation is no longer open for Policy rejection',
+680:           }),
+681:         );
+682:       }
+683: 
+684:       const policyEvidence = withOptionalProperty(
+685:         { ...input.deniedAuditEvidence, actionKey: input.actionKey },
+686:         input.policy.owningModuleKey !== undefined,
+687:         'owningModuleKey',
+688:         input.policy.owningModuleKey,
+689:         { policyKey: input.policy.policyKey, policyScope: input.policy.scope },
+690:       );
+691:       yield* transaction
+692:         .insert(auditEvents)
+693:         .values(
+694:           ['action.policy_checked', 'action.rejected'].map((eventType) => ({
+695:             actionInvocationId: input.actionInvocationId,
+696:             auditProfile: input.auditProfile,
+697:             authBindingId: input.principal.authBindingId,
+698:             authContextRef: input.principal.authContextRef,
+699:             authMethod: input.principal.authMethod,
+700:             eventType,
+701:             evidenceJson: policyEvidence,
+702:             impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+703:             legalEntityId: input.principal.legalEntityId,
+704:             outcome: 'denied',
+705:             outcomeCode: input.reasonCode,
+706:             outcomeStage: 'policy',
+707:             principalId: input.principal.principalId,
+708:             targetModuleKey: input.transport.targetModuleKey,
+709:             targetResourceId: input.transport.targetResourceId,
+710:             targetResourceType: input.transport.targetResourceType,
+711:             tenantId: input.principal.tenantId,
+712:           })),
+713:         )
+714:         .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+715: 
+716:       yield* markInvocationRejected(transaction, input.actionInvocationId).pipe(
+717:         Effect.mapError((cause) => persistenceFailure(failureReason, cause)),
+718:       );
+719:       return Option.none<ActionRecordedRejection>();
+720:     });
+721: 
+722:     return yield* executor.transaction(transactionBody).pipe(
+723:       Effect.catchTag('SqlError', (failure) => Effect.fail(persistenceFailure(failureReason, failure))),
+724:       Effect.catchDefect((defect) =>
+725:         isSqlError(defect) ? Effect.fail(persistenceFailure(failureReason, defect)) : Effect.die(defect),
+726:       ),
+727:     );
+728:   });
+729: 
+730:   const flushSuccess: ActionRepositoryService['flushSuccess'] = Effect.fn('makeActionRepository.flushSuccess')(
+731:     function* flushSuccessEffect(transaction: CoreTransaction, input: FlushActionSuccessInput) {
+732:       const failureReason = 'Unable to persist successful Action evidence';
+733:       if (input.allowedPolicies.length > 0) {
+734:         yield* transaction
+735:           .insert(auditEvents)
+736:           .values(
+737:             input.allowedPolicies.map((policy) => ({
+738:               actionInvocationId: input.actionInvocationId,
+739:               auditProfile: input.auditProfile,
+740:               authBindingId: input.principal.authBindingId,
+741:               authContextRef: input.principal.authContextRef,
+742:               authMethod: input.principal.authMethod,
+743:               eventType: 'action.policy_checked',
+744:               evidenceJson: withOptionalProperty(
+745:                 {
+746:                   actionKey: input.actionKey,
+747:                 },
+748:                 policy.owningModuleKey !== undefined,
+749:                 'owningModuleKey',
+750:                 policy.owningModuleKey,
+751:                 {
+752:                   policyKey: policy.policyKey,
+753:                   policyScope: policy.scope,
+754:                 },
+755:               ),
+756:               impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+757:               legalEntityId: input.principal.legalEntityId,
+758:               outcome: 'allowed',
+759:               outcomeCode: 'policy_allowed',
+760:               outcomeStage: 'policy',
+761:               principalId: input.principal.principalId,
+762:               targetModuleKey: input.transport.targetModuleKey,
+763:               targetResourceId: input.transport.targetResourceId,
+764:               targetResourceType: input.transport.targetResourceType,
+765:               tenantId: input.principal.tenantId,
+766:             })),
+767:           )
+768:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+769:       }
+770: 
+771:       yield* transaction
+772:         .insert(auditEvents)
+773:         .values({
+774:           actionInvocationId: input.actionInvocationId,
+775:           auditProfile: input.auditProfile,
+776:           authBindingId: input.principal.authBindingId,
+777:           authContextRef: input.principal.authContextRef,
+778:           authMethod: input.principal.authMethod,
+779:           eventType: 'action.executed',
+780:           evidenceJson: {
+781:             ...input.evidence.auditEvidence,
+782:             actionKey: input.actionKey,
+783:             resultHash: input.resultHash,
+784:           },
+785:           impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+786:           legalEntityId: input.principal.legalEntityId,
+787:           outcome: 'succeeded',
+788:           outcomeCode: 'action_executed',
+789:           outcomeStage: 'execution',
+790:           principalId: input.principal.principalId,
+791:           targetModuleKey: input.transport.targetModuleKey,
+792:           targetResourceId: input.transport.targetResourceId,
+793:           targetResourceType: input.transport.targetResourceType,
+794:           tenantId: input.principal.tenantId,
+795:         })
+796:         .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+797: 
+798:       if (input.evidence.dataAccessEvents.length > 0) {
+799:         yield* transaction
+800:           .insert(dataAccessEvents)
+801:           .values(
+802:             input.evidence.dataAccessEvents.map((event) => ({
+803:               accessKind: event.accessKind,
+804:               actionInvocationId: input.actionInvocationId,
+805:               authBindingId: input.principal.authBindingId,
+806:               authContextRef: input.principal.authContextRef,
+807:               authMethod: input.principal.authMethod,
+808:               evidenceCaptureMode: event.evidenceCaptureMode,
+809:               evidencePayloadJson: event.evidencePayloadJson,
+810:               evidencePolicyKey: event.evidencePolicyKey,
+811:               impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+812:               legalEntityId: input.principal.legalEntityId,
+813:               occurredAt: event.occurredAt,
+814:               outcome: 'allowed',
+815:               outcomeCode: 'action_read_allowed',
+816:               outcomeStage: 'execution',
+817:               principalId: input.principal.principalId,
+818:               queryHash: event.queryHash,
+819:               redactionProfile: event.redactionProfile,
+820:               resultCount: event.resultCount,
+821:               resultFingerprintHash: event.resultFingerprintHash,
+822:               resultFingerprintSchema: event.resultFingerprintSchema,
+823:               servingModuleKey: event.servingModuleKey,
+824:               targetModuleKey: event.targetModuleKey,
+825:               targetResourceId: event.targetResourceId,
+826:               targetResourceType: event.targetResourceType,
+827:               tenantId: input.principal.tenantId,
+828:             })),
+829:           )
+830:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+831:       }
+832: 
+833:       if (input.evidence.domainEvents.length > 0) {
+834:         // The tenant row is the existing, typed per-tenant serialization
+835:         // anchor. Holding this lock until commit ensures sequence allocation
+836:         // order cannot overtake commit order for one tenant's event stream.
+837:         const lockedTenant = yield* transaction
+838:           .select({ tenantId: tenants.tenantId })
+839:           .from(tenants)
+840:           .where(eq(tenants.tenantId, input.principal.tenantId))
+841:           .for('update')
+842:           .limit(1)
+843:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+844:         if (lockedTenant.length !== 1) {
+845:           return yield* transactionFailure(
+846:             failureReason,
+847:             new RepositoryInvariantError({
+848:               reason: 'The Domain Event tenant does not exist',
+849:             }),
+850:           );
+851:         }
+852:       }
+853: 
+854:       const persistedDomainEvents = input.evidence.domainEvents.map((event) => ({
+855:         actionInvocationId: input.actionInvocationId,
+856:         domainEventId: randomUUID(),
+857:         eventType: event.eventType,
+858:         legalEntityId: input.principal.legalEntityId,
+859:         occurredAt: event.occurredAt,
+860:         payloadJson: event.payloadJson,
+861:         producerModuleKey: event.producerModuleKey,
+862:         subjectModuleKey: event.subjectModuleKey,
+863:         subjectResourceId: event.subjectResourceId,
+864:         subjectResourceType: event.subjectResourceType,
+865:         tenantId: input.principal.tenantId,
+866:       }));
+867: 
+868:       if (persistedDomainEvents.length > 0) {
+869:         yield* transaction
+870:           .insert(domainEvents)
+871:           .values(persistedDomainEvents)
+872:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+873:       }
+874: 
+875:       if (input.evidence.outboxMessages.length > 0) {
+876:         const persistedOutboxMessages = yield* Effect.forEach(
+877:           input.evidence.outboxMessages,
+878:           (collected) => {
+879:             const persistedDomainEvent = persistedDomainEvents[collected.domainEventIndex];
+880:             if (persistedDomainEvent === undefined) {
+881:               return Effect.fail(
+882:                 transactionFailure(
+883:                   failureReason,
+884:                   new RepositoryInvariantError({
+885:                     reason: 'An Outbox Message has no persisted Domain Event',
+886:                   }),
+887:                 ),
+888:               );
+889:             }
+890:             return Effect.succeed({
+891:               domainEventId: persistedDomainEvent.domainEventId,
+892:               payloadJson: collected.message.payloadJson,
+893:               producerModuleKey: collected.message.producerModuleKey,
+894:               tenantId: input.principal.tenantId,
+895:               topic: collected.message.topic,
+896:             });
+897:           },
+898:           { concurrency: 1 },
+899:         );
+900:         yield* transaction
+901:           .insert(outboxMessages)
+902:           .values(persistedOutboxMessages)
+903:           .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+904:       }
+905: 
+906:       const completedAt = yield* DateTime.nowAsDate;
+907:       const succeeded = yield* transaction
+908:         .update(actionInvocations)
+909:         .set({
+910:           completedAt,
+911:           status: 'succeeded',
+912:         })
+913:         .where(
+914:           and(
+915:             eq(actionInvocations.actionInvocationId, input.actionInvocationId),
+916:             eq(actionInvocations.status, 'running'),
+917:           ),
+918:         )
+919:         .returning({ actionInvocationId: actionInvocations.actionInvocationId })
+920:         .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+921: 
+922:       if (succeeded.length !== 1) {
+923:         return yield* transactionFailure(
+924:           failureReason,
+925:           new RepositoryInvariantError({
+926:             reason: 'The Action invocation could not be marked succeeded',
+927:           }),
+928:         );
+929:       }
+930:       return yield* Effect.void;
+931:     },
+932:   );
+933: 
+934:   return Object.freeze({
+935:     createOrResolveInvocation,
+936:     finalizePolicyDenial,
+937:     flushSuccess,
+938:     loadRecordedRejection,
+939:     lockInvocation,
+940:     rejectPermissionDenied,
+941:     resolveInvocation,
+942:     transitionInvocationToRunning,
+943:   });
+944: };
+945: 
+946: export class ActionRepository extends Context.Service<ActionRepository, ActionRepositoryService>()(
+947:   '@app/core-runtime/actions/repository/ActionRepository',
+948: ) {}
+949: 
+950: export const ActionRepositoryLive = Layer.succeed(ActionRepository, makeActionRepository());

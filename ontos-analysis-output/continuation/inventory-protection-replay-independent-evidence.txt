@@ -1,0 +1,520 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+=== app/verticals/inventory/shared/domain/commitment-protection.ts EstablishCommitmentProtectionPayloadSchema / EffectRequestSchema ===
+20: export const EstablishCommitmentProtectionPayloadSchema = Schema.Struct({
+21:   confirmationRef: ReservationConfirmationRefSchema,
+22:   effectId: ReservationAuthorityEffectIdSchema,
+23:   protectionRef: CommitmentProtectionRefSchema,
+24: });
+
+=== app/verticals/inventory/shared/domain/commitment-protection.ts CommitmentProtectionEffectRequestSchema ===
+81: export const CommitmentProtectionEffectRequestSchema = Schema.Struct({
+82:   confirmation: ReservationConfirmationSchema,
+83:   effectId: ReservationAuthorityEffectIdSchema,
+84:   legalEntityId: LegalEntityIdSchema,
+85:   mutationId: CommitmentProtectionMutationIdSchema,
+86:   protectionRef: CommitmentProtectionRefSchema,
+87:   requestedAt: protectionInstant,
+88:   sourceActionInvocationId: ActionInvocationIdSchema,
+89: });
+
+=== app/verticals/inventory/src/services/commitment-protection.service.ts load / establish ===
+337:     const sourceActionInvocationId = yield* Schema.decodeEffect(ActionInvocationIdSchema)(
+338:       context.actionInvocationId,
+339:     ).pipe(Effect.mapError((cause) => unavailable(payload.effectId, 'Action identity is invalid', cause)));
+340:     const mutationId = yield* Schema.decodeEffect(CommitmentProtectionMutationIdSchema)(
+341:       payload.protectionRef.resourceId,
+342:     ).pipe(Effect.mapError((cause) => unavailable(payload.effectId, 'Protection identity is invalid', cause)));
+343:     const request: CommitmentProtectionEffectRequest = {
+344:       confirmation: originalConfirmation(current, history),
+345:       effectId: payload.effectId,
+346:       legalEntityId: context.legalEntityId,
+347:       mutationId,
+348:       protectionRef: payload.protectionRef,
+349:       requestedAt: yield* dependencies.now,
+350:       sourceActionInvocationId,
+351:     };
+352:     return { current, history, request };
+353:   });
+354: 
+355:   const rejectAsNotProtectable = Effect.fn('CommitmentProtection.rejectAsNotProtectable')(function* rejectRequest(
+356:     record: InventoryEffectLedgerRecord,
+357:     request: CommitmentProtectionEffectRequest,
+358:     reason: Extract<CommitmentProtectionEffect, { readonly _tag: 'NOT_PROTECTABLE' }>['reason'],
+359:     replayed: boolean,
+360:   ) {
+361:     const effect: CommitmentProtectionEffect = { _tag: 'NOT_PROTECTABLE', reason, request };
+362:     yield* synchronizeInventoryEffectLedger(
+363:       dependencies.ledger,
+364:       record,
+365:       commitmentProtectionLedgerResolution(effect),
+366:     ).pipe(Effect.mapError((cause) => mapLedgerError(request.effectId, cause)));
+367:     return resultForEffect(effect, replayed);
+368:   });
+369: 
+370:   const establish: CommitmentProtectionService['establish'] = Effect.fn('CommitmentProtection.establishAction')(
+371:     function* establishAction(payload, context) {
+372:       const { current, history, request } = yield* load(payload, context);
+373:       const claim = yield* dependencies.ledger
+374:         .claim(context.tenantId, inventoryEffectLedgerId(payload.effectId), commitmentProtectionLedgerIntent(request))
+375:         .pipe(Effect.mapError((cause) => mapLedgerError(payload.effectId, cause)));
+376:       const terminal = terminalEffectFromRecord(claim.record);
+377:       if (Option.isSome(terminal)) {
+378:         return {
+379:           dispatchRequested: false,
+380:           request,
+381:           result: yield* resultForCurrentEffect(dependencies.protections, terminal.value, true),
+382:         };
+383:       }
+384:       if (claim.outcome === 'EXACT_REPLAY') {
+385:         return {
+386:           dispatchRequested: false,
+387:           request,
+388:           result:
+389:             claim.record.currentState === 'INDETERMINATE'
+390:               ? indeterminateResult(payload.effectId, true)
+391:               : pendingResult(payload.effectId, true),
+392:         };
+393:       }
+
+=== app/verticals/inventory/src/actions/establish-commitment-protection.action.ts handle / serviceFactory ===
+139:     idempotency: 'required',
+140:     legalEntityScope: 'required',
+141:     owningModuleKey: MODULE_KEY,
+142:     payloadSchema: EstablishCommitmentProtectionPayloadSchema,
+143:     policies: [],
+144:     resourcePermission: defineActionResourcePermission<EstablishCommitmentProtectionPayload>((payload) => ({
+145:       permission: 'write',
+146:       resource: payload.protectionRef,
+147:     })),
+148:     resultSchema: EstablishCommitmentProtectionResultSchema,
+149:     schemaVersion: '1',
+150:   },
+151:   handleEstablishCommitmentProtection,
+152:   (transaction, scope) =>
+153:     Effect.succeed(
+154:       makeCommitmentProtectionService({
+155:         confirmations: reservationConfirmationPersistenceForScope(transaction, scope),
+156:         ledger: makeInventoryEffectLedgerService(
+157:           inventoryEffectLedgerPersistenceForScope(transaction, scope),
+158:           DateTime.now.pipe(Effect.map(DateTime.formatIso)),
+159:         ),
+160:         now: DateTime.now.pipe(Effect.map(DateTime.formatIso)),
+161:         protections: commitmentProtectionPersistenceForScope(transaction, scope),
+162:       }),
+163:     ),
+
+=== app/verticals/inventory/shared/domain/inventory-effect-ledger.ts CommitmentProtectionInventoryEffectLedgerIntentSchema ===
+48: export const CommitmentProtectionInventoryEffectLedgerIntentSchema = Schema.TaggedStruct(
+49:   'ESTABLISH_COMMITMENT_PROTECTION',
+50:   { request: CommitmentProtectionEffectRequestSchema },
+51: );
+
+=== app/verticals/inventory/src/services/inventory-effect-ledger.service.ts normalizeIntent / canonicalInventoryEffectIntent ===
+130: const normalizeIntent = (intent: InventoryEffectLedgerIntent): InventoryEffectLedgerIntent =>
+131:   Match.value(intent).pipe(
+132:     Match.tag('RESERVATION_CREATE', ({ request }) => ({
+133:       _tag: 'RESERVATION_CREATE' as const,
+134:       request: {
+135:         ...request,
+136:         reservation: {
+137:           ...request.reservation,
+138:           requirements: normalizedRequirements(request.reservation.requirements),
+139:         },
+140:       },
+141:     })),
+142:     Match.tag('RESERVATION_RELEASE', ({ request }) => ({
+143:       _tag: 'RESERVATION_RELEASE' as const,
+144:       request: {
+145:         ...request,
+146:         reservation: {
+147:           ...request.reservation,
+148:           requirements: normalizedRequirements(request.reservation.requirements),
+149:         },
+150:       },
+151:     })),
+152:     Match.tag('ESTABLISH_COMMITMENT_PROTECTION', ({ request }) => ({
+153:       _tag: 'ESTABLISH_COMMITMENT_PROTECTION' as const,
+154:       request: {
+155:         ...request,
+156:         confirmation: {
+157:           ...request.confirmation,
+158:           reservation: {
+159:             ...request.confirmation.reservation,
+160:             requirements: normalizedRequirements(request.confirmation.reservation.requirements),
+161:           },
+162:         },
+163:       },
+164:     })),
+165:     Match.tag('PHYSICAL_RECEIPT', 'PHYSICAL_ISSUE', (physical) => physical),
+166:     Match.exhaustive,
+167:   );
+168: 
+169: export const canonicalInventoryEffectIntent = (intent: InventoryEffectLedgerIntent): string =>
+170:   Result.getOrThrow(Schema.encodeResult(canonicalIntentSchema)(normalizeIntent(intent)));
+171: 
+172: export const canonicalInventoryEffectIntentValue = (intent: InventoryEffectLedgerIntent): InventoryEffectLedgerIntent =>
+173:   Result.getOrThrow(Schema.decodeResult(canonicalIntentSchema)(canonicalInventoryEffectIntent(intent)));
+174: 
+175: export const sameInventoryEffectIntent = (
+176:   left: InventoryEffectLedgerIntent,
+177:   right: InventoryEffectLedgerIntent,
+178: ): boolean => canonicalInventoryEffectIntent(left) === canonicalInventoryEffectIntent(right);
+
+=== app/verticals/inventory/src/services/inventory-effect-ledger.service.ts commitmentProtectionLedgerIntent ===
+205: export const commitmentProtectionLedgerIntent = (
+206:   request: CommitmentProtectionEffectRequest,
+207: ): InventoryEffectLedgerIntent => ({ _tag: 'ESTABLISH_COMMITMENT_PROTECTION', request });
+
+=== app/verticals/inventory/src/services/inventory-effect-ledger.service.ts verifyExact / claim ===
+328:   const verifyExact = (
+329:     tenantId: string,
+330:     intent: InventoryEffectLedgerIntent,
+331:     record: InventoryEffectLedgerRecord,
+332:   ): EffectType.Effect<InventoryEffectLedgerRecord, InventoryEffectLedgerConflict | InventoryEffectLedgerRejected> => {
+333:     if (record.tenantId !== tenantId) {
+334:       return Effect.fail(rejected(record.effectId, 'TENANT_SCOPE_MISMATCH'));
+335:     }
+336:     return sameInventoryEffectIntent(record.intent, intent)
+337:       ? Effect.succeed(record)
+338:       : Effect.fail(conflict(record, intent));
+339:   };
+340: 
+341:   const claim: InventoryEffectLedgerService['claim'] = Effect.fn('InventoryEffectLedger.claim')(
+342:     function* claimEffect(tenantId, effectId, intent) {
+343:       const timestamp = yield* now;
+344:       const canonicalIntent = canonicalInventoryEffectIntentValue(intent);
+345:       const candidate: InventoryEffectLedgerRecord = {
+346:         currentState: 'REQUESTED',
+347:         effectId,
+348:         intent: canonicalIntent,
+349:         requestedAt: timestamp,
+350:         resolution: null,
+351:         revision: 1,
+352:         tenantId,
+353:         updatedAt: timestamp,
+354:       };
+355:       const stored = yield* persistence.createOrRead(candidate);
+356:       const record = yield* verifyExact(tenantId, intent, stored.record);
+357:       return { outcome: stored.outcome === 'INSERTED' ? ('CLAIMED' as const) : ('EXACT_REPLAY' as const), record };
+
+=== app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts createOrRead ===
+195:   const createOrRead: InventoryEffectLedgerPersistence['createOrRead'] = Effect.fn(
+196:     'InventoryEffectLedgerPersistence.createOrRead',
+197:   )(function* createOrReadEffect(candidate) {
+198:     if (
+199:       candidate.tenantId !== scope.tenantId ||
+200:       stableScopeFor(candidate.intent).legalEntityId !== scope.legalEntityId
+201:     ) {
+202:       return yield* unavailable(candidate.effectId, 'Inventory effect scope does not match the trusted operation');
+203:     }
+204:     const canonicalIntent = canonicalInventoryEffectIntentValue(candidate.intent);
+205:     const canonicalCandidate: InventoryEffectLedgerRecord = { ...candidate, intent: canonicalIntent };
+206:     const [claimed] = yield* transaction
+207:       .invoke(claimInventoryEffectLedgerRoutine, [canonicalInventoryEffectIntent(canonicalIntent), canonicalCandidate])
+208:       .pipe(
+209:         Effect.mapError((cause) => unavailable(candidate.effectId, 'Inventory effect claim is unavailable', cause)),
+210:       );
+211:     if (claimed === undefined) {
+212:       return yield* unavailable(candidate.effectId, 'Inventory effect claim returned no authoritative record');
+213:     }
+214:     return { outcome: claimed.inserted ? ('INSERTED' as const) : ('EXISTING' as const), record: claimed.record };
+215:   });
+
+=== app/verticals/inventory/drizzle/20260925014556_inventory-commitment-protections/migration.sql claim_inventory_effect_ledger ===
+274:   INSERT INTO "inventory"."effect_ledger" (
+275:     tenant_id, effect_id, effect_kind, current_state, current_revision, legal_entity_id,
+276:     customer_configuration_id, reservation_id, attempt_id, authority_configuration_id,
+277:     authority_backend_kind, authority_backend_id, intent_json, intent_canonical, resolution_json,
+278:     snapshot, requested_at, updated_at
+279:   ) VALUES (
+280:     p_tenant_id, v_effect_id, v_effect_kind, 'REQUESTED', 1, p_legal_entity_id,
+281:     v_customer_configuration_id, v_reservation_id, v_attempt_id, v_authority_configuration_id,
+282:     v_authority_backend_kind, v_authority_backend_id, v_intent, p_intent_canonical, NULL,
+283:     p_initial_snapshot, (p_initial_snapshot ->> 'requestedAt')::timestamptz,
+284:     (p_initial_snapshot ->> 'updatedAt')::timestamptz
+285:   )
+286:   ON CONFLICT DO NOTHING
+287:   RETURNING * INTO v_existing;
+288: 
+289:   IF FOUND THEN
+290:     INSERT INTO "inventory"."effect_ledger_history" (
+291:       tenant_id, effect_id, revision, state, snapshot, transitioned_at
+292:     ) VALUES (
+293:       v_existing.tenant_id, v_existing.effect_id, v_existing.current_revision,
+294:       v_existing.current_state, v_existing.snapshot, v_existing.updated_at
+295:     );
+296:     RETURN QUERY SELECT v_existing.snapshot, true;
+297:     RETURN;
+298:   END IF;
+299: 
+300:   SELECT stored.* INTO v_existing
+301:   FROM "inventory"."effect_ledger" AS stored
+302:   WHERE stored.tenant_id = p_tenant_id
+303:     AND stored.legal_entity_id = p_legal_entity_id
+304:     AND (
+305:       stored.effect_id = v_effect_id
+306:       OR (
+307:         v_effect_kind = 'ESTABLISH_COMMITMENT_PROTECTION'
+308:         AND stored.effect_kind = 'ESTABLISH_COMMITMENT_PROTECTION'
+309:         AND stored.reservation_id = v_reservation_id
+310:         AND stored.attempt_id = v_attempt_id
+311:       )
+312:     )
+313:   ORDER BY (stored.effect_id = v_effect_id) DESC
+314:   LIMIT 1
+315:   FOR UPDATE;
+316:   IF NOT FOUND THEN RETURN; END IF;
+317:   RETURN QUERY SELECT v_existing.snapshot, false;
+318: END;
+
+=== app/packages/core-runtime/src/actions/repository.ts createOrResolveInvocation ===
+383:     const resolveExisting = (idempotencyKey: string) =>
+384:       executor
+385:         .select(invocationSelection)
+386:         .from(actionInvocations)
+387:         .where(
+388:           and(
+389:             eq(actionInvocations.tenantId, input.principal.tenantId),
+390:             eq(actionInvocations.actionKey, input.actionKey),
+391:             eq(actionInvocations.principalId, input.principal.principalId),
+392:             eq(actionInvocations.idempotencyKey, idempotencyKey),
+393:           ),
+394:         )
+395:         .limit(1)
+396:         .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+397:     const { idempotencyKey } = input;
+398:     if (idempotencyKey !== undefined) {
+399:       const [existing] = yield* resolveExisting(idempotencyKey);
+400:       if (existing !== undefined) {
+401:         return existing;
+402:       }
+403:     }
+404: 
+405:     const inserted = yield* executor
+406:       .insert(actionInvocations)
+407:       .values({
+408:         actionKey: input.actionKey,
+409:         authBindingId: input.principal.authBindingId,
+410:         authContextRef: input.principal.authContextRef,
+411:         authMethod: input.principal.authMethod,
+412:         correlationId: input.transport.correlationId,
+413:         idempotencyKey: input.idempotencyKey,
+414:         impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+415:         legalEntityId: input.principal.legalEntityId,
+416:         principalId: input.principal.principalId,
+417:         requestHash: input.requestHash,
+418:         status: 'received',
+419:         targetModuleKey: input.transport.targetModuleKey,
+420:         targetResourceId: input.transport.targetResourceId,
+421:         targetResourceType: input.transport.targetResourceType,
+422:         tenantId: input.principal.tenantId,
+423:         traceId: input.transport.traceId,
+424:       })
+425:       .onConflictDoNothing()
+426:       .returning(invocationSelection)
+427:       .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+428: 
+429:     const [created] = inserted;
+430:     if (created !== undefined) {
+431:       return created;
+
+=== app/packages/core-runtime/src/db/schema.ts actionInvocations ===
+328: export const actionInvocations = coreSchema.table(
+329:   'action_invocations',
+330:   {
+331:     actionInvocationId: uuid('action_invocation_id').defaultRandom().primaryKey(),
+332:     tenantId: tenantId(),
+333:     legalEntityId: legalEntityId(),
+334:     principalId: optionalPrincipalId(),
+335:     ...authContextRefColumns(),
+336:     authMethod: text('auth_method').$type<ActionAuthMethod>(),
+337:     anonymousSessionRef: text('anonymous_session_ref'),
+338:     traceId: text('trace_id'),
+339:     correlationId: text('correlation_id'),
+340:     actionKey: text('action_key').notNull(),
+341:     idempotencyKey: text('idempotency_key'),
+342:     targetModuleKey: text('target_module_key'),
+343:     targetResourceType: text('target_resource_type'),
+344:     targetResourceId: text('target_resource_id'),
+345:     status: text('status').$type<ActionInvocationStatus>().notNull(),
+346:     requestHash: text('request_hash').notNull(),
+347:     startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+348:     completedAt: timestamp('completed_at', { withTimezone: true }),
+349:   },
+350:   (table) => [
+351:     uniqueIndex('core_action_invocations_tenant_id_uk').on(table.tenantId, table.actionInvocationId),
+352:     uniqueIndex('core_action_invocations_idempotency_uk')
+353:       .on(table.tenantId, table.actionKey, table.principalId, table.idempotencyKey)
+354:       .where(sql`${table.idempotencyKey} is not null`),
+
+=== app/packages/core-runtime/src/actions/runtime.ts verifyInvocation ===
+851: const verifyInvocation = (
+852:   invocation: ActionInvocationRecord,
+853:   requestHash: string,
+854:   recordedRejection: Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>,
+855: ): Effect.Effect<
+856:   void,
+857:   | ActionAlreadyCommitted
+858:   | ActionCommitIndeterminate
+859:   | ActionInvocationPersistenceError
+860:   | ActionInvocationStateError
+861:   | ActionPermissionDenied
+862:   | ActionPolicyDenied
+863:   | ActionRequestHashConflict
+864: > => {
+865:   if (invocation.requestHash !== requestHash) {
+866:     return Effect.fail(requestHashConflict());
+867:   }
+868:   if (invocation.status === 'succeeded') {
+869:     return Effect.fail(alreadyCommitted(invocation.actionInvocationId));
+
+=== app/packages/core-runtime/src/actions/runtime.ts owner factory / handlerContext ===
+1864:           const serviceFactory = resolveServiceFactory(input.registration);
+1865:           const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);
+1866:           const handler = resolveHandler(input.registration);
+1867: 
+1868:           const collector = createActionCollector(
+1869:             input.registration.descriptor.domainEvents,
+1870:             input.registration.descriptor.owningModuleKey,
+1871:             input.registration.descriptor.accessEvidencePolicy,
+1872:             input.registration.descriptor.auditEvidenceSchema,
+1873:           );
+1874:           const handlerContext = Object.freeze({
+1875:             actionInvocationId: lockedInvocation.actionInvocationId,
+1876:             addDomainEvent: collector.addDomainEvent,
+1877:             addOutboxMessage: collector.addOutboxMessage,
+1878:             compositionRevision: admittedCompositionRevision,
+1879:             recordAuditEvidence: collector.recordAuditEvidence,
+1880:             recordDataAccess: collector.recordDataAccess,
+1881:             scope,
+1882:             services,
+1883:           });
+1884: 
+1885:           const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));
+
+=== app/packages/core-runtime/src/actions/runtime.ts transaction ===
+2007:         const transactionOutcomeExit = yield* Effect.exit(
+2008:           Effect.uninterruptibleMask(
+2009:             Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(
+2010:               restore: <Value, Failure, Requirements>(
+2011:                 effect: Effect.Effect<Value, Failure, Requirements>,
+2012:               ) => Effect.Effect<Value, Failure, Requirements>,
+2013:             ) {
+2014:               const transactionExit = yield* Effect.exit(
+2015:                 restore(
+2016:                   database.executor.transaction((transaction) =>
+2017:                     transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),
+2018:                   ),
+2019:                 ),
+2020:               );
+2021:               if (Exit.isSuccess(transactionExit)) {
+2022:                 return transactionExit.value;
+
+=== app/verticals/inventory/tests/unit/commitment-protection.test.ts fixed now / replay same invocation ===
+299:     const ledger = makeInMemoryInventoryEffectLedger(requestedAt);
+300:     const service = makeCommitmentProtectionService({
+301:       confirmations,
+302:       ledger,
+303:       now: Effect.succeed(requestedAt),
+304:       protections,
+305:     });
+
+=== app/verticals/inventory/tests/unit/commitment-protection.test.ts execute exactReplay ===
+501:       const execute = (invocationId: string) => {
+502:         const collector = createActionCollector(
+503:           establishCommitmentProtectionAction.descriptor.domainEvents,
+504:           'commerce.inventory',
+505:           establishCommitmentProtectionAction.descriptor.accessEvidencePolicy,
+506:         );
+507:         return handleEstablishCommitmentProtection(payload, {
+508:           actionInvocationId: invocationId,
+509:           addDomainEvent: collector.addDomainEvent,
+510:           addOutboxMessage: collector.addOutboxMessage,
+511:           compositionRevision,
+512:           recordAuditEvidence: collector.recordAuditEvidence,
+513:           recordDataAccess: collector.recordDataAccess,
+514:           scope,
+515:           services: harness.service,
+516:         }).pipe(Effect.map((result) => ({ material: collector.snapshot(), result })));
+517:       };
+518: 
+519:       const first = yield* execute('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+520:       const exactReplay = yield* execute('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+521: 
+522:       expect(Predicate.isTagged(first.result, 'PENDING')).toBe(true);
+523:       expect(first.result).toMatchObject({
+524:         effectId,
+525:         fence: 'BLOCKED_PENDING_RECOVERY',
+526:         recovery: 'RECOVER_ORIGINAL_EFFECT',
+527:         replayed: false,
+528:       });
+529:       expect(Predicate.isTagged(exactReplay.result, 'PENDING')).toBe(true);
+530:       expect(exactReplay.result).toMatchObject({
+531:         effectId,
+532:         replayed: true,
+533:       });
+
+=== #845 body ===
+1: Parent: #810
+2: Inventory root: #794
+3: 
+4: # Inventory Reservation Effect Idempotency and Conflict
+5: 
+6: ## Co to znamená lidsky
+7: 
+8: Každá Inventory mutation je **jeden exact business effect s jednou owner-scoped idempotency identity**. Retry nesmí vytvořit druhou Reservation, Release, Commitment Protection nebo physical quantity effect. Reservation renewal není Launch capability.
+9: 
+10: ## Distinct identities
+11: 
+12: Oddělujeme:
+13: 
+14: - stable `Inventory Reservation` Resource identity;
+15: - `Order Commitment Attempt` identity;
+16: - owner-scoped idempotency identity konkrétního effectu.
+17: 
+18: Create Reservation, Release Reservation a `Establish Commitment Protection` jsou různé business effects a používají vlastní effect identities. `Renew Reservation` v Launch neexistuje.
+19: 
+20: ## Canonical pravidla
+21: 
+22: - Exact retry = same effect identity + same canonical business intent.
+23: - Exact retry successful effect -> same authoritative outcome, no duplicate effect.
+24: - Exact retry known rejection -> same historical rejection; later stock change nepřepíše starý effect na success.
+25: - Same identity + materially different intent -> `CONFLICT`, nikdy update.
+26: - Material conflict zahrnuje jiný Reservation/Attempt/effect kind/requirements/Stock Item/Quantity/Unit/Stock Allocations/target scope.
+27: - Concurrent duplicates reprezentují jeden effect.
+28: - Timeout/lost response není proof failure.
+29: - Unresolved original effect se recoveruje přes original identity; fresh random identity není recovery, pokud by mohla vytvořit competing effect.
+30: - Failed Reservation create with known/possible partial backend holds retains one original create-effect identity and exact evidence of affected Stock Positions/Quantities; cleanup/recovery must resolve those effects rather than fabricate a partial Reservation or a new competing create.
+31: - Duplicate Release nesmí free quantity dvakrát.
+32: - Duplicate Commitment Protection establishment nesmí vytvořit druhý fence nebo změnit exact protected meaning.
+33: - Retry/recovery of Reservation establishment must resolve the same Reservation and same Reservation Confirmation identity; Launch does not create sibling Confirmation proofs for one Reservation/Attempt.
+34: - Commitment Protection establishment `INDETERMINATE` blokuje competing release/protection path, dokud owner truth není resolved.
+35: 
+36: ## BDD
+37: 
+38: ```gherkin
+39: Scenario: Exact retry does not duplicate a partial backend effect
+40:   Given Reservation create effect E for Attempt A may have held 6 piece on P1
+41:   And E has not reached authoritative final resolution
+42:   When the same create intent is retried with the same effect identity
+43:   Then Inventory resolves effect E
+44:   And no second independent 6 piece hold is created
+45: 
+46: Scenario: Same idempotency identity carries different intent
+47:   Given effect identity E belongs to Reservation create for 10 piece of Stock Item X
+48:   When E is reused for 8 piece of X
+49:   Then the outcome is CONFLICT
+50:   And the original effect meaning is unchanged
+51: ```
+52: 
+53: ## Co sem nepatří
+54: 
+55: Technický key format, HTTP retry policy, DB uniqueness nebo queue implementation.
+56: 
+57: ## Hotovo když
+58: 
+59: Každý mutating Inventory intent má **exactly one recoverable business effect** a žádný retry/conflict/timeout nemůže vyrobit duplicate obligation, guarantee, fence nebo quantity effect.
+60: 
+61: ## Reference
+62: 
+63: #847 recovery; #846 Commitment Protection; `docs/contexts/inventory/CONTEXT.md`.

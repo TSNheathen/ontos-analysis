@@ -1,0 +1,306 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/tests/unit/set-purchase-composition.test.ts
+1: import { expect, it } from 'effect-rstest';
+2: import { Schema } from 'effect';
+3: 
+4: import {
+5:   AssortmentCatalogSelectionSchema,
+6:   AssortmentGovernedDecisionSchema,
+7:   AssortmentMissingConfigurationError,
+8:   AssortmentOwnerResourceRefSchema,
+9:   AssortmentPurchaseConstituentSchema,
+10: } from '../../shared/domain/decision-contracts.ts';
+11: import { AssortmentSetCompositionResolutionSchema } from '../../shared/domain/ports/owner-evidence.ts';
+12: import type { AssortmentPurchaseConstituent } from '../../shared/domain/decision-contracts.ts';
+13: import {
+14:   AssortmentSetPurchaseCompositionInputSchema,
+15:   resolveAssortmentSetPurchase,
+16: } from '../../shared/domain/set-purchase-composition.ts';
+17: 
+18: const tenantId = '018f8b4e-35a2-7b51-8d56-91a4f37d6a11';
+19: const operationTime = '2026-09-22T10:00:00.000Z';
+20: 
+21: const ref = (moduleId: string, resourceType: string, resourceId: string) =>
+22:   Schema.decodeUnknownSync(AssortmentOwnerResourceRefSchema)({
+23:     moduleId,
+24:     resourceId,
+25:     resourceType,
+26:     tenantId,
+27:   });
+28: 
+29: const catalogRef = (resourceType: string, resourceId: string) => ref('catalog.owner', resourceType, resourceId);
+30: const productRef = catalogRef('catalog.product', 'product-set');
+31: const variantRef = (resourceId: string) => catalogRef('catalog.variant', resourceId);
+32: const compositionRevision = (revision = 'composition-r1') => ({
+33:   ownerModuleId: 'catalog.owner' as const,
+34:   revision,
+35:   sourceRef: catalogRef('catalog.set-composition-revision', revision),
+36: });
+37: const context = {
+38:   channelRef: ref('commerce.channel', 'commerce.channel', 'web'),
+39:   operationTime,
+40:   sellingLegalEntityRef: ref('commerce.legal-entity', 'commerce.legal-entity', 'sle-1'),
+41:   tenantId,
+42: };
+43: const subject = {
+44:   kind: 'IDENTIFIED' as const,
+45:   subject: {
+46:     kind: 'RETAIL_CUSTOMER_PROFILE' as const,
+47:     profileRef: ref('commerce.customer-context', 'commerce.customer-context.retail-customer-profile', 'profile-1'),
+48:   },
+49: };
+50: 
+51: const selection = (resourceId: string, variantKind: 'ATOMIC' | 'SET' = 'ATOMIC', revision = 'composition-r1') => {
+52:   const base = {
+53:     configuration: { kind: 'NONE' as const },
+54:     productRef,
+55:     variantKind,
+56:     variantRef: variantRef(resourceId),
+57:   };
+58:   return Schema.decodeUnknownSync(AssortmentCatalogSelectionSchema)(
+59:     variantKind === 'SET' ? { ...base, setCompositionRevision: compositionRevision(revision) } : base,
+60:   );
+61: };
+62: 
+63: const component = (resourceId: string) =>
+64:   Schema.decodeUnknownSync(AssortmentPurchaseConstituentSchema)({
+65:     catalogSelection: selection(resourceId),
+66:     role: 'REQUIRED_COMPONENT',
+67:   });
+68: 
+69: const configuredComponent = (resourceId: string, color: Schema.Json) =>
+70:   Schema.decodeUnknownSync(AssortmentPurchaseConstituentSchema)({
+71:     catalogSelection: {
+72:       ...selection(resourceId),
+73:       configuration: {
+74:         definitionRevision: {
+75:           ownerModuleId: 'catalog.owner',
+76:           revision: 'definition-r1',
+77:           sourceRef: catalogRef('catalog.product-configuration-definition', `definition-${resourceId}`),
+78:         },
+79:         kind: 'CONFIGURED',
+80:         value: { color },
+81:       },
+82:     },
+83:     role: 'REQUIRED_COMPONENT',
+84:   });
+85: 
+86: const composition = (components: readonly ReturnType<typeof component>[], revision = 'composition-r1') =>
+87:   Schema.decodeUnknownSync(AssortmentSetCompositionResolutionSchema)({
+88:     composition: {
+89:       requiredComponents: components,
+90:       setCompositionRevision: compositionRevision(revision),
+91:     },
+92:     source: {
+93:       evidenceRef: catalogRef('catalog.set-composition-evidence', `evidence-${revision}`),
+94:       ownerModuleId: 'catalog.owner',
+95:       sourceRevision: compositionRevision(revision),
+96:     },
+97:   });
+98: 
+99: const request = (components: readonly ReturnType<typeof component>[], revision = 'composition-r1') => ({
+100:   constituent: {
+101:     catalogSelection: selection('set-variant', 'SET', revision),
+102:     role: 'TOP_LEVEL' as const,
+103:   },
+104:   decisionPurpose: 'PURCHASE' as const,
+105:   setComposition: {
+106:     requiredComponents: components,
+107:     setCompositionRevision: compositionRevision(revision),
+108:   },
+109:   subject,
+110:   trustedContext: context,
+111: });
+112: 
+113: const input = (components: readonly ReturnType<typeof component>[], revision = 'composition-r1') => {
+114:   const setRequest = request(components, revision);
+115:   const setComposition = composition(components, revision);
+116:   return Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionInputSchema)({
+117:     composition: setComposition,
+118:     request: setRequest,
+119:   });
+120: };
+121: 
+122: const decisionEvidence = (constituent: AssortmentPurchaseConstituent) => ({
+123:   factCurrentness: [],
+124:   operationTime,
+125:   setCompleteness: [],
+126:   subject,
+127:   target: { kind: 'CATALOG_SELECTION' as const, selection: constituent.catalogSelection },
+128:   trustedContext: context,
+129: });
+130: 
+131: const decision = (constituent: AssortmentPurchaseConstituent, outcome: 'ELIGIBLE' | 'INELIGIBLE' | 'INDETERMINATE') => {
+132:   if (outcome === 'INDETERMINATE') {
+133:     return Schema.decodeUnknownSync(AssortmentGovernedDecisionSchema)({
+134:       failure: new AssortmentMissingConfigurationError({
+135:         code: 'MISSING_CONFIGURATION',
+136:         safeReasonCode: 'MISSING_CONFIGURATION',
+137:       }),
+138:       outcome,
+139:     });
+140:   }
+141:   return Schema.decodeUnknownSync(AssortmentGovernedDecisionSchema)({
+142:     evidence: decisionEvidence(constituent),
+143:     outcome,
+144:   });
+145: };
+146: 
+147: it('evaluates the pinned top-level Set and every required component conjunctively', () => {
+148:   const components = [component('component-a'), component('component-b')];
+149:   const calls: string[] = [];
+150:   const result = resolveAssortmentSetPurchase(input(components), (constituent) => {
+151:     calls.push(constituent.constituent.catalogSelection.variantRef.resourceId);
+152:     return decision(constituent.constituent, 'ELIGIBLE');
+153:   });
+154:   expect(result).toMatchObject({ kind: 'ELIGIBLE' });
+155:   expect(calls).toHaveLength(3);
+156:   expect(new Set(calls)).toEqual(new Set(['set-variant', 'component-a', 'component-b']));
+157:   if (result.kind === 'ELIGIBLE') {
+158:     expect(result.evidence.evaluated).toHaveLength(3);
+159:   }
+160: });
+161: 
+162: it('returns INDETERMINATE only after all constituents are evaluated when no deny exists', () => {
+163:   const components = [component('component-a'), component('component-b')];
+164:   const result = resolveAssortmentSetPurchase(input(components), (constituent) =>
+165:     decision(
+166:       constituent.constituent,
+167:       constituent.constituent.catalogSelection.variantRef.resourceId === 'component-b' ? 'INDETERMINATE' : 'ELIGIBLE',
+168:     ),
+169:   );
+170:   expect(result).toMatchObject({ kind: 'INDETERMINATE', reason: 'CONSTITUENT_INDETERMINATE' });
+171:   if (result.kind === 'INDETERMINATE' && 'evidence' in result) {
+172:     expect(result.evidence.evaluated).toHaveLength(3);
+173:   }
+174: });
+175: 
+176: it('short-circuits on an authoritative INELIGIBLE without fabricating sibling decisions', () => {
+177:   const components = [component('component-a'), component('component-b')];
+178:   const calls: string[] = [];
+179:   const result = resolveAssortmentSetPurchase(input(components), (constituent) => {
+180:     const { resourceId } = constituent.constituent.catalogSelection.variantRef;
+181:     calls.push(resourceId);
+182:     return decision(constituent.constituent, resourceId === 'component-a' ? 'INELIGIBLE' : 'ELIGIBLE');
+183:   });
+184:   expect(result).toMatchObject({ kind: 'INELIGIBLE' });
+185:   if (result.kind === 'INELIGIBLE') {
+186:     expect(result.evidence.evaluated).toHaveLength(1);
+187:     expect(result.evidence.evaluated[0]?.constituent.catalogSelection.variantRef.resourceId).toBe('component-a');
+188:   }
+189:   expect(calls).toEqual(['component-a']);
+190: });
+191: 
+192: it('is independent of required-component row order and preserves deterministic evaluated evidence', () => {
+193:   const first = resolveAssortmentSetPurchase(input([component('component-a'), component('component-b')]), (item) =>
+194:     decision(item.constituent, 'ELIGIBLE'),
+195:   );
+196:   const second = resolveAssortmentSetPurchase(input([component('component-b'), component('component-a')]), (item) =>
+197:     decision(item.constituent, 'ELIGIBLE'),
+198:   );
+199:   expect(first).toMatchObject({ kind: 'ELIGIBLE' });
+200:   expect(second).toMatchObject({ kind: 'ELIGIBLE' });
+201:   if (first.kind === 'ELIGIBLE' && second.kind === 'ELIGIBLE') {
+202:     expect(first.evidence.evaluated.map((item) => item.constituent.catalogSelection.variantRef.resourceId)).toEqual(
+203:       second.evidence.evaluated.map((item) => item.constituent.catalogSelection.variantRef.resourceId),
+204:     );
+205:   }
+206: });
+207: 
+208: it('rejects a composition source that does not exactly match the request pinned revision', () => {
+209:   const components = [component('component-a')];
+210:   const setRequest = request(components, 'composition-r1');
+211:   const mismatchedSource = composition(components, 'composition-r2');
+212:   const result = resolveAssortmentSetPurchase(
+213:     Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionInputSchema)({
+214:       composition: mismatchedSource,
+215:       request: setRequest,
+216:     }),
+217:     (item) => decision(item.constituent, 'ELIGIBLE'),
+218:   );
+219:   expect(result).toEqual({ kind: 'INDETERMINATE', reason: 'COMPOSITION_REVISION_MISMATCH' });
+220: });
+221: 
+222: it('rejects an owner source whose revision evidence is unrelated to the pinned composition', () => {
+223:   const components = [component('component-a')];
+224:   const setRequest = request(components, 'composition-r1');
+225:   const validComposition = composition(components, 'composition-r1');
+226:   const unrelatedSource = {
+227:     ...validComposition,
+228:     source: {
+229:       ...validComposition.source,
+230:       sourceRevision: compositionRevision('composition-r2'),
+231:     },
+232:   };
+233:   const result = resolveAssortmentSetPurchase(
+234:     Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionInputSchema)({
+235:       composition: unrelatedSource,
+236:       request: setRequest,
+237:     }),
+238:     (item) => decision(item.constituent, 'ELIGIBLE'),
+239:   );
+240:   expect(result).toEqual({ kind: 'INDETERMINATE', reason: 'COMPOSITION_REVISION_MISMATCH' });
+241: });
+242: 
+243: it('rejects a valid-looking constituent decision that carries sibling evidence', () => {
+244:   const components = [component('component-a'), component('component-b')];
+245:   const result = resolveAssortmentSetPurchase(input(components), () => decision(component('component-b'), 'ELIGIBLE'));
+246:   expect(result).toEqual({ kind: 'INDETERMINATE', reason: 'CONSTITUENT_RESOLUTION_INVALID' });
+247: });
+248: 
+249: it('uses full configured-selection meaning for deterministic short-circuit ordering', () => {
+250:   const red = configuredComponent('configured-component', 'red');
+251:   const blue = configuredComponent('configured-component', 'blue');
+252:   const resolve = (components: readonly ReturnType<typeof configuredComponent>[]) =>
+253:     resolveAssortmentSetPurchase(input(components), (item) => {
+254:       const { configuration } = item.constituent.catalogSelection;
+255:       const color = configuration.kind === 'CONFIGURED' ? configuration.value.color : undefined;
+256:       return decision(item.constituent, color === 'red' ? 'INELIGIBLE' : 'ELIGIBLE');
+257:     });
+258:   const first = resolve([red, blue]);
+259:   const second = resolve([blue, red]);
+260:   expect(first).toMatchObject({ kind: 'INELIGIBLE' });
+261:   expect(second).toMatchObject({ kind: 'INELIGIBLE' });
+262:   if (first.kind === 'INELIGIBLE' && second.kind === 'INELIGIBLE') {
+263:     expect(first.evidence.evaluated).toHaveLength(2);
+264:     expect(second.evidence.evaluated).toHaveLength(2);
+265:   }
+266: 
+267:   const nullValue = configuredComponent('collision-component', null);
+268:   const stringValue = configuredComponent('collision-component', 'null');
+269:   const numberValue = configuredComponent('collision-number', 1);
+270:   const numberStringValue = configuredComponent('collision-number', '1');
+271:   const collisionResolve = (components: readonly ReturnType<typeof configuredComponent>[]) =>
+272:     resolveAssortmentSetPurchase(input(components), (item) => {
+273:       const { configuration } = item.constituent.catalogSelection;
+274:       const value = configuration.kind === 'CONFIGURED' ? configuration.value.color : undefined;
+275:       return decision(item.constituent, value === null || value === 1 ? 'INELIGIBLE' : 'ELIGIBLE');
+276:     });
+277:   const nullCollision = collisionResolve([stringValue, nullValue]);
+278:   const numberCollision = collisionResolve([numberStringValue, numberValue]);
+279:   expect(nullCollision).toMatchObject({ kind: 'INELIGIBLE' });
+280:   expect(numberCollision).toMatchObject({ kind: 'INELIGIBLE' });
+281:   if (nullCollision.kind === 'INELIGIBLE' && numberCollision.kind === 'INELIGIBLE') {
+282:     expect(nullCollision.evidence.evaluated).toHaveLength(2);
+283:     expect(numberCollision.evidence.evaluated).toHaveLength(2);
+284:   }
+285: });
+286: 
+287: it('rejects VISIBILITY composition attempts before invoking the constituent resolver', () => {
+288:   const visibilityRequest = {
+289:     decisionPurpose: 'VISIBILITY',
+290:     productRef,
+291:     subject,
+292:     trustedContext: context,
+293:   };
+294:   const result = resolveAssortmentSetPurchase(
+295:     Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionInputSchema)({
+296:       composition: composition([component('component-a')]),
+297:       request: visibilityRequest,
+298:     }),
+299:     () => {
+300:       throw new Error('resolver must not run for VISIBILITY');
+301:     },
+302:   );
+303:   expect(result).toEqual({ kind: 'INDETERMINATE', reason: 'VISIBILITY_NOT_SUPPORTED' });
+304: });

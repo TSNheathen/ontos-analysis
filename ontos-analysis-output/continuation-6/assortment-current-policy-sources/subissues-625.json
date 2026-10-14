@@ -1,0 +1,212 @@
+[
+  {
+    "id": 5424504258,
+    "number": 688,
+    "title": "ASSORTMENT_CONCURRENT_MANAGEMENT_CHANGES",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Concurrent Management Changes\n\n## Canonical invariant\n\nConcurrent Assortment Management Actions nesmějí ztratit novější business intent, vytvořit duplicate effects ani publikovat neplatnou ordinary applicability nebo Closed Assortment Boundary state. Launch nepoužívá last-write-wins.\n\n## Exact write basis\n\nKaždý state-changing Action deklaruje authoritative basis odpovídající public contractu. Pokud se relevantní state mezitím změnil, stale write vrací conflict; caller načte Current state a znovu rozhodne business intent.\n\n## Ordinary Rule/Binding races\n\nExisting invariants remain:\n\n1. concurrent Rule Revision intents se neslučují technickým pořadím;\n2. Create Revision racing Retire Rule nesmí vytvořit post-retirement Revision bez validního basisu;\n3. Create Binding proti retired Stable Rule failne;\n4. concurrent Binding Create/End nesmí vytvořit hidden overlap/duplicate lifecycle effect;\n5. Replace Binding je atomic `End old + Create new`;\n6. resulting ordinary candidate state se revaliduje proti conflict invariants.\n\n## Closed Assortment Boundary races\n\nBoundary je immutable complete aggregate. Concurrent writes musí zachovat:\n\n1. žádný in-place merge Admission Sets;\n2. `Replace Closed Assortment Boundary` je atomic `End(old,T)+Create(new,T)`; partial commit není observable canonical state;\n3. dva různé replacement intents pro stejný Current Boundary se nesmí sloučit unionem/intersectionem ani „last request wins“;\n4. Create/Replace musí revalidovat resulting Boundary overlap against unique-maximal invariant;\n5. resulting distinct equally-maximal nebo incomparable Current Boundaries jsou explicitní `Closed Assortment Boundary Configuration Conflict`, nikoli technical winner;\n6. concurrent End nesmí být silently ignored or resurrected by stale Replace/Create;\n7. Admission Set entries nejsou independent upserts, které by mohly vytvořit torn/partial Boundary meaning.\n\n## No technical merge\n\nRow order, resource ID, timestamps, database isolation artifact, event order ani last request wins nejsou business resolution. Conflict se vrací explicitně nebo se runtime state vyhodnotí jako INDETERMINATE podle #624/#686.\n\n## Retry versus concurrency\n\nEquivalent retry stejného idempotent intentu je #687. Dva materially different intents nejsou retries a nesmějí být automaticky merged.\n\n## Acceptance\n\nRacing Rule/Binding/Boundary intents skončí validním state podle authoritative basisu nebo explicit conflict; Boundary aggregate se nikdy netrhá na partial Admission Set; atomic replacement nevytváří open gap; concurrent writes nemohou vytvořit technický winner mezi multiple maximal Boundaries.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/688",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/688",
+    "created_at": "2026-09-11T12:51:22Z",
+    "updated_at": "2026-10-01T08:29:56Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424496893,
+    "number": 681,
+    "title": "ASSORTMENT_RULE_IMMUTABLE_REVISION",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Immutable Assortment Rule Revision\n\n## Canonical revision model\n\n`Assortment Rule Revision` je immutable, časově neutrální exact policy meaning jednoho `Assortment Stable Rule`.\n\nMaterial fields minimálně:\n\n- `Assortment Decision Purpose`;\n- `Assortment Effect`;\n- canonical `Assortment Catalog Selector` + target.\n\nCommercial Scope ani Effective Period na Revision **nepatří**. Ty vlastní `Assortment Applicability Binding`.\n\n## Immutability\n\nMaterial změna vytvoří novou distinguishable Revision; použitá nebo existující Revision se nepřepisuje.\n\nSuccessive Revisions stejného Stable Rule mohou změnit Purpose, Effect nebo Selector/target, pokud proposed meaning projde kompletní validací a authorization. Stable Rule identity není authorization bypass.\n\n## Runtime boundary\n\nRevision sama nemá runtime effect. Participuje pouze jako exact target Current Applicable Bindingu.\n\nNeexistuje implicitní „Current Revision of Stable Rule“. New Revision existing Bindings automaticky nemění.\n\n## Evidence/history\n\nDecision Evidence, Commitment Confirmation a Accepted Order zachovávají exact Revision identity. Later Revision nikdy historical evidence nenahradí dnešním meaningem.\n\n## Acceptance\n\nRule Revision je immutable a time-neutral; obsahuje policy meaning, ne applicability; Commercial Scope/Effective Period nejsou revision fields; new Revision má zero applicability side effect; exact historical Revision zůstává addressable.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/681",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/681",
+    "created_at": "2026-09-11T12:50:34Z",
+    "updated_at": "2026-10-01T08:29:27Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424499908,
+    "number": 684,
+    "title": "ASSORTMENT_RULE_REVISION_CREATE",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Rule Revision Create\n\n## Canonical purpose\n\nChanging managed policy meaning creates a new immutable `Assortment Rule Revision` under an existing non-retired `Assortment Stable Rule`. Existing Revision is never mutated.\n\n## Material meaning\n\nRevision material fields include:\n\n- Decision Purpose;\n- Effect;\n- Catalog Selector kind/target;\n- another explicit field that changes policy meaning.\n\nCommercial Scope and Effective Period are **not** Revision fields; changes to applicability use Binding lifecycle.\n\n## Validation\n\nNew Revision must satisfy full Purpose×Selector matrix and exact policy-meaning authorization. Stable Rule lineage does not reduce validation/authorization requirements.\n\n## Zero applicability side effect\n\nCreating R2:\n\n- does not retarget `SHARED` / `COMMERCE_CUSTOMER_GROUP` / `SUBJECT` Bindings pinned to R1;\n- does not make R2 Current merely because it is newest;\n- creates no Commercial Scope or Effective Period;\n- cannot bypass `assortment.binding.*` authorization.\n\nR2 participates only after an explicit Applicability Binding references it.\n\n## Stable Rule semantics\n\nStable Rule is governance lineage only. Successive Revisions may change any material policy field when authorized; resolver never infers a Current Revision from lineage.\n\n## Concurrency and idempotency\n\nCreate Rule Revision uses explicit write basis/idempotency. Concurrent incompatible lineage changes are conflict-detected; no last-write-wins or silent rebase. Equivalent retry produces no duplicate Revision.\n\n## History\n\nHistorical decisions remain bound to exact old Revision and Binding evidence. Creating R2 never rewrites Accepted Order or past explanation.\n\n## Acceptance\n\nMaterial policy change creates immutable Revision; Revision contains no Commercial Scope/Effective Period; existing Bindings remain pinned to their exact Revision; newest Revision has no automatic runtime effect; validation/authorization applies to full proposed meaning.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/684",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/684",
+    "created_at": "2026-09-11T12:50:54Z",
+    "updated_at": "2026-10-01T08:29:37Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424503341,
+    "number": 687,
+    "title": "ASSORTMENT_MANAGEMENT_IDEMPOTENCY",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Management Idempotency\n\n## Canonical invariant\n\nEvery state-changing Assortment Management Action uses explicit idempotency identity. Retry of the same business intent creates at most one canonical effect.\n\nApplies to:\n\n- Create Rule;\n- Create Rule Revision;\n- Retire Rule;\n- Create Applicability Binding;\n- End Applicability Binding;\n- atomic Replace Applicability Binding;\n- Create Closed Assortment Boundary;\n- End Closed Assortment Boundary;\n- atomic Replace Closed Assortment Boundary.\n\n## Same intent\n\nSame idempotency identity is a retry only when material payload matches the original intent.\n\nFor Closed Assortment Boundary, material payload includes at least:\n\n- exact identified subject;\n- Decision Purpose;\n- exact Commercial Scope;\n- complete Admission Set meaning;\n- effective boundary/lifecycle target.\n\nA different Admission Set under the same idempotency identity is conflict, not retry.\n\nFor ordinary Rule/Binding Actions, existing material policy/applicability distinctions remain unchanged.\n\n## Uncertain outcome\n\nLost response/timeout is not proof of non-commit. Caller resolves the original attempt authoritatively using durable idempotency/correlation evidence.\n\n- proven commit → reuse original result;\n- proven non-commit → new valid intent may be attempted;\n- still indeterminate → do not create a fresh duplicate effect.\n\nA new idempotency key is not recovery for an unknown previous write.\n\n## Atomic replacements\n\nRetry of `Replace Applicability Binding` resolves to the same atomic `End(old,T)+Create(new,T)` result.\n\nRetry of `Replace Closed Assortment Boundary` likewise resolves to the same atomic `End(old,T)+Create(new,T)` result and must not:\n\n- duplicate old End;\n- create multiple replacement Boundaries;\n- publish a gap;\n- accidentally combine Admission Sets;\n- choose a different replacement by technical order.\n\n## Complete Admission Set invariant\n\nBoundary idempotency applies to the aggregate as a whole. Admission entries are not independently retried/upserted in a way that could turn a complete Admission Set into an accidental partial/union state.\n\n## Acceptance\n\nTimeout/double-click/retry never creates duplicate Rule/Binding/Boundary effects; different complete Boundary meaning conflicts under same idempotency identity; uncertain outcome is resolved before a fresh effect; both Binding and Boundary replacement retries remain one atomic business transition.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/687",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/687",
+    "created_at": "2026-09-11T12:51:17Z",
+    "updated_at": "2026-10-01T08:29:49Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424501265,
+    "number": 685,
+    "title": "ASSORTMENT_STABLE_RULE_RETIREMENT",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Stable Rule Retirement\n\n## Canonical purpose\n\n`Retire Rule` retires one `Assortment Stable Rule` governance lineage. Retirement is **not** runtime End of its existing applicability.\n\nAfter retirement:\n\n- no new Rule Revision may be created under the Stable Rule;\n- no new Applicability Binding may target any Revision of the Stable Rule;\n- existing Bindings remain governed solely by their own lifecycle.\n\n## Existing applicability\n\nAn existing `SHARED` / `COMMERCE_CUSTOMER_GROUP` / `SUBJECT` Binding to R1 continues until its own End boundary. `Retire Rule` must never act as hidden bulk `End Applicability Binding`.\n\nIf business wants current applicability to stop, it uses explicit Binding lifecycle Actions/scopes.\n\n## History\n\nRetired Stable Rule and all Revisions remain historically addressable. Accepted Order and Decision Evidence remain bound to exact Revision + Binding/lifecycle evidence used then.\n\n## Authorization and audit\n\nRetirement requires `assortment.rule.retire` for exact Stable Rule lineage. It does not imply `assortment.binding.end`.\n\nAudit records Principal, operation time, Rule identity, reason, idempotency/conflict basis and authorization evidence.\n\n## Acceptance\n\nRetirement blocks future Revisions and future Bindings but leaves existing Bindings untouched; runtime stop requires explicit Binding End; history is preserved and retirement never rewrites Accepted facts.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/685",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/685",
+    "created_at": "2026-09-11T12:51:03Z",
+    "updated_at": "2026-10-01T08:29:42Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424498918,
+    "number": 683,
+    "title": "ASSORTMENT_RULE_CREATE",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Rule Create\n\n## Canonical purpose\n\n`Create Rule` creates one new `Assortment Stable Rule` governance lineage and its initial immutable, time-neutral `Assortment Rule Revision`.\n\n**Create Rule does not create shared runtime applicability.** A Rule Revision has no business effect until an `Assortment Applicability Binding` references it.\n\n## Initial Revision input\n\nInitial Rule Revision contains at least:\n\n- `Assortment Decision Purpose`;\n- `Assortment Effect` (`ALLOW` / `DENY`);\n- exactly one supported Catalog Selector + canonical target;\n- provenance / Principal / bounded reason/evidence where required;\n- idempotency identity and exact authorization basis.\n\nIt does **not** contain Commercial Scope or Effective Period.\n\n## Purpose × selector validation\n\n| Selector | VISIBILITY | PURCHASE |\n| --- | --- | --- |\n| `ALL` | valid | valid |\n| `CATEGORY` | valid | valid |\n| `PRODUCT` | valid | valid |\n| `VARIANT` | invalid | valid |\n| `PACKAGE_OPTION` | invalid | valid |\n\n`CATEGORY` = subtree. `PRODUCER`/Brand/Manufacturer/query/script selectors nejsou Launch alternatives.\n\n## Applicability boundary\n\nRuntime use requires a separate Binding:\n\n- `SHARED`;\n- `COMMERCE_CUSTOMER_GROUP`;\n- `SUBJECT`.\n\nBinding owns Commercial Scope and Effective lifecycle. Create Rule nesmí jako hidden side effect vytvořit žádný Binding, Group Membership, Profile, Counterparty nebo Permission.\n\n## Validation, idempotency and concurrency\n\nBefore success Action validates canonical target, Purpose×Selector, proposed policy meaning authorization and stable idempotency intent. Equivalent retry returns original result; materially different payload under same key conflicts. Concurrent independent policy creation is never resolved by technical order.\n\n## Acceptance\n\nCreate Rule vytvoří Stable Rule + initial immutable Revision only; Revision is time-neutral and unbound; `VISIBILITY+VARIANT/PACKAGE_OPTION` is rejected; missing target is not wildcard; no `SHARED` / `COMMERCE_CUSTOMER_GROUP` / `SUBJECT` applicability appears until explicit Binding Action.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/683",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/683",
+    "created_at": "2026-09-11T12:50:47Z",
+    "updated_at": "2026-10-01T08:29:33Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424497793,
+    "number": 682,
+    "title": "ASSORTMENT_BINDING_EFFECTIVE_PERIOD",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Binding Effective Period\n\n## Canonical time semantics\n\n`Assortment Rule Revision` je časově neutrální. Business Effective applicability vlastní `Assortment Applicability Binding` lifecycle.\n\nBinding meaning je immutable. Effective Period se odvozuje z immutable lifecycle facts:\n\n```text\nCreate(Binding, effective_from)\nEnd(Binding, effective_at) [optional]\n```\n\nProjection používá half-open semantics:\n\n`effective_from <= t < effective_to`.\n\nBez validního End factu je Binding open-ended.\n\n## Rules\n\n1. `effective_from` je inclusive.\n2. `effective_to` je exclusive.\n3. Future Binding není Current před startem.\n4. Po nejčasnějším authoritative End boundary už Binding není Current pro nové decisions.\n5. `created_at`, import time ani edit timestamp nejsou business Effective time.\n6. Binding Create/End history se zpětně nepřepisuje, aby reinterpretovala minulost.\n7. Finite Binding lze vytvořit jako one owner-local intent `Create + scheduled End`.\n8. Replacement je atomic `End(old,T)+Create(new,T)` bez unintended gap/overlap.\n9. Rule Revision existence/creation sama žádný Effective interval nevytváří.\n10. Historical evidence zachovává exact Binding lifecycle facts použité tehdy.\n\n## Trusted Current evaluation\n\nTrusted operation time určuje, pro který instant se applicability testuje, ale sám není distributed snapshot proof. Material owner facts podléhají owner fence/revalidation contractu #694.\n\n## Acceptance\n\nEffective Period je výhradně Binding lifecycle projection; Revision nemá expiry; future/end boundaries se respektují; technical timestamps nejsou Effective time; replacement je atomic; history se nereinterpretuje.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/682",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/682",
+    "created_at": "2026-09-11T12:50:40Z",
+    "updated_at": "2026-10-01T08:29:30Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424495926,
+    "number": 680,
+    "title": "ASSORTMENT_RULE_STABLE_IDENTITY",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Stable Rule Identity\n\n## Canonical identity\n\n`Assortment Stable Rule` je durable governance/audit lineage administrativně spravované policy. Nemá vlastní resolver semantics, Commercial Scope, Effective Period ani implicitní `Current Revision`.\n\nRuntime i evidence vždy používají exact immutable `Assortment Rule Revision`.\n\n## Revision lineage\n\nMaterial policy change může vzniknout jako nová Revision stejného Stable Rule, pokud administrativní intent říká „měním tuto spravovanou policy lineage“. Nezávislá policy používá nový Stable Rule.\n\nStable Rule semantic key není odvozován z Productu/Purpose/Effectu algoritmicky. Authorization nové Revision vždy validuje její exact proposed meaning bez ohledu na lineage.\n\n## Binding boundary\n\n`Assortment Applicability Binding` nikdy neodkazuje jen na Stable Rule. Vždy pinuje exact immutable Rule Revision.\n\nProto:\n\n- new Revision existing Binding automaticky nemění;\n- Retire Rule existing Binding automaticky nekončí;\n- runtime nepoužívá „latest/current Revision“ Stable Rule;\n- history/evidence vždy ukazuje exact Revision.\n\n## Retirement\n\nRetired Stable Rule zůstává historicky addressable. Retirement zakáže nové Revisions a nové Bindings k jeho Revisions, ale není hidden bulk End existing Bindings.\n\n## Acceptance\n\nStable Rule je čistá identity/lineage/governance vrstva; exact policy meaning je pouze Revision; Stable Rule nikdy není resolver candidate ani moving Binding target; retirement zachovává historical lineage a existing applicability.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/680",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/680",
+    "created_at": "2026-09-11T12:50:27Z",
+    "updated_at": "2026-10-01T08:29:24Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424505431,
+    "number": 689,
+    "title": "ASSORTMENT_CURRENT_CHANGE_DOES_NOT_REWRITE_ACCEPTED_ORDER",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Current Assortment Changes Do Not Rewrite Accepted Order\n\n## Canonical invariant\n\n`Order` owns the durable Accepted purchase and historical evidence. Current Assortment changes affect new/prospective decisions only and never recompute/rewrite Accepted Order.\n\n## Required behavior\n\n1. Later Rule Revision does not change historical outcome/evidence.\n2. Retire Rule, Create/End/Replace Applicability Binding do not retroactively reinterpret Accepted purchase.\n3. Closed Assortment Boundary Create/End/Replace does not retroactively reinterpret Accepted purchase.\n4. Historical Boundary evidence preserves exact immutable Boundary identity, subject/Purpose/Commercial Scope, complete Admission Set meaning, lifecycle and admission/exclusion/conflict path used then.\n5. A new Boundary B2 that admits a target previously excluded by B1 does not rewrite the historical B1 exclusion; likewise later tighter closure does not rewrite an Accepted eligible Order.\n6. Membership, Catalog classification/hierarchy, Market/Storefront or subject changes do not rewrite Accepted history.\n7. Accepted Order preserves exact pre-attempt Decision Evidence and, when used, safe references/meaning for the exact `Assortment Commitment Confirmation` instance in the accepted Order Commitment Proof Set.\n8. Repeat Order is a new Current purchase with new Boundary applicability/admission and ordinary Assortment evaluation.\n9. Reconciliation/correction may improve provenance/addressability but never fabricates a different Accepted outcome or replaces old complete Boundary meaning with today's state.\n\n## Example\n\nACME bought Product Alfa when Current Boundary B1 admitted the selection and ordinary SUBJECT Binding to R1 produced PURCHASE `ELIGIBLE`. Later B1 ends and B2 excludes Product Alfa. The old Order remains the same Accepted purchase; Repeat Order may now fail.\n\nConversely, Product Beta excluded by historical B1 remains historically excluded even if later B2 admits it.\n\n## Confirmation semantics before commit\n\nA later ordinary Assortment source change does **not** revoke a correctly issued unexpired exact-bound Confirmation before Order commit.\n\nFor example, Boundary B1 may End or be Replaced after Confirmation K was issued. New prospective Current PURCHASE evaluation must use the new Boundary state, but K remains usable for its exact bound Attempt + #330 Bundle/purchase meaning until its own expiry `[issued_at, expires_at)`.\n\nCovered Candidate must have been Current/maximal ALLOW at issuance; it does not need to remain Current for the full bounded validity window.\n\nBinding mismatch is outside-scope use, not revocation.\n\nAt expiry K becomes unusable. Renewal is a new Confirmation issuance from a Current decision that passed the complete fact-currentness and set-completeness contract; it never mutates K or the old #330 Bundle. Bundle-changing evidence follows #331 replacement semantics.\n\n## After commit\n\nOnce Order is Accepted, neither later Rule/Binding/Boundary/Membership/Catalog changes, Confirmation expiry, nor later renewal can rewrite the exact Confirmation instance and source evidence used at commitment.\n\nThe fact that a new Current evaluation would now be INELIGIBLE or INDETERMINATE does not make the historical committed Order false.\n\n## Acceptance\n\nNo later Rule/Binding/Boundary/current-source change mutates Accepted Order or historical eligibility evidence; exact historical Boundary aggregate remains addressable; exact Confirmation proof instance used at commit remains historical truth; ordinary source changes before expiry do not revoke that bounded proof; Repeat Order performs wholly new Current evaluation.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/689",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/689",
+    "created_at": "2026-09-11T12:51:30Z",
+    "updated_at": "2026-10-01T08:29:59Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  },
+  {
+    "id": 5424502412,
+    "number": 686,
+    "title": "ASSORTMENT_APPLICABILITY_OVERLAP_CONFLICT",
+    "body": "Parent: #625\nUmbrella: #620\n\n# Assortment Applicability and Closed Boundary Overlap Conflict\n\n## Canonical ordinary overlap\n\nSeveral Current ordinary candidates `(Applicability Binding, Rule Revision)` may coexist only when canonical resolution gives their coexistence one deterministic business meaning.\n\nLegitimate ordinary overlap includes broader/narrower candidates differentiated by Catalog specificity, Commercial Scope partial order or subject specificity. Opposing maximal incomparable/equal ordinary candidates form `Assortment Configuration Conflict` → `INDETERMINATE`.\n\n## Closed Assortment Boundary overlap\n\n`Closed Assortment Boundary` uses the same Commercial Scope partial order for applicability, but it is not an ordinary Candidate and its Admission Set is a complete aggregate meaning.\n\nFor one exact identified subject + Decision Purpose + trusted context:\n\n- one unique maximal applicable Boundary → use that Boundary's complete Admission Set;\n- strictly narrower Boundary replaces the broader Boundary admission meaning for that request;\n- broader+narrower Admission Sets are never unioned or intersected;\n- two or more distinct equally-maximal or incomparable Boundaries → `Closed Assortment Boundary Configuration Conflict` → `INDETERMINATE`.\n\nExamples of conflict include Market-only + Storefront-only Boundaries that both match the request, or two distinct Current Boundaries with the same maximal scope.\n\nA valid Boundary exclusion plus an outside SHARED/GROUP ALLOW is not a conflict; the target never enters ordinary resolution.\n\n## Management validation\n\nCreate/End/Replace Boundary validates the authoritative resulting Current Boundary state where it can do so safely.\n\nManagement must reject an intended result that knowingly creates multiple distinct maximal Boundary meanings for the same exact subject/Purpose/request coverage. Existing/broken/concurrently-created conflicting state must still be surfaced by runtime as explicit conflict rather than hidden by write order.\n\n## Lifecycle\n\n- Boundary meaning is immutable.\n- Boundary replacement is atomic `End(old,T)+Create(new,T)`.\n- No partial replacement may create an unintended temporary open-assortment gap.\n- Ordinary Binding replacement remains independently atomic.\n\n## No technical winner\n\nNeither ordinary nor Boundary overlap is resolved by row/ID/time/import/event order, newest resource, last-write-wins, union, intersection or effect severity.\n\n## Acceptance\n\nExpected ordinary specificity composition remains valid; unique maximal Boundary supplies one complete admission meaning; narrower Boundary does not merge with broader; equal/incomparable maximal Boundaries are explicit conflict/INDETERMINATE; management/concurrency cannot manufacture a technical winner or hidden open gap.",
+    "state": "open",
+    "html_url": "https://github.com/TechsioCZ/ontos/issues/686",
+    "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/686",
+    "created_at": "2026-09-11T12:51:10Z",
+    "updated_at": "2026-10-01T08:29:46Z",
+    "closed_at": null,
+    "state_reason": null,
+    "labels": [
+      {
+        "name": "specified"
+      },
+      {
+        "name": "status:now"
+      }
+    ]
+  }
+]

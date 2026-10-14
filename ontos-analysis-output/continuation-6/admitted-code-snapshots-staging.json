@@ -1,0 +1,845 @@
+{
+  "status": "unadmittedrootdraft",
+  "snapshots": [
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-responsibility-assignment.ts",
+      "lines": [
+        23,
+        60
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  scopeType: Schema.Literal('privacy.processing-scope'),\n});\nexport type ProcessingScopeRef = typeof ProcessingScopeRefSchema.Type;\n\nconst ResponsibilityRoleSchema = Schema.Literals(['CONTROLLER', 'PROCESSOR', 'RECIPIENT']);\n\nexport const ResponsibilityRoleHolderSchema = Schema.Union([\n  Schema.Struct({ holder: LegalEntityRefSchema, holderKind: Schema.Literal('LEGAL_ENTITY') }),\n  // Principal is the Action actor/provenance, never the legal role holder.\n  Schema.Struct({ holder: PrivacyPartyRefSchema, holderKind: Schema.Literal('PARTY') }),\n]);\n\nconst ResponsibilityAssignmentProvenanceSchema = Schema.Struct({\n  decisionEvidenceRefs: Schema.Array(BoundedIdSchema).check(Schema.isMinLength(1), Schema.isMaxLength(32)),\n  reason: BoundedTextSchema,\n  recordedAt: PrivacyIsoTimestampSchema,\n});\n\nexport const PrivacyResponsibilityAssignmentSchema = Schema.Struct({\n  assignmentRef: PrivacyResponsibilityAssignmentRefSchema,\n  effectiveFrom: PrivacyIsoTimestampSchema,\n  effectiveTo: Schema.OptionFromNullOr(PrivacyIsoTimestampSchema),\n  holder: ResponsibilityRoleHolderSchema,\n  provenance: ResponsibilityAssignmentProvenanceSchema,\n  role: ResponsibilityRoleSchema,\n  scopeRef: ProcessingScopeRefSchema,\n  /** The protected Action actor, when this assignment was created or changed. */\n  actor: PrincipalRefSchema,\n}).check(\n  Schema.makeFilter((assignment) => {\n    if (assignment.holder.holder.tenantId !== assignment.assignmentRef.tenantId) {\n      return 'Privacy Responsibility Assignment holder and assignment must share a tenant';\n    }\n    return assignment.actor.tenantId === assignment.assignmentRef.tenantId\n      ? undefined\n      : 'Privacy Responsibility Assignment actor and assignment must share a tenant';\n  }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-responsibility-assignment.ts#L23-L60"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/assign-privacy-responsibility.action.ts",
+      "lines": [
+        24,
+        81
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const handleAssignPrivacyResponsibility = Effect.fn('AssignPrivacyResponsibilityAction.handle')(\n  function* handleAssignPrivacyResponsibility(\n    payload: AssignPrivacyResponsibilityPayload,\n    context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    if (\n      payload.assignment.assignmentRef.tenantId !== scope.tenantId ||\n      payload.assignment.actor.tenantId !== scope.tenantId\n    ) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'Responsibility Assignment must belong to the trusted Tenant',\n      });\n    }\n    const result = yield* context.services.assignResponsibility(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.assignment,\n    );\n    return yield* completePrivacyAction(\n      context,\n      'assign-privacy-responsibility',\n      result.assignmentRef.resourceId,\n      result,\n    );\n  },\n);\n\nexport const assignPrivacyResponsibilityAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.assign-privacy-responsibility.access.v1',\n    },\n    actionKey: 'privacy.core.assign-privacy-responsibility',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.assign-privacy-responsibility',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: AssignPrivacyResponsibilityPayloadSchema,\n    policies: [],\n    resultSchema: AssignPrivacyResponsibilityResultSchema,\n    schemaVersion: '1',\n  },\n  handleAssignPrivacyResponsibility,\n  privacyOperationRepositoryForScope,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/assign-privacy-responsibility.action.ts#L24-L81"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        1786,
+        1807
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    assignResponsibility: Effect.fn('PrivacyOperationPostgresRepository.assignResponsibility')(\n      function* assignResponsibilityEffect(tenantId, legalEntityId, actionInvocationId, assignment) {\n        yield* assertScope(tenantId, legalEntityId);\n        yield* transaction\n          .insert(responsibilityAssignments)\n          .values({\n            actionInvocationId,\n            assignmentRecord: encode(PrivacyResponsibilityAssignmentSchema, assignment),\n            assignmentRef: assignment.assignmentRef.resourceId,\n            effectiveFrom: date(assignment.effectiveFrom),\n            effectiveTo: optionalDate(assignment.effectiveTo),\n            legalEntityId,\n            role: assignment.role,\n            scopeRef: assignment.scopeRef.scopeId,\n            tenantId,\n          })\n          .pipe(\n            Effect.mapError((cause) => persistenceFailure('Responsibility Assignment could not be recorded', cause)),\n          );\n        return assignment;\n      },\n    ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1786-L1807"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/create-processing-activity.action.ts",
+      "lines": [
+        37,
+        94
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  function* createProcessingActivity(\n    payload: CreateProcessingActivityPayload,\n    context: ActionHandlerContext<typeof domainEvents, Services>,\n  ) {\n    const { legalEntityId } = context.scope;\n    if (legalEntityId === undefined) {\n      return yield* new CreateProcessingActivityScopeRequired({\n        code: 'privacy_processing_activity_scope_required',\n        reason: 'Create Processing Activity requires a trusted Legal Entity scope',\n      });\n    }\n    const activity = yield* context.services.create(\n      context.scope.tenantId,\n      legalEntityId,\n      { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n      context.actionInvocationId,\n      payload,\n    );\n    yield* context.recordAuditEvidence({\n      activityId: activity.activityRef.resourceId,\n      lifecycle: activity.currentLifecycle,\n      purposeId: activity.processingScope.purposeRef.resourceId,\n      purposeVersionId: activity.processingScope.purposeVersionId,\n    });\n    return activity;\n  },\n);\n\nexport const createProcessingActivityAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.create-processing-activity.access.v1',\n    },\n    actionKey: 'privacy.core.create-processing-activity',\n    auditEvidenceSchema: AuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: ErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.create-processing-activity',\n      moduleKey: MODULE_KEY,\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    payloadSchema: CreateProcessingActivityPayloadSchema,\n    policies: [],\n    resultSchema: CreateProcessingActivityResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreateProcessingActivity,\n  (transaction, scope) =>\n    processingActivityRepositoryForScope(transaction, scope).pipe(Effect.map(({ create }) => ({ create }))),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-processing-activity.action.ts#L37-L94"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        248,
+        292
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  const resolvePrerequisites: ProcessingActivityPrerequisiteResolver = Effect.fn(\n    'ProcessingActivityPostgresRepository.resolvePrerequisites',\n  )(function* resolveActivityPrerequisites(activity, _asOf, authoritativeCoverage) {\n    if (authoritativeCoverage === undefined) {\n      return yield* prerequisiteRejected('Processing Activity owner coverage authority is not configured');\n    }\n    if (!coverageMatchesTrustedScope(authoritativeCoverage)) {\n      return yield* prerequisiteRejected(\n        'Processing Activity owner coverage authority does not match the trusted Tenant and Legal Entity',\n      );\n    }\n    if (activity.processingScope.purposeRef.tenantId !== trustedScope.tenantId) {\n      return yield* prerequisiteRejected('Processing Activity references a Processing Purpose from another tenant');\n    }\n    const { purposeRef, purposeRow } = yield* resolvePurpose(activity);\n    const [purposeVersion, responsibilities, applicability, legalBasis, retention] = yield* Effect.all(\n      [\n        resolvePurposeVersion(activity),\n        resolveResponsibilities(),\n        resolveApplicability(activity),\n        resolveLegalBasis(),\n        resolveRetention(),\n      ],\n      { concurrency: 1 },\n    );\n    const purpose = {\n      businessCode: purposeRow.businessCode,\n      createdAt: DateTime.formatIso(DateTime.fromDateUnsafe(purposeRow.createdAt)),\n      governanceOwnerId: purposeRow.governanceOwnerId,\n      legalEntityId: purposeRow.legalEntityId,\n      lifecycle: purposeRow.lifecycle === 'RETIRED' ? ('RETIRED' as const) : ('ACTIVE' as const),\n      purposeRef,\n      retiredAt: isoOrNull(purposeRow.retiredAt),\n      versions: [purposeVersion],\n    };\n    return {\n      applicabilityDecisions: applicability,\n      coverage: authoritativeCoverage,\n      legalBasisAssignments: legalBasis,\n      purpose,\n      purposeVersion,\n      responsibilities,\n      retentionRules: retention,\n    };\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L248-L292"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        175,
+        231
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const currentControllerRefs = (\n  activity: ProcessingActivity,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): readonly Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }>[] => {\n  const controllerRefs: Readonly<{\n    moduleId: string;\n    resourceId: string;\n    resourceType: string;\n    tenantId: string;\n  }>[] = [];\n  for (const { holder, role } of currentResponsibilities(activity, responsibilities, asOf)) {\n    if (role === 'CONTROLLER') {\n      controllerRefs.push(holder.holder);\n    }\n  }\n  return controllerRefs;\n};\n\nconst currentLegalBasis = (\n  activity: ProcessingActivity,\n  legalBasisAssignments: readonly PrivacyLegalBasisAssignment[],\n  controllers: readonly OwnerReference[],\n  asOf: string,\n): readonly PrivacyLegalBasisAssignment[] =>\n  legalBasisAssignments.filter((assignment) => {\n    const authorityController = assignment.applicabilityDecision.authority?.controllerRef;\n    return [\n      activity.legalBasisAssignmentRefs.some((reference) => sameLegalBasisRef(reference, assignment.assignmentRef)),\n      assignment.decision === 'APPROVED',\n      assignment.applicabilityDecision.outcome === 'APPLICABLE',\n      assignment.assignmentRef.tenantId === activity.activityRef.tenantId,\n      assignment.scope.operation === activity.processingScope.applicabilityScope.operation,\n      assignment.scope.processingScopeRef.scopeId ===\n        activity.processingScope.applicabilityScope.processingScopeRef.scopeId,\n      assignment.scope.processingScopeRef.scopeType ===\n        activity.processingScope.applicabilityScope.processingScopeRef.scopeType,\n      samePurposeRef(assignment.scope.purposeRef, activity.processingScope.purposeRef),\n      assignment.scope.purposeVersionId === activity.processingScope.purposeVersionId,\n      authorityController !== undefined,\n      authorityController?.resourceId === assignment.scope.controllerRef,\n      authorityController !== undefined &&\n        controllers.some((controller) => sameOwnerRef(controller, authorityController)),\n      assignment.applicabilityDecision.authority?.tenantId === activity.activityRef.tenantId,\n      assignment.applicabilityDecision.authority?.legalEntityId === activity.legalEntityId,\n      currentAtNullable(assignment.effectiveFrom, assignment.effectiveTo, asOf),\n    ].every(Boolean);\n  });\n\nconst currentRetention = (\n  activity: ProcessingActivity,\n  retentionRules: readonly PrivacyRetentionRuleVersion[],\n  asOf: string,\n): readonly PrivacyRetentionRuleVersion[] =>\n  retentionRules.filter(\n    (rule) =>\n      validatePrivacyRetentionRuleVersion(rule).valid &&",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L175-L231"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        481,
+        512
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const policyPrerequisitesAreReady = (\n  activity: ProcessingActivity,\n  legalBasisAssignments: readonly PrivacyLegalBasisAssignment[],\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  retentionRules: readonly PrivacyRetentionRuleVersion[],\n  asOf: string,\n): boolean => {\n  const controllers = currentControllerRefs(activity, responsibilities, asOf);\n  const bases = currentLegalBasis(activity, legalBasisAssignments, controllers, asOf);\n  return (\n    controllers.length > 0 &&\n    bases.length === controllers.length &&\n    sameRecordSet(\n      bases.map((assignment) => assignment.assignmentRef),\n      activity.legalBasisAssignmentRefs,\n      sameLegalBasisRef,\n    ) &&\n    sameRecordSet(\n      bases.map((assignment) => ({\n        moduleId: legalEntityModuleId,\n        resourceId: assignment.scope.controllerRef,\n        resourceType: legalEntityResourceType,\n        tenantId: activity.activityRef.tenantId,\n      })),\n      controllers,\n      sameOwnerRef,\n    ) &&\n    currentRetention(activity, retentionRules, asOf).length === activity.retentionRuleRefs.length &&\n    activity.retentionRuleRefs.length > 0\n  );\n};\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L481-L512"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        672,
+        698
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const isProcessingActivityReadyForEffect = (\n  activity: ProcessingActivity,\n  asOf: string,\n  prerequisites?: ProcessingActivityResolvedPrerequisites,\n): boolean => {\n  if (prerequisites === undefined) {\n    return false;\n  }\n  const { applicabilityDecisions, legalBasisAssignments, purpose, purposeVersion, responsibilities, retentionRules } =\n    prerequisites;\n  return (\n    purposeIsReady(activity, purpose, purposeVersion, asOf) &&\n    responsibilityPrerequisitesAreReady(activity, responsibilities, asOf) &&\n    policyPrerequisitesAreReady(activity, legalBasisAssignments, responsibilities, retentionRules, asOf) &&\n    applicabilityIsAuthoritative(activity, applicabilityDecisions, prerequisites.coverage, responsibilities, asOf) &&\n    processingActivityAuthoritativeCoverageIsReady(\n      activity,\n      prerequisites.coverage,\n      responsibilities,\n      asOf,\n      retentionRules,\n    )\n  );\n};\n\nconst copyOrEmpty = <Value>(values: readonly Value[] | undefined): Value[] => (values === undefined ? [] : [...values]);\nconst processingActivityScopedKey = (tenantId: string, legalEntityId: string, resourceId: string): string =>",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L672-L698"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        758,
+        780
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const processingActivityTransitionRejection = (\n  activity: ProcessingActivity,\n  target: ProcessingActivityLifecycle,\n  effectiveAt = activity.updatedAt,\n  prerequisites?: ProcessingActivityResolvedPrerequisites,\n): ProcessingActivityRegistryError | undefined => {\n  if (!isAllowedProcessingActivityTransition(activity.currentLifecycle, target)) {\n    return new ProcessingActivityRegistryError({\n      code: 'privacy_processing_activity_transition_rejected',\n      reason: `Processing Activity cannot transition from ${activity.currentLifecycle} to ${target}`,\n    });\n  }\n  if (target === 'EFFECTIVE' && !isProcessingActivityReadyForEffect(activity, effectiveAt, prerequisites)) {\n    return new ProcessingActivityRegistryError({\n      code: 'privacy_processing_activity_transition_rejected',\n      reason:\n        'Effective processing requires authoritative current purpose, scope, responsibility, applicability, legal basis, owner mapping, and retention prerequisites',\n    });\n  }\n  return undefined;\n};\n\nexport const applyProcessingActivityTransition = (",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L758-L780"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/transition-processing-activity.action.ts",
+      "lines": [
+        45,
+        153
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    context: ActionHandlerContext<typeof domainEvents, Services>,\n  ) {\n    const { legalEntityId } = context.scope;\n    if (legalEntityId === undefined) {\n      return yield* new TransitionProcessingActivityScopeRequired({\n        code: 'privacy_processing_activity_scope_required',\n        reason: 'Transition Processing Activity requires a trusted Legal Entity scope',\n      });\n    }\n    if (payload.activityRef.tenantId !== context.scope.tenantId) {\n      return yield* new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_transition_rejected',\n        reason: 'Processing Activity reference does not match the trusted tenant',\n      });\n    }\n    const current = yield* context.services.get(context.scope.tenantId, legalEntityId, payload.activityRef.resourceId);\n    if (Option.isNone(current)) {\n      return yield* new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_not_found',\n        reason: 'Processing Activity was not found',\n      });\n    }\n    const authoritativeCoverage =\n      payload.to === 'EFFECTIVE'\n        ? yield* context.services.authority.resolve({\n            actionInvocationId: context.actionInvocationId,\n            activityRef: current.value.activityRef,\n            legalEntityId,\n            principalId: context.scope.principalId,\n            tenantId: context.scope.tenantId,\n          })\n        : undefined;\n    const activity = yield* context.services.transition(\n      context.scope.tenantId,\n      legalEntityId,\n      payload.activityRef.resourceId,\n      { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n      context.actionInvocationId,\n      payload.to,\n      payload.decisionEvidenceRefs,\n      payload.effectiveAt,\n      authoritativeCoverage,\n    );\n    yield* context.recordAuditEvidence({\n      activityId: activity.activityRef.resourceId,\n      effectiveAt: payload.effectiveAt,\n      lifecycle: activity.currentLifecycle,\n    });\n    const lifecycleEvent = activity.lifecycle.at(-1);\n    if (lifecycleEvent === undefined) {\n      return yield* new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_persistence_unavailable',\n        reason: 'Processing Activity transition evidence is missing',\n      });\n    }\n    const eventPayload = { activityRef: activity.activityRef, lifecycleEvent };\n    const event = yield* context.addDomainEvent({\n      eventType: 'privacy.processing-activity.lifecycle-transitioned',\n      payloadJson: eventPayload,\n      producerModuleKey: MODULE_KEY,\n      subjectModuleKey: activity.activityRef.moduleId,\n      subjectResourceId: activity.activityRef.resourceId,\n      subjectResourceType: activity.activityRef.resourceType,\n    });\n    yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n    return activity;\n  },\n);\n\nexport const transitionProcessingActivityAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.transition-processing-activity.access.v1',\n    },\n    actionKey: 'privacy.core.transition-processing-activity',\n    auditEvidenceSchema: AuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: ErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.transition-processing-activity',\n      moduleKey: MODULE_KEY,\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    payloadSchema: TransitionProcessingActivityPayloadSchema,\n    policies: [],\n    resultSchema: TransitionProcessingActivityResultSchema,\n    schemaVersion: '1',\n  },\n  handleTransitionProcessingActivity,\n  (transaction, scope) =>\n    Effect.all(\n      {\n        authority: ProcessingActivityCoverageAuthority,\n        repository: processingActivityRepositoryForScope(transaction, scope),\n      },\n      { concurrency: 2 },\n    ).pipe(\n      Effect.map(({ authority, repository }) => ({\n        authority,\n        get: repository.get,\n        transition: repository.transition,\n      })),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/transition-processing-activity.action.ts#L45-L153"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        377,
+        423
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    transition: Effect.fn('ProcessingActivityPostgresRepository.transition')(function* transitionActivity(\n      ...args: Parameters<ProcessingActivityRepositoryService['transition']>\n    ) {\n      const [\n        tenantId,\n        legalEntityId,\n        resourceId,\n        actor,\n        actionInvocationId,\n        to,\n        decisionEvidenceRefs,\n        effectiveAt,\n        authoritativeCoverage,\n      ] = args;\n      const current = yield* get(tenantId, legalEntityId, resourceId);\n      if (Option.isNone(current)) {\n        return yield* new ProcessingActivityRegistryError({\n          code: 'privacy_processing_activity_not_found',\n          reason: 'Processing Activity was not found',\n        });\n      }\n      const prerequisites =\n        to === 'EFFECTIVE' ? yield* resolvePrerequisites(current.value, effectiveAt, authoritativeCoverage) : undefined;\n      const rejection = processingActivityTransitionRejection(current.value, to, effectiveAt, prerequisites);\n      if (rejection !== undefined) {\n        return yield* rejection;\n      }\n      const nowDateTime = yield* DateTime.now;\n      const now = DateTime.toDateUtc(nowDateTime);\n      const updated = applyProcessingActivityTransition(\n        current.value,\n        actor,\n        to,\n        decisionEvidenceRefs,\n        effectiveAt,\n        DateTime.formatIso(nowDateTime),\n      );\n      const changed = yield* transaction\n        .update(processingActivities)\n        .set({ activityRecord: updated, currentLifecycle: to, updatedAt: now })\n        .where(\n          and(\n            eq(processingActivities.tenantId, tenantId),\n            eq(processingActivities.legalEntityId, legalEntityId),\n            eq(processingActivities.processingActivityId, resourceId),\n            eq(processingActivities.currentLifecycle, current.value.currentLifecycle),\n          ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L377-L423"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        110,
+        115
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "**Controller** — Privacy role that determines why and how personal data is processed, alone or\njointly, in the declared Processing Scope. It can be a natural person, legal person, public authority,\nor other qualifying body; it is not restricted to managed companies. In OntOS the assignment references\nthe existing canonical role-holder identity. Legal Entity and Party references remain distinctly typed;\nno implicit mirror Party or conversion is created for a managed Legal Entity.\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L110-L115"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        167,
+        172
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "**Processing Activity** — Privacy-owned map of real or proposed processing: purpose/version,\nControllers and roles, data categories and Systems of Record, relevant recipients and systems,\napplicability, Legal Basis Assignments, retention references, and lifecycle/provenance. Proposed\nactivity is not Effective processing. Activation requires complete approved applicable inputs.\nMaterial changes are historically distinct and require assessment of related Notice/Consent/Eligibility\nand retention impacts. Ending an activity stops its new use but does not itself delete owner data.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L167-L172"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/actions/create-party.action.ts",
+      "lines": [
+        44,
+        134
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const handleCreateParty = Effect.fn('CreatePartyAction.handleCreateParty')(function* createParty(\n  payload: CreatePartyPayload,\n  context: ActionHandlerContext<typeof domainEvents, Services>,\n) {\n  const {\n    addedOfficialIdentifierRefs = [],\n    updatedOfficialIdentifiers = [],\n    ...result\n  } = yield* context.services.createOrMatch(payload.candidate, context.actionInvocationId);\n  const target = result.outcome === 'AMBIGUOUS' ? result.caseRef : result.partyRef;\n  yield* context.recordDataAccess({\n    accessKind: 'read',\n    queryHash: candidateFingerprint(payload.candidate),\n    resultCount: result.outcome === 'CREATED' ? 0 : 1,\n    servingModuleKey: 'party.registry',\n    targetModuleKey: 'party.registry',\n    targetResourceId: target.resourceId,\n    targetResourceType: target.resourceType,\n  });\n  if (result.outcome === 'CREATED') {\n    const event = yield* context.addDomainEvent({\n      eventType: 'party.registry.party-created.v1',\n      payloadJson: { partyRef: result.partyRef },\n      producerModuleKey: 'party.registry',\n      subjectModuleKey: 'party.registry',\n      subjectResourceId: result.partyRef.resourceId,\n      subjectResourceType: result.partyRef.resourceType,\n    });\n    yield* context.addOutboxMessage(\n      event,\n      createCreatePartyPartyRegistryPartyCreatedV1OutboxMessage({\n        partyRef: result.partyRef,\n      }),\n    );\n  }\n  if (result.outcome === 'MATCHED_EXISTING') {\n    yield* publishAttachedOfficialIdentifiers(context, result.partyRef, addedOfficialIdentifierRefs);\n    yield* publishUpdatedOfficialIdentifiers(\n      context,\n      result.partyRef,\n      updatedOfficialIdentifiers,\n      payload.candidate.evidenceRefs,\n      'Matching acceptance upgraded an existing current identifier to VERIFIED',\n    );\n  }\n  return result;\n});\n\nexport const createPartyAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'party.registry.create-party.access.v1',\n    },\n    actionKey: 'party.registry.create-party',\n    auditProfile: 'standard',\n    domainErrorSchema: CreatePartyErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.create-party',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: CreatePartyPayloadSchema,\n    // No pre-handler Policy: no-strong eligibility belongs to the canonical transaction so an\n    // eligible review-required Candidate can commit AMBIGUOUS decision/case state atomically.\n    policies: [],\n    resultSchema: CreatePartyResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handleCreateParty,\n  (transaction, scope) =>\n    Effect.succeed({\n      createOrMatch: (candidate: PartyCandidate, actionInvocationId: string) =>\n        createOrMatchParty(transaction, {\n          actionInvocationId,\n          candidate,\n          principalId: scope.principalId,\n          tenantId: scope.tenantId,\n        }),\n    }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/create-party.action.ts#L44-L134"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+      "lines": [
+        918,
+        965
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  const [existingPartyId] = partyIds;\n  if (existingPartyId !== undefined) {\n    return yield* matchExistingCandidate(transaction, input, existingPartyId, partyIds, resolvedClaims, identifiers);\n  }\n  if (input.createWithoutStrongIdentifierReviewed !== true) {\n    const weakPartyIds = yield* findWeakCandidatePartyIds(transaction, input.tenantId, input.candidate, now);\n    if (weakPartyIds.length > 0) {\n      return yield* recordAmbiguousCreate(transaction, input, weakPartyIds);\n    }\n  }\n  const party = yield* insertPartyRecord(transaction, input.tenantId, input.candidate, {\n    actionInvocationId: input.actionInvocationId,\n    policyVersion: MATCH_RULE_VERSION,\n    principalId: input.principalId,\n  });\n  yield* Effect.forEach(\n    identifiers,\n    (identifier) =>\n      addOfficialIdentifierRecord(transaction, input.tenantId, party.partyRef.resourceId, identifier, {\n        actionInvocationId: input.actionInvocationId,\n        externalEvidence: input.candidate.provenance.externalEvidence,\n        matchRuleVersion: MATCH_RULE_VERSION,\n        partyType: input.candidate.partyType,\n        principalId: input.principalId,\n        provenanceMethod: input.candidate.provenance.method,\n        provenanceSource: input.candidate.provenance.source,\n        validFrom: encodedCandidateInstant(input.candidate.validFrom),\n      }),\n    { concurrency: 1, discard: true },\n  );\n  const decision = yield* persistDecision(transaction, {\n    actionInvocationId: input.actionInvocationId,\n    candidate: input.candidate,\n    candidateFingerprint: fingerprint,\n    claims: resolvedClaims,\n    operation,\n    outcome: 'CREATED',\n    partyId: party.partyRef.resourceId,\n    partyIds: [],\n    tenantId: input.tenantId,\n  });\n  return {\n    decisionRef: makePartyMatchDecisionRef(input.tenantId, decision.matchDecisionId),\n    outcome: 'CREATED',\n    partyRef: party.partyRef,\n  } as const;\n});\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L918-L965"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        146,
+        173
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  activity: ProcessingActivity,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): boolean =>\n  responsibilities.some(\n    (assignment) =>\n      assignment.role === 'CONTROLLER' &&\n      activity.processingScope.responsibilityAssignmentRefs.some((reference) =>\n        sameResponsibilityRef(reference, assignment.assignmentRef),\n      ) &&\n      assignment.scopeRef.scopeId === activity.processingScope.applicabilityScope.processingScopeRef.scopeId &&\n      assignment.scopeRef.scopeType === activity.processingScope.applicabilityScope.processingScopeRef.scopeType &&\n      currentAtOption(assignment.effectiveFrom, assignment.effectiveTo, asOf),\n  );\n\nconst currentResponsibilities = (\n  activity: ProcessingActivity,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): readonly PrivacyResponsibilityAssignment[] =>\n  responsibilities.filter(\n    (assignment) =>\n      activity.processingScope.responsibilityAssignmentRefs.some((reference) =>\n        sameResponsibilityRef(reference, assignment.assignmentRef),\n      ) &&\n      assignment.scopeRef.scopeId === activity.processingScope.applicabilityScope.processingScopeRef.scopeId &&\n      currentAtOption(assignment.effectiveFrom, assignment.effectiveTo, asOf),\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L146-L173"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        270,
+        308
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    currentControllers.some((controller) => sameOwnerRef(controller, authority.controllerRef)),\n    samePurposeRef(authority.purposeRef, activity.processingScope.purposeRef),\n    authority.purposeVersionRef.moduleId === privacyModuleId,\n    authority.purposeVersionRef.resourceType === 'privacy.core.processing-purpose-version',\n    authority.purposeVersionRef.tenantId === activity.activityRef.tenantId,\n    authority.purposeVersionRef.resourceId === activity.processingScope.purposeVersionId,\n    sameRecordSet(\n      decision.responsibilityAssignmentRefs,\n      activity.processingScope.responsibilityAssignmentRefs,\n      sameOwnerRef,\n    ),\n  ].every(Boolean);\n};\n\nconst applicabilityIsAuthoritative = (\n  activity: ProcessingActivity,\n  storedDecisions: readonly PrivacyApplicabilityDecision[],\n  coverage: ProcessingActivityAuthoritativeCoverage,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): boolean => {\n  const currentControllers = currentControllerRefs(activity, responsibilities, asOf);\n  const authoritative = latestApplicableDecisions(activity, coverage.applicabilityDecisions, asOf);\n  const stored = latestApplicableDecisions(activity, storedDecisions, asOf);\n  const authoritativeControllerRefs = authoritative.flatMap(({ authority }) =>\n    authority === undefined ? [] : [authority.controllerRef],\n  );\n  return (\n    currentControllers.length > 0 &&\n    sameRecordSet(authoritative, stored, decisionEquivalent) &&\n    sameRecordSet(authoritativeControllerRefs, currentControllers, sameOwnerRef) &&\n    authoritative.every((decision) =>\n      applicabilityDecisionMatchesActivity(activity, decision, currentControllers, asOf),\n    )\n  );\n};\n\ntype RetentionCoverageEntryValues = Readonly<{\n  readonly activityRetention: ProcessingActivity['retentionCoverage'][number];",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L270-L308"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        348,
+        383
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    expectedDataCategoryRefs: activity.dataCoverage.flatMap(({ dataCategoryRef, recordContentScope }) =>\n      recordContentScope === rule.contentScopeRef ? [dataCategoryRef] : [],\n    ),\n    rule,\n  };\n};\n\nconst retentionCoverageEntryMatches = (\n  activity: ProcessingActivity,\n  asOf: string,\n  retention: ProcessingActivityAuthoritativeCoverage['retentionCoverage'][number],\n  activityRetention: ProcessingActivity['retentionCoverage'][number],\n  controller: OwnerReference,\n  decision: PrivacyApplicabilityDecision,\n  expectedDataCategoryRefs: readonly OwnerReference[],\n  rule: PrivacyRetentionRuleVersion,\n): boolean =>\n  [\n    retention.asOf === asOf,\n    retention.tenantId === activity.activityRef.tenantId,\n    retention.legalEntityId === activity.legalEntityId,\n    retention.purposeVersionId === activity.processingScope.purposeVersionId,\n    retention.recordContentScopes.length === 1,\n    rule.contentScopeRef === retention.recordContentScopes[0],\n    expectedDataCategoryRefs.length > 0,\n    sameOwnerRef(retention.ruleRef, activityRetention.ruleRef),\n    retention.ruleVersionId === activityRetention.ruleVersionId,\n    sameOwnerRef(retention.controllerRef, controller),\n    sameRecordSet(retention.dataCategoryRefs, expectedDataCategoryRefs, sameOwnerRef),\n    sameRecordSet(retention.recordContentScopes, [rule.contentScopeRef], (a, b) => a === b),\n    decision.evidenceRefs.filter((ref) => ref === retention.applicabilityDecisionRef).length === 1,\n    decision.authority !== undefined,\n    decision.authority === undefined || sameOwnerRef(decision.authority.controllerRef, retention.controllerRef),\n    decision.authority === undefined || decision.authority.tenantId === retention.tenantId,\n    decision.authority === undefined || decision.authority.legalEntityId === retention.legalEntityId,\n    decision.authority === undefined ||",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L348-L383"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        624,
+        652
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "        ...transfer.dataCategoryRefs,\n        ...transfer.downstreamSystemRefs,\n        'recipientRef' in target ? target.recipientRef : target.recipientCategoryRef,\n      ];\n    }),\n  ].every((reference) => reference.tenantId === tenantId);\n  const checks = {\n    activityIdentity: sameOwnerRef(coverage.activityRef, storedActivityRef),\n    activityTenant: coverage.tenantId === tenantId,\n    coverageData: sameRecordSet(coverage.dataCoverage, activity.dataCoverage, dataCoverageEquivalent),\n    coverageEvidence: coverage.evidenceRefs.length > 0,\n    coverageReferencesAreTenantBound,\n    coverageSystems: sameOwnerRefSet(coverage.systemOfRecordRefs, activitySystemOfRecordRefs),\n    currentControllers: sameOwnerRefSet(\n      coverage.controllerRefs,\n      currentControllerRefs(activity, responsibilities, asOf),\n    ),\n    dataCoverageRefsAreExact:\n      sameOwnerRefSet(coverage.dataCategoryRefs, activityDataCoverageRefs) &&\n      sameOwnerRefSet(coverage.dataCategoryRefs, activityDataCategoryRefs),\n    legalEntity: coverage.legalEntityId === activityLegalEntityId,\n    observedAt: coverage.observedAt <= asOf,\n    ownerCapabilities:\n      sameRecordSet(\n        coverage.ownerCapabilityBindings,\n        expectedOwnerCapabilityBindings,\n        ownerCapabilityBindingEquivalent,\n      ) && coverage.dataCoverage.every((dataCoverage) => ownerCapabilityBindingMatches(coverage, dataCoverage)),\n    processingScope:",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L624-L652"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/processing-activity.ts",
+      "lines": [
+        73,
+        146
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const CreateProcessingActivityInputSchema = Schema.Struct({\n  activityRef: Schema.optionalKey(ProcessingActivityRefSchema),\n  applicabilityDecisions: Schema.optionalKey(\n    Schema.Array(PrivacyApplicabilityDecisionSchema).check(Schema.isMaxLength(32)),\n  ),\n  dataCategoryRefs: Schema.optionalKey(OwnerResourceRefList),\n  dataCoverage: Schema.optionalKey(Schema.Array(PersonalDataCoverageSchema).check(Schema.isMaxLength(64))),\n  legalBasisAssignmentRefs: Schema.optionalKey(\n    Schema.Array(LegalBasisAssignmentRefSchema).check(Schema.isMaxLength(64)),\n  ),\n  processingScope: Schema.Struct({\n    applicabilityScope: PrivacyApplicabilityScopeSchema,\n    purposeRef: ProcessingPurposeRefSchema,\n    purposeVersionId: Schema.toEncoded(Uuid.pipe(Schema.brand('PrivacyPurposeVersionId'))),\n    responsibilityAssignmentRefs: Schema.Array(PrivacyResponsibilityAssignmentRefSchema).check(\n      Schema.isMinLength(1),\n      Schema.isMaxLength(32),\n    ),\n  }),\n  recipientRefs: Schema.optionalKey(OwnerResourceRefList),\n  recipientTransfers: Schema.optionalKey(Schema.Array(ProcessingRecipientTransferSchema).check(Schema.isMaxLength(64))),\n  retentionCoverage: Schema.optionalKey(Schema.Array(ProcessingRetentionReferenceSchema).check(Schema.isMaxLength(64))),\n  retentionRuleRefs: Schema.optionalKey(Schema.Array(PrivacyRetentionRuleRefSchema).check(Schema.isMaxLength(64))),\n  systemOfRecordRefs: Schema.optionalKey(OwnerResourceRefList),\n});\nexport type CreateProcessingActivityInput = typeof CreateProcessingActivityInputSchema.Type;\n\nconst optionalReferences = <T>(references: readonly T[] | undefined): readonly T[] => references ?? [];\n\nconst recipientTargetReference = (target: ProcessingRecipientTransfer['recipientTarget']): PrivacyOwnerResourceRef =>\n  'recipientRef' in target ? target.recipientRef : target.recipientCategoryRef;\n\nconst processingActivityOwnerResourceReferences = (input: CreateProcessingActivityInput) => [\n  ...optionalReferences(input.dataCategoryRefs),\n  ...optionalReferences(input.dataCoverage).flatMap(({ dataCategoryRef, systemOfRecordRef }) => [\n    dataCategoryRef,\n    systemOfRecordRef,\n  ]),\n  ...optionalReferences(input.recipientRefs),\n  ...optionalReferences(input.systemOfRecordRefs),\n  ...optionalReferences(input.recipientTransfers).flatMap((transfer) => [\n    ...transfer.dataCategoryRefs,\n    ...transfer.downstreamSystemRefs,\n    recipientTargetReference(transfer.recipientTarget),\n  ]),\n];\n\nconst processingActivityPrerequisiteReferences = (input: CreateProcessingActivityInput) => [\n  ...optionalReferences(input.legalBasisAssignmentRefs),\n  ...optionalReferences(input.retentionRuleRefs),\n];\n\nexport const processingActivityInputForeignReferenceReason = (\n  tenantId: string,\n  input: CreateProcessingActivityInput,\n): string | undefined => {\n  if (input.activityRef !== undefined && input.activityRef.tenantId !== tenantId) {\n    return 'Processing Activity identity must match the trusted tenant';\n  }\n  if (input.processingScope.purposeRef.tenantId !== tenantId) {\n    return 'Processing Purpose identity must match the trusted tenant';\n  }\n  if (input.processingScope.responsibilityAssignmentRefs.some((reference) => reference.tenantId !== tenantId)) {\n    return 'Processing Activity responsibility references must match the trusted tenant';\n  }\n  const ownerReferences = processingActivityOwnerResourceReferences(input);\n  if (ownerReferences.some((reference) => reference.tenantId !== tenantId)) {\n    return 'Processing Activity owner resource references must match the trusted tenant';\n  }\n  if (processingActivityPrerequisiteReferences(input).some((reference) => reference.tenantId !== tenantId)) {\n    return 'Processing Activity prerequisite references must match the trusted tenant';\n  }\n  return undefined;\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/processing-activity.ts#L73-L146"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-legal-basis.ts",
+      "lines": [
+        97,
+        127
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    return ['Legal Basis Assignment requires tenant-bound typed Applicability authority'];\n  }\n  if (authority.tenantId !== assignment.assignmentRef.tenantId) {\n    errors.push('Legal Basis Assignment Applicability authority must share its tenant');\n  }\n  if (!samePurposeRef(authority.purposeRef, assignment.scope.purposeRef)) {\n    errors.push('Legal Basis Assignment Purpose must exactly match the Applicability authority');\n  }\n  if (authority.purposeVersionRef.resourceId !== assignment.scope.purposeVersionId) {\n    errors.push('Legal Basis Assignment Purpose Version must exactly match the Applicability authority');\n  }\n  if (authority.controllerRef.resourceId !== assignment.scope.controllerRef) {\n    errors.push('Legal Basis Assignment Controller must exactly match the Applicability authority');\n  }\n  return errors;\n};\n\nconst validateApplicabilityDecisionBindings = (assignment: PrivacyLegalBasisAssignment): readonly string[] => {\n  const errors: string[] = [];\n  if (assignment.applicabilityDecision.outcome !== 'APPLICABLE') {\n    errors.push('Legal Basis Assignment requires an applicable Privacy Applicability Decision');\n  }\n  errors.push(...validateAuthorityBinding(assignment));\n  const hasExactApplicabilityPolicy = assignment.applicabilityDecision.policyIdentities.some(\n    ({ policyKey, policyVersion }) =>\n      policyKey === assignment.provenance.policyRef && policyVersion === assignment.provenance.policyVersion,\n  );\n  if (!hasExactApplicabilityPolicy) {\n    errors.push('Legal Basis Assignment policy provenance must match the Applicability Decision');\n  }\n  if (assignment.applicabilityDecision.evaluatedScope.operation !== assignment.scope.operation) {",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-legal-basis.ts#L97-L127"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/vertical.manifest.ts",
+      "lines": [
+        69,
+        79
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const publicComponentContribution = (value: PublicComponentContributionInput): PublicComponentContribution =>\n  Result.getOrThrow(Schema.decodeResult(ShellPublicComponentContributionSchema)(value));\n\nexport const privacyManifest: OntosModuleManifestInput = defineOntosModuleManifest({\n  activation: {\n    defaultState: 'inactive',\n    preservesHistoryWhenInactive: true,\n    scope: 'tenant',\n    supportedStates: ['inactive', 'active', 'read_only', 'suspended', 'quarantined', 'deprecated', 'archived'],\n  },\n  module: {",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts#L69-L79"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/api/index.ts",
+      "lines": [
+        161,
+        185
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,\n);\nconst productionReadRuntimeLive = ReadRuntimeLive.pipe(\n  Layer.provide(\n    Layer.mergeAll(CorePersistenceLive, ContextAccessLive, moduleEntrypointGatewayLive, operationalScopeResolverLive),\n  ),\n  Layer.provide(DatabaseConfigLive),\n  Layer.provideMerge(PrivacyApplicabilityBusinessFactAuthorityUnavailableLive),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L185"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/README.md",
+      "lines": [
+        5,
+        22
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "\n## Authority by question\n\n| Question                                      | Canonical owner                                                                                                      |\n| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |\n| What is the product shape or boundary?        | [Product](PRODUCT.md)                                                                                                |\n| What does a domain term or invariant mean?    | The matching focused [context](../CONTEXT-MAP.md)                                                                    |\n| Why is a durable architecture choice accepted? | The relevant accepted [ADR](adr/README.md)                                                                           |\n| How must the current application implement it? | The matching current document under [`app/docs/`](../app/docs/)                                                      |\n| What exactly must this scoped change deliver? | The active specification explicitly named by the task or GitHub issue                                                |\n| What is implemented now?                       | Code, generated contracts, configuration, and tests                                                                  |\n\nThese sources have different jobs rather than interchangeable rank. A context does not prescribe\nimplementation mechanics. A specification cannot silently override accepted product semantics,\nan ADR, or current application guardrails. Code and tests show reality; disagreement with accepted\nguidance is a defect, unfinished work, or a decision that still needs to be recorded.\n\nCompleted specifications and delivery evidence are historical records, not current guidance.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md#L5-L22"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        119,
+        149
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "\n**Recipient** — Concrete real role holder to whom data is disclosed in a declared scope, subject to\napplicable legal distinctions. A Recipient Category is not that concrete identity. One role holder\nmay also be a Processor in the same or another scope, but the roles are not inferred from topology.\n\n**Recipient Category** — Governed grouping used where descriptions of recipients by category are\nappropriate. It is not proof that every specific recipient is known or that downstream obligations\nare complete. Actual known relevant recipients retain their concrete responsibility and outcomes.\n\n**Privacy Responsibility Assignment** — Effective, historically explainable assignment of Controller,\nProcessor, or Recipient roles to a Processing Activity or narrower scope. Multiple Controllers remain\nexplicit; there is no implicit primary Controller. Changing arrangements preserves prior assignments.\nRole-holder identity, role assignment, and the technical External Business System are distinct.\n\n## Applicability and processing model\n\n**Privacy Applicability Policy** — Explicit versioned Controller/governance policy resolving which\nrules and obligations apply from trusted business facts. It can use declared jurisdiction, relevant\nData Subject context, Controller, purpose, market, or site where their meaning is approved. It is not\nan executable general legal-advice engine or a silent fallback chain between legal regimes. Multiple\napplicable layers require an explicit composition rule; unresolved conflicts remain unresolved.\n_Avoid_: unqualified `Privacy Policy` when the intended authority is this applicability model. Name\n`Privacy Applicability Policy`, or name the other owning policy explicitly when a different rule owns it.\n\n**Privacy Applicability Decision** — Explainable result for one exact privacy operation/scope and\ntrusted time, preserving policy identities/versions and the facts used. Notice, Legal Basis, Consent,\nDSR, Eligibility, and Retention use this shared model rather than incompatible local jurisdiction\nresolvers. Missing mandatory applicability prevents dependent use, but does not prevent supported\nDSR intake from recording an unresolved request. Applicability can evaluate a declared prospective\nactivity; an already-eligible activity is not a circular prerequisite for assessing its applicability.\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L119-L149"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-responsibility-assignment.ts",
+      "lines": [
+        27,
+        59
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const ResponsibilityRoleSchema = Schema.Literals(['CONTROLLER', 'PROCESSOR', 'RECIPIENT']);\n\nexport const ResponsibilityRoleHolderSchema = Schema.Union([\n  Schema.Struct({ holder: LegalEntityRefSchema, holderKind: Schema.Literal('LEGAL_ENTITY') }),\n  // Principal is the Action actor/provenance, never the legal role holder.\n  Schema.Struct({ holder: PrivacyPartyRefSchema, holderKind: Schema.Literal('PARTY') }),\n]);\n\nconst ResponsibilityAssignmentProvenanceSchema = Schema.Struct({\n  decisionEvidenceRefs: Schema.Array(BoundedIdSchema).check(Schema.isMinLength(1), Schema.isMaxLength(32)),\n  reason: BoundedTextSchema,\n  recordedAt: PrivacyIsoTimestampSchema,\n});\n\nexport const PrivacyResponsibilityAssignmentSchema = Schema.Struct({\n  assignmentRef: PrivacyResponsibilityAssignmentRefSchema,\n  effectiveFrom: PrivacyIsoTimestampSchema,\n  effectiveTo: Schema.OptionFromNullOr(PrivacyIsoTimestampSchema),\n  holder: ResponsibilityRoleHolderSchema,\n  provenance: ResponsibilityAssignmentProvenanceSchema,\n  role: ResponsibilityRoleSchema,\n  scopeRef: ProcessingScopeRefSchema,\n  /** The protected Action actor, when this assignment was created or changed. */\n  actor: PrincipalRefSchema,\n}).check(\n  Schema.makeFilter((assignment) => {\n    if (assignment.holder.holder.tenantId !== assignment.assignmentRef.tenantId) {\n      return 'Privacy Responsibility Assignment holder and assignment must share a tenant';\n    }\n    return assignment.actor.tenantId === assignment.assignmentRef.tenantId\n      ? undefined\n      : 'Privacy Responsibility Assignment actor and assignment must share a tenant';\n  }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-responsibility-assignment.ts#L27-L59"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/party-reference.ts",
+      "lines": [
+        8,
+        18
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "/**\n * Consumer-side validation for Party Registry's published opaque Party reference.\n * Privacy stores the reference only; Party Registry remains its canonical owner.\n */\nexport const PrivacyPartyRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('party.registry'),\n  resourceId: PartyResourceIdSchema,\n  resourceType: Schema.Literal('party.registry.party'),\n  tenantId: TenantIdSchema,\n});\nexport type PrivacyPartyRef = typeof PrivacyPartyRefSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/party-reference.ts#L8-L18"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/assign-privacy-responsibility.action.ts",
+      "lines": [
+        24,
+        82
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const handleAssignPrivacyResponsibility = Effect.fn('AssignPrivacyResponsibilityAction.handle')(\n  function* handleAssignPrivacyResponsibility(\n    payload: AssignPrivacyResponsibilityPayload,\n    context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    if (\n      payload.assignment.assignmentRef.tenantId !== scope.tenantId ||\n      payload.assignment.actor.tenantId !== scope.tenantId\n    ) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'Responsibility Assignment must belong to the trusted Tenant',\n      });\n    }\n    const result = yield* context.services.assignResponsibility(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.assignment,\n    );\n    return yield* completePrivacyAction(\n      context,\n      'assign-privacy-responsibility',\n      result.assignmentRef.resourceId,\n      result,\n    );\n  },\n);\n\nexport const assignPrivacyResponsibilityAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.assign-privacy-responsibility.access.v1',\n    },\n    actionKey: 'privacy.core.assign-privacy-responsibility',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.assign-privacy-responsibility',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: AssignPrivacyResponsibilityPayloadSchema,\n    policies: [],\n    resultSchema: AssignPrivacyResponsibilityResultSchema,\n    schemaVersion: '1',\n  },\n  handleAssignPrivacyResponsibility,\n  privacyOperationRepositoryForScope,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/assign-privacy-responsibility.action.ts#L24-L82"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/apis/assign-privacy-responsibility-action.ts",
+      "lines": [
+        140,
+        147
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const assignPrivacyResponsibilityActionGroupDefinition = HttpApiGroup.make('assignPrivacyResponsibilityAction')\n  .add(\n    HttpApiEndpoint.post('execute', '/privacy/actions/assign-privacy-responsibility', {\n      error: actionErrors,\n      payload: Schema.toEncoded(AssignPrivacyResponsibilityPayloadSchema),\n      success: AssignPrivacyResponsibilityResultSchema,\n    }),\n  )",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/apis/assign-privacy-responsibility-action.ts#L140-L147"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/api/assign-privacy-responsibility-action-server.ts",
+      "lines": [
+        22,
+        56
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const execute = Effect.fn('AssignPrivacyResponsibilityActionServer.execute')(\n  function* executeAssignPrivacyResponsibility(\n    payload: typeof assignPrivacyResponsibilityAction.descriptor.payloadSchema.Encoded,\n    request: HttpServerRequest.HttpServerRequest,\n  ) {\n    const correlationId = request.headers['x-correlation-id'];\n    if (correlationId !== undefined && correlationId.length > 200) {\n      return yield* Effect.fail(assignPrivacyResponsibilityActionProblem.invalid());\n    }\n    const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n      Effect.mapError(assignPrivacyResponsibilityActionProblem.invalid),\n    );\n    const decoded = yield* Schema.decodeEffect(assignPrivacyResponsibilityAction.descriptor.payloadSchema)(\n      payload,\n    ).pipe(Effect.mapError(assignPrivacyResponsibilityActionProblem.invalid));\n    return yield* runActionHttp({\n      endpointHeaders,\n      internalProblem: assignPrivacyResponsibilityActionProblem.internal,\n      invalidCorrelationProblem: assignPrivacyResponsibilityActionProblem.invalid,\n      mapError: mapAssignPrivacyResponsibilityActionProblem,\n      payload: decoded,\n      registration: assignPrivacyResponsibilityAction,\n      requestHeaders: {\n        authorization: Redacted.make(request.headers['authorization']),\n        'x-correlation-id': correlationId,\n      },\n    });\n  },\n);\n\nexport const assignPrivacyResponsibilityActionApiLive = HttpApiBuilder.group(\n  privacyApi,\n  'assignPrivacyResponsibilityAction',\n  (handlers) => handlers.handle('execute', ({ payload, request }) => execute(payload, request)),\n).pipe(Layer.provide(assignPrivacyResponsibilityActionSchemaErrorLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/assign-privacy-responsibility-action-server.ts#L22-L56"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/vertical.registration.ts",
+      "lines": [
+        48,
+        84
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const privacyRegistration = defineVerticalRuntimeRegistration({\n  actions: [\n    // <generated-module-registration-actions>\n    addProcessingPurposeVersionAction,\n    assignDsrResolverAction,\n    assignLegalBasisAction,\n    assignPrivacyResponsibilityAction,\n    consentSelfServiceAction,\n    createDsrCaseAction,\n    createNoticeVersionAction,\n    createPrivacySubjectAction,\n    createProcessingActivityAction,\n    createProcessingPurposeAction,\n    dispatchPrivacyMeasureAction,\n    enqueueRetentionEvaluationAction,\n    evaluateProcessingEligibilityAction,\n    issueDsrDeliveryAccessAction,\n    recordAntiResurrectionProtectionAction,\n    recordApplicabilityPolicyAction,\n    recordConsentDecisionAction,\n    recordDispositionDecisionAction,\n    recordDsrDeadlineAction,\n    recordDsrDeliveryEvidenceAction,\n    recordDsrResponseAction,\n    recordDsrSubstantiveDecisionAction,\n    recordDsrVerificationAction,\n    recordExternalObligationAction,\n    recordLegalHoldAction,\n    recordNoticeProvisionAction,\n    recordOwnerContributionAction,\n    recordOwnerExecutionOutcomeAction,\n    recordPrivacyApplicabilityAction,\n    recordPrivacyRepresentationAction,\n    recordProcessingInterventionAction,\n    recordRetentionExceptionAction,\n    transitionProcessingActivityAction,\n    updateDsrCaseAction,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.registration.ts#L48-L84"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-legal-basis.ts",
+      "lines": [
+        27,
+        34
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const PrivacyLegalBasisScopeSchema = Schema.Struct({\n  controllerRef: Ref,\n  operation: Ref,\n  processingScopeRef: ProcessingScopeRefSchema,\n  purposeRef: ProcessingPurposeRefSchema,\n  purposeVersionId: Schema.toEncoded(Ref.pipe(Schema.brand('PrivacyPurposeVersionId'))),\n});\nexport type PrivacyLegalBasisScope = typeof PrivacyLegalBasisScopeSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-legal-basis.ts#L27-L34"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-legal-basis.ts",
+      "lines": [
+        93,
+        111
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const validateAuthorityBinding = (assignment: PrivacyLegalBasisAssignment): readonly string[] => {\n  const errors: string[] = [];\n  const { authority } = assignment.applicabilityDecision;\n  if (authority === undefined) {\n    return ['Legal Basis Assignment requires tenant-bound typed Applicability authority'];\n  }\n  if (authority.tenantId !== assignment.assignmentRef.tenantId) {\n    errors.push('Legal Basis Assignment Applicability authority must share its tenant');\n  }\n  if (!samePurposeRef(authority.purposeRef, assignment.scope.purposeRef)) {\n    errors.push('Legal Basis Assignment Purpose must exactly match the Applicability authority');\n  }\n  if (authority.purposeVersionRef.resourceId !== assignment.scope.purposeVersionId) {\n    errors.push('Legal Basis Assignment Purpose Version must exactly match the Applicability authority');\n  }\n  if (authority.controllerRef.resourceId !== assignment.scope.controllerRef) {\n    errors.push('Legal Basis Assignment Controller must exactly match the Applicability authority');\n  }\n  return errors;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-legal-basis.ts#L93-L111"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/shared/domain/privacy-applicability.ts",
+      "lines": [
+        58,
+        65
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const PrivacyApplicabilityAuthoritySchema = Schema.Struct({\n  controllerRef: PrivacyOwnerResourceRefSchema,\n  legalEntityId: Schema.toEncoded(Schema.String.check(Schema.isUUID()).pipe(Schema.brand('PrivacyLegalEntityId'))),\n  purposeRef: ProcessingPurposeRefSchema,\n  purposeVersionRef: PrivacyPurposeVersionRefSchema,\n  tenantId: Schema.toEncoded(Schema.String.check(Schema.isUUID()).pipe(Schema.brand('PrivacyTenantId'))),\n});\nexport type PrivacyApplicabilityAuthority = typeof PrivacyApplicabilityAuthoritySchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-applicability.ts#L58-L65"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/record-privacy-applicability.action.ts",
+      "lines": [
+        48,
+        90
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const sameOwnerRef = (\n  left: Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }>,\n  right: Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }>,\n): boolean =>\n  left.moduleId === right.moduleId &&\n  left.resourceId === right.resourceId &&\n  left.resourceType === right.resourceType &&\n  left.tenantId === right.tenantId;\n\nconst authorityMatchesTrustedScope = (\n  authority: TrustedPrivacyApplicabilityBusinessFactAuthorityResult['authority'],\n  scope: Readonly<{ legalEntityId: string; tenantId: string }>,\n): boolean =>\n  [\n    authority.tenantId === scope.tenantId,\n    authority.legalEntityId === scope.legalEntityId,\n    authority.controllerRef.tenantId === scope.tenantId,\n    authority.purposeRef.tenantId === scope.tenantId,\n    authority.purposeVersionRef.tenantId === scope.tenantId,\n  ].every(Boolean);\n\nconst purposeMatchesAuthority = (\n  purpose: Option.Option<ProcessingPurpose>,\n  authority: TrustedPrivacyApplicabilityBusinessFactAuthorityResult['authority'],\n): boolean =>\n  Option.isSome(purpose) &&\n  samePurposeRef(purpose.value.purposeRef, authority.purposeRef) &&\n  purpose.value.versions.some(({ versionId }) => versionId === authority.purposeVersionRef.resourceId);\n\nconst assignmentIsCurrentController = (\n  assignment: ResponsibilityAssignment,\n  scope: ApplicabilityScope,\n  authority: TrustedPrivacyApplicabilityBusinessFactAuthorityResult['authority'],\n  evaluatedAt: string,\n): boolean =>\n  [\n    assignment.role === 'CONTROLLER',\n    assignment.scopeRef.scopeId === scope.processingScopeRef.scopeId,\n    assignment.scopeRef.scopeType === scope.processingScopeRef.scopeType,\n    assignment.effectiveFrom <= evaluatedAt,\n    Option.isNone(assignment.effectiveTo) || evaluatedAt < assignment.effectiveTo.value,\n    sameOwnerRef(assignment.holder.holder, authority.controllerRef),\n  ].every(Boolean);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-privacy-applicability.action.ts#L48-L90"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/record-privacy-applicability.action.ts",
+      "lines": [
+        142,
+        172
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    const responsibilities = yield* context.services.listResponsibilities(scope.tenantId, scope.legalEntityId);\n    const referenced = responsibilities.filter((assignment) =>\n      payload.responsibilityAssignmentRefs.some((reference) =>\n        sameResponsibilityRef(reference, assignment.assignmentRef),\n      ),\n    );\n    const controllerIsAuthoritative = referenced.some((assignment) =>\n      assignmentIsCurrentController(assignment, payload.scope, authority, evaluatedAt),\n    );\n    if (referenced.length !== payload.responsibilityAssignmentRefs.length || !controllerIsAuthoritative) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'Applicability authority requires exact current stored Responsibility Assignments and Controller',\n      });\n    }\n    const policies = yield* context.services.listApplicabilityPolicies(scope.tenantId, scope.legalEntityId);\n    const result = yield* context.services.recordApplicability(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.decisionId,\n      resolvePrivacyApplicability({\n        authority,\n        authorityEvidenceRefs: authorityResult.evidenceRefs,\n        authorityReceiptRef: authorityResult.receiptRef,\n        evaluatedAt,\n        policies,\n        proposedActivity: payload.proposedActivity,\n        responsibilityAssignmentRefs: payload.responsibilityAssignmentRefs,\n        scope: authorityResult.scope,\n      }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-privacy-applicability.action.ts#L142-L172"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/assign-legal-basis.action.ts",
+      "lines": [
+        28,
+        68
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const handleAssignLegalBasis = Effect.fn('AssignLegalBasisAction.handle')(function* handleAssignLegalBasis(\n  payload: AssignLegalBasisPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, Services>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  const applicabilityDecisions = yield* context.services.listApplicabilityDecisions(\n    scope.tenantId,\n    scope.legalEntityId,\n  );\n  const applicability = resolveCurrentPrivacyApplicabilityForProcessingScope(\n    applicabilityDecisions,\n    payload.assignment.scope.operation,\n    payload.assignment.scope.processingScopeRef,\n    payload.assignment.effectiveFrom,\n  );\n  if (applicability.outcome !== 'CURRENT') {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason:\n        applicability.outcome === 'CONFLICT'\n          ? 'Legal Basis Assignment requires one unambiguous current applicability decision'\n          : 'Legal Basis Assignment requires an authoritative applicable Privacy Applicability Decision',\n    });\n  }\n  const assignment = { ...payload.assignment, applicabilityDecision: applicability.decision };\n  const validation = validatePrivacyLegalBasisAssignment(assignment);\n  if (!validation.valid) {\n    return yield* new PrivacyActionRejected({ code: 'privacy_action_rejected', reason: validation.errors.join('; ') });\n  }\n  if (assignment.assignmentRef.tenantId !== scope.tenantId || assignment.scope.purposeRef.tenantId !== scope.tenantId) {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason: 'Legal Basis Assignment must belong to the trusted Tenant',\n    });\n  }\n  const result = yield* context.services.assignLegalBasis(\n    scope.tenantId,\n    scope.legalEntityId,\n    context.actionInvocationId,\n    assignment,\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/assign-legal-basis.action.ts#L28-L68"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        1748,
+        1784
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    assignLegalBasis: Effect.fn('PrivacyOperationPostgresRepository.assignLegalBasis')(\n      function* assignLegalBasisEffect(tenantId, legalEntityId, actionInvocationId, assignment) {\n        yield* assertScope(tenantId, legalEntityId);\n        const applicabilityHistory = yield* listApplicabilityDecisions(tenantId, legalEntityId);\n        const authoritativeApplicability = resolveCurrentPrivacyApplicabilityForProcessingScope(\n          applicabilityHistory,\n          assignment.scope.operation,\n          assignment.scope.processingScopeRef,\n          assignment.effectiveFrom,\n        );\n        if (\n          authoritativeApplicability.outcome !== 'CURRENT' ||\n          !privacyApplicabilityDecisionsAreEquivalent(\n            authoritativeApplicability.decision,\n            assignment.applicabilityDecision,\n          )\n        ) {\n          return yield* conflict(\n            'Legal Basis Assignment must retain the exact authoritative current applicability decision',\n          );\n        }\n        yield* transaction\n          .insert(legalBasisAssignments)\n          .values({\n            actionInvocationId,\n            assignmentRecord: encode(PrivacyLegalBasisAssignmentSchema, assignment),\n            assignmentRef: assignment.assignmentRef.resourceId,\n            decision: assignment.decision,\n            effectiveFrom: date(assignment.effectiveFrom),\n            effectiveTo: assignment.effectiveTo === null ? null : date(assignment.effectiveTo),\n            legalEntityId,\n            processingScopeRef: assignment.scope.processingScopeRef.scopeId,\n            tenantId,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Legal Basis Assignment could not be recorded', cause)));\n        return assignment;\n      },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1748-L1784"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        179,
+        229
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  const resolveResponsibilities = Effect.fn('ProcessingActivityPostgresRepository.resolveResponsibilities')(\n    function* resolveResponsibilitiesEffect() {\n      const rows = yield* transaction\n        .select({ record: responsibilityAssignments.assignmentRecord })\n        .from(responsibilityAssignments)\n        .where(\n          and(\n            eq(responsibilityAssignments.tenantId, trustedScope.tenantId),\n            eq(responsibilityAssignments.legalEntityId, trustedScope.legalEntityId),\n          ),\n        )\n        .pipe(Effect.mapError((cause) => failure('Responsibility prerequisites could not be resolved', cause)));\n      return yield* decodePrerequisiteRows(PrivacyResponsibilityAssignmentSchema, rows, 'Responsibility Assignment');\n    },\n  );\n\n  const resolveApplicability = Effect.fn('ProcessingActivityPostgresRepository.resolveApplicability')(\n    function* resolveApplicabilityEffect(activity: ProcessingActivity) {\n      const rows = yield* transaction\n        .select({ record: applicabilityDecisions.decisionRecord })\n        .from(applicabilityDecisions)\n        .where(\n          and(\n            eq(applicabilityDecisions.tenantId, trustedScope.tenantId),\n            eq(applicabilityDecisions.legalEntityId, trustedScope.legalEntityId),\n            eq(\n              applicabilityDecisions.processingScopeRef,\n              activity.processingScope.applicabilityScope.processingScopeRef.scopeId,\n            ),\n            eq(applicabilityDecisions.operation, activity.processingScope.applicabilityScope.operation),\n          ),\n        )\n        .pipe(Effect.mapError((cause) => failure('Applicability prerequisites could not be resolved', cause)));\n      return yield* decodePrerequisiteRows(PrivacyApplicabilityDecisionSchema, rows, 'Applicability Decision');\n    },\n  );\n\n  const resolveLegalBasis = Effect.fn('ProcessingActivityPostgresRepository.resolveLegalBasis')(\n    function* resolveLegalBasisEffect() {\n      const rows = yield* transaction\n        .select({ record: legalBasisAssignments.assignmentRecord })\n        .from(legalBasisAssignments)\n        .where(\n          and(\n            eq(legalBasisAssignments.tenantId, trustedScope.tenantId),\n            eq(legalBasisAssignments.legalEntityId, trustedScope.legalEntityId),\n          ),\n        )\n        .pipe(Effect.mapError((cause) => failure('Legal Basis prerequisites could not be resolved', cause)));\n      return yield* decodePrerequisiteRows(PrivacyLegalBasisAssignmentSchema, rows, 'Legal Basis Assignment');\n    },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L179-L229"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        377,
+        403
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    transition: Effect.fn('ProcessingActivityPostgresRepository.transition')(function* transitionActivity(\n      ...args: Parameters<ProcessingActivityRepositoryService['transition']>\n    ) {\n      const [\n        tenantId,\n        legalEntityId,\n        resourceId,\n        actor,\n        actionInvocationId,\n        to,\n        decisionEvidenceRefs,\n        effectiveAt,\n        authoritativeCoverage,\n      ] = args;\n      const current = yield* get(tenantId, legalEntityId, resourceId);\n      if (Option.isNone(current)) {\n        return yield* new ProcessingActivityRegistryError({\n          code: 'privacy_processing_activity_not_found',\n          reason: 'Processing Activity was not found',\n        });\n      }\n      const prerequisites =\n        to === 'EFFECTIVE' ? yield* resolvePrerequisites(current.value, effectiveAt, authoritativeCoverage) : undefined;\n      const rejection = processingActivityTransitionRejection(current.value, to, effectiveAt, prerequisites);\n      if (rejection !== undefined) {\n        return yield* rejection;\n      }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L377-L403"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        59,
+        60
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const legalEntityModuleId = 'core.identity';\nconst legalEntityResourceType = 'core.identity.legal-entity';",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L59-L60"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        108,
+        136
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const sameOwnerRef = (left: OwnerReference, right: OwnerReference): boolean =>\n  left.moduleId === right.moduleId &&\n  left.resourceId === right.resourceId &&\n  left.resourceType === right.resourceType &&\n  left.tenantId === right.tenantId;\nconst sameRecordSet = <Value>(\n  left: readonly Value[],\n  right: readonly Value[],\n  equivalent: (left: Value, right: Value) => boolean,\n): boolean => {\n  if (left.length !== right.length) {\n    return false;\n  }\n  const isUnique = (values: readonly Value[]): boolean =>\n    values.every((value, index) => values.slice(index + 1).every((candidate) => !equivalent(value, candidate)));\n  if (!isUnique(left) || !isUnique(right)) {\n    return false;\n  }\n  const usedRightIndexes = new Set<number>();\n  for (const value of left) {\n    const matchingRightIndex = right.findIndex(\n      (candidate, index) => !usedRightIndexes.has(index) && equivalent(value, candidate),\n    );\n    if (matchingRightIndex === -1) {\n      return false;\n    }\n    usedRightIndexes.add(matchingRightIndex);\n  }\n  return usedRightIndexes.size === right.length;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L108-L136"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        161,
+        220
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const currentResponsibilities = (\n  activity: ProcessingActivity,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): readonly PrivacyResponsibilityAssignment[] =>\n  responsibilities.filter(\n    (assignment) =>\n      activity.processingScope.responsibilityAssignmentRefs.some((reference) =>\n        sameResponsibilityRef(reference, assignment.assignmentRef),\n      ) &&\n      assignment.scopeRef.scopeId === activity.processingScope.applicabilityScope.processingScopeRef.scopeId &&\n      currentAtOption(assignment.effectiveFrom, assignment.effectiveTo, asOf),\n  );\n\nconst currentControllerRefs = (\n  activity: ProcessingActivity,\n  responsibilities: readonly PrivacyResponsibilityAssignment[],\n  asOf: string,\n): readonly Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }>[] => {\n  const controllerRefs: Readonly<{\n    moduleId: string;\n    resourceId: string;\n    resourceType: string;\n    tenantId: string;\n  }>[] = [];\n  for (const { holder, role } of currentResponsibilities(activity, responsibilities, asOf)) {\n    if (role === 'CONTROLLER') {\n      controllerRefs.push(holder.holder);\n    }\n  }\n  return controllerRefs;\n};\n\nconst currentLegalBasis = (\n  activity: ProcessingActivity,\n  legalBasisAssignments: readonly PrivacyLegalBasisAssignment[],\n  controllers: readonly OwnerReference[],\n  asOf: string,\n): readonly PrivacyLegalBasisAssignment[] =>\n  legalBasisAssignments.filter((assignment) => {\n    const authorityController = assignment.applicabilityDecision.authority?.controllerRef;\n    return [\n      activity.legalBasisAssignmentRefs.some((reference) => sameLegalBasisRef(reference, assignment.assignmentRef)),\n      assignment.decision === 'APPROVED',\n      assignment.applicabilityDecision.outcome === 'APPLICABLE',\n      assignment.assignmentRef.tenantId === activity.activityRef.tenantId,\n      assignment.scope.operation === activity.processingScope.applicabilityScope.operation,\n      assignment.scope.processingScopeRef.scopeId ===\n        activity.processingScope.applicabilityScope.processingScopeRef.scopeId,\n      assignment.scope.processingScopeRef.scopeType ===\n        activity.processingScope.applicabilityScope.processingScopeRef.scopeType,\n      samePurposeRef(assignment.scope.purposeRef, activity.processingScope.purposeRef),\n      assignment.scope.purposeVersionId === activity.processingScope.purposeVersionId,\n      authorityController !== undefined,\n      authorityController?.resourceId === assignment.scope.controllerRef,\n      authorityController !== undefined &&\n        controllers.some((controller) => sameOwnerRef(controller, authorityController)),\n      assignment.applicabilityDecision.authority?.tenantId === activity.activityRef.tenantId,\n      assignment.applicabilityDecision.authority?.legalEntityId === activity.legalEntityId,\n      currentAtNullable(assignment.effectiveFrom, assignment.effectiveTo, asOf),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L161-L220"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        672,
+        695
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const isProcessingActivityReadyForEffect = (\n  activity: ProcessingActivity,\n  asOf: string,\n  prerequisites?: ProcessingActivityResolvedPrerequisites,\n): boolean => {\n  if (prerequisites === undefined) {\n    return false;\n  }\n  const { applicabilityDecisions, legalBasisAssignments, purpose, purposeVersion, responsibilities, retentionRules } =\n    prerequisites;\n  return (\n    purposeIsReady(activity, purpose, purposeVersion, asOf) &&\n    responsibilityPrerequisitesAreReady(activity, responsibilities, asOf) &&\n    policyPrerequisitesAreReady(activity, legalBasisAssignments, responsibilities, retentionRules, asOf) &&\n    applicabilityIsAuthoritative(activity, applicabilityDecisions, prerequisites.coverage, responsibilities, asOf) &&\n    processingActivityAuthoritativeCoverageIsReady(\n      activity,\n      prerequisites.coverage,\n      responsibilities,\n      asOf,\n      retentionRules,\n    )\n  );\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L672-L695"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        758,
+        778
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const processingActivityTransitionRejection = (\n  activity: ProcessingActivity,\n  target: ProcessingActivityLifecycle,\n  effectiveAt = activity.updatedAt,\n  prerequisites?: ProcessingActivityResolvedPrerequisites,\n): ProcessingActivityRegistryError | undefined => {\n  if (!isAllowedProcessingActivityTransition(activity.currentLifecycle, target)) {\n    return new ProcessingActivityRegistryError({\n      code: 'privacy_processing_activity_transition_rejected',\n      reason: `Processing Activity cannot transition from ${activity.currentLifecycle} to ${target}`,\n    });\n  }\n  if (target === 'EFFECTIVE' && !isProcessingActivityReadyForEffect(activity, effectiveAt, prerequisites)) {\n    return new ProcessingActivityRegistryError({\n      code: 'privacy_processing_activity_transition_rejected',\n      reason:\n        'Effective processing requires authoritative current purpose, scope, responsibility, applicability, legal basis, owner mapping, and retention prerequisites',\n    });\n  }\n  return undefined;\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L758-L778"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/transition-processing-activity.action.ts",
+      "lines": [
+        60,
+        87
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    const current = yield* context.services.get(context.scope.tenantId, legalEntityId, payload.activityRef.resourceId);\n    if (Option.isNone(current)) {\n      return yield* new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_not_found',\n        reason: 'Processing Activity was not found',\n      });\n    }\n    const authoritativeCoverage =\n      payload.to === 'EFFECTIVE'\n        ? yield* context.services.authority.resolve({\n            actionInvocationId: context.actionInvocationId,\n            activityRef: current.value.activityRef,\n            legalEntityId,\n            principalId: context.scope.principalId,\n            tenantId: context.scope.tenantId,\n          })\n        : undefined;\n    const activity = yield* context.services.transition(\n      context.scope.tenantId,\n      legalEntityId,\n      payload.activityRef.resourceId,\n      { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n      context.actionInvocationId,\n      payload.to,\n      payload.decisionEvidenceRefs,\n      payload.effectiveAt,\n      authoritativeCoverage,\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/transition-processing-activity.action.ts#L60-L87"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/transition-processing-activity.action.ts",
+      "lines": [
+        140,
+        155
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  handleTransitionProcessingActivity,\n  (transaction, scope) =>\n    Effect.all(\n      {\n        authority: ProcessingActivityCoverageAuthority,\n        repository: processingActivityRepositoryForScope(transaction, scope),\n      },\n      { concurrency: 2 },\n    ).pipe(\n      Effect.map(({ authority, repository }) => ({\n        authority,\n        get: repository.get,\n        transition: repository.transition,\n      })),\n    ),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/transition-processing-activity.action.ts#L140-L155"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/api/index.ts",
+      "lines": [
+        161,
+        179
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L179"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts",
+      "lines": [
+        15,
+        43
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "/**\n * Private inventory/ownership boundary for Processing Activity activation.\n * The public transition payload contains no coverage or system references.\n */\nexport interface ProcessingActivityCoverageAuthorityService {\n  readonly resolve: (\n    context: ProcessingActivityCoverageAuthorityContext,\n  ) => Effect.Effect<ProcessingActivityAuthoritativeCoverage, ProcessingActivityRegistryError>;\n}\n\nexport class ProcessingActivityCoverageAuthority extends Context.Service<\n  ProcessingActivityCoverageAuthority,\n  ProcessingActivityCoverageAuthorityService\n>()('@app/privacy/actions/processing-activity-coverage-authority/ProcessingActivityCoverageAuthority') {}\n\nexport const processingActivityCoverageAuthorityUnavailable = Object.freeze({\n  resolve: () =>\n    Effect.fail(\n      new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_persistence_unavailable',\n        reason: 'Processing Activity owner coverage authority is not configured',\n      }),\n    ),\n}) satisfies ProcessingActivityCoverageAuthorityService;\n\nexport const ProcessingActivityCoverageAuthorityUnavailableLive = Layer.succeed(\n  ProcessingActivityCoverageAuthority,\n  processingActivityCoverageAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts#L15-L43"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/privacy-applicability-business-fact-authority-service.ts",
+      "lines": [
+        33,
+        53
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const privacyApplicabilityBusinessFactAuthorityUnavailable: PrivacyApplicabilityBusinessFactAuthorityService = {\n  resolve: () =>\n    Effect.fail(\n      new PrivacyApplicabilityBusinessFactAuthorityError({\n        code: 'AUTHORITY_UNAVAILABLE',\n        reason: 'Applicability business-fact authority is not configured',\n      }),\n    ),\n  resolveEligibility: () =>\n    Effect.fail(\n      new PrivacyApplicabilityBusinessFactAuthorityError({\n        code: 'AUTHORITY_UNAVAILABLE',\n        reason: 'Applicability business-fact authority is not configured',\n      }),\n    ),\n};\n\nexport const PrivacyApplicabilityBusinessFactAuthorityUnavailableLive = Layer.succeed(\n  PrivacyApplicabilityBusinessFactAuthority,\n  privacyApplicabilityBusinessFactAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-applicability-business-fact-authority-service.ts#L33-L53"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/retention-rule-governance-authority.ts",
+      "lines": [
+        57,
+        77
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const retentionRuleGovernanceAuthorityUnavailable = Object.freeze({\n  resolveRetroactiveApproval: () =>\n    Effect.fail(\n      new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'Authoritative retroactive Retention Rule governance is unavailable',\n      }),\n    ),\n  resolveRule: () =>\n    Effect.fail(\n      new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'Authoritative Retention Rule governance is unavailable',\n      }),\n    ),\n}) satisfies RetentionRuleGovernanceAuthorityService;\n\nexport const RetentionRuleGovernanceAuthorityUnavailableLive = Layer.succeed(\n  RetentionRuleGovernanceAuthority,\n  retentionRuleGovernanceAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/retention-rule-governance-authority.ts#L57-L77"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/vertical.manifest.ts",
+      "lines": [
+        72,
+        78
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const privacyManifest: OntosModuleManifestInput = defineOntosModuleManifest({\n  activation: {\n    defaultState: 'inactive',\n    preservesHistoryWhenInactive: true,\n    scope: 'tenant',\n    supportedStates: ['inactive', 'active', 'read_only', 'suspended', 'quarantined', 'deprecated', 'archived'],\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts#L72-L78"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/api/party-command-server.ts",
+      "lines": [
+        149,
+        158
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    )\n    .handle('counterpartyRoleEnd', ({ payload, request }) =>\n      runPartyCommand(partyCommandRegistrations.counterpartyRoleEnd, payload, request),\n    )\n    .handle('createParty', ({ payload, request }) =>\n      runWirePayloadPartyCommand(partyCommandRegistrations.createParty, payload, request),\n    )\n    .handle('createPartyRelationship', ({ payload, request }) =>\n      runPartyCommand(partyCommandRegistrations.createPartyRelationship, payload, request),\n    )",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-server.ts#L149-L158"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/api/party-command-registrations.ts",
+      "lines": [
+        29,
+        40
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const partyCommandRegistrations = {\n  addContactPoint: addContactPointAction,\n  addPartyOfficialIdentifier: addPartyOfficialIdentifierAction,\n  archiveParty: archivePartyAction,\n  confirmDuplicateParties: confirmDuplicatePartiesAction,\n  correctPartyFact: correctPartyFactAction,\n  counterpartyCustomerOnboard: counterpartyCustomerOnboardAction,\n  counterpartyCreate: counterpartyCreateAction,\n  counterpartyRoleAdd: counterpartyRoleAddAction,\n  counterpartyRoleEnd: counterpartyRoleEndAction,\n  createParty: createPartyAction,\n  createPartyRelationship: createPartyRelationshipAction,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-registrations.ts#L29-L40"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/actions/create-party.action.ts",
+      "lines": [
+        101,
+        134
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.create-party',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: CreatePartyPayloadSchema,\n    // No pre-handler Policy: no-strong eligibility belongs to the canonical transaction so an\n    // eligible review-required Candidate can commit AMBIGUOUS decision/case state atomically.\n    policies: [],\n    resultSchema: CreatePartyResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handleCreateParty,\n  (transaction, scope) =>\n    Effect.succeed({\n      createOrMatch: (candidate: PartyCandidate, actionInvocationId: string) =>\n        createOrMatchParty(transaction, {\n          actionInvocationId,\n          candidate,\n          principalId: scope.principalId,\n          tenantId: scope.tenantId,\n        }),\n    }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/create-party.action.ts#L101-L134"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+      "lines": [
+        874,
+        891
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const createOrMatchParty: CreateOrMatchPartyOperation = Effect.fn(\n  'PartyMatchingPersistenceService.createOrMatchParty',\n)(function* createOrMatch(\n  transaction: Parameters<CreateOrMatchPartyOperation>[0],\n  input: Parameters<CreateOrMatchPartyOperation>[1],\n) {\n  yield* lockTenantIdentityWrites(transaction, input.tenantId);\n  const now = yield* DateTime.nowAsDate;\n  if (DateTime.toDateUtc(candidateInstant(input.candidate.validFrom)) > now) {\n    return yield* new PartyEvidenceInsufficient({\n      code: 'party_evidence_insufficient',\n      reason: 'Future-effective identity acceptance is not supported in V1',\n    });\n  }\n  yield* requirePartySubjectEvidence(input.candidate);\n  const operation = input.operation ?? 'CREATE';\n  const identifiers = input.candidate.officialIdentifiers.map(normalizeOfficialIdentifier);\n  const strong = qualifyingCandidateClaims(input.candidate);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L874-L891"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+      "lines": [
+        928,
+        963
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  const party = yield* insertPartyRecord(transaction, input.tenantId, input.candidate, {\n    actionInvocationId: input.actionInvocationId,\n    policyVersion: MATCH_RULE_VERSION,\n    principalId: input.principalId,\n  });\n  yield* Effect.forEach(\n    identifiers,\n    (identifier) =>\n      addOfficialIdentifierRecord(transaction, input.tenantId, party.partyRef.resourceId, identifier, {\n        actionInvocationId: input.actionInvocationId,\n        externalEvidence: input.candidate.provenance.externalEvidence,\n        matchRuleVersion: MATCH_RULE_VERSION,\n        partyType: input.candidate.partyType,\n        principalId: input.principalId,\n        provenanceMethod: input.candidate.provenance.method,\n        provenanceSource: input.candidate.provenance.source,\n        validFrom: encodedCandidateInstant(input.candidate.validFrom),\n      }),\n    { concurrency: 1, discard: true },\n  );\n  const decision = yield* persistDecision(transaction, {\n    actionInvocationId: input.actionInvocationId,\n    candidate: input.candidate,\n    candidateFingerprint: fingerprint,\n    claims: resolvedClaims,\n    operation,\n    outcome: 'CREATED',\n    partyId: party.partyRef.resourceId,\n    partyIds: [],\n    tenantId: input.tenantId,\n  });\n  return {\n    decisionRef: makePartyMatchDecisionRef(input.tenantId, decision.matchDecisionId),\n    outcome: 'CREATED',\n    partyRef: party.partyRef,\n  } as const;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L928-L963"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+      "lines": [
+        134,
+        145
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "  displayName: Option.fromNullOr(row.currentDisplayName),\n  partyRef: PartyRefSchema.make({\n    moduleId: 'party.registry',\n    resourceId: row.partyId,\n    resourceType: 'party.registry.party',\n    tenantId: row.tenantId,\n  }),\n  // SAFETY: The owner-local parties type CHECK admits exactly the PartyType values.\n  partyType: row.currentType as PartyType,\n  revision: row.revision,\n  updatedAt: DateTime.makeUnsafe(row.updatedAt),\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L134-L145"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+      "lines": [
+        160,
+        186
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const insertPartyRecord = Effect.fn('PartyIdentityPersistenceService.insertPartyRecord')(function* insertParty(\n  transaction: Pick<PartyTransaction, 'select' | 'insert'>,\n  tenantId: string,\n  candidate: PartyCandidate,\n  acceptance: {\n    readonly actionInvocationId: string;\n    readonly principalId: string;\n    readonly policyVersion: string;\n  },\n) {\n  yield* lockTenantIdentityWrites(transaction, tenantId);\n  const evaluation = yield* requirePartySubjectEvidence(candidate);\n  const externalEvidence =\n    candidate.provenance.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(candidate.provenance.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [party] = yield* transaction\n    .insert(parties)\n    .values({\n      currentDisplayName: candidate.displayName ?? null,\n      currentType: candidate.partyType,\n      tenantId,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L160-L186"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/party-registry/shared/resources/party.ts",
+      "lines": [
+        9,
+        15
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "export const PartyRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('party.registry'),\n  resourceId: PartyRegistryResourceIdJsonSchema,\n  resourceType: Schema.Literal('party.registry.party'),\n  tenantId: PartyRegistryTenantIdJsonSchema,\n});\nexport type PartyRef = typeof PartyRefSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/resources/party.ts#L9-L15"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/tests/unit/processing-activity-registry.test.ts",
+      "lines": [
+        73,
+        89
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const applicabilityDecision = Schema.decodeUnknownSync(PrivacyApplicabilityDecisionSchema)({\n  authority: {\n    controllerRef: {\n      moduleId: 'core.identity',\n      resourceId: purpose.legalEntityId,\n      resourceType: 'core.identity.legal-entity',\n      tenantId,\n    },\n    legalEntityId: purpose.legalEntityId,\n    purposeRef: purpose.purposeRef,\n    purposeVersionRef: {\n      moduleId: 'privacy.core',\n      resourceId: purpose.versions[0].versionId,\n      resourceType: 'privacy.core.processing-purpose-version',\n      tenantId,\n    },\n    tenantId,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/tests/unit/processing-activity-registry.test.ts#L73-L89"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "app/verticals/privacy/src/actions/evaluate-processing-eligibility.action.ts",
+      "lines": [
+        41,
+        67
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "const handleEvaluateProcessingEligibility = Effect.fn('EvaluateProcessingEligibilityAction.handle')(\n  function* handleEvaluateProcessingEligibility(\n    payload: EvaluateProcessingEligibilityPayload,\n    context: ActionHandlerContext<typeof privacyActionDomainEvents, EvaluateProcessingEligibilityServices>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    const asOf = DateTime.formatIso(yield* DateTime.now);\n    const authority = yield* context.services.authority\n      .resolveEligibility({\n        asOf,\n        intendedScope: payload.intendedScope,\n        legalEntityId: scope.legalEntityId,\n        tenantId: scope.tenantId,\n      })\n      .pipe(\n        Effect.mapError(\n          (error) => new PrivacyActionRejected({ code: 'privacy_action_rejected', reason: error.reason }),\n        ),\n      );\n    const resolved: ResolvedPrivacyEligibilityInputs = yield* context.services.resolveEligibilityInputs(\n      scope.tenantId,\n      scope.legalEntityId,\n      payload.intendedScope,\n      asOf,\n      authority,\n    );\n    const outcome = evaluatePrivacyEligibility(resolved.input);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/evaluate-processing-eligibility.action.ts#L41-L67"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        110,
+        130
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "**Controller** — Privacy role that determines why and how personal data is processed, alone or\njointly, in the declared Processing Scope. It can be a natural person, legal person, public authority,\nor other qualifying body; it is not restricted to managed companies. In OntOS the assignment references\nthe existing canonical role-holder identity. Legal Entity and Party references remain distinctly typed;\nno implicit mirror Party or conversion is created for a managed Legal Entity.\n\n**Processor** — Privacy role processing personal data on behalf of the Controller in the declared\nscope. Its real role holder is referenced through the relevant identity owner; it is not the\nExternal Business System, Integration Route, or adapter used to perform the processing.\n\n**Recipient** — Concrete real role holder to whom data is disclosed in a declared scope, subject to\napplicable legal distinctions. A Recipient Category is not that concrete identity. One role holder\nmay also be a Processor in the same or another scope, but the roles are not inferred from topology.\n\n**Recipient Category** — Governed grouping used where descriptions of recipients by category are\nappropriate. It is not proof that every specific recipient is known or that downstream obligations\nare complete. Actual known relevant recipients retain their concrete responsibility and outcomes.\n\n**Privacy Responsibility Assignment** — Effective, historically explainable assignment of Controller,\nProcessor, or Recipient roles to a Processing Activity or narrower scope. Multiple Controllers remain\nexplicit; there is no implicit primary Controller. Changing arrangements preserves prior assignments.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L110-L130"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        158,
+        175
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "changes create a new definition/meaning or purpose identity; cosmetic wording cannot reinterpret\nhistory. The exact definition relevant to a past decision stays explainable.\n\n**Processing Scope** — Exact declared use and boundaries to which a privacy fact applies: relevant\nController, purpose meaning/version, activity or intended use, Privacy Subject where required, data\ncategories, and any material recipient, communication, technology, market, site, or jurisdiction\ndimensions. Policy-level scope and one operation's fully resolved scope are distinguishable. Missing\na required dimension is not a wildcard or permission to widen the operation.\n\n**Processing Activity** — Privacy-owned map of real or proposed processing: purpose/version,\nControllers and roles, data categories and Systems of Record, relevant recipients and systems,\napplicability, Legal Basis Assignments, retention references, and lifecycle/provenance. Proposed\nactivity is not Effective processing. Activation requires complete approved applicable inputs.\nMaterial changes are historically distinct and require assessment of related Notice/Consent/Eligibility\nand retention impacts. Ending an activity stops its new use but does not itself delete owner data.\n\n**Legal Basis** — Typed legal ground assigned for a declared Processing Scope under the applicable\nrules. Consent is one possible ground, never a universal substitute for missing configuration.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L158-L175"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0006-explicit-domain-tables-plus-resource-ref.md",
+      "lines": [
+        1,
+        29
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0006: Explicit domain tables plus ResourceRef\n\nStatus: Accepted\n\n## Context\n\nOntOS needs cross-module linking without destroying domain integrity. A single generic JSON/EAV table would be flexible but weak for ERP constraints, billing, exports, and reporting. Direct foreign keys between every module pair would create tight coupling.\n\nEarlier drafts proposed a central Core entity registry and typed relation edges. That would make Core own too much business topology and would make module evolution too rigid.\n\n## Decision\n\nUse explicit Postgres domain tables for operational data. Store cross-module links and Core projection targets as value-based `ResourceRef` values shaped as `tenant_id + module_key + resource_type + resource_id`.\n\nDo not introduce `core.entities`, `core.relations`, or a central Core relation registry in V0. If a relationship carries business meaning, model it in the owning module or Foundational Module.\n\n## Consequences\n\nModules can keep strong domain models while still being addressable by audit, media links, search, events, outbox payloads, graph projections, and other modules.\n\nCore stays small: it stores ResourceRef values where it needs to point at a resource, but it does not own the target resource lifecycle or relation semantics.\n\nNeo4j can project selected module-owned resources and ResourceRef/domain links later. Search and timelines can operate across modules through projections and module-owned resolvers.\n\n## Risks\n\nThe team must define conventions for stable `resource_type` and `resource_id` values. If modules expose unstable identifiers, cross-module references become brittle.\n\nThe lack of a central relation registry means graph exploration starts less generic. That is intentional for V0; richer graph semantics should be added only when real workflows prove they need it.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0006-explicit-domain-tables-plus-resource-ref.md#L1-L29"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0015-party-registry-owns-shared-identity.md",
+      "lines": [
+        1,
+        92
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0015: Party Registry owns shared identity\n\nStatus: Accepted.\n\n## Context\n\nERP and Commerce both need to refer to the same real-world people and organizations. Without one\nownership rule, an imported organization, a manually entered Contacts customer, a commerce buyer,\nand an external-system correlation can become competing identities. The word “Customer” also\nconflates product configuration, commercial relationship, retail behavior, and Contacts workflow.\n\n## Decision\n\nParty Registry is a Foundational Module and the System of Record for tenant-scoped person and\norganization identity outside the Tenant's managed Legal Entity structure. It owns sparse or\nUNRESOLVED Parties, Official Identifiers, Contact Points, provenance-backed time-bounded Party\nRelationships, shared Counterparties and their independently time-bounded roles, identity matching,\ncorrection, and merge. Merge preserves existing references through Party Aliases.\n\nA Legal Entity remains the Core-owned trusted scope Resource for one managed accounting or operating\ncompany. Party Registry does not automatically mirror a Legal Entity as an ORGANIZATION Party.\nOrganization Registry owns shared groupings and views over managed Legal Entities, not their trusted\nscope identity. Detailed operational boundaries, authorization scopes, atomic Party Create,\nassertion semantics, merge readiness, and migration rules are defined by\n[ADR-0018](0018-party-registry-operational-boundaries.md).\n\nOther modules address Parties and Counterparties through public ResourceRefs and Party Registry\ncontracts. Contacts owns engagement profiles and workflows. Commerce owns Commerce Retail Customer\nProfiles, Commerce Counterparty Purchasing Profiles, channel workflows, customer commercial\nsettings, and their explicit profile/account bindings. Neither duplicates shared Party identity.\nConnector Registries own provider-issued external-ID correlations, and Principal authorization owns\npermission to buy, approve, administer access, read history, or manage customer settings. A Party\nRelationship, Counterparty Role, selected context, profile, or account grants no authorization by\nitself.\n\nCommerce also owns its separate Portal Account lifecycle and links each account/profile to stable\nParty/Counterparty references through owner-local bindings. Registration, matching Contact Points,\nParty correction or merge, authentication, or account ownership do not move Party identity into\nBetterAuth or Commerce and must never silently grant profile access, Counterparty permission, or\nguest Order visibility.\n\nParty Registry publishes identity and relationship lifecycle events for consumer projections.\nImports contribute observations and Party Candidates but cannot write a competing canonical Party.\n\nParty records remain independently governed per Tenant. A future authorized analytical projection\nmay correlate them through explicit provenance-backed cross-Tenant links, but it must not collapse\nthem into one mutable global Party. Platform-wide reputation or risk scoring is outside this\ndecision and the current Commerce delivery.\n\n## Considered options\n\n1. **Let Contacts own shared identity.** Rejected because Contacts is a contextual workflow module\n   and not every Party participates in Contacts.\n2. **Let each module keep its own customer/person/organization copy.** Rejected because duplicate\n   matching, correction, merge, and references would diverge.\n3. **Use one global cross-Tenant Party directory.** Rejected because it breaks Tenant governance and\n   creates an unjustified platform-wide identity authority.\n4. **Automatically mirror every Legal Entity as a Party.** Rejected because it creates two canonical\n   owners for one managed company and makes synchronization and recovery implicit.\n5. **Use tenant-scoped Party Registry with module-owned contextual profiles.** Accepted because it\n   centralizes Party identity lifecycle without centralizing every business meaning or permission.\n\n## Consequences\n\n- “Customer” must be qualified as Customer Configuration, Retail Customer, Counterparty Role,\n  Contacts profile, Commerce Retail Customer Profile, Commerce Counterparty Purchasing Profile, or\n  another explicit context.\n- One Party may participate in several Party Relationships and Counterparty Roles without identity\n  duplication.\n- LegalEntityRef and PartyRef remain distinct; contracts do not convert them implicitly.\n- Provider correlation and transport do not acquire authority over Party identity.\n- Stable ResourceRefs and Party Aliases let consumers preserve references while Party Registry\n  corrects identity.\n- Contacts and Commerce schemas, APIs, and workflows must reference Party/Counterparty contracts\n  instead of becoming alternative identity registries.\n- Historical Resources retain their accepted facts and actor attribution; current Party correction\n  or merge does not rewrite them.\n- Party identity Actions require explicit Tenant authority; Counterparty Actions require explicit\n  Legal Entity or Counterparty authority.\n- Core Search is a projection and cannot enforce Party uniqueness or decide Party Matching.\n\n## Migration impact\n\nOntOS is not live, so the current repository-owned Contacts customer and subordinate-contact\nresources may be replaced with breaking schema, API, fixture, and code changes. No repository-only\nbackfill, compatibility layer, or dual-write period is required. Detailed Contacts design remains\ndeferred; the binding direction is that Contacts does not own shared Party identity.\n\nA verified live External Business System or production dataset is different. It requires an explicit\nIntegration Route, fact ownership, reference inventory, mapping, reconciliation, cutover, and\nrollback. A product label such as Contacts, a table name, or deployed code alone does not prove that\nsuch a migration is needed.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0015-party-registry-owns-shared-identity.md#L1-L92"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0016-independently-deployable-microverticals.md",
+      "lines": [
+        1,
+        46
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0016: MicroVerticals preserve independent deployment seams\n\nStatus: Accepted. Supersedes ADR-0001 and ADR-0002, and supersedes the deployment and registration\nassumptions in ADR-0008.\n\n## Context\n\nOntOS originally described V0 as one jointly deployed TypeScript modular monolith. The implementation evolved to a stricter boundary: a MicroVertical owns one complete business capability and can be built, deployed, addressed, migrated, operated, and rolled back independently. Keeping the old classification as current guidance would permit private imports, shared repositories, cross-module transactions, and centralized executable registration that the app-local contract now forbids.\n\nThe architecture must retain simple co-location where it is operationally useful without making placement an implementation dependency or weakening module ownership.\n\n## Decision\n\nEvery OntOS Foundational Module and Business Module is delivered as one independently deployable MicroVertical. The deployment `appId` and business `moduleId` remain distinct identities. Co-location is a Deployment Topology choice only; moving a MicroVertical between a shared host and a separate process or host must require deployment configuration or Adapter selection, not consuming business-logic changes.\n\nExecutable registrations, Actions, Policies, migrations, handlers, workers, repositories, routes, search implementations, and report implementations remain private to the owning deployment. Shell/Core and other modules must not import another deployment's manifest source, runtime registration, private code, database, repository, or transaction.\n\nShell/Core discovers only allowlisted, serialized deployment contracts and invokes governed structured entrypoints. Synchronous module communication uses the provider's published contract-derived typed client. Asynchronous communication uses published Outbox schemas and Core-owned delivery mechanics. No cross-module call may create a shared business transaction or synchronous dual write.\n\nAuthentication context, authorization, module-state and dependency-closure checks, typed failures, correlation, and contract validation apply at the same seam whether an Adapter executes locally or over a network. Co-location never implies trust. A dependency or deployment failure degrades only affected entrypoint closures, does not cascade persisted module state, and must leave unrelated healthy closures operable.\n\nCore remains the business-neutral kernel. It owns contract validation, catalogs, gateways, invocation guarantees, delivery mechanics, and shared infrastructure; it does not acquire another module's executable implementation or business meaning.\n\n## Considered options\n\n1. **Keep a modular-monolith contract and extract services later.** Rejected because internal-only boundaries make placement, failure, data access, and release coupling part of business implementations and invite dependencies that cannot later be removed by configuration.\n2. **Require every module to run on a separate host.** Rejected because independent deployability is a seam guarantee, not a mandate to pay distributed-runtime cost in every Environment.\n3. **Preserve independent delivery seams with topology-neutral placement.** Accepted because it combines owner-local business cohesion with explicit contracts, operationally simple co-location, and reversible placement.\n\n## Consequences\n\n- \"Modular monolith\", \"modulith\", and \"jointly deployable application\" are historical OntOS architecture terms, not current classifications.\n- Local and network Adapters must provide equivalent observable contract, identity, authorization, and error behavior.\n- Module data and executable migration lifecycles are owner-local even when several modules use one physical Postgres service.\n- Application Composition compatibility and transitive dependency closure govern installation, activation, and every entrypoint without weakening independent release boundaries.\n- Cross-module workflows must use explicit orchestration, durable messages, compensation, and reconciliation instead of hidden transaction coupling.\n\n## Implemented today versus production acceptance\n\nThe current app implements substantial boundary mechanisms: generated module contracts and private registrations, deterministic serialized deployment contracts, topology allowlisting, an all-or-nothing Installed Module Catalog, static private-import and database-boundary checks, structured module entrypoint gateways, module-state enforcement, audience-scoped Shell assertions, contract-derived Effect clients, owner-local schemas and migrations, and module-owned Outbox workers.\n\nThese mechanisms establish the code and runtime seam, but they do not by themselves prove production independence. Production acceptance still requires evidence for separate and co-located placement equivalence; compatible independent build, migration, rollout, rollback, and recovery; remote timeout, partition, crash, and backpressure behavior; typed affected-closure degradation with unrelated-module continuity; contract-version skew; observability and health/readiness; and backup/restore and incident runbooks. Foundational Module catalog support and complete Application Composition compatibility/closure enforcement remain implementation work under the accepted composition contract.\n\n## Migration impact\n\nCurrent root guidance, diagrams, handoffs, and validation reports must either adopt this decision or carry an explicit historical notice. ADR-0001, ADR-0002, and ADR-0008 link here as their replacement. Shell/Core discovery must use serialized allowlisted contracts rather than private runtime-registration imports. Existing owner-local implementations remain valid; any cross-owner private import, shared repository, shared business transaction, centrally imported executable registration, or Core-managed module migration must be removed before the affected module is production-ready.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0016-independently-deployable-microverticals.md#L1-L46"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+      "lines": [
+        1,
+        230
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0018: Party Registry operational boundaries\n\nStatus: Accepted.\n\n## Context\n\nADR-0015 assigns shared tenant-scoped person and organization identity to Party Registry. The\nplanning tree for issue #179 adds matching, correction, merge, Counterparties, Contact Points,\nexternal evidence, search, and Contacts replacement. Several boundaries must be explicit before\nthose capabilities can be implemented without later replacing the identity model:\n\n- a managed Legal Entity is also a real organization, but it is already a trusted Core scope\n  Resource;\n- a Party is tenant-wide while many staff permissions are limited to one Legal Entity;\n- matching followed by create is unsafe when two requests race or when it reads an eventually\n  consistent search projection;\n- identity facts need one temporal and provenance model across identifiers, contacts,\n  relationships, correction, and merge;\n- preserving an absorbed Party ID is necessary but not sufficient when consuming modules own\n  colliding profiles;\n- the repository's current Contacts implementation is not a live authority, while a real External\n  Business System may require a governed migration.\n\n## Decision\n\n### Legal Entity and Party stay distinct\n\nA **Legal Entity** is the Core-owned trusted scope Resource for one managed accounting or operating\ncompany inside a Tenant. Core owns the minimum identity and lifecycle required to establish and\nvalidate that scope. Accounting, tax, banking, organizational-group, and other business profiles\nremain with their respective owners.\n\nAn **ORGANIZATION Party** represents an organization outside the Tenant's managed Legal Entity\nstructure. Party Registry does not automatically create a companion Party for a Legal Entity and\ndoes not copy a Legal Entity into Party state.\n\nOrganization Registry owns shared organizational groupings and views over managed Legal Entities.\nIt does not replace Core's Legal Entity scope identity and does not turn Legal Entities into Parties.\n\nPublic contracts use distinct `LegalEntityRef` and `PartyRef` values. A flow that can target either\nuses an explicit tagged union or two explicit fields; it never relies on implicit conversion. A\nCounterparty always joins one Party to one Legal Entity. Intercompany relationships between two\nmanaged Legal Entities are not Counterparties in this decision.\n\nIf a future use case requires the same real-world organization to be represented on both sides of\nthis boundary, it requires a new accepted decision for an explicit correlation Resource, uniqueness,\nownership, synchronization, and recovery. V1 has no implicit mirror or correlation.\n\n### Party and Counterparty authorization are different\n\nParty identity is tenant-scoped. Party create, update, archive, correction, matching review, and\nmerge Actions declare `legalEntityScope: optional` and target a Tenant permission. Their public\ncontracts never accept a caller-supplied trusted Tenant or Legal Entity identity.\n\nCounterparty and Counterparty Role Actions declare `legalEntityScope: required` and target the\nselected Legal Entity or the Counterparty Resource as required by the operation.\n\nA Principal with access to one Legal Entity does not automatically gain tenant-wide Party search or\nunrestricted Party Contact Point access. Tenant-wide Party Read/Search requires an explicit Tenant\npermission. A Legal-Entity-scoped flow reaches a Party through an authorized Counterparty contract\nand receives only the Party fields declared by that contract. Party Registry does not create a\nsecond authorization model; Actions and governed Reads use the existing CoreSDK and SpiceDB\nboundaries.\n\n### Party create owns an atomic identity decision\n\nAll Party state changes are declared Actions. Party create requires idempotency.\n\n`PartyCreate` does not implement `search, then insert`. Inside one canonical PostgreSQL transaction\nit:\n\n1. decodes and type-normalizes the Party Candidate;\n2. asks a CoreSDK-constructed owner-local claim service to lock every normalized strong-claim key in\n   deterministic order inside the one Core-owned transaction;\n3. resolves exact active claims from the Party Registry operational store and partitions them into\n   resolved Party claims and unclaimed claims;\n4. creates or reuses a Duplicate Candidate case when resolved claims point to several Parties or\n   authoritative evidence conflicts;\n5. when all resolved claims point to one Party, validates every remaining authoritative fact and\n   atomically attaches every compatible unclaimed claim to that Party before returning it;\n6. when no claim resolves, reserves every type-specific uniqueness claim before creating one Party and\n   its accepted initial assertions;\n7. stores one Party Match Decision linked to the Action Invocation and resulting Party or case.\n\n`CREATED`, `MATCHED_EXISTING`, and `AMBIGUOUS` are committed Action results. Ambiguity is not an\nAction failure whose rollback would erase the review case. Insufficient evidence that the Candidate\nrepresents one real-world subject remains a typed rejection and commits no Party Match Decision or\ncase.\n\nParty state, identifier claims, Party Match Decision, Duplicate Candidate case where applicable,\nAudit and Data Access evidence, Domain Events, linked Outbox Messages, and the Action invocation\nsuccess marker commit atomically. Nothing is published to search or consumers before that commit.\n\nIf database acknowledgement is indeterminate, the caller uses the standard Action commit-resolution\noperation. A succeeded invocation proves commit, and a governed Party Match Decision Read recovers\nthe same result by Action Invocation or caller idempotency identity. The caller never retries create\nbecause an eventually consistent search result is absent.\n\nCore Search, Neo4j, caches, and other projections are never used to enforce identity uniqueness.\nWeak-signal matching may rank candidates, but it cannot replace the transactional exact-claim\ninvariant. CoreSDK owns the transaction and supplies the owner-local claim service bound to it; the\nbusiness handler never receives an executor and never opens, commits, rolls back, or retries a\ntransaction. Contending Actions serialize on deterministic transaction-scoped claim-key locks and the\nlater Action observes the committed owner.\n\nCreating a Party without a strong identifier is an explicit policy path and may require an Identity\nReviewer. A Duplicate Candidate resolution may authorize `CREATE_NEW` only after a canonical\ntransactional recheck proves all qualifying strong claims are unclaimed. Claims already owned by an\nexisting Party must be matched, explicitly corrected/reassigned, or resolved through the duplicate\nexisting-Party flow; authoritative evidence cannot be silently discarded to create another Party.\n\nA reviewed `MATCH_EXISTING` decision is a dedicated Action carrying `caseRef`, `selectedPartyRef`, and\nexpected case revision. Inside one Core-owned transaction it locks the case, selected Party, and every\nCandidate claim key; rejects any claim owned by another Party; attaches compatible unclaimed claims;\ncloses the case; and commits a new MATCHED Party Match Decision. It does not loop through ordinary\nmatching without consuming the selected Party.\n\n### Party facts share assertion semantics\n\nOfficial Identifiers, Contact Points, Party Relationships, Counterparty Roles, and other historical\nParty facts use one semantic model even when stored in separate owner-local tables.\n\nEach assertion records, where applicable:\n\n- stable assertion identity and Tenant;\n- owning Party, Counterparty, or relationship Resource;\n- fact/type identity and normalized value;\n- `validFrom` and optional `validTo` for real-world validity;\n- `recordedAt` for when OntOS learned the assertion;\n- lifecycle state such as active, ended, superseded, retracted, or disputed;\n- provenance and optional Evidence Artifact references;\n- verification state, verifier, and verification time;\n- Action, Principal, and policy version that accepted or changed the assertion.\n\n`current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal\nvalidity, provenance, authoritative verification, freshness, and matching strength are separate\nconcepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.\n\n### Counterparty is a durable context\n\nFor one Tenant, the tuple `(partyId, legalEntityId)` identifies at most one Counterparty. The\nCounterparty may temporarily have no current role when the commercial or contractual context is\nindependently evidenced. CUSTOMER and SUPPLIER are independent time-bounded Counterparty Roles.\nEnding the final role does not archive the Party or delete the Counterparty.\n\nV1 has no implicit Counterparty end triggered by role count. A future explicit Counterparty end\ncapability requires its own business meaning and recovery rules.\n\n### Merge requires consumer reconciliation, not only aliases\n\nA Party merge preserves every absorbed Party ID as a resolvable Party Alias to one canonical\nsurvivor. New writes must target the survivor.\n\nBefore merge commit, Party Registry performs a preflight over its own facts and the declared\nfirst-party consumer contracts. It must detect at least:\n\n- duplicate Counterparties for the same Party and Legal Entity after resolution;\n- incompatible active Official Identifier assertions;\n- overlapping relationship or role periods forbidden by their types;\n- multiple module-owned profiles whose owner declares a uniqueness invariant per Party;\n- conflicting Connector Registry correlations.\n\nParty-owned consolidation, the merge record, aliases, Domain Events, and Outbox Messages commit\natomically in the merge Action. Consumers reconcile their own state idempotently from the published\nmerge event. A consumer profile is never silently rewritten by Party Registry.\n\nMerge execution stays disabled until every in-scope first-party consumer has a tested collision and\nreconciliation contract. Absorbed Party state and the merge journal are retained; hard deletion is\nforbidden. Recovery from a wrong merge must be designed and tested before production merge is\nenabled. Alias preservation alone is not accepted as recovery.\n\n### Search is a projection, never identity authority\n\n**OntOS Core Search** owns the rebuildable physical projection, query execution, and standard\nauthorization gate. Party Registry owns searchable field semantics and publishes descriptors and\nlifecycle events.\n\nParty Search finds known Parties. Party Matching decides whether a Party Candidate represents an\nexisting Party. Search ranking, a returned search result, or an index hit never creates a MATCHED\noutcome.\n\n### External evidence and migration use named integration boundaries\n\nAn External Evidence Provider or External Business System contributes observations. It never writes\ncanonical Party state directly. Provider-issued identifiers are held by Connector Registry and the\nexchange runs through an explicit Integration Route using a Symmy Connector or Direct Provider\nAdapter as appropriate. Party Registry applies accepted evidence through its own Actions.\n\nThe current repository Contacts implementation is replaceable evidence, not a live System of\nRecord. Its customer and contact identity resources may be broken and replaced directly. No\ncompatibility layer, backfill, or dual-write is required for that repository-only replacement.\n\nMigration work is created only for a verified live External Business System or dataset. Such work\nmust identify the exact fact owner, reference inventory, mapping, reconciliation, cutover, and\nrollback. The product category `Contacts` or a table name is not proof of authority or active use.\n\n## Initial delivery cut\n\nThe initial implementation includes:\n\n- Party create/read/update/archive with PERSON, ORGANIZATION, and tightly governed UNRESOLVED;\n- ICO and CZ_DIC Official Identifier types;\n- EMAIL, PHONE, and structured ADDRESS Contact Points;\n- Counterparty with CUSTOMER and SUPPLIER role periods;\n- exact authoritative matching and atomic create claims;\n- tenant-level Party authorization and Legal-Entity-scoped Counterparty authorization;\n- Party/Counterparty search descriptors;\n- explicit correction of Party-owned assertions;\n- direct breaking replacement of the repository's current Contacts identity ownership.\n\nThe initial implementation excludes until a concrete use case and tested contract exist:\n\n- generic OTHER identifier or relationship values;\n- BUSINESS_PARTNER and BRANCH_OF production types;\n- fuzzy auto-match;\n- production merge execution;\n- automatic ARES conflict application;\n- long-lived dual-write or compatibility for the repository-only Contacts implementation.\n\n## Consequences\n\n- Core continues to own the trusted Legal Entity scope Resource without becoming a general company\n  registry.\n- Party Registry remains the sole owner of Party identity and cannot mirror managed Legal Entities.\n- Tenant-wide identity permissions and Legal-Entity-scoped commercial permissions remain explicit.\n- Party creation is safe under concurrency and projection lag.\n- Every Party fact family can preserve history, provenance, verification, and correction coherently.\n- Merge cannot ship before consumer collisions and recovery are real, tested behavior.\n- Planning issues describe delivery work; this ADR and the implementation document own the durable\n  boundaries.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md#L1-L230"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "lines": [
+        1,
+        40
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0019: Action authorization is explicit and fail-closed\n\nStatus: Accepted.\n\nScope: Action authorization. [Issue #173](https://github.com/TechsioCZ/ontos/issues/173)\ntracks wider protected-entrypoint implementation and readiness;\n[issue #369](https://github.com/TechsioCZ/ontos/issues/369) owns the separate production-promotion\napproval gate.\n\nEvery Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation\nmust ensure each externally reachable Action is explicitly classified; an absent or indeterminate\nclassification fails closed.\n\nThe rollout is ordered to avoid locking every caller out:\n\n1. Expand the SpiceDB schema so an Action executor may reference `tenant#member`; this remains\n   compatible with existing direct Principal grants.\n2. In an isolated Locki sandbox, prove missing-rule denial and user-facing denial feedback, then\n   provision the explicit default membership-set grants and prove allowed execution.\n3. Through the fixed operator-invoked stage bootstrap, provision each intended Action-to-stage-\n   Tenant-membership relationship and verify representative allowed and denied checks.\n4. Only after those relationships are verified, deploy the runtime behavior that treats a missing\n   Action rule as a denial.\n\nThis stage provisioning is authorization environment data, not a PostgreSQL migration and not an\nautomatic application-startup side effect. The sandbox proof does not write to stage.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L1-L40"
+    },
+    {
+      "candidate_id": "PRIV-C6-PARTY-CONTROLLER",
+      "finding_id": "ONT-AUD-0050",
+      "path": "docs/adr/0020-governed-application-composition.md",
+      "lines": [
+        1,
+        98
+      ],
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "quote": "# ADR-0020: Governed runtime Application Composition\n\nStatus: Accepted.\n\n## Context\n\nTopology currently enumerates Shell remotes at build time. That couples installing a new compatible\nMicroVertical to a Shell deployment and makes delivery placement look like business composition.\nOntOS must support independently deployed MicroVerticals on different providers while keeping one\nauditable authority for what the Shell may load.\n\n## Decision\n\nOntOS owns a versioned, provider-neutral Application Composition document. Topology remains delivery\ninventory; Application Composition is the sole runtime authority for the approved module graph and\nexact artifacts. A remote cannot register or promote itself.\n\nEach immutable revision is identified by a SHA-256 value assigned by its publisher and pins:\n\n- deployment `appId` and build identity;\n- module and public-contract identity/version;\n- exact module-contract URL with SHA-256 evidence and, for a browser module, its Module Federation\n  manifest URL with SHA-256 evidence;\n- allowed Shell contributions and Module Federation exposes;\n- dependency identities;\n- required Shell contribution ABI and Core capabilities; and\n- strict shared-singleton versions.\n\nA pure validator rejects the complete candidate on schema, identity, ownership, dependency,\ncontract, expose, ABI, capability, singleton, or observed-digest contradictions. Network collection,\npublication, promotion storage, and live Shell loading remain outside this validator. A selected\nmodule admits its complete observed Shell-contribution and Federation-expose surface rather than a\npotentially broken subset. Candidate Shell/Core compatibility claims must also match trusted\nevidence from the deployed runtime.\n\nEvery deployed module is part of the composition, so absence from it is authoritative evidence that a\nmodule is not installed. A browser module (`federation.execution: 'browser'`) pins its complete observed\nModule Federation expose surface; every public component its deployment contract declares must be part\nof that surface. A server-only module (`federation.execution: 'server'`) ships no browser remote, declares\nno public components, and joins no shared browser singleton scope. Core defines the Shell contribution ABI\n(`ontos.shell-contributions@1`); a deployed Shell reports it with its Core capabilities at\n`/.well-known/ontos-shell-runtime.json`, and its strict shared singletons are observed from its own\nModule Federation manifest. Until explicit public-contract versioning exists, a module's public contract\nis `{ id: moduleId, version: <deployment contract schema version>, sha256: <digest of the served contract> }`.\n\nPromotion is explicit and audited. Rollback explicitly promotes a previously validated immutable\nrevision; there is no automatic persistent last-known-good selection. Tenant module state controls\navailability and revocation only—it never selects artifact versions.\n\nOne browser document is pinned to one composition revision. Routine upgrades take effect on a full\nreload or new document and never use Module Federation forced replacement. Remote UI executes only\nin the browser. Shell/Core SSR renders stable framing and placeholders; independently deployed\nMicroVertical code does not execute inside the Shell/Core Node.js process.\n\nCurrent MicroVerticals are governed first-party code in the same browser realm. This decision does\nnot add third-party signing, iframe sandboxing, or another trust tier. A future deployment-provider\nadapter, including Zephyr Cloud, may supply immutable artifact evidence, but OntOS remains the\ncomposition authority and portable contracts contain no provider metadata or credentials.\n\n## Current deployment adapter\n\nThe stage adapter (`app/scripts/publish-active-application-composition.mts`) observes each deployed\nunit at its public origin on the environment's deploy target (its Zerops subdomain, or on the\nCloudflare target the Worker URL from the reviewed placement), reading the served contract, Module\nFederation manifest, and the Shell runtime contract with bounded fetches, derives the candidate,\nvalidates it, and publishes one snapshot `{ composition, observedAt, validUntil }` as the Zerops project variable `ONTOS_ACTIVE_APPLICATION_COMPOSITION_SNAPSHOT_JSON`.\nThe revision is the SHA-256 of the canonical composition with its revision zeroed, and publication\nrejects different content under an already-published revision. Consumers read the variable at process\nstart, so every publication restarts them. Because consumers refuse to start without a snapshot, a\ndeploy publishes the inventory without the consumers it is about to deploy, deploys them, then observes\nand publishes the complete inventory. A scheduled workflow re-observes and re-publishes before\n`validUntil`; the validity window (24 hours) and refresh cadence (every 6 hours) live only in\n`ACTIVE_APPLICATION_COMPOSITION_POLICY`. Binding revisions to immutable executable release records for\nrollback remains a follow-up in [TechsioCZ/ontos#374](https://github.com/TechsioCZ/ontos/issues/374).\nOn the Cloudflare target only the consumers left on Zerops restart, and the snapshot is published\nagain after the edge deploy replaces the Workers.\n\n## Consequences\n\n- A compatible MicroVertical update or new installation can be promoted without rebuilding or\n  redeploying Shell.\n- Incompatible deployments may exist for inspection but cannot become active composition.\n- Runtime integration must degrade a failing remote locally and keep healthy modules visible.\n- Current topology allowlisting and generated lazy imports remain compatibility bridges until the\n  publisher and Shell loader follow-ups replace them; this ADR does not itself change live loading.\n- End-to-end Zephyr compatibility still requires the spike recorded in\n  [TechsioCZ/ontos#367](https://github.com/TechsioCZ/ontos/issues/367).\n\n## Rejected alternatives\n\n- **Topology as runtime authority:** rejected because every new remote would continue to require a\n  Shell deployment.\n- **Tenant-pinned application versions:** rejected because tenants choose available modules and\n  configuration, not product artifact lines.\n- **Automatic fallback or runtime hot-swap:** rejected because either can silently change the code\n  serving an active document.\n- **Provider-owned composition:** rejected because deployment placement must not own business\n  installation, activation, or revocation.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0020-governed-application-composition.md#L1-L98"
+    }
+  ]
+}

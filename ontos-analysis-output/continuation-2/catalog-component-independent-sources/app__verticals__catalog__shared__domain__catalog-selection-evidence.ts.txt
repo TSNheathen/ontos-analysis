@@ -1,0 +1,384 @@
+1: import { Match, Schema } from 'effect';
+2: 
+3: import {
+4:   CatalogResourceRefSchema,
+5:   CatalogRevisionIdSchema,
+6:   CatalogRevisionInstantSchema,
+7:   CatalogRevisionNumberSchema,
+8: } from './catalog-revision-reference.ts';
+9: import { ProductRefSchema } from '../resources/product.ts';
+10: import { VariantRefSchema } from '../resources/variant.ts';
+11: 
+12: const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300), Schema.isTrimmed());
+13: const choiceKeySchema = nonEmptyText.pipe(Schema.brand('CatalogConfigurationChoiceKey'));
+14: const membershipAttestationIdSchema = nonEmptyText.pipe(Schema.brand('CatalogMembershipAttestationId'));
+15: const setComponentIdSchema = Schema.String.check(Schema.isUUID(), Schema.isTrimmed()).pipe(
+16:   Schema.brand('SetComponentId'),
+17: );
+18: const packageDefinitionType = 'commerce.catalog.package-definition';
+19: const productType = 'commerce.catalog.product';
+20: const variantType = 'commerce.catalog.variant';
+21: const attributeDefinitionType = 'commerce.catalog.attribute-definition';
+22: const configurationUnitType = 'commerce.catalog.unit';
+23: const configurationDefinitionType = 'commerce.catalog.configuration-definition';
+24: const setCompositionType = 'commerce.catalog.set-composition';
+25: const productTypeResource = 'commerce.catalog.product-type';
+26: const attributeValueSetType = 'commerce.catalog.attribute-value-set';
+27: const productUnitRuleType = 'commerce.catalog.product-unit';
+28: const productCategoryType = 'commerce.catalog.product-category';
+29: 
+30: /** An owner-issued business revision; no revision ID is invented when the owner issues only a sequence. */
+31: export const CatalogSelectionRevisionSchema = Schema.Struct({
+32:   resourceRef: CatalogResourceRefSchema,
+33:   revision: CatalogRevisionNumberSchema,
+34:   revisionId: Schema.optionalKey(CatalogRevisionIdSchema),
+35: });
+36: export type CatalogSelectionRevision = typeof CatalogSelectionRevisionSchema.Type;
+37: 
+38: const revisionOf = (resourceType: string) =>
+39:   CatalogSelectionRevisionSchema.check(
+40:     Schema.makeFilter(({ resourceRef }) =>
+41:       resourceRef.resourceType === resourceType ? undefined : `Expected ${resourceType} revision`,
+42:     ),
+43:   );
+44: 
+45: export const ProductSelectionRevisionSchema = revisionOf(productType);
+46: export const VariantSelectionRevisionSchema = revisionOf(variantType);
+47: const AttributeDefinitionSelectionRevisionSchema = revisionOf(attributeDefinitionType);
+48: const ConfigurationUnitSelectionRevisionSchema = revisionOf(configurationUnitType);
+49: export const PackageDefinitionSelectionRevisionSchema = revisionOf(packageDefinitionType);
+50: const ConfigurationDefinitionSelectionRevisionSchema = revisionOf(configurationDefinitionType);
+51: export const SetCompositionSelectionRevisionSchema = revisionOf(setCompositionType);
+52: 
+53: const sameResource = (
+54:   left: { readonly resourceId: string; readonly tenantId: string },
+55:   right: {
+56:     readonly resourceId: string;
+57:     readonly tenantId: string;
+58:   },
+59: ) => left.tenantId === right.tenantId && left.resourceId === right.resourceId;
+60: const sameRef = (
+61:   left: {
+62:     readonly moduleId: string;
+63:     readonly resourceId: string;
+64:     readonly resourceType: string;
+65:     readonly tenantId: string;
+66:   },
+67:   right: {
+68:     readonly moduleId: string;
+69:     readonly resourceId: string;
+70:     readonly resourceType: string;
+71:     readonly tenantId: string;
+72:   },
+73: ) => left.moduleId === right.moduleId && left.resourceType === right.resourceType && sameResource(left, right);
+74: 
+75: /** A configuration is a complete value for one exact target, not a Configuration Resource. */
+76: export const ProductConfigurationSelectionSchema = Schema.Struct({
+77:   choices: Schema.Array(
+78:     Schema.Struct({
+79:       /** Only present when this choice independently depends on an Attribute Definition. */
+80:       attributeDefinition: Schema.optionalKey(AttributeDefinitionSelectionRevisionSchema),
+81:       choiceKey: choiceKeySchema,
+82:       unit: Schema.optionalKey(ConfigurationUnitSelectionRevisionSchema),
+83:       value: nonEmptyText,
+84:     }),
+85:   ),
+86:   definition: ConfigurationDefinitionSelectionRevisionSchema,
+87:   productRef: ProductRefSchema,
+88:   variantRef: VariantRefSchema,
+89: }).check(
+90:   Schema.makeFilter(({ choices }) =>
+91:     new Set(choices.map(({ choiceKey }) => choiceKey)).size === choices.length
+92:       ? undefined
+93:       : 'Configuration choice keys must be unique',
+94:   ),
+95: );
+96: 
+97: /** Package quantity remains distinct from purchase-line Quantity. */
+98: const CatalogPackageOptionSelectionSchema = Schema.Struct({
+99:   contentRevision: PackageDefinitionSelectionRevisionSchema,
+100:   optionRef: CatalogResourceRefSchema,
+101: }).check(
+102:   Schema.makeFilter(({ contentRevision, optionRef }) =>
+103:     optionRef.resourceType === 'commerce.catalog.package-definition' &&
+104:     sameResource(optionRef, contentRevision.resourceRef)
+105:       ? undefined
+106:       : 'Package Option must identify its exact Package Definition content revision',
+107:   ),
+108: );
+109: 
+110: /** Immutable requested product meaning. Parentage and completeness still require owner validation. */
+111: export const CatalogSelectionSchema = Schema.Struct({
+112:   configuration: Schema.optionalKey(ProductConfigurationSelectionSchema),
+113:   packageOption: Schema.optionalKey(CatalogPackageOptionSelectionSchema),
+114:   productRef: ProductRefSchema,
+115:   setComposition: Schema.optionalKey(SetCompositionSelectionRevisionSchema),
+116:   variantRef: VariantRefSchema,
+117: }).check(
+118:   Schema.makeFilter((selection) => {
+119:     const { tenantId } = selection.productRef;
+120:     const refs = [
+121:       selection.variantRef,
+122:       selection.packageOption?.optionRef,
+123:       selection.configuration?.definition.resourceRef,
+124:       selection.setComposition?.resourceRef,
+125:       ...(selection.configuration?.choices.flatMap((choice) => [
+126:         choice.attributeDefinition?.resourceRef,
+127:         choice.unit?.resourceRef,
+128:       ]) ?? []),
+129:     ];
+130:     if (!refs.every((ref) => ref === undefined || ref.tenantId === tenantId)) {
+131:       return 'Selection references must share one Tenant';
+132:     }
+133:     const { configuration } = selection;
+134:     return configuration === undefined ||
+135:       (sameRef(configuration.productRef, selection.productRef) &&
+136:         sameRef(configuration.variantRef, selection.variantRef))
+137:       ? undefined
+138:       : 'Configuration must target the exact selected Product and Variant';
+139:   }),
+140: );
+141: export type CatalogSelection = typeof CatalogSelectionSchema.Type;
+142: 
+143: /** A line's Quantity is separate from its selected product meaning and package contents. */
+144: export const CatalogSelectionWithQuantitySchema = Schema.Struct({
+145:   quantity: Schema.Struct({ amount: nonEmptyText, unitRef: CatalogResourceRefSchema }),
+146:   selection: CatalogSelectionSchema,
+147: }).check(
+148:   Schema.makeFilter(({ quantity, selection }) =>
+149:     quantity.unitRef.tenantId === selection.productRef.tenantId
+150:       ? undefined
+151:       : 'Quantity must share the Selection Tenant',
+152:   ),
+153: );
+154: 
+155: /** Closed role vocabulary; every deciding role names the Catalog Resource kind it references. */
+156: export const CatalogSelectionBasisRoles = [
+157:   'PRODUCT',
+158:   'VARIANT',
+159:   'PRODUCT_TYPE',
+160:   'PRODUCT_TYPE_UNTYPED_DECISION',
+161:   'ATTRIBUTE_DEFINITION',
+162:   'INHERITED_VALUE',
+163:   'VARIANT_AXIS',
+164:   'CONFIGURATION_DEFINITION',
+165:   'UNIT',
+166:   'UNIT_CONVERSION',
+167:   'UNIT_RULE',
+168:   'UNIT_TARGET_DIVISIBILITY',
+169:   'PACKAGE_CONTENT',
+170:   'PACKAGE_OPTION_ROLE',
+171:   'SET_COMPOSITION',
+172:   'COMPONENT',
+173:   'CATEGORY',
+174:   'OTHER_CATALOG_FACT',
+175: ] as const;
+176: export type CatalogSelectionBasisRole = (typeof CatalogSelectionBasisRoles)[number];
+177: 
+178: /**
+179:  * Role-specific expected `resourceType`. A hand-built basis cannot borrow another Catalog
+180:  * Resource's identity for a deciding fact. `COMPONENT` and `OTHER_CATALOG_FACT` stay open
+181:  * because their exact source kind is deliberately not fixed by this contract.
+182:  */
+183: const expectedBasisResourceTypes = (role: CatalogSelectionBasisRole): readonly string[] | null =>
+184:   Match.value(role).pipe(
+185:     Match.when('PRODUCT', () => [productType]),
+186:     Match.when('VARIANT', () => [variantType]),
+187:     Match.when('PRODUCT_TYPE', () => [productTypeResource]),
+188:     Match.when('PRODUCT_TYPE_UNTYPED_DECISION', () => [productType]),
+189:     Match.when('ATTRIBUTE_DEFINITION', () => [attributeDefinitionType]),
+190:     Match.when('INHERITED_VALUE', () => [attributeValueSetType]),
+191:     Match.when('VARIANT_AXIS', () => [productType]),
+192:     Match.when('CONFIGURATION_DEFINITION', () => [configurationDefinitionType]),
+193:     Match.whenOr('UNIT', 'UNIT_CONVERSION', () => [configurationUnitType]),
+194:     Match.when('UNIT_RULE', () => [productUnitRuleType]),
+195:     Match.when('UNIT_TARGET_DIVISIBILITY', () => [variantType, packageDefinitionType]),
+196:     Match.whenOr('PACKAGE_CONTENT', 'PACKAGE_OPTION_ROLE', () => [packageDefinitionType]),
+197:     Match.when('SET_COMPOSITION', () => [setCompositionType]),
+198:     Match.when('CATEGORY', () => [productCategoryType]),
+199:     Match.whenOr('COMPONENT', 'OTHER_CATALOG_FACT', () => null),
+200:     Match.exhaustive,
+201:   );
+202: 
+203: export const CatalogSelectionBasisSchema = Schema.Struct({
+204:   provenance: Schema.optionalKey(Schema.Literal('CATALOG_OWNER_CONFIRMED_UNTYPED_DECISION')),
+205:   role: Schema.Literals([...CatalogSelectionBasisRoles]),
+206:   source: CatalogSelectionRevisionSchema,
+207:   /** Absent for the selected target itself; present for one need in a pinned Set revision. */
+208:   subject: Schema.optionalKey(
+209:     Schema.Struct({
+210:       componentId: setComponentIdSchema,
+211:       composition: SetCompositionSelectionRevisionSchema,
+212:       kind: Schema.Literal('SET_COMPONENT'),
+213:     }),
+214:   ),
+215: }).check(
+216:   Schema.makeFilter(({ role, source, subject }) => {
+217:     if (subject !== undefined && subject.composition.resourceRef.tenantId !== source.resourceRef.tenantId) {
+218:       return 'Component basis and source must share one Tenant';
+219:     }
+220:     const expected = expectedBasisResourceTypes(role);
+221:     return expected !== null && !expected.includes(source.resourceRef.resourceType)
+222:       ? `Basis role ${role} must name a ${expected.join(' or ')} Resource`
+223:       : undefined;
+224:   }),
+225:   Schema.makeFilter(({ provenance, role, subject }) => {
+226:     if (role === 'PRODUCT_TYPE_UNTYPED_DECISION') {
+227:       return provenance === 'CATALOG_OWNER_CONFIRMED_UNTYPED_DECISION' && subject === undefined
+228:         ? undefined
+229:         : 'Untyped Product Type proof requires exact owner decision provenance and no component subject';
+230:     }
+231:     return provenance === undefined ? undefined : 'Only an untyped Product Type decision may carry decision provenance';
+232:   }),
+233: );
+234: export type CatalogSelectionBasis = typeof CatalogSelectionBasisSchema.Type;
+235: 
+236: /** Role and component scope are part of identity, even when the owner Source revision is equal. */
+237: export const sameCatalogSelectionBasis = (left: CatalogSelectionBasis, right: CatalogSelectionBasis): boolean =>
+238:   left.role === right.role &&
+239:   left.provenance === right.provenance &&
+240:   sameRef(left.source.resourceRef, right.source.resourceRef) &&
+241:   left.source.revision === right.source.revision &&
+242:   left.source.revisionId === right.source.revisionId &&
+243:   (left.subject === undefined
+244:     ? right.subject === undefined
+245:     : right.subject !== undefined &&
+246:       left.subject.componentId === right.subject.componentId &&
+247:       sameRef(left.subject.composition.resourceRef, right.subject.composition.resourceRef) &&
+248:       left.subject.composition.revision === right.subject.composition.revision &&
+249:       left.subject.composition.revisionId === right.subject.composition.revisionId);
+250: 
+251: export const CatalogSelectionBasisListSchema = Schema.Array(CatalogSelectionBasisSchema).check(
+252:   Schema.makeFilter((basis) =>
+253:     basis.some((entry, index) => basis.slice(index + 1).some((later) => sameCatalogSelectionBasis(entry, later)))
+254:       ? 'Duplicate Catalog basis identity'
+255:       : undefined,
+256:   ),
+257: );
+258: 
+259: /** Owner-issued membership evidence binds a Variant revision to its Product without changing the request. */
+260: export const CatalogSelectionMembershipSchema = Schema.Struct({
+261:   attestationId: membershipAttestationIdSchema,
+262:   observedAt: CatalogRevisionInstantSchema,
+263:   productRef: ProductRefSchema,
+264:   source: Schema.Literal('CATALOG_OWNER_CURRENT_READ'),
+265:   variant: VariantSelectionRevisionSchema,
+266: }).check(
+267:   Schema.makeFilter(({ productRef, variant }) =>
+268:     productRef.tenantId === variant.resourceRef.tenantId
+269:       ? undefined
+270:       : 'Variant membership must share the Product Tenant',
+271:   ),
+272: );
+273: export type CatalogSelectionMembership = typeof CatalogSelectionMembershipSchema.Type;
+274: 
+275: const hasExactBasis = (
+276:   basis: readonly (typeof CatalogSelectionBasisSchema.Type)[],
+277:   role: typeof CatalogSelectionBasisSchema.Type.role,
+278:   reference: CatalogSelectionRevision,
+279: ): boolean =>
+280:   basis.some(
+281:     ({ role: candidateRole, source, subject }) =>
+282:       subject === undefined &&
+283:       candidateRole === role &&
+284:       sameRef(source.resourceRef, reference.resourceRef) &&
+285:       source.revision === reference.revision &&
+286:       source.revisionId === reference.revisionId,
+287:   );
+288: 
+289: /** Evidence is a point-in-time assessment, not a guarantee that it remains Current at Order commit. */
+290: const assessmentFields = {
+291:   assessedAt: CatalogRevisionInstantSchema,
+292:   basis: CatalogSelectionBasisListSchema,
+293:   purpose: nonEmptyText,
+294:   selection: CatalogSelectionSchema,
+295:   validUntil: Schema.optionalKey(CatalogRevisionInstantSchema),
+296: };
+297: const hasExclusiveTypeProof = (
+298:   basis: readonly (typeof CatalogSelectionBasisSchema.Type)[],
+299:   productRef: typeof ProductRefSchema.Type,
+300: ): boolean => {
+301:   const typed = basis.filter(({ role, subject }) => subject === undefined && role === 'PRODUCT_TYPE').length;
+302:   const untyped = basis.filter(
+303:     ({ provenance, role, source, subject }) =>
+304:       subject === undefined &&
+305:       role === 'PRODUCT_TYPE_UNTYPED_DECISION' &&
+306:       provenance === 'CATALOG_OWNER_CONFIRMED_UNTYPED_DECISION' &&
+307:       sameRef(source.resourceRef, productRef),
+308:   ).length;
+309:   return typed + untyped === 1;
+310: };
+311: export const CatalogSelectionValidEvidenceSchema = Schema.Struct({
+312:   ...assessmentFields,
+313:   membership: CatalogSelectionMembershipSchema,
+314:   status: Schema.Literal('VALID'),
+315: }).check(
+316:   Schema.makeFilter(({ assessedAt, basis, membership, selection, validUntil }) =>
+317:     sameRef(membership.productRef, selection.productRef) &&
+318:     sameRef(membership.variant.resourceRef, selection.variantRef) &&
+319:     membership.observedAt === assessedAt &&
+320:     (validUntil === undefined || validUntil > assessedAt) &&
+321:     basis.every(
+322:       ({ source, subject }) =>
+323:         source.resourceRef.tenantId === selection.productRef.tenantId &&
+324:         (subject === undefined ||
+325:           (selection.setComposition !== undefined &&
+326:             sameRef(subject.composition.resourceRef, selection.setComposition.resourceRef) &&
+327:             subject.composition.revision === selection.setComposition.revision &&
+328:             subject.composition.revisionId === selection.setComposition.revisionId)),
+329:     ) &&
+330:     basis.some(
+331:       ({ role, source, subject }) =>
+332:         subject === undefined && role === 'PRODUCT' && sameRef(source.resourceRef, selection.productRef),
+333:     ) &&
+334:     hasExactBasis(basis, 'VARIANT', membership.variant) &&
+335:     hasExclusiveTypeProof(basis, selection.productRef) &&
+336:     (selection.packageOption === undefined ||
+337:       hasExactBasis(basis, 'PACKAGE_CONTENT', selection.packageOption.contentRevision)) &&
+338:     (selection.setComposition === undefined || hasExactBasis(basis, 'SET_COMPOSITION', selection.setComposition)) &&
+339:     (selection.configuration === undefined ||
+340:       (hasExactBasis(basis, 'CONFIGURATION_DEFINITION', selection.configuration.definition) &&
+341:         selection.configuration.choices.every(
+342:           ({ attributeDefinition, unit }) =>
+343:             (attributeDefinition === undefined || hasExactBasis(basis, 'ATTRIBUTE_DEFINITION', attributeDefinition)) &&
+344:             (unit === undefined || hasExactBasis(basis, 'UNIT', unit)),
+345:         )))
+346:       ? undefined
+347:       : 'VALID evidence requires exact membership, one type proof, and every selected source revision',
+348:   ),
+349: );
+350: const CatalogSelectionInvalidEvidenceSchema = Schema.Struct({
+351:   ...assessmentFields,
+352:   reason: nonEmptyText,
+353:   status: Schema.Literal('INVALID'),
+354: });
+355: const CatalogSelectionIndeterminateEvidenceSchema = Schema.Struct({
+356:   ...assessmentFields,
+357:   reason: nonEmptyText,
+358:   status: Schema.Literal('INDETERMINATE'),
+359: });
+360: export const CatalogSelectionEvidenceSchema = Schema.Union([
+361:   CatalogSelectionValidEvidenceSchema,
+362:   CatalogSelectionInvalidEvidenceSchema,
+363:   CatalogSelectionIndeterminateEvidenceSchema,
+364: ]);
+365: export type CatalogSelectionEvidence = typeof CatalogSelectionEvidenceSchema.Type;
+366: 
+367: /** Operational outcomes cannot be disguised as a product-rule decision. */
+368: export const CatalogSelectionAssessmentResultSchema = Schema.Union([
+369:   CatalogSelectionEvidenceSchema,
+370:   Schema.Struct({ kind: Schema.Literal('NOT_FOUND'), requested: CatalogSelectionSchema }),
+371:   Schema.Struct({ kind: Schema.Literal('PERMISSION_DENIED') }),
+372:   Schema.Struct({ kind: Schema.Literal('CONFLICT'), reason: nonEmptyText }),
+373:   Schema.Struct({ kind: Schema.Literal('UNAVAILABLE'), reason: nonEmptyText }),
+374: ]);
+375: export type CatalogSelectionAssessmentResult = typeof CatalogSelectionAssessmentResultSchema.Type;
+376: 
+377: /** Accepted Order evidence is historical; it is never a Current validation result. */
+378: export const CatalogAcceptedSelectionEvidenceSchema = Schema.Struct({
+379:   acceptedAt: CatalogRevisionInstantSchema,
+380:   acceptedSelection: CatalogSelectionWithQuantitySchema,
+381:   basis: CatalogSelectionBasisListSchema,
+382:   historical: Schema.Literal(true),
+383:   purpose: nonEmptyText,
+384: });

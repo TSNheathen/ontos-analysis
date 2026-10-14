@@ -1,0 +1,597 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/commerce-customer-context/shared/domain/group-service.ts
+1: import { Schema } from 'effect';
+2: import type { Effect, Option } from 'effect';
+3: import type {
+4:   CommerceCustomerGroup,
+5:   CommerceCustomerGroupMembership,
+6:   CommerceCustomerProfileSubject,
+7:   CustomerGroupDefinitionRevision,
+8:   CustomerGroupIsoTimestamp,
+9:   CustomerGroupMeaningKey,
+10:   CustomerGroupProfileLifecycle,
+11: } from './group-contract.ts';
+12: import {
+13:   CommerceCustomerGroupMembershipSchema,
+14:   CommerceCustomerGroupSchema,
+15:   CustomerGroupProfileLifecycleSchema,
+16:   CustomerGroupRevisionSchema,
+17: } from './group-contract.ts';
+18: import type { CustomerGroupPersistenceUnavailableError } from './group-errors.ts';
+19: import type { CustomerGroupMembershipRef } from '../resources/customer-group-membership.ts';
+20: import type { CustomerGroupRef } from '../resources/customer-group.ts';
+21: 
+22: const RevisionConflictSchema = Schema.TaggedStruct('revision_conflict', {
+23:   actualRevision: CustomerGroupRevisionSchema,
+24: });
+25: const NotFoundSchema = Schema.TaggedStruct('not_found', {});
+26: type NotFound = typeof NotFoundSchema.Type;
+27: 
+28: export interface MakeCustomerGroupInput {
+29:   readonly businessCode: string;
+30:   readonly description: string;
+31:   readonly groupRef: CustomerGroupRef;
+32:   readonly meaningKey: CustomerGroupMeaningKey;
+33:   readonly membershipCriteria: string;
+34:   readonly name: string;
+35:   readonly purpose: string;
+36:   readonly reason: string;
+37:   readonly recordedAt: CustomerGroupIsoTimestamp;
+38: }
+39: 
+40: export const makeCustomerGroup = (input: MakeCustomerGroupInput): CommerceCustomerGroup => {
+41:   const definition: CustomerGroupDefinitionRevision = {
+42:     changeKind: 'CREATED',
+43:     description: input.description,
+44:     membershipCriteria: input.membershipCriteria,
+45:     name: input.name,
+46:     purpose: input.purpose,
+47:     reason: input.reason,
+48:     recordedAt: input.recordedAt,
+49:     revision: 1,
+50:   };
+51:   return {
+52:     businessCode: input.businessCode,
+53:     currentDefinition: definition,
+54:     currentState: 'ACTIVE',
+55:     definitionHistory: [definition],
+56:     groupRef: input.groupRef,
+57:     lifecycleHistory: [
+58:       {
+59:         activeFrom: input.recordedAt,
+60:         archivedAt: null,
+61:         reason: input.reason,
+62:         recordedAt: input.recordedAt,
+63:       },
+64:     ],
+65:     meaningKey: input.meaningKey,
+66:     revision: 1,
+67:   };
+68: };
+69: 
+70: export interface ReviseCustomerGroupInput {
+71:   readonly description: string;
+72:   readonly expectedRevision: number;
+73:   readonly membershipCriteria: string;
+74:   readonly name: string;
+75:   readonly purpose: string;
+76:   readonly reason: string;
+77:   readonly recordedAt: CustomerGroupIsoTimestamp;
+78: }
+79: 
+80: const ReviseCustomerGroupOutcomeSchema = Schema.Union([
+81:   RevisionConflictSchema,
+82:   Schema.TaggedStruct('new_group_required', {}),
+83:   Schema.TaggedStruct('archived_correction_forbidden', {}),
+84:   Schema.TaggedStruct('updated', {
+85:     changed: Schema.Boolean,
+86:     group: CommerceCustomerGroupSchema,
+87:   }),
+88: ]);
+89: export type ReviseCustomerGroupOutcome = typeof ReviseCustomerGroupOutcomeSchema.Type;
+90: 
+91: export const reviseCustomerGroup = (
+92:   group: CommerceCustomerGroup,
+93:   input: ReviseCustomerGroupInput,
+94: ): ReviseCustomerGroupOutcome => {
+95:   if (group.revision !== input.expectedRevision) {
+96:     return { _tag: 'revision_conflict', actualRevision: group.revision };
+97:   }
+98:   if (
+99:     input.membershipCriteria !== group.currentDefinition.membershipCriteria ||
+100:     input.purpose !== group.currentDefinition.purpose
+101:   ) {
+102:     return { _tag: 'new_group_required' };
+103:   }
+104:   if (group.currentState === 'ARCHIVED') {
+105:     return { _tag: 'archived_correction_forbidden' };
+106:   }
+107:   if (input.name === group.currentDefinition.name && input.description === group.currentDefinition.description) {
+108:     return { _tag: 'updated', changed: false, group };
+109:   }
+110:   const changeKind =
+111:     input.description === group.currentDefinition.description ? 'COSMETIC_RENAME' : 'DESCRIPTION_CLARIFICATION';
+112:   const definition: CustomerGroupDefinitionRevision = {
+113:     changeKind,
+114:     description: input.description,
+115:     membershipCriteria: input.membershipCriteria,
+116:     name: input.name,
+117:     purpose: input.purpose,
+118:     reason: input.reason,
+119:     recordedAt: input.recordedAt,
+120:     revision: group.currentDefinition.revision + 1,
+121:   };
+122:   return {
+123:     _tag: 'updated',
+124:     changed: true,
+125:     group: {
+126:       ...group,
+127:       currentDefinition: definition,
+128:       definitionHistory: [...group.definitionHistory, definition],
+129:       revision: group.revision + 1,
+130:     },
+131:   };
+132: };
+133: 
+134: const sameRef = (
+135:   left: Readonly<{ resourceId: string; tenantId: string }>,
+136:   right: Readonly<{ resourceId: string; tenantId: string }>,
+137: ): boolean => left.resourceId === right.resourceId && left.tenantId === right.tenantId;
+138: 
+139: const sameProfile = (left: CommerceCustomerProfileSubject, right: CommerceCustomerProfileSubject): boolean =>
+140:   left.profileKind === right.profileKind && sameRef(left.profileRef, right.profileRef);
+141: 
+142: const customerGroupIsActiveAt = (group: CommerceCustomerGroup, instant: string): boolean =>
+143:   group.lifecycleHistory.some(
+144:     ({ activeFrom, archivedAt }) => activeFrom <= instant && (archivedAt === null || instant < archivedAt),
+145:   );
+146: 
+147: const customerGroupMembershipIsEffectiveAt = (membership: CommerceCustomerGroupMembership, instant: string): boolean =>
+148:   membership.state === 'VALID' &&
+149:   membership.effectiveFrom <= instant &&
+150:   (membership.effectiveTo === null || instant < membership.effectiveTo);
+151: 
+152: const customerGroupMembershipPeriodsOverlap = (
+153:   left: Pick<CommerceCustomerGroupMembership, 'effectiveFrom' | 'effectiveTo'>,
+154:   right: Pick<CommerceCustomerGroupMembership, 'effectiveFrom' | 'effectiveTo'>,
+155: ): boolean =>
+156:   (left.effectiveTo === null || right.effectiveFrom < left.effectiveTo) &&
+157:   (right.effectiveTo === null || left.effectiveFrom < right.effectiveTo);
+158: 
+159: const AssignCustomerGroupMembershipOutcomeSchema = Schema.Union([
+160:   Schema.TaggedStruct('assigned', { membership: CommerceCustomerGroupMembershipSchema }),
+161:   Schema.TaggedStruct('already_assigned', {
+162:     membership: CommerceCustomerGroupMembershipSchema,
+163:   }),
+164:   Schema.TaggedStruct('group_inactive', {}),
+165:   Schema.TaggedStruct('profile_ineligible', {
+166:     profileState: CustomerGroupProfileLifecycleSchema,
+167:   }),
+168:   Schema.TaggedStruct('overlap', { membership: CommerceCustomerGroupMembershipSchema }),
+169: ]);
+170: export type AssignCustomerGroupMembershipOutcome = typeof AssignCustomerGroupMembershipOutcomeSchema.Type;
+171: 
+172: export const assignCustomerGroupMembership = (
+173:   group: CommerceCustomerGroup,
+174:   profileState: CustomerGroupProfileLifecycle,
+175:   existing: readonly CommerceCustomerGroupMembership[],
+176:   proposed: CommerceCustomerGroupMembership,
+177: ): AssignCustomerGroupMembershipOutcome => {
+178:   if (!sameRef(group.groupRef, proposed.groupRef)) {
+179:     return { _tag: 'group_inactive' };
+180:   }
+181:   const samePair = existing.filter(
+182:     (candidate) => sameRef(candidate.groupRef, proposed.groupRef) && sameProfile(candidate.profile, proposed.profile),
+183:   );
+184:   const exact = samePair.find(
+185:     (candidate) => candidate.effectiveFrom === proposed.effectiveFrom && candidate.effectiveTo === proposed.effectiveTo,
+186:   );
+187:   if (exact !== undefined) {
+188:     return { _tag: 'already_assigned', membership: exact };
+189:   }
+190:   if (!customerGroupIsActiveAt(group, proposed.effectiveFrom)) {
+191:     return { _tag: 'group_inactive' };
+192:   }
+193:   if (profileState !== 'ACTIVE') {
+194:     return { _tag: 'profile_ineligible', profileState };
+195:   }
+196:   const overlap = samePair.find(
+197:     (candidate) => candidate.state === 'VALID' && customerGroupMembershipPeriodsOverlap(candidate, proposed),
+198:   );
+199:   return overlap === undefined ? { _tag: 'assigned', membership: proposed } : { _tag: 'overlap', membership: overlap };
+200: };
+201: 
+202: export interface ArchiveCustomerGroupInput {
+203:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+204:   readonly expectedRevision: number;
+205:   readonly reason: string;
+206:   readonly recordedAt: CustomerGroupIsoTimestamp;
+207: }
+208: 
+209: const ArchiveCustomerGroupOutcomeSchema = Schema.Union([
+210:   RevisionConflictSchema,
+211:   Schema.TaggedStruct('lifecycle_conflict', {}),
+212:   Schema.TaggedStruct('archived', {
+213:     cancelledCount: Schema.Int,
+214:     changed: Schema.Boolean,
+215:     endedCount: Schema.Int,
+216:     group: CommerceCustomerGroupSchema,
+217:     memberships: Schema.Array(CommerceCustomerGroupMembershipSchema),
+218:   }),
+219: ]);
+220: export type ArchiveCustomerGroupOutcome = typeof ArchiveCustomerGroupOutcomeSchema.Type;
+221: 
+222: export const archiveCustomerGroup = (
+223:   group: CommerceCustomerGroup,
+224:   memberships: readonly CommerceCustomerGroupMembership[],
+225:   input: ArchiveCustomerGroupInput,
+226: ): ArchiveCustomerGroupOutcome => {
+227:   const openIndex = group.lifecycleHistory.findLastIndex(({ archivedAt }) => archivedAt === null);
+228:   if (openIndex === -1) {
+229:     const last = group.lifecycleHistory.at(-1);
+230:     if (last?.archivedAt === input.effectiveAt) {
+231:       return {
+232:         _tag: 'archived',
+233:         cancelledCount: 0,
+234:         changed: false,
+235:         endedCount: 0,
+236:         group,
+237:         memberships,
+238:       };
+239:     }
+240:     return group.revision === input.expectedRevision
+241:       ? { _tag: 'lifecycle_conflict' }
+242:       : { _tag: 'revision_conflict', actualRevision: group.revision };
+243:   }
+244:   if (group.revision !== input.expectedRevision) {
+245:     return { _tag: 'revision_conflict', actualRevision: group.revision };
+246:   }
+247:   const open = group.lifecycleHistory[openIndex];
+248:   if (open === undefined || input.effectiveAt < open.activeFrom || input.effectiveAt > input.recordedAt) {
+249:     return { _tag: 'lifecycle_conflict' };
+250:   }
+251:   let endedCount = 0;
+252:   let cancelledCount = 0;
+253:   const nextMemberships = memberships.map((membership) => {
+254:     if (
+255:       membership.state !== 'VALID' ||
+256:       !sameRef(membership.groupRef, group.groupRef) ||
+257:       (membership.effectiveTo !== null && membership.effectiveTo <= input.effectiveAt)
+258:     ) {
+259:       return membership;
+260:     }
+261:     if (membership.effectiveFrom >= input.effectiveAt) {
+262:       cancelledCount += 1;
+263:       return {
+264:         ...membership,
+265:         removal: {
+266:           effectiveAt: input.effectiveAt,
+267:           kind: 'GROUP_ARCHIVED' as const,
+268:           reason: input.reason,
+269:           recordedAt: input.recordedAt,
+270:         },
+271:         revision: membership.revision + 1,
+272:         state: 'CANCELLED' as const,
+273:       };
+274:     }
+275:     endedCount += 1;
+276:     return {
+277:       ...membership,
+278:       effectiveTo: input.effectiveAt,
+279:       removal: {
+280:         effectiveAt: input.effectiveAt,
+281:         kind: 'GROUP_ARCHIVED' as const,
+282:         reason: input.reason,
+283:         recordedAt: input.recordedAt,
+284:       },
+285:       revision: membership.revision + 1,
+286:     };
+287:   });
+288:   const lifecycleHistory = [...group.lifecycleHistory];
+289:   lifecycleHistory[openIndex] = {
+290:     ...open,
+291:     archivedAt: input.effectiveAt,
+292:     reason: input.reason,
+293:     recordedAt: input.recordedAt,
+294:   };
+295:   return {
+296:     _tag: 'archived',
+297:     cancelledCount,
+298:     changed: true,
+299:     endedCount,
+300:     group: {
+301:       ...group,
+302:       currentState: 'ARCHIVED',
+303:       lifecycleHistory,
+304:       revision: group.revision + 1,
+305:     },
+306:     memberships: nextMemberships,
+307:   };
+308: };
+309: 
+310: const ReactivateCustomerGroupOutcomeSchema = Schema.Union([
+311:   RevisionConflictSchema,
+312:   Schema.TaggedStruct('lifecycle_conflict', {}),
+313:   Schema.TaggedStruct('reactivated', {
+314:     changed: Schema.Boolean,
+315:     group: CommerceCustomerGroupSchema,
+316:   }),
+317: ]);
+318: export type ReactivateCustomerGroupOutcome = typeof ReactivateCustomerGroupOutcomeSchema.Type;
+319: 
+320: const isIdempotentReactivation = (
+321:   group: CommerceCustomerGroup,
+322:   input: ArchiveCustomerGroupInput,
+323:   last: CommerceCustomerGroup['lifecycleHistory'][number] | undefined,
+324: ): boolean => group.currentState === 'ACTIVE' && last?.activeFrom === input.effectiveAt;
+325: 
+326: const hasReactivationLifecycleConflict = (
+327:   group: CommerceCustomerGroup,
+328:   input: ArchiveCustomerGroupInput,
+329:   last: CommerceCustomerGroup['lifecycleHistory'][number] | undefined,
+330: ): boolean =>
+331:   group.currentState === 'ACTIVE' ||
+332:   last?.archivedAt === null ||
+333:   last?.archivedAt === undefined ||
+334:   input.effectiveAt <= last.archivedAt ||
+335:   input.effectiveAt > input.recordedAt;
+336: 
+337: const reactivatedGroup = (group: CommerceCustomerGroup, input: ArchiveCustomerGroupInput): CommerceCustomerGroup => ({
+338:   ...group,
+339:   currentState: 'ACTIVE',
+340:   lifecycleHistory: [
+341:     ...group.lifecycleHistory,
+342:     {
+343:       activeFrom: input.effectiveAt,
+344:       archivedAt: null,
+345:       reason: input.reason,
+346:       recordedAt: input.recordedAt,
+347:     },
+348:   ],
+349:   revision: group.revision + 1,
+350: });
+351: 
+352: export const reactivateCustomerGroup = (
+353:   group: CommerceCustomerGroup,
+354:   input: ArchiveCustomerGroupInput,
+355: ): ReactivateCustomerGroupOutcome => {
+356:   const last = group.lifecycleHistory.at(-1);
+357:   if (isIdempotentReactivation(group, input, last)) {
+358:     return { _tag: 'reactivated', changed: false, group };
+359:   }
+360:   if (group.revision !== input.expectedRevision) {
+361:     return { _tag: 'revision_conflict', actualRevision: group.revision };
+362:   }
+363:   if (hasReactivationLifecycleConflict(group, input, last)) {
+364:     return { _tag: 'lifecycle_conflict' };
+365:   }
+366:   return {
+367:     _tag: 'reactivated',
+368:     changed: true,
+369:     group: reactivatedGroup(group, input),
+370:   };
+371: };
+372: 
+373: export interface RemoveCustomerGroupMembershipInput {
+374:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+375:   readonly reason: string;
+376:   readonly recordedAt: CustomerGroupIsoTimestamp;
+377: }
+378: 
+379: const RemoveCustomerGroupMembershipOutcomeSchema = Schema.Union([
+380:   Schema.TaggedStruct('removed', {
+381:     changed: Schema.Boolean,
+382:     membership: CommerceCustomerGroupMembershipSchema,
+383:   }),
+384:   Schema.TaggedStruct('already_ended', {
+385:     membership: CommerceCustomerGroupMembershipSchema,
+386:   }),
+387:   Schema.TaggedStruct('removal_conflict', {
+388:     membership: CommerceCustomerGroupMembershipSchema,
+389:   }),
+390: ]);
+391: export type RemoveCustomerGroupMembershipOutcome = typeof RemoveCustomerGroupMembershipOutcomeSchema.Type;
+392: 
+393: export const removeCustomerGroupMembership = (
+394:   membership: CommerceCustomerGroupMembership,
+395:   input: RemoveCustomerGroupMembershipInput,
+396: ): RemoveCustomerGroupMembershipOutcome => {
+397:   if (membership.removal !== null || membership.state === 'CANCELLED') {
+398:     return membership.removal?.effectiveAt === input.effectiveAt
+399:       ? { _tag: 'removed', changed: false, membership }
+400:       : { _tag: 'removal_conflict', membership };
+401:   }
+402:   if (membership.effectiveTo !== null && membership.effectiveTo <= input.effectiveAt) {
+403:     return { _tag: 'already_ended', membership };
+404:   }
+405:   const cancel = input.effectiveAt <= membership.effectiveFrom;
+406:   return {
+407:     _tag: 'removed',
+408:     changed: true,
+409:     membership: {
+410:       ...membership,
+411:       effectiveTo: cancel ? membership.effectiveTo : input.effectiveAt,
+412:       removal: {
+413:         effectiveAt: input.effectiveAt,
+414:         kind: cancel ? 'EXPLICIT_CANCEL' : 'EXPLICIT_END',
+415:         reason: input.reason,
+416:         recordedAt: input.recordedAt,
+417:       },
+418:       revision: membership.revision + 1,
+419:       state: cancel ? 'CANCELLED' : 'VALID',
+420:     },
+421:   };
+422: };
+423: 
+424: export const effectiveCustomerGroupMemberships = (
+425:   groups: readonly CommerceCustomerGroup[],
+426:   memberships: readonly CommerceCustomerGroupMembership[],
+427:   profile: CommerceCustomerProfileSubject,
+428:   profileState: CustomerGroupProfileLifecycle,
+429:   effectiveAt: string,
+430: ): readonly CommerceCustomerGroupMembership[] => {
+431:   if (profileState !== 'ACTIVE') {
+432:     return [];
+433:   }
+434:   const groupById = new Map(groups.map((group) => [group.groupRef.resourceId, group]));
+435:   return memberships
+436:     .filter((membership) => {
+437:       const group = groupById.get(membership.groupRef.resourceId);
+438:       return (
+439:         sameProfile(membership.profile, profile) &&
+440:         customerGroupMembershipIsEffectiveAt(membership, effectiveAt) &&
+441:         group !== undefined &&
+442:         customerGroupIsActiveAt(group, effectiveAt)
+443:       );
+444:     })
+445:     .toSorted((left, right) => left.membershipRef.resourceId.localeCompare(right.membershipRef.resourceId));
+446: };
+447: 
+448: export type CustomerGroupLookupOutcome<Value> = Option.Option<Value>;
+449: 
+450: interface CustomerGroupCommandContext {
+451:   readonly actionInvocationId: string;
+452:   readonly legalEntityId: string;
+453:   readonly principalId: string;
+454:   readonly recordedAt: CustomerGroupIsoTimestamp;
+455:   readonly tenantId: string;
+456: }
+457: 
+458: interface CreateCustomerGroupCommand extends CustomerGroupCommandContext {
+459:   readonly businessCode: string;
+460:   readonly description: string;
+461:   readonly meaningKey: CustomerGroupMeaningKey;
+462:   readonly membershipCriteria: string;
+463:   readonly name: string;
+464:   readonly purpose: string;
+465:   readonly reason: string;
+466: }
+467: 
+468: const CreateCustomerGroupPersistenceOutcomeSchema = Schema.Union([
+469:   Schema.TaggedStruct('created', { group: CommerceCustomerGroupSchema }),
+470:   Schema.TaggedStruct('reused', { group: CommerceCustomerGroupSchema }),
+471:   Schema.TaggedStruct('business_code_conflict', {}),
+472:   Schema.TaggedStruct('semantic_duplicate', {}),
+473: ]);
+474: export type CreateCustomerGroupPersistenceOutcome = typeof CreateCustomerGroupPersistenceOutcomeSchema.Type;
+475: 
+476: interface UpdateCustomerGroupCommand extends CustomerGroupCommandContext, Omit<ReviseCustomerGroupInput, 'recordedAt'> {
+477:   readonly groupRef: CustomerGroupRef;
+478: }
+479: 
+480: export type UpdateCustomerGroupPersistenceOutcome = NotFound | ReviseCustomerGroupOutcome;
+481: 
+482: interface ArchiveCustomerGroupCommand
+483:   extends CustomerGroupCommandContext, Omit<ArchiveCustomerGroupInput, 'recordedAt'> {
+484:   readonly groupRef: CustomerGroupRef;
+485: }
+486: 
+487: export type ArchiveCustomerGroupPersistenceOutcome = NotFound | ArchiveCustomerGroupOutcome;
+488: export type ReactivateCustomerGroupPersistenceOutcome = NotFound | ReactivateCustomerGroupOutcome;
+489: 
+490: export interface AssignCustomerGroupCommand extends CustomerGroupCommandContext {
+491:   readonly effectiveFrom: string;
+492:   readonly effectiveTo: null | string;
+493:   readonly groupRef: CustomerGroupRef;
+494:   readonly profile: CommerceCustomerProfileSubject;
+495:   readonly reason: string;
+496: }
+497: 
+498: const AssignCustomerGroupPersistenceOutcomeSchema = Schema.Union([
+499:   AssignCustomerGroupMembershipOutcomeSchema,
+500:   NotFoundSchema,
+501:   Schema.TaggedStruct('profile_not_found', {}),
+502: ]);
+503: export type AssignCustomerGroupPersistenceOutcome = typeof AssignCustomerGroupPersistenceOutcomeSchema.Type;
+504: 
+505: export interface RemoveCustomerGroupCommand extends CustomerGroupCommandContext {
+506:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+507:   readonly groupRef: CustomerGroupRef;
+508:   readonly membershipRef: CustomerGroupMembershipRef;
+509:   readonly profile: CommerceCustomerProfileSubject;
+510:   readonly reason: string;
+511: }
+512: 
+513: export type RemoveCustomerGroupPersistenceOutcome = RemoveCustomerGroupMembershipOutcome | NotFound;
+514: 
+515: interface CustomerGroupDetailQuery {
+516:   readonly groupRef: CustomerGroupRef;
+517:   readonly legalEntityId: string;
+518:   readonly tenantId: string;
+519: }
+520: 
+521: interface CustomerGroupMembersQuery extends CustomerGroupDetailQuery {
+522:   readonly cursor: null | string;
+523:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+524:   readonly limit: number;
+525:   readonly profileKind: null | CommerceCustomerProfileSubject['profileKind'];
+526: }
+527: 
+528: export interface CustomerGroupMembersResult {
+529:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+530:   readonly groupRef: CustomerGroupRef;
+531:   readonly items: readonly CommerceCustomerGroupMembership[];
+532:   readonly nextCursor: null | string;
+533: }
+534: 
+535: interface CustomerGroupHistoryQuery extends CustomerGroupDetailQuery {
+536:   readonly asOf: null | CustomerGroupIsoTimestamp;
+537:   readonly cursor: null | string;
+538:   readonly limit: number;
+539: }
+540: 
+541: export interface CustomerGroupHistoryResult {
+542:   readonly asOf: null | CustomerGroupIsoTimestamp;
+543:   readonly group: CommerceCustomerGroup;
+544:   readonly memberships: readonly CommerceCustomerGroupMembership[];
+545:   readonly nextCursor: null | string;
+546: }
+547: 
+548: interface EffectiveCustomerGroupMembershipsQuery {
+549:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+550:   readonly legalEntityId: string;
+551:   readonly profile: CommerceCustomerProfileSubject;
+552:   readonly tenantId: string;
+553: }
+554: 
+555: export interface EffectiveCustomerGroupMembershipsResult {
+556:   readonly effectiveAt: CustomerGroupIsoTimestamp;
+557:   readonly items: readonly CommerceCustomerGroupMembership[];
+558:   readonly profile: CommerceCustomerProfileSubject;
+559: }
+560: 
+561: export interface CustomerGroupPersistence {
+562:   readonly archive: (
+563:     command: ArchiveCustomerGroupCommand,
+564:   ) => Effect.Effect<ArchiveCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+565:   readonly assign: (
+566:     command: AssignCustomerGroupCommand,
+567:   ) => Effect.Effect<AssignCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+568:   readonly create: (
+569:     command: CreateCustomerGroupCommand,
+570:   ) => Effect.Effect<CreateCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+571:   readonly detail: (
+572:     query: CustomerGroupDetailQuery,
+573:   ) => Effect.Effect<CustomerGroupLookupOutcome<CommerceCustomerGroup>, CustomerGroupPersistenceUnavailableError>;
+574:   readonly effectiveMemberships: (
+575:     query: EffectiveCustomerGroupMembershipsQuery,
+576:   ) => Effect.Effect<
+577:     CustomerGroupLookupOutcome<EffectiveCustomerGroupMembershipsResult>,
+578:     CustomerGroupPersistenceUnavailableError
+579:   >;
+580:   readonly history: (
+581:     query: CustomerGroupHistoryQuery,
+582:   ) => Effect.Effect<CustomerGroupLookupOutcome<CustomerGroupHistoryResult>, CustomerGroupPersistenceUnavailableError>;
+583:   readonly members: (
+584:     query: CustomerGroupMembersQuery,
+585:   ) => Effect.Effect<CustomerGroupLookupOutcome<CustomerGroupMembersResult>, CustomerGroupPersistenceUnavailableError>;
+586:   readonly reactivate: (
+587:     command: ArchiveCustomerGroupCommand,
+588:   ) => Effect.Effect<ReactivateCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+589:   readonly remove: (
+590:     command: RemoveCustomerGroupCommand,
+591:   ) => Effect.Effect<RemoveCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+592:   readonly update: (
+593:     command: UpdateCustomerGroupCommand,
+594:   ) => Effect.Effect<UpdateCustomerGroupPersistenceOutcome, CustomerGroupPersistenceUnavailableError>;
+595: }

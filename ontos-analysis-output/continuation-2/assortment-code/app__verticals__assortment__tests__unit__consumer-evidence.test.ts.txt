@@ -1,0 +1,293 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/tests/unit/consumer-evidence.test.ts
+1: import { expect, it } from 'effect-rstest';
+2: import { Schema } from 'effect';
+3: 
+4: import {
+5:   AssortmentCatalogSelectionSchema,
+6:   AssortmentOwnerResourceRefSchema,
+7:   AssortmentSetPurchaseCompositionSchema,
+8: } from '../../shared/domain/decision-contracts.ts';
+9: import { AssortmentProspectivePurchaseEvidenceSchema } from '../../shared/domain/consumer-evidence.ts';
+10: 
+11: const tenantId = '018f8b4e-35a2-7b51-8d56-91a4f37d6a11';
+12: const ref = (moduleId: string, resourceType: string, resourceId: string, refTenantId = tenantId) =>
+13:   Schema.decodeUnknownSync(AssortmentOwnerResourceRefSchema)({
+14:     moduleId,
+15:     resourceId,
+16:     resourceType,
+17:     tenantId: refTenantId,
+18:   });
+19: const revision = (resourceId: string, revisionValue = 'r1') => ({
+20:   ownerModuleId: 'catalog.owner',
+21:   revision: revisionValue,
+22:   sourceRef: ref('catalog.owner', 'catalog.set-composition-revision', resourceId),
+23: });
+24: const selection = (productId: string, variantId: string) =>
+25:   Schema.decodeUnknownSync(AssortmentCatalogSelectionSchema)({
+26:     configuration: { kind: 'NONE' },
+27:     productRef: ref('catalog.owner', 'catalog.product', productId),
+28:     variantKind: 'ATOMIC',
+29:     variantRef: ref('catalog.owner', 'catalog.variant', variantId),
+30:   });
+31: const decisionEvidence = (resourceId: string) => ({
+32:   evidenceRef: ref('commerce.assortment', 'commerce.assortment.decision-evidence', resourceId),
+33:   ownerModuleId: 'commerce.assortment',
+34: });
+35: const trustedContext = {
+36:   channelRef: ref('commerce.channel', 'commerce.channel.channel', 'web'),
+37:   operationTime: '2026-09-23T08:00:00.000Z',
+38:   sellingLegalEntityRef: ref('commerce.legal-entity', 'commerce.legal-entity.selling-legal-entity', 'sle-1'),
+39:   tenantId,
+40: };
+41: const subject = {
+42:   kind: 'IDENTIFIED' as const,
+43:   subject: {
+44:     kind: 'RETAIL_CUSTOMER_PROFILE' as const,
+45:     profileRef: ref('commerce.customer-context', 'commerce.customer-context.retail-customer-profile', 'profile-1'),
+46:   },
+47: };
+48: 
+49: it('publishes one safe non-Set evidence reference without resolver internals', () => {
+50:   const topLevelConstituent = { catalogSelection: selection('product-1', 'variant-1'), role: 'TOP_LEVEL' as const };
+51:   const decoded = Schema.decodeUnknownSync(AssortmentProspectivePurchaseEvidenceSchema)({
+52:     composedOutcome: 'ELIGIBLE',
+53:     evaluatedConstituents: [
+54:       { constituent: topLevelConstituent, decisionEvidence: decisionEvidence('evidence-1'), outcome: 'ELIGIBLE' },
+55:     ],
+56:     subject,
+57:     topLevelConstituent,
+58:     trustedContext,
+59:   });
+60: 
+61:   expect(decoded.composedOutcome).toBe('ELIGIBLE');
+62:   expect('candidates' in decoded).toBe(false);
+63:   expect('boundaryPath' in decoded).toBe(false);
+64:   expect('attemptId' in decoded).toBe(false);
+65:   expect('confirmationRef' in decoded).toBe(false);
+66: });
+67: 
+68: it('pins the complete Set identity while preserving only outcomes actually evaluated for a denial', () => {
+69:   const setRevision = revision('composition-1');
+70:   const setSelection = Schema.decodeUnknownSync(AssortmentCatalogSelectionSchema)({
+71:     configuration: { kind: 'NONE' },
+72:     productRef: ref('catalog.owner', 'catalog.product', 'set-product'),
+73:     setCompositionRevision: setRevision,
+74:     variantKind: 'SET',
+75:     variantRef: ref('catalog.owner', 'catalog.variant', 'set-variant'),
+76:   });
+77:   const topLevelConstituent = { catalogSelection: setSelection, role: 'TOP_LEVEL' as const };
+78:   const componentA = { catalogSelection: selection('component-a', 'variant-a'), role: 'REQUIRED_COMPONENT' as const };
+79:   const componentB = { catalogSelection: selection('component-b', 'variant-b'), role: 'REQUIRED_COMPONENT' as const };
+80:   const setComposition = Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionSchema)({
+81:     requiredComponents: [componentA, componentB],
+82:     setCompositionRevision: setRevision,
+83:   });
+84:   const decoded = Schema.decodeUnknownSync(AssortmentProspectivePurchaseEvidenceSchema)({
+85:     composedOutcome: 'INELIGIBLE',
+86:     evaluatedConstituents: [
+87:       { constituent: topLevelConstituent, decisionEvidence: decisionEvidence('set-evidence'), outcome: 'ELIGIBLE' },
+88:       {
+89:         constituent: componentA,
+90:         decisionEvidence: decisionEvidence('component-a-evidence'),
+91:         outcome: 'INELIGIBLE',
+92:         safeReasonCode: 'RULE_DENIED',
+93:       },
+94:     ],
+95:     setComposition,
+96:     subject,
+97:     topLevelConstituent,
+98:     trustedContext,
+99:   });
+100: 
+101:   expect(decoded.setComposition?.requiredComponents).toHaveLength(2);
+102:   expect(decoded.evaluatedConstituents).toHaveLength(2);
+103: });
+104: 
+105: it('rejects a fabricated sibling, duplicate evidence reference, and incomplete positive Set', () => {
+106:   const setRevision = revision('composition-1');
+107:   const setSelection = Schema.decodeUnknownSync(AssortmentCatalogSelectionSchema)({
+108:     configuration: { kind: 'NONE' },
+109:     productRef: ref('catalog.owner', 'catalog.product', 'set-product'),
+110:     setCompositionRevision: setRevision,
+111:     variantKind: 'SET',
+112:     variantRef: ref('catalog.owner', 'catalog.variant', 'set-variant'),
+113:   });
+114:   const topLevelConstituent = { catalogSelection: setSelection, role: 'TOP_LEVEL' as const };
+115:   const component = { catalogSelection: selection('component-a', 'variant-a'), role: 'REQUIRED_COMPONENT' as const };
+116:   const setComposition = Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionSchema)({
+117:     requiredComponents: [component],
+118:     setCompositionRevision: setRevision,
+119:   });
+120:   const base = {
+121:     composedOutcome: 'ELIGIBLE',
+122:     evaluatedConstituents: [
+123:       { constituent: topLevelConstituent, decisionEvidence: decisionEvidence('same-evidence'), outcome: 'ELIGIBLE' },
+124:     ],
+125:     setComposition,
+126:     subject,
+127:     topLevelConstituent,
+128:     trustedContext,
+129:   } as const;
+130: 
+131:   expect(Schema.is(AssortmentProspectivePurchaseEvidenceSchema)(base)).toBe(false);
+132:   expect(
+133:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+134:       ...base,
+135:       evaluatedConstituents: [
+136:         ...base.evaluatedConstituents,
+137:         {
+138:           constituent: { catalogSelection: selection('foreign', 'foreign-variant'), role: 'REQUIRED_COMPONENT' },
+139:           decisionEvidence: decisionEvidence('foreign-evidence'),
+140:           outcome: 'ELIGIBLE',
+141:         },
+142:       ],
+143:     }),
+144:   ).toBe(false);
+145:   expect(
+146:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+147:       ...base,
+148:       evaluatedConstituents: [
+149:         ...base.evaluatedConstituents,
+150:         { constituent: component, decisionEvidence: decisionEvidence('same-evidence'), outcome: 'ELIGIBLE' },
+151:       ],
+152:     }),
+153:   ).toBe(false);
+154: });
+155: 
+156: it('rejects foreign or non-Assortment evidence identities', () => {
+157:   const topLevelConstituent = { catalogSelection: selection('product-1', 'variant-1'), role: 'TOP_LEVEL' as const };
+158:   const base = {
+159:     composedOutcome: 'ELIGIBLE',
+160:     evaluatedConstituents: [
+161:       { constituent: topLevelConstituent, decisionEvidence: decisionEvidence('evidence-1'), outcome: 'ELIGIBLE' },
+162:     ],
+163:     subject,
+164:     topLevelConstituent,
+165:     trustedContext,
+166:   } as const;
+167:   expect(
+168:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+169:       ...base,
+170:       evaluatedConstituents: [
+171:         {
+172:           ...base.evaluatedConstituents[0],
+173:           decisionEvidence: {
+174:             evidenceRef: ref('catalog.owner', 'catalog.evidence', 'wrong-owner'),
+175:             ownerModuleId: 'catalog.owner',
+176:           },
+177:         },
+178:       ],
+179:     }),
+180:   ).toBe(false);
+181: });
+182: 
+183: it('rejects a Set composition revision with the same token but a different exact identity', () => {
+184:   const setRevision = revision('composition-1');
+185:   const topLevelConstituent = {
+186:     catalogSelection: Schema.decodeUnknownSync(AssortmentCatalogSelectionSchema)({
+187:       configuration: { kind: 'NONE' },
+188:       productRef: ref('catalog.owner', 'catalog.product', 'set-product'),
+189:       setCompositionRevision: {
+190:         ownerModuleId: 'other.catalog',
+191:         revision: setRevision.revision,
+192:         sourceRef: ref('other.catalog', 'catalog.set-composition-revision', 'composition-1'),
+193:       },
+194:       variantKind: 'SET',
+195:       variantRef: ref('catalog.owner', 'catalog.variant', 'set-variant'),
+196:     }),
+197:     role: 'TOP_LEVEL' as const,
+198:   };
+199:   const component = { catalogSelection: selection('component-a', 'variant-a'), role: 'REQUIRED_COMPONENT' as const };
+200:   const setComposition = Schema.decodeUnknownSync(AssortmentSetPurchaseCompositionSchema)({
+201:     requiredComponents: [component],
+202:     setCompositionRevision: setRevision,
+203:   });
+204: 
+205:   expect(
+206:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+207:       composedOutcome: 'INELIGIBLE',
+208:       evaluatedConstituents: [
+209:         {
+210:           constituent: topLevelConstituent,
+211:           decisionEvidence: decisionEvidence('set-evidence'),
+212:           outcome: 'INELIGIBLE',
+213:           safeReasonCode: 'RULE_DENIED',
+214:         },
+215:       ],
+216:       setComposition,
+217:       subject,
+218:       topLevelConstituent,
+219:       trustedContext,
+220:     }),
+221:   ).toBe(false);
+222: });
+223: 
+224: it('rejects cross-tenant subjects and evidence plus inconsistent retryability', () => {
+225:   const topLevelConstituent = { catalogSelection: selection('product-1', 'variant-1'), role: 'TOP_LEVEL' as const };
+226:   const base = {
+227:     composedOutcome: 'INDETERMINATE',
+228:     evaluatedConstituents: [
+229:       {
+230:         constituent: topLevelConstituent,
+231:         outcome: 'INDETERMINATE',
+232:         retryable: true,
+233:         safeReasonCode: 'DEPENDENCY_UNAVAILABLE',
+234:       },
+235:     ],
+236:     subject,
+237:     topLevelConstituent,
+238:     trustedContext,
+239:   } as const;
+240: 
+241:   expect(
+242:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+243:       ...base,
+244:       evaluatedConstituents: [
+245:         {
+246:           constituent: topLevelConstituent,
+247:           decisionEvidence: {
+248:             evidenceRef: ref(
+249:               'commerce.assortment',
+250:               'commerce.assortment.decision-evidence',
+251:               'foreign-evidence',
+252:               '018f8b4e-35a2-7b51-8d56-91a4f37d6a22',
+253:             ),
+254:             ownerModuleId: 'commerce.assortment',
+255:           },
+256:           outcome: 'ELIGIBLE',
+257:         },
+258:       ],
+259:     }),
+260:   ).toBe(false);
+261:   expect(
+262:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+263:       ...base,
+264:       subject: {
+265:         kind: 'IDENTIFIED',
+266:         subject: {
+267:           kind: 'RETAIL_CUSTOMER_PROFILE',
+268:           profileRef: ref(
+269:             'commerce.customer-context',
+270:             'commerce.customer-context.retail-customer-profile',
+271:             'profile-foreign',
+272:             '018f8b4e-35a2-7b51-8d56-91a4f37d6a22',
+273:           ),
+274:         },
+275:       },
+276:     }),
+277:   ).toBe(false);
+278:   expect(
+279:     Schema.is(AssortmentProspectivePurchaseEvidenceSchema)({
+280:       ...base,
+281:       evaluatedConstituents: [
+282:         {
+283:           constituent: topLevelConstituent,
+284:           outcome: 'INDETERMINATE',
+285:           retryable: false,
+286:           safeReasonCode: 'DEPENDENCY_UNAVAILABLE',
+287:         },
+288:       ],
+289:     }),
+290:   ).toBe(false);
+291: });

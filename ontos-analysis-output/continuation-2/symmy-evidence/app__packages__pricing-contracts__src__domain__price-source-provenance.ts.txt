@@ -1,0 +1,361 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/packages/pricing-contracts/src/domain/price-source-provenance.ts
+
+00001 import { ProductUnitRefSchema } from '@app/catalog/resources/product-unit';
+00002 import { Schema } from 'effect';
+00003 
+00004 import { PricingCurrencyCodeSchema, PricingInstantSchema } from '../apis/current-supported-currencies.ts';
+00005 import { PriceRefSchema, PriceTenantIdSchema } from '../resources/price.ts';
+00006 import {
+00007   PriceIdentityKeySchema,
+00008   PriceNonNegativeDecimalSchema,
+00009   PricePositiveDecimalSchema,
+00010   PriceRevisionIdSchema,
+00011   PriceRevisionNumberSchema,
+00012   priceDecimalValuesEqual,
+00013 } from './price-definition.ts';
+00014 import { PriceSourceProvenanceRefSchema } from './price-source-ref.ts';
+00015 
+00016 const stableReference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300), Schema.isTrimmed());
+00017 const checkedUuid = Schema.String.check(Schema.isUUID(), Schema.isTrimmed());
+00018 const sourceAssertionIdEquivalence = Schema.toEquivalence(checkedUuid);
+00019 const productUnitRefEquivalence = Schema.toEquivalence(ProductUnitRefSchema);
+00020 
+00021 export const PriceSourceAssertionIdSchema = checkedUuid.pipe(
+00022   Schema.brand('PricingPriceSourceAssertionId'),
+00023   Schema.decodeTo(checkedUuid),
+00024 );
+00025 export type PriceSourceAssertionId = typeof PriceSourceAssertionIdSchema.Type;
+00026 
+00027 export const PriceSourceFactFingerprintSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).pipe(
+00028   Schema.brand('PricingPriceSourceFactFingerprint'),
+00029   Schema.decodeTo(Schema.String),
+00030 );
+00031 export type PriceSourceFactFingerprint = typeof PriceSourceFactFingerprintSchema.Type;
+00032 
+00033 export const PriceSourceOwnerModuleIdSchema = stableReference.pipe(
+00034   Schema.brand('PricingPriceSourceOwnerModuleId'),
+00035   Schema.decodeTo(Schema.String),
+00036 );
+00037 export const PriceSourceActingPrincipalIdSchema = checkedUuid.pipe(
+00038   Schema.brand('PricingPriceSourceActingPrincipalId'),
+00039   Schema.decodeTo(checkedUuid),
+00040 );
+00041 
+00042 export const PriceSourceSystemSchema = Schema.Struct({
+00043   ownerModuleId: PriceSourceOwnerModuleIdSchema,
+00044   sourceSystemRef: stableReference,
+00045 });
+00046 export type PriceSourceSystem = typeof PriceSourceSystemSchema.Type;
+00047 
+00048 export const PriceSourceRecordSchema = Schema.Struct({
+00049   sourceChangeCorrelation: stableReference,
+00050   sourceRecordRef: stableReference,
+00051   sourceRecordVersion: stableReference,
+00052   sourceSystem: PriceSourceSystemSchema,
+00053 });
+00054 export type PriceSourceRecord = typeof PriceSourceRecordSchema.Type;
+00055 
+00056 export const PriceSourceAuthoritySchema = Schema.Struct({
+00057   sourceAuthorityRef: stableReference,
+00058   sourceAuthorityVersion: stableReference,
+00059 });
+00060 export type PriceSourceAuthority = typeof PriceSourceAuthoritySchema.Type;
+00061 
+00062 export const PriceSourceMappingSchema = Schema.Struct({
+00063   mappingContractRef: stableReference,
+00064   mappingContractVersion: stableReference,
+00065 });
+00066 export type PriceSourceMapping = typeof PriceSourceMappingSchema.Type;
+00067 
+00068 export const PriceSourceOriginalAssertionSchema = Schema.Struct({
+00069   monetaryAmount: Schema.Struct({
+00070     amount: PriceNonNegativeDecimalSchema,
+00071     currencyCode: PricingCurrencyCodeSchema,
+00072   }),
+00073   monetaryBoundary: Schema.Literals(['PRE_TAX', 'TAX_INCLUSIVE']),
+00074   unitBasis: Schema.Struct({
+00075     quantity: PricePositiveDecimalSchema,
+00076     unitRef: ProductUnitRefSchema,
+00077   }),
+00078 });
+00079 export type PriceSourceOriginalAssertion = typeof PriceSourceOriginalAssertionSchema.Type;
+00080 
+00081 export const PriceSourcePreTaxNormalizationSchema = Schema.Struct({
+00082   authority: PriceSourceAuthoritySchema,
+00083   normalizedMonetaryAmount: Schema.Struct({
+00084     amount: PriceNonNegativeDecimalSchema,
+00085     currencyCode: PricingCurrencyCodeSchema,
+00086   }),
+00087 });
+00088 export type PriceSourcePreTaxNormalization = typeof PriceSourcePreTaxNormalizationSchema.Type;
+00089 
+00090 export const PriceSourceAssertionTimingSchema = Schema.Struct({
+00091   importedAt: PricingInstantSchema,
+00092   ownerBusinessEffectiveAt: PricingInstantSchema,
+00093   sourceEffectiveAt: PricingInstantSchema,
+00094 });
+00095 export type PriceSourceAssertionTiming = typeof PriceSourceAssertionTimingSchema.Type;
+00096 
+00097 const PriceSourceAssertionInitialLineageSchema = Schema.Struct({ kind: Schema.Literal('INITIAL') });
+00098 const PriceSourceAssertionCorrectionLineageSchema = Schema.Struct({
+00099   correctedSourceAssertionId: PriceSourceAssertionIdSchema,
+00100   kind: Schema.Literal('CORRECTION'),
+00101   reason: stableReference,
+00102 });
+00103 const PriceSourceAssertionSupersessionLineageSchema = Schema.Struct({
+00104   kind: Schema.Literal('SUPERSESSION'),
+00105   reason: stableReference,
+00106   supersededSourceAssertionId: PriceSourceAssertionIdSchema,
+00107 });
+00108 
+00109 export const PriceSourceAssertionLineageSchema = Schema.Union([
+00110   PriceSourceAssertionInitialLineageSchema,
+00111   PriceSourceAssertionCorrectionLineageSchema,
+00112   PriceSourceAssertionSupersessionLineageSchema,
+00113 ]);
+00114 export type PriceSourceAssertionLineage = typeof PriceSourceAssertionLineageSchema.Type;
+00115 
+00116 const PriceSourceInitialLineageSchema = Schema.Struct({ kind: Schema.Literal('INITIAL') });
+00117 const PriceSourceCorrectionLineageSchema = Schema.Struct({
+00118   actingPrincipalId: PriceSourceActingPrincipalIdSchema,
+00119   ...PriceSourceAssertionCorrectionLineageSchema.fields,
+00120 });
+00121 const PriceSourceSupersessionLineageSchema = Schema.Struct({
+00122   actingPrincipalId: PriceSourceActingPrincipalIdSchema,
+00123   ...PriceSourceAssertionSupersessionLineageSchema.fields,
+00124 });
+00125 export const PriceSourceLineageSchema = Schema.Union([
+00126   PriceSourceInitialLineageSchema,
+00127   PriceSourceCorrectionLineageSchema,
+00128   PriceSourceSupersessionLineageSchema,
+00129 ]);
+00130 export type PriceSourceLineage = typeof PriceSourceLineageSchema.Type;
+00131 
+00132 export const PriceSourceAssertionInputSchema = Schema.Struct({
+00133   lineage: PriceSourceAssertionLineageSchema,
+00134   mapping: PriceSourceMappingSchema,
+00135   originalAssertion: PriceSourceOriginalAssertionSchema,
+00136   preTaxNormalization: Schema.optionalKey(PriceSourcePreTaxNormalizationSchema),
+00137   sourceAssertionId: PriceSourceAssertionIdSchema,
+00138   sourceAuthority: PriceSourceAuthoritySchema,
+00139   sourceRecord: PriceSourceRecordSchema,
+00140   timing: PriceSourceAssertionTimingSchema,
+00141 }).check(
+00142   Schema.makeFilter(({ lineage, sourceAssertionId }) => {
+00143     if (lineage.kind === 'INITIAL') {
+00144       return [];
+00145     }
+00146     const predecessorId =
+00147       lineage.kind === 'CORRECTION' ? lineage.correctedSourceAssertionId : lineage.supersededSourceAssertionId;
+00148     return sourceAssertionIdEquivalence(sourceAssertionId, predecessorId)
+00149       ? 'Source correction or supersession cannot refer to itself'
+00150       : undefined;
+00151   }),
+00152 );
+00153 export type PriceSourceAssertionInput = typeof PriceSourceAssertionInputSchema.Type;
+00154 
+00155 /**
+00156  * Canonical stable-fact hash basis. Delivery/import/recorded times, assertion IDs, Action IDs, and
+00157  * request correlation are deliberately absent so replaying one owner fact preserves one identity.
+00158  */
+00159 export const PriceSourceFactFingerprintBasisSchema = Schema.Struct({
+00160   mapping: PriceSourceMappingSchema,
+00161   originalAssertion: PriceSourceOriginalAssertionSchema,
+00162   preTaxNormalization: Schema.optionalKey(PriceSourcePreTaxNormalizationSchema),
+00163   sourceAuthority: PriceSourceAuthoritySchema,
+00164   sourceRecord: PriceSourceRecordSchema,
+00165   timing: Schema.Struct({
+00166     ownerBusinessEffectiveAt: PricingInstantSchema,
+00167     sourceEffectiveAt: PricingInstantSchema,
+00168   }),
+00169 });
+00170 export type PriceSourceFactFingerprintBasis = typeof PriceSourceFactFingerprintBasisSchema.Type;
+00171 
+00172 export const priceSourceFactFingerprintBasisFrom = (
+00173   assertion: PriceSourceAssertionInput,
+00174 ): PriceSourceFactFingerprintBasis => {
+00175   const basis = {
+00176     mapping: assertion.mapping,
+00177     originalAssertion: assertion.originalAssertion,
+00178     sourceAuthority: assertion.sourceAuthority,
+00179     sourceRecord: assertion.sourceRecord,
+00180     timing: {
+00181       ownerBusinessEffectiveAt: assertion.timing.ownerBusinessEffectiveAt,
+00182       sourceEffectiveAt: assertion.timing.sourceEffectiveAt,
+00183     },
+00184   };
+00185   return assertion.preTaxNormalization === undefined
+00186     ? basis
+00187     : { ...basis, preTaxNormalization: assertion.preTaxNormalization };
+00188 };
+00189 
+00190 /** Owner-recorded evidence. The stable fact fingerprint excludes import, delivery, and recorded times. */
+00191 export const PriceSourceEvidenceSchema = Schema.Struct({
+00192   lineage: PriceSourceLineageSchema,
+00193   recordedAt: PricingInstantSchema,
+00194   sourceAssertion: PriceSourceAssertionInputSchema,
+00195   sourceFactFingerprint: PriceSourceFactFingerprintSchema,
+00196   tenantId: PriceTenantIdSchema,
+00197 }).check(
+00198   Schema.makeFilter(({ lineage, sourceAssertion }) => {
+00199     const proposed = sourceAssertion.lineage;
+00200     if (lineage.kind !== proposed.kind) {
+00201       return 'Owner-recorded source lineage must preserve the asserted transition kind';
+00202     }
+00203     if (lineage.kind === 'INITIAL' && proposed.kind === 'INITIAL') {
+00204       return [];
+00205     }
+00206     if (lineage.kind === 'CORRECTION' && proposed.kind === 'CORRECTION') {
+00207       return lineage.correctedSourceAssertionId === proposed.correctedSourceAssertionId &&
+00208         lineage.reason === proposed.reason
+00209         ? undefined
+00210         : 'Owner-recorded correction lineage must preserve its asserted predecessor and reason';
+00211     }
+00212     return lineage.kind === 'SUPERSESSION' &&
+00213       proposed.kind === 'SUPERSESSION' &&
+00214       lineage.supersededSourceAssertionId === proposed.supersededSourceAssertionId &&
+00215       lineage.reason === proposed.reason
+00216       ? undefined
+00217       : 'Owner-recorded supersession lineage must preserve its asserted predecessor and reason';
+00218   }),
+00219 );
+00220 export type PriceSourceEvidence = typeof PriceSourceEvidenceSchema.Type;
+00221 
+00222 export const PriceSourceCanonicalLinkSchema = Schema.Struct({
+00223   effectiveFrom: PricingInstantSchema,
+00224   identityKey: PriceIdentityKeySchema,
+00225   monetaryAmount: Schema.Struct({
+00226     amount: PriceNonNegativeDecimalSchema,
+00227     currencyCode: PricingCurrencyCodeSchema,
+00228   }),
+00229   monetaryBoundary: Schema.Literal('PRE_TAX'),
+00230   priceRef: PriceRefSchema,
+00231   revision: PriceRevisionNumberSchema,
+00232   revisionId: PriceRevisionIdSchema,
+00233 }).check(
+00234   Schema.makeFilter(({ identityKey, monetaryAmount, priceRef }) => {
+00235     if (priceRef.tenantId !== identityKey.catalogSelection.productRef.tenantId) {
+00236       return 'Canonical Price reference and identity must belong to the same Tenant';
+00237     }
+00238     return monetaryAmount.currencyCode === identityKey.currencyCode
+00239       ? undefined
+00240       : 'Canonical Price Revision currency must equal its exact Price identity currency';
+00241   }),
+00242 );
+00243 export type PriceSourceCanonicalLink = typeof PriceSourceCanonicalLinkSchema.Type;
+00244 
+00245 /** Owner-private immutable binding; public Price reads deliberately do not expose this contract. */
+00246 export const PriceRevisionProvenanceBindingSchema = Schema.Struct({
+00247   canonicalLink: PriceSourceCanonicalLinkSchema,
+00248   provenanceRef: PriceSourceProvenanceRefSchema,
+00249 });
+00250 export type PriceRevisionProvenanceBinding = typeof PriceRevisionProvenanceBindingSchema.Type;
+00251 
+00252 export const PriceSourceProvenanceSchema = Schema.Struct({
+00253   canonicalLink: PriceSourceCanonicalLinkSchema,
+00254   evidence: PriceSourceEvidenceSchema,
+00255   provenanceRef: PriceSourceProvenanceRefSchema,
+00256 }).check(
+00257   Schema.makeFilter(({ canonicalLink, evidence }) => {
+00258     const { originalAssertion, preTaxNormalization } = evidence.sourceAssertion;
+00259     if (
+00260       canonicalLink.priceRef.tenantId !== evidence.tenantId ||
+00261       canonicalLink.identityKey.catalogSelection.productRef.tenantId !== evidence.tenantId
+00262     ) {
+00263       return 'Source evidence and canonical Price must belong to the same Tenant';
+00264     }
+00265     if (canonicalLink.effectiveFrom !== evidence.sourceAssertion.timing.ownerBusinessEffectiveAt) {
+00266       return 'Canonical Price Revision effectivity must equal the owner business-effective source time';
+00267     }
+00268     if (
+00269       originalAssertion.monetaryAmount.currencyCode !== canonicalLink.identityKey.currencyCode ||
+00270       !productUnitRefEquivalence(originalAssertion.unitBasis.unitRef, canonicalLink.identityKey.unitBasis.unitRef) ||
+00271       !priceDecimalValuesEqual(originalAssertion.unitBasis.quantity, canonicalLink.identityKey.unitBasis.quantity)
+00272     ) {
+00273       return 'Source assertion currency and Unit basis must map to the exact canonical Price key without implicit conversion';
+00274     }
+00275     if (originalAssertion.monetaryBoundary === 'PRE_TAX') {
+00276       return preTaxNormalization === undefined &&
+00277         priceDecimalValuesEqual(originalAssertion.monetaryAmount.amount, canonicalLink.monetaryAmount.amount) &&
+00278         originalAssertion.monetaryAmount.currencyCode === canonicalLink.monetaryAmount.currencyCode
+00279         ? undefined
+00280         : 'Canonical Price must preserve the exact pre-Tax source amount without a second normalization';
+00281     }
+00282     return preTaxNormalization !== undefined &&
+00283       priceDecimalValuesEqual(
+00284         preTaxNormalization.normalizedMonetaryAmount.amount,
+00285         canonicalLink.monetaryAmount.amount,
+00286       ) &&
+00287       preTaxNormalization.normalizedMonetaryAmount.currencyCode === canonicalLink.monetaryAmount.currencyCode
+00288       ? undefined
+00289       : 'A tax-inclusive assertion requires authoritative normalization to the exact canonical pre-Tax amount';
+00290   }),
+00291 );
+00292 export type PriceSourceProvenance = typeof PriceSourceProvenanceSchema.Type;
+00293 
+00294 export const PriceSourceAssertionInvalidReasonSchema = Schema.Literals([
+00295   'PRODUCT_ONLY_TARGET',
+00296   'MARKET_MISSING',
+00297   'STOREFRONT_AS_PRICE_SELECTOR',
+00298   'VARIANT_AMBIGUOUS',
+00299   'UNIT_AMBIGUOUS',
+00300   'SOURCE_AUTHORITY_REJECTED',
+00301   'MAPPING_REJECTED',
+00302   'CURRENCY_MISMATCH',
+00303 ]);
+00304 export type PriceSourceAssertionInvalidReason = typeof PriceSourceAssertionInvalidReasonSchema.Type;
+00305 export const PriceSourceAssertionHeldReasonSchema = Schema.Literals([
+00306   'TARGET_UNRESOLVED',
+00307   'VARIANT_UNRESOLVED',
+00308   'MARKET_UNRESOLVED',
+00309   'UNIT_UNRESOLVED',
+00310   'SOURCE_AUTHORITY_UNRESOLVED',
+00311   'MAPPING_UNRESOLVED',
+00312   'CURRENCY_NOT_SUPPORTED_FOR_TENANT',
+00313   'DUPLICATE_CORRELATION_HELD',
+00314   'AUTHORITATIVE_PRE_TAX_NORMALIZATION_MISSING',
+00315   'CANONICAL_CONFLICT_HELD',
+00316 ]);
+00317 export type PriceSourceAssertionHeldReason = typeof PriceSourceAssertionHeldReasonSchema.Type;
+00318 export const PriceSourceAssertionDependencySchema = Schema.Literals([
+00319   'CATALOG',
+00320   'COMMERCE_MARKET_CATALOG',
+00321   'CURRENCY_SUPPORT',
+00322   'SOURCE_AUTHORITY',
+00323   'MAPPING_REGISTRY',
+00324   'PERSISTENCE',
+00325 ]);
+00326 export type PriceSourceAssertionDependency = typeof PriceSourceAssertionDependencySchema.Type;
+00327 
+00328 export const PriceSourceAssertionAcceptedSchema = Schema.Struct({
+00329   outcome: Schema.Literal('PRICE_SOURCE_ASSERTION_CANONICAL_ACCEPTED'),
+00330   provenance: PriceSourceProvenanceSchema,
+00331 });
+00332 export type PriceSourceAssertionAccepted = typeof PriceSourceAssertionAcceptedSchema.Type;
+00333 export const PriceSourceAssertionInvalidSchema = Schema.Struct({
+00334   outcome: Schema.Literal('PRICE_SOURCE_ASSERTION_KNOWN_INVALID'),
+00335   reason: PriceSourceAssertionInvalidReasonSchema,
+00336   sourceAssertionId: PriceSourceAssertionIdSchema,
+00337 });
+00338 export type PriceSourceAssertionInvalid = typeof PriceSourceAssertionInvalidSchema.Type;
+00339 export const PriceSourceAssertionHeldSchema = Schema.Struct({
+00340   outcome: Schema.Literal('PRICE_SOURCE_ASSERTION_UNRESOLVED_HELD'),
+00341   reason: PriceSourceAssertionHeldReasonSchema,
+00342   sourceAssertionId: PriceSourceAssertionIdSchema,
+00343 });
+00344 export type PriceSourceAssertionHeld = typeof PriceSourceAssertionHeldSchema.Type;
+00345 export const PriceSourceAssertionDependencyFailureSchema = Schema.Struct({
+00346   dependency: PriceSourceAssertionDependencySchema,
+00347   outcome: Schema.Literal('PRICE_SOURCE_ASSERTION_DEPENDENCY_UNAVAILABLE'),
+00348   retryable: Schema.Literal(true),
+00349   sourceAssertionId: PriceSourceAssertionIdSchema,
+00350 });
+00351 export type PriceSourceAssertionDependencyFailure = typeof PriceSourceAssertionDependencyFailureSchema.Type;
+00352 export const PriceSourceAssertionAssessmentSchema = Schema.Union([
+00353   PriceSourceAssertionAcceptedSchema,
+00354   PriceSourceAssertionInvalidSchema,
+00355   PriceSourceAssertionHeldSchema,
+00356   PriceSourceAssertionDependencyFailureSchema,
+00357 ]);
+00358 export type PriceSourceAssertionAssessment = typeof PriceSourceAssertionAssessmentSchema.Type;

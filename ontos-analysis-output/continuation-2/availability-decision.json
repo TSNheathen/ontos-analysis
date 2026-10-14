@@ -1,0 +1,903 @@
+{
+  "package": "continuation-2/availability-decision",
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-13T12:48:38.524819+00:00",
+  "bounded_scope": "Actual #1014 children 1015–1022 + 1038; owner-local decisions/currentness/public consumer; Inventory per-Position/set producer and Shortage boundary. Předchozí partial review není přebíráno jako úplné prověření.",
+  "findings": [
+    {
+      "candidate_id": "AVAIL-C2-01",
+      "title": "Neusable Stock Position s independent lower-bound příznakem mění prokázaný shortage na INDETERMINATE",
+      "summary": "Owner-local evaluator ignoruje Quantity a uncertainty owner-proven UNUSABLE Position, ale její constraintSupport=INDEPENDENTLY_PROVEN přesto globálně blokuje authoritative UNAVAILABLE. Relevantní usable Position set může mít úplnou Current evidence o nedostatku a přesto skončit jako uncertainty.",
+      "type": "Implementační nesoulad exact-usable scope a typed decision algebry; nikoli chybějící #874 integrace.",
+      "scope": {
+        "domains": [
+          "Availability",
+          "Inventory public candidate semantics"
+        ],
+        "issues": [
+          1014,
+          1018,
+          1019,
+          1021,
+          1022,
+          1038
+        ],
+        "provider": "Inventory safe broader Position-set + STOCK_EVIDENCE_ONLY; trusted owner qualification port",
+        "consumer": "Availability evaluateQualified → availabilityCurrentnessService → owner-local publicDecision; budoucí external consumers pouze definovaná hranice",
+        "flow": "Broader Position candidates → oddělená usability/constraintSupport kvalifikace → available Quantity list → independent lower-bound guard → canonical outcome"
+      },
+      "domains": [
+        "Availability",
+        "Inventory"
+      ],
+      "issues": [
+        1014,
+        1018,
+        1019,
+        1021,
+        1022,
+        1038
+      ],
+      "history": "#1018/#1019 vyžadují UNAVAILABLE při prokázaném nedostatku celého requestu. #1038 umožňuje safe broader set; membership není usability. PR1144 merged 2026-10-08, review fix 31e598cc545345c47f60f89505830a59faaee2c5 opravuje fyzickou nulu, selected authority, currentness a foundation publication. Neusable filtering existuje a acceptance jej testuje s RESOLVED, independent lower-bound acceptance existuje pro usable Position. Aktuální root i všech 9 actual children jsou closed; tyto statusy nejsou důkaz implementační správnosti. Načtené bodies/comments a PR1144 neobsahují supersession vyžadující, aby uncertainty owner-proven nepoužitelné Position blokovala jinak prokázaný shortage.",
+      "conflicting_assertions": [
+        "#1018: authoritative negative se týká relevantních Current usable Positions; #1019: úplná Current evidence podporující 3 při requestu 5 → UNAVAILABLE.",
+        "evaluateQualified L158 přeskočí UNUSABLE, tedy jeho quantity ani per-Position uncertainty nejsou material při coverability.",
+        "hasIndependentLowerBound L100 ale zkoumá všechny proof.positions bez stejného usability filtru; samotný lower-bound příznak z owner-proven unusable candidate změní shortage větev na INDETERMINATE."
+      ],
+      "evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/1018",
+          "quote": "Naopak authoritative `UNAVAILABLE` z nedostatku quantity smí vzniknout jen tehdy, když owner evidence dostatečně prokazuje, že další relevantní Current usable Positions nemohou negative výsledek změnit.",
+          "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+          "updated_at": "2026-10-08T09:44:51Z",
+          "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1018.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/1019",
+          "quote": "Pokud complete Current owner evidence bezpečně podporuje 3 ks a customer requests 5 ks:\n\n- Availability request zůstává 5 ks;\n- výsledek pro 5 je `UNAVAILABLE`;\n- Launch nevrací 3 jako automatic partial replacement.",
+          "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+          "updated_at": "2026-10-08T09:44:53Z",
+          "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1019.json"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/shared/domain/availability-decision.ts",
+          "symbol": "AvailabilityOwnerQualificationSchema",
+          "lines": [
+            18,
+            53
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/shared/domain/availability-decision.ts#L18-L53",
+          "quote": "/** RESOLVED proves reusable quantity accounts for obligations, Source Coverage, sharing and exact constraints.\n * Verified owner qualification is supplied by trusted composition, never by a purchase request.\n * A complete broader Inventory set may supply coverage, but NOT_EVALUATED candidate membership must\n * never default to USABLE: exact sharing/usability remains separately owner-proven for each Position. */\nexport const AvailabilityOwnerQualificationSchema = Schema.Struct({\n  currentness: Schema.Literals(['CURRENT', 'STALE', 'INDETERMINATE']),\n  positions: Schema.Array(\n    Schema.Struct({\n      constraintSupport: Schema.Literals(['RESOLVED', 'INDEPENDENTLY_PROVEN', 'INDETERMINATE']),\n      positionRef: StockPositionRefSchema,\n      reusableQuantity: Schema.Union([\n        Schema.TaggedStruct('PROVEN', { quantity: reusableQuantity }),\n        Schema.TaggedStruct('UNPROVEN', {}),\n      ]),\n      uncertaintyReasons: Schema.optionalKey(\n        Schema.Array(Schema.Literals(['CONFLICT', 'SOURCE_COVERAGE_UNCERTAIN', 'UNRESOLVED_RESERVATION_EFFECT'])),\n      ),\n      usability: Schema.Literals(['USABLE', 'UNUSABLE', 'INDETERMINATE']),\n    }),\n  ),\n  selectedBackendAuthority: Schema.Union([\n    Schema.TaggedStruct('PROVEN', { configuration: InventoryBackendConfigurationSchema }),\n    Schema.TaggedStruct('UNPROVEN', {}),\n  ]),\n  set: Schema.Union([\n    Schema.TaggedStruct('COMPLETE', {\n      evidence: OwnerVerifiableSetCompletenessEvidenceSchema,\n      predicateRef: reference,\n    }),\n    Schema.TaggedStruct('UNPROVEN', {}),\n  ]),\n  stockInput: AvailabilityStockInputSchema,\n  subject: AvailabilitySubjectSchema,\n  useBoundary: AvailabilityUseBoundarySchema,\n});\nexport type AvailabilityOwnerQualification = typeof AvailabilityOwnerQualificationSchema.Type;"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/src/services/availability-evaluation.service.ts",
+          "symbol": "hasIndependentLowerBound",
+          "lines": [
+            96,
+            100
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/src/services/availability-evaluation.service.ts#L96-L100",
+          "quote": "const hasIndependentLowerBound = (\n  proof: AvailabilityOwnerQualification,\n  uncertainty: readonly AvailabilityDecisionReason[],\n) =>\n  uncertainty.length > 0 || proof.positions.some((position) => position.constraintSupport === 'INDEPENDENTLY_PROVEN');"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/src/services/availability-evaluation.service.ts",
+          "symbol": "evaluateQualified",
+          "lines": [
+            154,
+            181
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/src/services/availability-evaluation.service.ts#L154-L181",
+          "quote": "  for (const entry of stockInput.positions) {\n    const qualification = proof.positions.find(\n      (candidate) => resourceKey(candidate.positionRef) === resourceKey(entry.position.ref),\n    );\n    if (qualification !== undefined && qualification.usability !== 'UNUSABLE') {\n      evaluatePosition(entry, qualification, subject.quantity.unitRef, reasons, quantities, independentUncertainty);\n    }\n  }\n  if (!sameAvailabilitySubjectEvidence(policy.subject, subject) || !sameBoundary(policy.useBoundary, useBoundary)) {\n    reasons.push('POLICY_INDETERMINATE');\n  }\n  let outcome: AvailabilityEvaluatedDecision['outcome'] = 'INDETERMINATE';\n  if (reasons.length === 0) {\n    if (covers(quantities, subject.quantity.amount)) {\n      outcome = 'AVAILABLE';\n      reasons.push('WHOLE_REQUEST_SUPPORTED');\n    } else if (hasIndependentLowerBound(proof, independentUncertainty)) {\n      reasons.push('INDEPENDENT_SUPPORT_INSUFFICIENT');\n    } else {\n      outcome = 'UNAVAILABLE';\n      let reason: AvailabilityDecisionReason = 'INSUFFICIENT_REUSABLE_QUANTITY';\n      if (stockInput.positions.length === 0) {\n        reason = 'COMPLETE_EMPTY_SET';\n      } else if (hasCurrentZeroEvidence(input, quantities)) {\n        reason = 'CURRENT_ZERO';\n      }\n      reasons.push(reason);\n    }"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/src/services/availability-consumer-contract.service.ts",
+          "symbol": "publicDecision; authorityFor",
+          "lines": [
+            35,
+            68
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/src/services/availability-consumer-contract.service.ts#L35-L68",
+          "quote": "const authorityFor = (current: AvailabilityCurrentDecision) => {\n  if (current.decision.useBoundary.kind === 'INFORMATIONAL') {\n    return 'INFORMATIONAL_ONLY' as const;\n  }\n  return current.currentness === 'OWNER_VERIFIED_CURRENT' ? ('CURRENT_EXACT_USE' as const) : ('UNPROVEN' as const);\n};\nconst publicContext = (subject: AvailabilitySubject) => {\n  const verified = subject.purchasingContext.contextVerification;\n  const context = {\n    contextRef: verified.request.purchasingContext.contextRef,\n    contextRevision: verified.request.purchasingContext.contextRevision,\n    scope: verified.evidence.verifiedScope,\n    verificationRef: verified.evidence.verificationRef,\n  };\n  return subject.purchasingContext.dimensions === undefined\n    ? context\n    : { ...context, dimensions: subject.purchasingContext.dimensions };\n};\nconst publicDecision = (current: AvailabilityCurrentDecision) => {\n  const { decision } = current;\n  return {\n    authority: authorityFor(current),\n    currentness: current.currentness,\n    deliveryBoundary: decision.deliveryBoundary,\n    evaluatedAt: current.evaluatedAt,\n    materialEvidence: current.materialEvidence,\n    outcome: decision.outcome,\n    purchasingContext: publicContext(decision.subject),\n    quantity: decision.subject.quantity,\n    reasons: decision.reasons,\n    reservationProof: 'NOT_PROVIDED' as const,\n    selection: decision.subject.selection,\n    useBoundary: decision.useBoundary,\n  };"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/api/index.ts",
+          "symbol": "apiHandlersLive; foundation-only publication",
+          "lines": [
+            17,
+            21
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/api/index.ts#L17-L21",
+          "quote": "// contracts and owner services do not participate in the deployed foundation.\nconst operationAttributes = (operationContext: OperationContext) => {\n  const attributes = {\n    'modernjs.operation.id': operationContext.operationId,\n    'modernjs.operation.method': operationContext.method,"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/availability/tests/unit/availability-owner-acceptance-authority.test.ts",
+          "symbol": "broader candidate and independent-support acceptance",
+          "lines": [
+            334,
+            411
+          ],
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/availability/tests/unit/availability-owner-acceptance-authority.test.ts#L334-L411",
+          "quote": "  it.effect('broader candidates with stock cannot replace owner-proven selling eligibility', () =>\n    Effect.gen(function* requireSeparateEligibility() {\n      const input = makeBroaderCurrentnessInput(['0', '10'], '5');\n      for (const usability of ['UNUSABLE', 'INDETERMINATE'] as const) {\n        const result = yield* evaluate({\n          ...input,\n          ownerQualification: {\n            ...input.ownerQualification,\n            positions: input.ownerQualification.positions.map((entry, index) =>\n              index === 1 ? { ...entry, usability } : entry,\n            ),\n          },\n        });\n        expect(result.outcome).toBe(usability === 'UNUSABLE' ? 'UNAVAILABLE' : 'INDETERMINATE');\n        expect(result.reasons).toContain(\n          usability === 'UNUSABLE' ? 'INSUFFICIENT_REUSABLE_QUANTITY' : 'POSITION_USABILITY_UNCERTAIN',\n        );\n        expect(result.reasons).not.toContain('COMPLETE_EMPTY_SET');\n        expect(result.reasons).not.toContain('CURRENT_ZERO');\n      }\n    }),\n  );\n  it.effect('nonempty broader candidates with no usable members remain distinct from a complete empty set', () =>\n    Effect.gen(function* preserveDeclaredSetMeaning() {\n      const input = makeBroaderCurrentnessInput(['10'], '5');\n      const unusable = yield* evaluate({\n        ...input,\n        ownerQualification: {\n          ...input.ownerQualification,\n          positions: input.ownerQualification.positions.map((entry) => ({ ...entry, usability: 'UNUSABLE' })),\n        },\n      });\n      expect(unusable.outcome).toBe('UNAVAILABLE');\n      expect(unusable.reasons).toContain('INSUFFICIENT_REUSABLE_QUANTITY');\n      expect(unusable.reasons).not.toContain('COMPLETE_EMPTY_SET');\n      expect(unusable.reasons).not.toContain('CURRENT_ZERO');\n      expect(unusable.evidence.stockInput.positions).toHaveLength(1);\n\n      const empty = yield* evaluate(makeBroaderCurrentnessInput([], '5'));\n      expect(empty.outcome).toBe('UNAVAILABLE');\n      expect(empty.reasons).toContain('COMPLETE_EMPTY_SET');\n      expect(empty.reasons).not.toContain('CURRENT_ZERO');\n    }),\n  );\n  it.effect('scenario 24: a missing or non-current completeness qualification forbids negative authority', () =>\n    Effect.gen(function* requireCurrentSetProof() {\n      const input = makeCurrentnessInput(['3'], '5');\n      for (const ownerQualification of [\n        { ...input.ownerQualification, set: { _tag: 'UNPROVEN' as const } },\n        { ...input.ownerQualification, currentness: 'STALE' as const },\n      ]) {\n        const result = yield* evaluate({ ...input, ownerQualification });\n        expect(result.outcome).toBe('INDETERMINATE');\n      }\n    }),\n  );\n  it.effect('independent reusable evidence proves only a positive lower bound, preserving uncertainty', () =>\n    Effect.gen(function* compareIndependentBound() {\n      const input = makeRichExternalCurrentnessInput();\n      const supported = yield* evaluate(input);\n      const subject = { ...input.subject, quantity: { ...input.subject.quantity, amount: '5' } };\n      const uncertain = yield* evaluate({\n        ...input,\n        ownerQualification: { ...input.ownerQualification, subject },\n        subject,\n      });\n      expect(supported.outcome).toBe('AVAILABLE');\n      expect(uncertain.outcome).toBe('INDETERMINATE');\n      expect(uncertain.reasons).toContain('INDEPENDENT_SUPPORT_INSUFFICIENT');\n      expect(supported.reasons).toContain('SOURCE_COVERAGE_UNCERTAIN');\n      expect(supported.reasons).toContain('UNRESOLVED_RESERVATION_EFFECT');\n      expect(supported.evidence.stockInput).toEqual(input.stockInput);\n    }),\n  );\n  it.effect('exact decimals have no rounding, safety buffer or Unit substitution', () =>\n    Effect.gen(function* preserveDecimalRequest() {\n      const input = makeCurrentnessInput(['0.1', '0.2'], '0.300');\n      const result = yield* evaluate(input);"
+        }
+      ],
+      "expected_behavior": "Pro complete Current safe broader set s owner-proven unusable P2 a úplně RESOLVED usable P1 podporující 3, request 5, vrátit canonical UNAVAILABLE pro nezměněný request. Uncertainty P2 nemůže měnit purchase promise, protože owner prokázal jeho nepoužitelnost. Nejde o odhad od consumeru.",
+      "scenario": "Trusted owner qualification pro exact Selection/Unit/context/use: selected authority PROVEN, currentness CURRENT, set COMPLETE; dvě různé Positions stejného Stock Item/Unit. P1 USABLE, RESOLVED, reusableQuantity PROVEN 3; P2 UNUSABLE, INDEPENDENTLY_PROVEN (může mít vlastní source-coverage lower-bound evidence). Request 5; policy exact subject/use. Stock evidence splňuje public Inventory schema/scope. P2 je součást broader Inventory candidate setu, nikoli použitelná capacity pro tento purchase.",
+      "actual_behavior": {
+        "ODVOZENO Z KÓDU": "P2 se v L158 nepředá evaluatePosition. quantities=[3], reasons=[]; covers([3],5)=false. L100 přesto nalezne P2.constraintSupport=INDEPENDENTLY_PROVEN a L170–171 přidá INDEPENDENT_SUPPORT_INSUFFICIENT; outcome zůstane výchozí INDETERMINATE. Reference a důkazy v JSON doloženy přímo SHA soubory; žádný nový test ani PoC nebyl vytvořen.",
+        "PODMÍNĚNÁ PREDIKCE": "Po budoucí aktivaci #874 může trusted owner composition produkovat tuto podporovanou kombinaci širšího candidate setu a nezávislé evidence. Consumer pak namísto známého negative dostane uncertainty, případně ji bude zobrazovat jako retry/unavailable-data stav. V současném nasazeném Availability runtime se business route nepublikuje (404), proto není tvrzen živý zákaznický incident."
+      },
+      "verification_type": "Statický exact-code data-flow + public schema + existující acceptance kontraevidence; runtime tests NEPROVEDENY.",
+      "impact": "Ztráta rozlišení authoritative shortage versus inability-to-determine; možné zbytečné retry/blokace až při schválené downstream aktivaci. Nedochází k fabricated AVAILABLE, double counting, změně requestu nebo zápisu Reservation.",
+      "interstage_importance": "#1018/#1019 owner algebra se přenáší do #1021 provider-neutral resultu a budoucí #874/Checkout/Order gate. Defekt je v existujícím owner evaluatoru; nepožaduje práci na PARK orchestraci.",
+      "severity": "nízká (omezený owner-local fail-closed typed-result defect, foundation-only runtime)",
+      "confidence": {
+        "level": "střední až vysoká",
+        "reason": "Deterministická větev přímo doložena kódem. Schema povoluje kombinaci usability UNUSABLE + INDEPENDENTLY_PROVEN a safe broader set ji nevylučuje. Praktická četnost závisí na dosud PARK trusted composition; nebyl proveden runtime test."
+      },
+      "remediation": {
+        "existing": "PR1144 opravuje related authority/currentness/physical-zero/publication issues; žádná doložená oprava globálního lower-bound scan versus UNUSABLE v baseline. Canonical findings.json/coverage.json nemají tento kandidát; ONT-AUD-0013/0015 Inventory release/protection replay nejsou znovu předkládány.",
+        "known_issue_or_pr": "https://github.com/TechsioCZ/ontos/pull/1144",
+        "recommendation": null
+      },
+      "counterevidence": [
+        "Existing acceptance availability-owner-acceptance-authority.test.ts L334–388 potvrzuje UNUSABLE → UNAVAILABLE v širším setu, ale s RESOLVED fixture; L390–411 lower-bound testuje na usable memberu. Kombinace není mezi přečtenými scénáři.",
+        "INDEPENDENTLY_PROVEN legitimně brání negative, pokud usable capacity představuje pouze positive lower bound. Kandidát tento guard nezpochybňuje pro material usable Positions.",
+        "OwnerQualification je trusted composition, nikoli browser request. Nebyla nalezena živá integrace produkující daný případ. Runtime je záměrně foundation-only; absence adapteru není nález."
+      ],
+      "limitations": [
+        "Bez supported mise/dependencies se produktové testy nespouštěly.",
+        "Podporovaná kombinace vychází ze schématu a separate usability semantics; není tvrzeno, že budoucí owner adapter ji musí běžně produkovat.",
+        "Prověřena ohraničená owner-local větev + producer boundary; nejde o úplný Inventory/Commerce audit.",
+        "Deduplikace proti canonical reportu; neopravován kód ani finální findings/HTML/coverage."
+      ],
+      "assumptions": [
+        "UNUSABLE je pro exact use owner-proven závěr, nikoli neprokázaná eligibility. Proto uncertainty samotné Position nemůže změnit coverability tohoto purchase.",
+        "Trusted port může zachovat nezávislou reusable-quantity lower-bound provenance také u owner-proven unusable candidate; veřejné owner-local schema to explicitně dovoluje."
+      ],
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "user_13_fields": {
+        "1": "title",
+        "2": "type",
+        "3": "scope",
+        "4": "history",
+        "5": "conflicting_assertions",
+        "6": "evidence exact files/symbol/lines/SHA and issue URLs",
+        "7": "expected_behavior",
+        "8": "scenario",
+        "9": "actual_behavior ODVOZENO Z KÓDU / PODMÍNĚNÁ PREDIKCE",
+        "10": "impact",
+        "11": "interstage_importance",
+        "12": "severity/confidence",
+        "13": "remediation/counterevidence/limitations"
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Availability owner decision",
+      "contract": "Exact Selection + requested Quantity/Unit + trusted Purchasing Context; usable/reusable quantity; whole-request typed outcomes",
+      "provider": "Inventory public STOCK_EVIDENCE_ONLY + set completeness; server-only AvailabilityOwnerQualification",
+      "consumer": "Availability evaluation service → Currentness service → consumer result projection",
+      "issue_branches": [
+        1014,
+        1015,
+        1017,
+        1018,
+        1019,
+        1022,
+        1038
+      ],
+      "actual_children": [
+        1020,
+        1022,
+        1019,
+        1021,
+        1016,
+        1017,
+        1018,
+        1015,
+        1038
+      ],
+      "status": "bounded staticky prověřeno; candidate AVAIL-C2-01",
+      "verification_type": "schémata, konkrétní evaluator data-flow, existující controlled-owner tests (čtení)",
+      "examined_files": [
+        "app/verticals/availability/tests/unit/availability-subject.test.ts",
+        "app/verticals/availability/tests/unit/availability-source-authority.test.ts",
+        "app/verticals/availability/tests/unit/availability-promise-policy.test.ts",
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-authority.test.ts",
+        "app/verticals/availability/tests/unit/availability-decision.test.ts",
+        "app/verticals/availability/tests/support/availability-decision.ts",
+        "app/verticals/availability/src/services/availability-promise-policy.service.ts",
+        "app/verticals/availability/src/services/availability-evaluation.service.ts",
+        "app/verticals/availability/src/domain/availability-source-authority.ts",
+        "app/verticals/availability/shared/domain/availability-subject.ts",
+        "app/verticals/availability/shared/domain/availability-source-authority.ts",
+        "app/verticals/availability/shared/domain/availability-promise-policy.ts",
+        "app/verticals/availability/shared/domain/availability-decision.ts"
+      ],
+      "checked_no_findings": [
+        "Exact decimal arithmetic používá BigInt, žádné float rounding; Quantity/Unit nejsou upravovány.",
+        "Duplicates nejsou sčítány; multiple Stock Items/unit mismatch fail-closed.",
+        "UNPROVEN set/currentness/reusable quantity nezíská AVAILABLE ani authoritative negative.",
+        "RESOLVED usable Capacity shortage → UNAVAILABLE, physical ON_HAND zero reason oddělen od reusable zero.",
+        "Independent owner-proven usable lower bound umí AVAILABLE při dostatečné capacity a INDETERMINATE při nedostatečné; uncertainty meanings zůstávají.",
+        "Selected authority je nezávisle qualified a source validation hlídá exact binding/provenance; jiné ERP není fallback."
+      ],
+      "limits": "Prověřeno staticky nad owner-local porty; žádný test run, všech 26 kombinací nejsou znovu realizovány. AVAIL-C2-01 pouze kombinace UNUSABLE a independent lower-bound příznaku."
+    },
+    {
+      "domain": "Availability trust resolver/public consumer boundary",
+      "contract": "contextResolutionRef / previousResultRef → server-only resolve(scope) → exact response binding; public client/server publication",
+      "provider": "AvailabilityConsumerOwner.resolve + currentness.verify trust ports; foundation runtime",
+      "consumer": "executeCurrentAvailability typed client; publicDecision provider-neutral response; Storefront/Cart/Checkout/Bundle/Order jsou nyní pouze downstream hranice",
+      "issue_branches": [
+        1014,
+        1021,
+        1022,
+        874
+      ],
+      "status": "bounded staticky prověřeno, checked-no-findings pro dnešní foundation-only publication",
+      "verification_type": "shared schema + client + governed read + registry/manifest + api runtime + existing controlled-owner HTTP tests čteny",
+      "examined_files": [
+        "app/verticals/availability/vertical.registration.ts",
+        "app/verticals/availability/vertical.manifest.ts",
+        "app/verticals/availability/tests/unit/availability-runtime-publication.test.ts",
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-consumers.test.ts",
+        "app/verticals/availability/tests/unit/availability-consumer-contract.test.ts",
+        "app/verticals/availability/src/services/availability-consumer-contract.service.ts",
+        "app/verticals/availability/src/api/current-availability.read.ts",
+        "app/verticals/availability/src/api/current-availability-client.ts",
+        "app/verticals/availability/shared/api.ts",
+        "app/verticals/availability/shared/domain/availability-consumer-owner-port.ts",
+        "app/verticals/availability/shared/domain/availability-consumer-contract.ts",
+        "app/verticals/availability/shared/apis/current-availability.ts",
+        "app/verticals/availability/api/index.ts"
+      ],
+      "checked_no_findings": [
+        "Public request nepřijímá owner evidence/timestamp; resolver je trusted server composition.",
+        "Cross-context previous reuse a scope/selection/quantity/requestedUse mismatch jsou odmítnuty před read.",
+        "Historical originalDecision má HISTORICAL_ONLY; projection odděluje informational a exact-use authority; reservationProof NOT_PROVIDED.",
+        "Private Inventory payloady se veřejnému consumerovi neposílají; allowed canonical reasons se zachovávají.",
+        "Manifest/registration/business API nepublikují CurrentAvailability; foundation readiness pouze. PR1144 explicitně potvrzuje 404 a #874 deferred."
+      ],
+      "limits": "Absence aktivního resolveru/live Inventory adapteru není nový defect, #874 status:park. Žádný Storefront/Cart/Checkout E2E ani orchestration; owner gateway implementation není prověřen celý."
+    },
+    {
+      "domain": "Availability currentness/materiality",
+      "contract": "Immutable previous result → owner-valid coherent snapshot at exact use → whole evaluation → UNCHANGED/REPLACEMENT_REQUIRED",
+      "provider": "OwnerValidityVerifier VALID proof se všemi 5 material owners + owner Qualification; Launch policy",
+      "consumer": "availabilityCurrentnessService → publicDecision → future #330/#331 handoff",
+      "issue_branches": [
+        1014,
+        1020,
+        1021,
+        1022
+      ],
+      "status": "bounded staticky prověřeno; checked-no-findings",
+      "verification_type": "currentness schemas/ports + service + focused existing tests čteny",
+      "examined_files": [
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-currentness.test.ts",
+        "app/verticals/availability/tests/unit/availability-currentness.test.ts",
+        "app/verticals/availability/tests/unit/availability-consumer-contract.test.ts",
+        "app/verticals/availability/tests/support/availability-currentness.ts",
+        "app/verticals/availability/src/services/availability-currentness.service.ts",
+        "app/verticals/availability/src/services/availability-consumer-contract.service.ts",
+        "app/verticals/availability/shared/domain/availability-currentness.ts",
+        "app/verticals/availability/shared/domain/availability-currentness-policy-port.ts",
+        "app/verticals/availability/shared/domain/availability-currentness-owner-port.ts",
+        "app/verticals/availability/shared/domain/availability-currentness-evidence-port.ts",
+        "app/verticals/availability/shared/domain/availability-currentness-evaluator-port.ts",
+        "app/verticals/availability/shared/domain/availability-consumer-owner-port.ts",
+        "app/verticals/availability/shared/domain/availability-consumer-contract.ts"
+      ],
+      "checked_no_findings": [
+        "validProof binduje přesný evidence/subject/boundary, každý owner přesně jednou a interval validFrom≤requiredAt<validUntil.",
+        "Owner verification je rozhodující; TTL, cache age, event silence či generic revision inequality nejsou náhradou.",
+        "Nevalidní candidate se jednou znovu načte; mixed revisions nejsou slepeny bez trusted coherence proof.",
+        "Policy se řeší před každou verification; snapshots jsou detached a frozen.",
+        "Changed represented facts/lineage používají REPLACEMENT_REQUIRED; nezměněný material owner proof může zachovat Bundle při novém use; historie se nepřepisuje."
+      ],
+      "limits": "Business correctness každého owner-issued VALID/materialEvidence proofu zůstává povinnost trusted portu; nevytvářena hypotetická defect z dosud PARK adapteru. Bundle persistence/gate nejsou implementačně auditovány."
+    },
+    {
+      "domain": "Inventory provider boundary for Availability",
+      "contract": "current-stock-evidence-for-availability(positionRef) STOCK_EVIDENCE_ONLY + current-relevant-stock-position-set(scope) canonical completeness envelope",
+      "provider": "Inventory public schemas / governed reads / services / repositories / registered HTTP handlers / typed clients",
+      "consumer": "Availability source schema alias + sourceAuthority validation + evaluator qualifier + acceptance schema roundtrip; skutečné cross-domain assembly #874 PARK",
+      "issue_branches": [
+        1038,
+        1014,
+        1017,
+        1018,
+        1020,
+        1022,
+        874
+      ],
+      "cross_refs_not_children": [
+        853,
+        874,
+        875,
+        877,
+        878,
+        880
+      ],
+      "status": "bounded staticky prověřeno; checked-no-findings mimo local candidate",
+      "verification_type": "obousměrné hledání shared schema a actual consumers, konkrétní SQL snapshot a revision/currentness proof data-flow",
+      "examined_files": [
+        "app/verticals/inventory/src/services/current-stock-evidence-for-availability.service.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+        "app/verticals/inventory/src/persistence/current-stock-evidence-for-availability-repository.ts",
+        "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+        "app/verticals/inventory/src/api/current-stock-evidence-for-availability.read.ts",
+        "app/verticals/inventory/src/api/current-stock-evidence-for-availability-client.ts",
+        "app/verticals/inventory/src/api/current-relevant-stock-position-set.read.ts",
+        "app/verticals/inventory/src/api/current-relevant-stock-position-set-client.ts",
+        "app/verticals/inventory/shared/domain/current-stock-evidence-for-availability.ts",
+        "app/verticals/inventory/shared/domain/current-stock-evidence-for-availability-unavailable.ts",
+        "app/verticals/inventory/shared/domain/current-relevant-stock-position-set.ts",
+        "app/verticals/inventory/shared/apis/current-stock-evidence-for-availability.ts",
+        "app/verticals/inventory/shared/apis/current-stock-evidence-for-availability-domain-unavailable-problem.ts",
+        "app/verticals/inventory/shared/apis/current-stock-evidence-for-availability-domain-policy-problem.ts",
+        "app/verticals/inventory/shared/apis/current-relevant-stock-position-set.ts",
+        "app/verticals/inventory/api/current-stock-evidence-for-availability-read-server.ts",
+        "app/verticals/inventory/api/current-relevant-stock-position-set-read-server.ts",
+        "app/verticals/inventory/src/persistence/current-stock-evidence-for-availability-repository.ts",
+        "app/packages/shared-contracts/src/owner-verifiable-set-completeness.ts"
+      ],
+      "checked_no_findings": [
+        "Per-Position evidence zachovává ON_HAND, provisionalReserved, committed obligations, external Source Coverage evaluation a unresolved create-effect constraints odděleně; physicalOnHandReusableProof NOT_PROVIDED.",
+        "Safe broader set vrací NOT_EVALUATED sharingEligibility a OWNER_REVALIDATION_REQUIRED_AT_EACH_USE; exact mode bez trusted Commerce verifieru UNPROVEN, nikoli fabricated empty.",
+        "Owner set root/items/backend/binding/lifecycle/location/scope jsou kontrolovány; complete empty je odlišné od missing owner snapshot.",
+        "One SELECT používá independent child aggregates; deterministic revision fingerprint obsahuje material observation/history, positions a applicable sharing; následující applicability boundary je explicitní.",
+        "Request resource permission + výsledné Position permission checks fail closed; přesný public typed client používá governed gateway."
+      ],
+      "limits": "Není exhaustive SQL concurrency/runtime proof; full source ordering/stock effect/recovery/persistence lifecycle nebyl znovu auditován. Producer neposkytuje reusable quantity závěr ani customer-facing decision; dosud missing assembly je explicitně #874 PARK."
+    },
+    {
+      "domain": "Inventory Shortage vs Availability policy",
+      "contract": "Physical ON_HAND / RESERVED / COMMITTED_OBLIGATION / shortage guarantee health versus reusable promise; protected capacity fences",
+      "provider": "Inventory stock-position + reservation-shortage-impact domain/service; per-Position evidence producer",
+      "consumer": "Availability separate owner-proven reusableQuantity/constraintSupport, nikoli imported shortage priority nebo ON_HAND−RESERVED aritmetika",
+      "issue_branches": [
+        1018,
+        1019,
+        1022
+      ],
+      "status": "částečně prověřena pouze contract boundary; checked-no-findings",
+      "verification_type": "focused Inventory contexts+Accepted ADRs+schema/domain/service, no runtime",
+      "examined_files": [
+        "app/verticals/inventory/shared/domain/stock-position.ts",
+        "app/verticals/inventory/shared/domain/reservation-shortage-impact.ts",
+        "app/verticals/inventory/src/services/reservation-shortage-impact.service.ts",
+        "app/verticals/availability/shared/domain/availability-decision.ts",
+        "app/verticals/availability/src/services/availability-evaluation.service.ts"
+      ],
+      "checked_no_findings": [
+        "ON_HAND je physical fact, RESERVED derived current successful provisional allocation quantity, COMMITTED separate continuing obligation; nejsou Availability.",
+        "Shortage pool exit není release/reusable proof; fenced protected/committed/expired-revoked capacity se neztrácí v shortage domain.",
+        "Availability Launch fixed policy nemá safety buffer/partial/backorder/preorder/supplier/backend fallback; Quantity nemění."
+      ],
+      "limits": "Shortage repository/worker mutation persistence, whole Reservation release, Protection replay, physical-effect conformance nejsou nové prověření; známé ONT-AUD-0013/0015 výslovně vynechány."
+    },
+    {
+      "domain": "Availability delivery boundary",
+      "contract": "General prospective promise nezávislé na exact destination/carrier/method; later delivery failure nemění prior result",
+      "provider": "availabilityDeliveryBoundary constants/schema",
+      "consumer": "evaluated/public decision; downstream delivery owner pouze hranice",
+      "issue_branches": [
+        1014,
+        1015,
+        1016,
+        1021,
+        1022
+      ],
+      "status": "bounded staticky prověřeno; checked-no-findings",
+      "verification_type": "domain constants + evaluator/projection + focused existing delivery/acceptance tests čteny",
+      "examined_files": [
+        "app/verticals/availability/tests/unit/availability-delivery-boundary.test.ts",
+        "app/verticals/availability/shared/domain/availability-delivery-boundary.ts",
+        "app/verticals/availability/src/services/availability-evaluation.service.ts",
+        "app/verticals/availability/src/services/availability-consumer-contract.service.ts"
+      ],
+      "checked_no_findings": [
+        "Exact destination ani carrier/method nejsou prerequisite/evaluation subject; no Availability→final #343 cycle v čteném kódu."
+      ],
+      "limits": "Žádný #343/Fulfillment/Shipping implementation audit ani activace PARK/LATER."
+    }
+  ],
+  "source_records": [
+    {
+      "type": "issue",
+      "number": 1014,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1014",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1014.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:45:02Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1014#issuecomment-5908168311",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1014.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:20:52Z",
+      "id": 5908168311,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1020,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1020",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1020.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:55Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1020#issuecomment-5908007029",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1020.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:11:36Z",
+      "id": 5908007029,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1022,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1022",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1022.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:59Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1022#issuecomment-5908036838",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1022.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:13:15Z",
+      "id": 5908036838,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1019,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1019",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1019.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:53Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1019#issuecomment-5907998822",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1019.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:11:08Z",
+      "id": 5907998822,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1021,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1021",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1021.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:57Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1021#issuecomment-5908034783",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1021.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:13:08Z",
+      "id": 5908034783,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1016,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1016",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1016.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:48Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1016#issuecomment-5907944448",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1016.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:08:02Z",
+      "id": 5907944448,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1017,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1017",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1017.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:49Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1017#issuecomment-5907971323",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1017.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:09:36Z",
+      "id": 5907971323,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1018,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1018",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1018.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:51Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1018#issuecomment-5907972811",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1018.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:09:41Z",
+      "id": 5907972811,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1015,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1015",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1015.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:44:46Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1015#issuecomment-5907942521",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-1015.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-09-30T09:07:56Z",
+      "id": 5907942521,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "issue",
+      "number": 1038,
+      "url": "https://github.com/TechsioCZ/ontos/issues/1038",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-1038.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-08T09:45:01Z",
+      "state": "closed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "issue",
+      "number": 874,
+      "url": "https://github.com/TechsioCZ/ontos/issues/874",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-issue-874.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-05T14:12:06Z",
+      "state": "open",
+      "labels": [
+        "status:park"
+      ],
+      "body_matches_prior_snapshot": true,
+      "authority": "Scope/accepted delivery semantics, nikoli state jako důkaz implementation"
+    },
+    {
+      "type": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/874#issuecomment-5996226462",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-comments-874.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "updated_at": "2026-10-05T14:12:06Z",
+      "id": 5996226462,
+      "authority": "Relevantní historical/readiness + canonical pravidla čtena proti root body a current contexts; GOLD samo není vyšší autorita"
+    },
+    {
+      "type": "pr",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-pr1144.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144"
+    },
+    {
+      "type": "pr",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-pr1144-review-comments.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144"
+    },
+    {
+      "type": "pr",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-pr1144-reviews.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144"
+    },
+    {
+      "type": "pr",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-pr1144-discussion.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144"
+    },
+    {
+      "type": "tree",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-tree-1014.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1014/sub_issues"
+    },
+    {
+      "type": "code_history",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-baseline.json",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": null
+    },
+    {
+      "type": "code_history",
+      "source_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/sources/availability-history-review-fix.txt",
+      "fetched_at": "2026-10-13T12:39:49.447342+00:00",
+      "url": null
+    },
+    {
+      "type": "authority_document",
+      "path": "AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "app/AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "app/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/contexts/inventory/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/inventory/CONTEXT.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0024-inventory-demand-before-stock-allocation.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0024-inventory-demand-before-stock-allocation.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0026-single-inventory-backend-and-reservation.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0026-single-inventory-backend-and-reservation.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0021-attempt-bound-proofs-outside-order-acceptance-bundle.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0021-attempt-bound-proofs-outside-order-acceptance-bundle.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/PRODUCT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/PRODUCT.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+      "authority": "Accepted ADR nebo concern-specific context/guidance dle docs/README.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0016-independently-deployable-microverticals.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0016-independently-deployable-microverticals.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "docs/adr/0017-commerce-application-boundaries.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0017-commerce-application-boundaries.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "app/docs/architecture/MICROVERTICALS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MICROVERTICALS.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md"
+    },
+    {
+      "type": "authority_document",
+      "path": "app/DEVELOPMENT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/DEVELOPMENT.md"
+    }
+  ],
+  "tests": [
+    {
+      "status": "NOT_RUN",
+      "reason": "app/DEVELOPMENT.md podporuje mise-managed toolchain v isolated Locki; command -v mise exit1, app/node_modules absent. Runtime isolation/dependencies nejsou připraveny. Neinstalován workaround, nečtena .env, nové testy/PoC nevyrobeny.",
+      "existing_tests_inspected": [
+        "app/verticals/availability/tests/unit/availability-runtime-publication.test.ts",
+        "app/verticals/availability/tests/unit/availability-promise-policy.test.ts",
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-currentness.test.ts",
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-consumers.test.ts",
+        "app/verticals/availability/tests/unit/availability-owner-acceptance-authority.test.ts",
+        "app/verticals/availability/tests/unit/availability-delivery-boundary.test.ts",
+        "app/verticals/availability/tests/unit/availability-decision.test.ts",
+        "app/verticals/availability/tests/unit/availability-currentness.test.ts",
+        "app/verticals/availability/tests/unit/availability-consumer-contract.test.ts"
+      ],
+      "results": "Statický důkaz, nikoli test PASS. PR1144 historicky uvádí 6729/7 tests; nepovažováno za náš runtime result.",
+      "limits": "Další tests/support soubory byly načteny pro hledání, jejich kompletní correctness není tvrzena; Inventory SQL/HTTP unit/integration tests jsou PR1144 historical evidence, nikoli náš run."
+    }
+  ],
+  "unresolved": [
+    {
+      "scope": "#874",
+      "meaning": "Trusted cross-domain assembly zůstává PARK; current remote main není baseline, kód pouze SHA70519ca. Praktická četnost AVAIL-C2-01 závisí na budoucí owner composition.",
+      "not_a_defect": "Absence activated Inventory→Availability provider adapter/business route není findings."
+    },
+    {
+      "scope": "Shortage producer semantics",
+      "meaning": "Full source/physical effects/reservation guarantee currentness není exhaustive audit; tento balík pokrývá jen zachování oddělených meanings/handoff."
+    }
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "local_id": "AVAIL-C2-NF-PUBLICATION",
+      "title": "Zdánlivě nepublikovaný Availability business read",
+      "disposition": "Záměrná #874 PARK/foundation-only boundary dle PR1144 + api/index/shared api/manifest/registration. Není nález."
+    },
+    {
+      "local_id": "AVAIL-C2-NF-PHYSICAL-ZERO",
+      "title": "Related physical ON_HAND zero versus reusable zero reason",
+      "disposition": "31e598cc opravuje; baseline hasCurrentZeroEvidence vyžaduje actual onHand CURRENT zero. Acceptance guards s positive-but-constrained zero/unusable broader set jsou přítomny."
+    },
+    {
+      "local_id": "AVAIL-C2-NF-MVCC-AGGREGATION",
+      "title": "Starý PR1144 multiplicative history join nález",
+      "disposition": "Reviewer discussion_r4194436688 + owner reply4194576492; baseline používá independent typed aggregate child relations, bez history join cross product. Neduplikováno."
+    },
+    {
+      "local_id": "AVAIL-C2-NF-CURRENTNESS",
+      "title": "Fresh context/use/order-independent owners/policy retry coherence",
+      "disposition": "31e598cc related fixes v baseline ověřeny; exact immutable evidence attested před evaluation, comparison normalizes use only a zachovává policy/material lineage."
+    },
+    {
+      "local_id": "AVAIL-C2-DEDUPE",
+      "title": "Známé Inventory Release/Protection replay defects",
+      "disposition": "ONT-AUD-0013/0015 jsou existing canonical findings; nový balík je neduplikuje a Reservation mutation/replay nebyly rozšiřovány."
+    }
+  ],
+  "assumptions_and_constants": {
+    "assumptions": [
+      "UNUSABLE je pro exact use owner-proven závěr, nikoli neprokázaná eligibility. Proto uncertainty samotné Position nemůže změnit coverability tohoto purchase.",
+      "Trusted port může zachovat nezávislou reusable-quantity lower-bound provenance také u owner-proven unusable candidate; veřejné owner-local schema to explicitně dovoluje."
+    ],
+    "constants_changed": [],
+    "product_files_changed": false,
+    "github_mutations": false,
+    "final_report_files_changed": false
+  },
+  "limits": "Time-bounded statická auditní větev; není úplnost celého #1014 ani Inventory/Commerce end-to-end, nejsou doporučeny opravy."
+}

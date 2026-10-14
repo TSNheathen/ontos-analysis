@@ -1,0 +1,233 @@
+BASELINE 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH docs/adr/0018-party-registry-operational-boundaries.md
+
+00001 # ADR-0018: Party Registry operational boundaries
+00002 
+00003 Status: Accepted.
+00004 
+00005 ## Context
+00006 
+00007 ADR-0015 assigns shared tenant-scoped person and organization identity to Party Registry. The
+00008 planning tree for issue #179 adds matching, correction, merge, Counterparties, Contact Points,
+00009 external evidence, search, and Contacts replacement. Several boundaries must be explicit before
+00010 those capabilities can be implemented without later replacing the identity model:
+00011 
+00012 - a managed Legal Entity is also a real organization, but it is already a trusted Core scope
+00013   Resource;
+00014 - a Party is tenant-wide while many staff permissions are limited to one Legal Entity;
+00015 - matching followed by create is unsafe when two requests race or when it reads an eventually
+00016   consistent search projection;
+00017 - identity facts need one temporal and provenance model across identifiers, contacts,
+00018   relationships, correction, and merge;
+00019 - preserving an absorbed Party ID is necessary but not sufficient when consuming modules own
+00020   colliding profiles;
+00021 - the repository's current Contacts implementation is not a live authority, while a real External
+00022   Business System may require a governed migration.
+00023 
+00024 ## Decision
+00025 
+00026 ### Legal Entity and Party stay distinct
+00027 
+00028 A **Legal Entity** is the Core-owned trusted scope Resource for one managed accounting or operating
+00029 company inside a Tenant. Core owns the minimum identity and lifecycle required to establish and
+00030 validate that scope. Accounting, tax, banking, organizational-group, and other business profiles
+00031 remain with their respective owners.
+00032 
+00033 An **ORGANIZATION Party** represents an organization outside the Tenant's managed Legal Entity
+00034 structure. Party Registry does not automatically create a companion Party for a Legal Entity and
+00035 does not copy a Legal Entity into Party state.
+00036 
+00037 Organization Registry owns shared organizational groupings and views over managed Legal Entities.
+00038 It does not replace Core's Legal Entity scope identity and does not turn Legal Entities into Parties.
+00039 
+00040 Public contracts use distinct `LegalEntityRef` and `PartyRef` values. A flow that can target either
+00041 uses an explicit tagged union or two explicit fields; it never relies on implicit conversion. A
+00042 Counterparty always joins one Party to one Legal Entity. Intercompany relationships between two
+00043 managed Legal Entities are not Counterparties in this decision.
+00044 
+00045 If a future use case requires the same real-world organization to be represented on both sides of
+00046 this boundary, it requires a new accepted decision for an explicit correlation Resource, uniqueness,
+00047 ownership, synchronization, and recovery. V1 has no implicit mirror or correlation.
+00048 
+00049 ### Party and Counterparty authorization are different
+00050 
+00051 Party identity is tenant-scoped. Party create, update, archive, correction, matching review, and
+00052 merge Actions declare `legalEntityScope: optional` and target a Tenant permission. Their public
+00053 contracts never accept a caller-supplied trusted Tenant or Legal Entity identity.
+00054 
+00055 Counterparty and Counterparty Role Actions declare `legalEntityScope: required` and target the
+00056 selected Legal Entity or the Counterparty Resource as required by the operation.
+00057 
+00058 A Principal with access to one Legal Entity does not automatically gain tenant-wide Party search or
+00059 unrestricted Party Contact Point access. Tenant-wide Party Read/Search requires an explicit Tenant
+00060 permission. A Legal-Entity-scoped flow reaches a Party through an authorized Counterparty contract
+00061 and receives only the Party fields declared by that contract. Party Registry does not create a
+00062 second authorization model; Actions and governed Reads use the existing CoreSDK and SpiceDB
+00063 boundaries.
+00064 
+00065 ### Party create owns an atomic identity decision
+00066 
+00067 All Party state changes are declared Actions. Party create requires idempotency.
+00068 
+00069 `PartyCreate` does not implement `search, then insert`. Inside one canonical PostgreSQL transaction
+00070 it:
+00071 
+00072 1. decodes and type-normalizes the Party Candidate;
+00073 2. asks a CoreSDK-constructed owner-local claim service to lock every normalized strong-claim key in
+00074    deterministic order inside the one Core-owned transaction;
+00075 3. resolves exact active claims from the Party Registry operational store and partitions them into
+00076    resolved Party claims and unclaimed claims;
+00077 4. creates or reuses a Duplicate Candidate case when resolved claims point to several Parties or
+00078    authoritative evidence conflicts;
+00079 5. when all resolved claims point to one Party, validates every remaining authoritative fact and
+00080    atomically attaches every compatible unclaimed claim to that Party before returning it;
+00081 6. when no claim resolves, reserves every type-specific uniqueness claim before creating one Party and
+00082    its accepted initial assertions;
+00083 7. stores one Party Match Decision linked to the Action Invocation and resulting Party or case.
+00084 
+00085 `CREATED`, `MATCHED_EXISTING`, and `AMBIGUOUS` are committed Action results. Ambiguity is not an
+00086 Action failure whose rollback would erase the review case. Insufficient evidence that the Candidate
+00087 represents one real-world subject remains a typed rejection and commits no Party Match Decision or
+00088 case.
+00089 
+00090 Party state, identifier claims, Party Match Decision, Duplicate Candidate case where applicable,
+00091 Audit and Data Access evidence, Domain Events, linked Outbox Messages, and the Action invocation
+00092 success marker commit atomically. Nothing is published to search or consumers before that commit.
+00093 
+00094 If database acknowledgement is indeterminate, the caller uses the standard Action commit-resolution
+00095 operation. A succeeded invocation proves commit, and a governed Party Match Decision Read recovers
+00096 the same result by Action Invocation or caller idempotency identity. The caller never retries create
+00097 because an eventually consistent search result is absent.
+00098 
+00099 Core Search, Neo4j, caches, and other projections are never used to enforce identity uniqueness.
+00100 Weak-signal matching may rank candidates, but it cannot replace the transactional exact-claim
+00101 invariant. CoreSDK owns the transaction and supplies the owner-local claim service bound to it; the
+00102 business handler never receives an executor and never opens, commits, rolls back, or retries a
+00103 transaction. Contending Actions serialize on deterministic transaction-scoped claim-key locks and the
+00104 later Action observes the committed owner.
+00105 
+00106 Creating a Party without a strong identifier is an explicit policy path and may require an Identity
+00107 Reviewer. A Duplicate Candidate resolution may authorize `CREATE_NEW` only after a canonical
+00108 transactional recheck proves all qualifying strong claims are unclaimed. Claims already owned by an
+00109 existing Party must be matched, explicitly corrected/reassigned, or resolved through the duplicate
+00110 existing-Party flow; authoritative evidence cannot be silently discarded to create another Party.
+00111 
+00112 A reviewed `MATCH_EXISTING` decision is a dedicated Action carrying `caseRef`, `selectedPartyRef`, and
+00113 expected case revision. Inside one Core-owned transaction it locks the case, selected Party, and every
+00114 Candidate claim key; rejects any claim owned by another Party; attaches compatible unclaimed claims;
+00115 closes the case; and commits a new MATCHED Party Match Decision. It does not loop through ordinary
+00116 matching without consuming the selected Party.
+00117 
+00118 ### Party facts share assertion semantics
+00119 
+00120 Official Identifiers, Contact Points, Party Relationships, Counterparty Roles, and other historical
+00121 Party facts use one semantic model even when stored in separate owner-local tables.
+00122 
+00123 Each assertion records, where applicable:
+00124 
+00125 - stable assertion identity and Tenant;
+00126 - owning Party, Counterparty, or relationship Resource;
+00127 - fact/type identity and normalized value;
+00128 - `validFrom` and optional `validTo` for real-world validity;
+00129 - `recordedAt` for when OntOS learned the assertion;
+00130 - lifecycle state such as active, ended, superseded, retracted, or disputed;
+00131 - provenance and optional Evidence Artifact references;
+00132 - verification state, verifier, and verification time;
+00133 - Action, Principal, and policy version that accepted or changed the assertion.
+00134 
+00135 `current` is derived from lifecycle and validity; it is not an unversioned overwrite. Formal
+00136 validity, provenance, authoritative verification, freshness, and matching strength are separate
+00137 concepts. A correction retracts or supersedes a wrong assertion and preserves why it changed.
+00138 
+00139 ### Counterparty is a durable context
+00140 
+00141 For one Tenant, the tuple `(partyId, legalEntityId)` identifies at most one Counterparty. The
+00142 Counterparty may temporarily have no current role when the commercial or contractual context is
+00143 independently evidenced. CUSTOMER and SUPPLIER are independent time-bounded Counterparty Roles.
+00144 Ending the final role does not archive the Party or delete the Counterparty.
+00145 
+00146 V1 has no implicit Counterparty end triggered by role count. A future explicit Counterparty end
+00147 capability requires its own business meaning and recovery rules.
+00148 
+00149 ### Merge requires consumer reconciliation, not only aliases
+00150 
+00151 A Party merge preserves every absorbed Party ID as a resolvable Party Alias to one canonical
+00152 survivor. New writes must target the survivor.
+00153 
+00154 Before merge commit, Party Registry performs a preflight over its own facts and the declared
+00155 first-party consumer contracts. It must detect at least:
+00156 
+00157 - duplicate Counterparties for the same Party and Legal Entity after resolution;
+00158 - incompatible active Official Identifier assertions;
+00159 - overlapping relationship or role periods forbidden by their types;
+00160 - multiple module-owned profiles whose owner declares a uniqueness invariant per Party;
+00161 - conflicting Connector Registry correlations.
+00162 
+00163 Party-owned consolidation, the merge record, aliases, Domain Events, and Outbox Messages commit
+00164 atomically in the merge Action. Consumers reconcile their own state idempotently from the published
+00165 merge event. A consumer profile is never silently rewritten by Party Registry.
+00166 
+00167 Merge execution stays disabled until every in-scope first-party consumer has a tested collision and
+00168 reconciliation contract. Absorbed Party state and the merge journal are retained; hard deletion is
+00169 forbidden. Recovery from a wrong merge must be designed and tested before production merge is
+00170 enabled. Alias preservation alone is not accepted as recovery.
+00171 
+00172 ### Search is a projection, never identity authority
+00173 
+00174 **OntOS Core Search** owns the rebuildable physical projection, query execution, and standard
+00175 authorization gate. Party Registry owns searchable field semantics and publishes descriptors and
+00176 lifecycle events.
+00177 
+00178 Party Search finds known Parties. Party Matching decides whether a Party Candidate represents an
+00179 existing Party. Search ranking, a returned search result, or an index hit never creates a MATCHED
+00180 outcome.
+00181 
+00182 ### External evidence and migration use named integration boundaries
+00183 
+00184 An External Evidence Provider or External Business System contributes observations. It never writes
+00185 canonical Party state directly. Provider-issued identifiers are held by Connector Registry and the
+00186 exchange runs through an explicit Integration Route using a Symmy Connector or Direct Provider
+00187 Adapter as appropriate. Party Registry applies accepted evidence through its own Actions.
+00188 
+00189 The current repository Contacts implementation is replaceable evidence, not a live System of
+00190 Record. Its customer and contact identity resources may be broken and replaced directly. No
+00191 compatibility layer, backfill, or dual-write is required for that repository-only replacement.
+00192 
+00193 Migration work is created only for a verified live External Business System or dataset. Such work
+00194 must identify the exact fact owner, reference inventory, mapping, reconciliation, cutover, and
+00195 rollback. The product category `Contacts` or a table name is not proof of authority or active use.
+00196 
+00197 ## Initial delivery cut
+00198 
+00199 The initial implementation includes:
+00200 
+00201 - Party create/read/update/archive with PERSON, ORGANIZATION, and tightly governed UNRESOLVED;
+00202 - ICO and CZ_DIC Official Identifier types;
+00203 - EMAIL, PHONE, and structured ADDRESS Contact Points;
+00204 - Counterparty with CUSTOMER and SUPPLIER role periods;
+00205 - exact authoritative matching and atomic create claims;
+00206 - tenant-level Party authorization and Legal-Entity-scoped Counterparty authorization;
+00207 - Party/Counterparty search descriptors;
+00208 - explicit correction of Party-owned assertions;
+00209 - direct breaking replacement of the repository's current Contacts identity ownership.
+00210 
+00211 The initial implementation excludes until a concrete use case and tested contract exist:
+00212 
+00213 - generic OTHER identifier or relationship values;
+00214 - BUSINESS_PARTNER and BRANCH_OF production types;
+00215 - fuzzy auto-match;
+00216 - production merge execution;
+00217 - automatic ARES conflict application;
+00218 - long-lived dual-write or compatibility for the repository-only Contacts implementation.
+00219 
+00220 ## Consequences
+00221 
+00222 - Core continues to own the trusted Legal Entity scope Resource without becoming a general company
+00223   registry.
+00224 - Party Registry remains the sole owner of Party identity and cannot mirror managed Legal Entities.
+00225 - Tenant-wide identity permissions and Legal-Entity-scoped commercial permissions remain explicit.
+00226 - Party creation is safe under concurrency and projection lag.
+00227 - Every Party fact family can preserve history, provenance, verification, and correction coherently.
+00228 - Merge cannot ship before consumer collisions and recovery are real, tested behavior.
+00229 - Planning issues describe delivery work; this ADR and the implementation document own the durable
+00230   boundaries.

@@ -1,0 +1,384 @@
+{
+  "audit_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "findings": [
+    {
+      "type": "business correctness / owner contract mismatch",
+      "domains": [
+        "Commerce Customer Context",
+        "Customer Payment Terms"
+      ],
+      "issues": [
+        259,
+        283,
+        284,
+        285
+      ],
+      "flow": {
+        "provider": "GRANT_ENTITLEMENT a SET_PREFERENCE v CCC",
+        "consumer": "REMOVE/END_ENTITLEMENT → Current state / Payment Terms Resolution; provider Payment Term Catalog pouze reusable definition"
+      },
+      "history": {
+        "issues": "#283/#284/#285 closed 2026-09-13; status:now/specification label není proof correctness. Current bodies rozlišují exact entitlement period a samostatnou preference. GOLD comments starý assignment+preference model jsou provenance a nepřebíjejí přesnější current bodies.",
+        "known_repair": "#1179 merged ancestor audit SHA; e30ab2cc8 canonical schema adoption zasáhl payment-terms.ts, ale zde relevantní applyRemoval/clearPreferencesAt zůstaly. #1140 scope je Payment Term definition, ne removal přes customer period."
+      },
+      "verification_type": "ODVOZENO Z KÓDU — deterministické branch trace, žádný executable test",
+      "remediation": {
+        "existing": "Nenalezena relevantní již aplikovaná oprava; #1179 opravil owner semantics/adoption, ne zdejší removal order/period filter.",
+        "recommendations": null
+      },
+      "limitations": [
+        "Bez spouštění TS/DB/testů/PoC.",
+        "Static public Action trace ukazuje route, nikoli potvrzený production instance/client request.",
+        "Counterparty owner Action je konkrétně ověřen; Retail remove exposure není tvrzen."
+      ],
+      "audit_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "candidate_id": "PP-01",
+      "title": "Časově omezený budoucí entitlement nelze zrušit před účinností",
+      "summary": "Potvrzeno. Finite effectiveTo z původního validního GRANT je chybně rozpoznáno jako konfliktní již stanovený removal schedule dříve než cancellation branch.",
+      "conflicting_assertions": [
+        {
+          "source": "#285 rules1-3",
+          "assertion": "One exact future never-effective entitlement may be cancelled"
+        },
+        {
+          "source": "applyRemoval L192-205",
+          "assertion": "Any effectiveTo !== effectiveAt produces REMOVAL_CONFLICT before checking future cancellation"
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/285",
+          "path": "sources/issues.json#/items/number=285/body",
+          "symbol": "CUSTOMER_PAYMENT_TERM_REMOVE",
+          "lines": [
+            11,
+            26
+          ],
+          "quote": "1. Removal targets one exact profile/Payment Term entitlement period.\n2. A current entitlement may end immediately or at a future effective instant.\n3. A future entitlement that has never become effective may be cancelled and must not later appear as historical effective entitlement.\n4. Until the effective removal instant, the entitlement remains current when otherwise valid.\n5. If the removed entitlement is the current Customer Payment Term Preference, that preference is cleared at the same effective instant.\n6. Removal never creates or selects a replacement entitlement or preference automatically.\n7. Other entitlements of the profile remain unchanged.\n8. Removal never changes another Retail Customer or Counterparty profile.\n9. After removal, Payment Terms Resolution may use a valid explicit purchase choice from remaining entitlements or the applicable Customer Commerce Policy fallback.\n10. Relevant Cart resolution or Purchase Proposal Revision becomes stale when the entitlement/preference change is material.\n11. A repeated equivalent removal is idempotent; conflicting effective schedules are explicit conflicts.\n12. Historical Orders, billing documents, receivables, and Payment transactions remain unchanged.\n\n## Out of scope\n\n- deleting or modifying the Payment Term definition,",
+          "fetched_at": "2026-10-13T10:50:41.675752+00:00"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/283",
+          "path": "sources/issues.json#/items/number=283/body",
+          "symbol": "CUSTOMER_PAYMENT_TERM_ENTITLEMENT",
+          "lines": [
+            10,
+            23
+          ],
+          "quote": "\n- profile ResourceRef and kind,\n- Payment Term ResourceRef,\n- `effective_from`,\n- optional `effective_to`,\n- optional preferred flag/change handled consistently with the profile's single preference,\n- authorized actor and business reason where required.\n\n## Rules\n\n1. Payment must recognize the Payment Term; Commerce does not define or mutate it.\n2. A profile may hold multiple current entitlements to different terms.\n3. The same profile/term periods must not overlap.\n4. Entitlement is profile-scoped and never transfers between Retail Customer and Counterparty contexts.",
+          "fetched_at": "2026-10-13T10:50:41.675752+00:00"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L192-L208",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "applyRemoval",
+          "lines": [
+            192,
+            208
+          ],
+          "quote": "  if (entitlement.effectiveTo !== undefined) {\n    if (entitlement.effectiveTo === effectiveAt) {\n      return {\n        _tag: 'REMOVAL_APPLIED',\n        changed: false,\n        preferenceCleared: false,\n        removalKind: 'ENDED',\n        state,\n      };\n    }\n    return { _tag: 'REMOVAL_CONFLICT', reason: 'The entitlement has a different effective end' };\n  }\n\n  const cancellation = effectiveAt <= entitlement.effectiveFrom;\n  const replacement: CustomerPaymentTermEntitlement = cancellation\n    ? { ...entitlement, cancelledAt: effectiveAt, status: 'CANCELLED' }\n    : { ...entitlement, effectiveTo: effectiveAt };",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L343-L359",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "grantEntitlement finite period construction",
+          "lines": [
+            343,
+            359
+          ],
+          "quote": "  const entitlement: CustomerPaymentTermEntitlement =\n    change.effectiveTo === undefined\n      ? {\n          effectiveFrom: change.effectiveFrom,\n          entitlementRef: change.entitlementRef,\n          paymentTermRef: change.paymentTermRef,\n          semanticRevisionId: change.semanticRevisionId,\n          status: 'ACTIVE',\n        }\n      : {\n          effectiveFrom: change.effectiveFrom,\n          effectiveTo: change.effectiveTo,\n          entitlementRef: change.entitlementRef,\n          paymentTermRef: change.paymentTermRef,\n          semanticRevisionId: change.semanticRevisionId,\n          status: 'ACTIVE',\n        };",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L426-L449",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "END_ENTITLEMENT same applyRemoval",
+          "lines": [
+            426,
+            449
+          ],
+          "quote": "const endEntitlement = (\n  state: CustomerPaymentTermsState,\n  change: typeof EndCustomerPaymentTermEntitlementSchema.Type,\n): ChangeStepOutcome => {\n  const removal = applyRemoval(state, change.entitlementRef, change.effectiveAt);\n  return Predicate.isTagged(removal, 'REMOVAL_APPLIED')\n    ? {\n        _tag: 'CHANGE_APPLIED',\n        changed: removal.changed,\n        state: removal.state,\n      }\n    : removal;\n};\n\nconst applyChange = (\n  state: CustomerPaymentTermsState,\n  change: CustomerPaymentTermsChange,\n  definitions: ReadonlyMap<string, PaymentTermDefinitionSnapshot>,\n): ChangeStepOutcome =>\n  Match.value(change).pipe(\n    Match.tag('GRANT_ENTITLEMENT', (candidate) => grantEntitlement(state, candidate, definitions)),\n    Match.tag('SET_PREFERENCE', (candidate) => setPreference(state, candidate)),\n    Match.tag('CLEAR_PREFERENCE', (candidate) => clearPreference(state, candidate)),\n    Match.tag('END_ENTITLEMENT', (candidate) => endEntitlement(state, candidate)),",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/payment-term-persistence.ts#L1087-L1106",
+          "path": "app/verticals/commerce-customer-context/src/persistence/payment-term-persistence.ts",
+          "symbol": "makeRemoveCustomerPaymentTermServices",
+          "lines": [
+            1087,
+            1106
+          ],
+          "quote": "    const state = yield* readState(\n      persistence.invoker,\n      persistence.scope,\n      payload.profileRef,\n      payload.counterpartyRef.resourceId,\n    ).pipe(Effect.mapError(mapReadFailureToAction));\n    const outcome = removeCustomerPaymentTerm({\n      effectiveAt: payload.effectiveAt,\n      entitlementRef: payload.entitlementRef,\n      expectedRevision: payload.expectedRevision,\n      state,\n    });\n    if (outcome._tag !== 'REMOVED') {\n      const mapped = yield* mapChangeOutcome(outcome);\n      return yield* actionFailure(\n        'OUTCOME_INDETERMINATE',\n        `Removal resolved to an unexpected ${mapped._tag} outcome`,\n        false,\n      );\n    }",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909112241_payment-entitlement-routines/migration.sql#L429-L437",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909112241_payment-entitlement-routines/migration.sql",
+          "symbol": "finite period persisted lifecycle immutability",
+          "lines": [
+            429,
+            437
+          ],
+          "quote": "          OR (existing.lifecycle IN ('ENDED', 'CANCELLED') AND existing.lifecycle IS DISTINCT FROM (\n            CASE WHEN v_entitlement->>'status' = 'CANCELLED' THEN 'CANCELLED'\n              WHEN v_entitlement ? 'effectiveTo' THEN 'ENDED' ELSE 'ACTIVE' END\n          ))\n          OR (existing.effective_to IS NOT NULL AND existing.effective_to IS DISTINCT FROM\n            nullif(v_entitlement->>'effectiveTo', '')::timestamptz)\n        )\n    ) THEN\n      RAISE EXCEPTION 'immutable payment term entitlement identity changed' USING ERRCODE = '22023';",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "existing_test_source",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/customer-payment-terms.test.ts#L324-L349",
+          "path": "app/verticals/commerce-customer-context/tests/unit/customer-payment-terms.test.ts",
+          "symbol": "existing open-ended future cancellation test",
+          "lines": [
+            324,
+            349
+          ],
+          "quote": "it('cancels a never-effective future entitlement instead of recording effective history', () => {\n  const term = immediate('44444444-4444-4444-8444-444444444444');\n  const state: CustomerPaymentTermsState = {\n    ...emptyState(),\n    entitlements: [\n      {\n        effectiveFrom: '2027-01-01T00:00:00.000Z',\n        entitlementRef,\n        paymentTermRef: term.paymentTermRef,\n        semanticRevisionId: term.semanticRevisionId,\n        status: 'ACTIVE',\n      },\n    ],\n  };\n  const removed = removeCustomerPaymentTerm({\n    effectiveAt: '2026-06-01T00:00:00.000Z',\n    entitlementRef,\n    expectedRevision: 1,\n    state,\n  });\n  expectTag(removed, 'REMOVED');\n  if (!Predicate.isTagged(removed, 'REMOVED')) {\n    return;\n  }\n  expect(removed.removalKind).toBe('CANCELLED');\n  expect(removed.state.entitlements[0]?.status).toBe('CANCELLED');",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        }
+      ],
+      "expected_behavior": "Never-effective future period with valid from/to can be cancelled by its exact entitlement identity; cancellation does not become effective history. No prior removal means no conflicting removal schedule.",
+      "scenario": "Valid GRANT A: [2027-01-01,2027-02-01); owner-supported definition v2, scope and expectedRevision exact. Before January: REMOVE A effectiveAt=2026-10-13, no previous REMOVE.",
+      "actual_behavior": "ODVOZENO Z KÓDU: A.status ACTIVE, A.effectiveTo set. Branch L192 sees nonundefined, L193 unequal to effectiveAt, L202 returns REMOVAL_CONFLICT; L205 never reached. Alternative END_ENTITLEMENT calls same helper. Public remove service maps conflict to tagged Action rejection. SQL also treats original finite effectiveTo as immutable and persisted lifecycle ENDED; this is supporting boundary evidence, not separate finding.",
+      "impact": "Autorizovaný správce nemůže odstranit never-effective časově omezenou smluvní možnost. Při pozdější účinnosti zůstává její perioda usable, pokud jiný declared owner rule ji nezneplatní. Purchase acceptance impact je podmíněný resolution/policy use, nikoli prokázané order/E2E.",
+      "interstage_importance": "Customer terms jsou upstream podklad Pricing/approval/checkout/Order; risk future scheduled configuration je nynější local owner defect, ne absence PARK consumer.",
+      "severity": "MEDIUM",
+      "confidence": "HIGH",
+      "counterevidence": [
+        "#285 rule11 conflicting effective schedules musí být odmítnuty; validní scénář odlišuje původní GRANT effectiveTo od dřívějšího REMOVE.",
+        "V common simple open-ended case cancellation test L324-349 projde (staticky); nezahrnuje původní finite interval.",
+        "Catalog retirement a replacement mohou jinak omezit usability, ale nejsou validní direct cancellation operation a nevyvracejí #285."
+      ]
+    },
+    {
+      "type": "business correctness / owner contract mismatch",
+      "domains": [
+        "Commerce Customer Context",
+        "Customer Payment Terms"
+      ],
+      "issues": [
+        259,
+        283,
+        284,
+        285
+      ],
+      "flow": {
+        "provider": "GRANT_ENTITLEMENT a SET_PREFERENCE v CCC",
+        "consumer": "REMOVE/END_ENTITLEMENT → Current state / Payment Terms Resolution; provider Payment Term Catalog pouze reusable definition"
+      },
+      "history": {
+        "issues": "#283/#284/#285 closed 2026-09-13; status:now/specification label není proof correctness. Current bodies rozlišují exact entitlement period a samostatnou preference. GOLD comments starý assignment+preference model jsou provenance a nepřebíjejí přesnější current bodies.",
+        "known_repair": "#1179 merged ancestor audit SHA; e30ab2cc8 canonical schema adoption zasáhl payment-terms.ts, ale zde relevantní applyRemoval/clearPreferencesAt zůstaly. #1140 scope je Payment Term definition, ne removal přes customer period."
+      },
+      "verification_type": "ODVOZENO Z KÓDU — deterministické branch trace, žádný executable test",
+      "remediation": {
+        "existing": "Nenalezena relevantní již aplikovaná oprava; #1179 opravil owner semantics/adoption, ne zdejší removal order/period filter.",
+        "recommendations": null
+      },
+      "limitations": [
+        "Bez spouštění TS/DB/testů/PoC.",
+        "Static public Action trace ukazuje route, nikoli potvrzený production instance/client request.",
+        "Counterparty owner Action je konkrétně ověřen; Retail remove exposure není tvrzen."
+      ],
+      "audit_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "candidate_id": "PP-02",
+      "title": "Zrušení budoucího entitlementu zkrátí preference jiné periody stejného termu",
+      "summary": "Potvrzeno. applyRemoval vybere entitlement B exact ref, avšak clearPreferencesAt filtruje pouze paymentTermRef a effectiveAt. Preference A pokrytá jiným neoverlap entitlementem je clipnuta. SQL tuto stále covered kratší preference přijme.",
+      "conflicting_assertions": [
+        {
+          "source": "#285 rule1/5/7",
+          "assertion": "Exact entitlement period; only dependent current preference cleared; other entitlements unchanged"
+        },
+        {
+          "source": "clearPreferencesAt L137-152 + applyRemoval L209",
+          "assertion": "All sameTerm preferences after effectiveAt are removed/clipped regardless of removed entitlement period"
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/285",
+          "path": "sources/issues.json#/items/number=285/body",
+          "symbol": "CUSTOMER_PAYMENT_TERM_REMOVE",
+          "lines": [
+            11,
+            22
+          ],
+          "quote": "1. Removal targets one exact profile/Payment Term entitlement period.\n2. A current entitlement may end immediately or at a future effective instant.\n3. A future entitlement that has never become effective may be cancelled and must not later appear as historical effective entitlement.\n4. Until the effective removal instant, the entitlement remains current when otherwise valid.\n5. If the removed entitlement is the current Customer Payment Term Preference, that preference is cleared at the same effective instant.\n6. Removal never creates or selects a replacement entitlement or preference automatically.\n7. Other entitlements of the profile remain unchanged.\n8. Removal never changes another Retail Customer or Counterparty profile.\n9. After removal, Payment Terms Resolution may use a valid explicit purchase choice from remaining entitlements or the applicable Customer Commerce Policy fallback.\n10. Relevant Cart resolution or Purchase Proposal Revision becomes stale when the entitlement/preference change is material.\n11. A repeated equivalent removal is idempotent; conflicting effective schedules are explicit conflicts.\n12. Historical Orders, billing documents, receivables, and Payment transactions remain unchanged.",
+          "fetched_at": "2026-10-13T10:50:41.675752+00:00"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/283",
+          "path": "sources/issues.json#/items/number=283/body",
+          "symbol": "CUSTOMER_PAYMENT_TERM_ENTITLEMENT",
+          "lines": [
+            19,
+            24
+          ],
+          "quote": "\n1. Payment must recognize the Payment Term; Commerce does not define or mutate it.\n2. A profile may hold multiple current entitlements to different terms.\n3. The same profile/term periods must not overlap.\n4. Entitlement is profile-scoped and never transfers between Retail Customer and Counterparty contexts.\n5. Entitlement is commercial availability, not permission to act, buy, approve, or administer access.",
+          "fetched_at": "2026-10-13T10:50:41.675752+00:00"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L137-L152",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "clearPreferencesAt",
+          "lines": [
+            137,
+            152
+          ],
+          "quote": "const clearPreferencesAt = (\n  preferences: readonly CustomerPaymentTermPreference[],\n  effectiveAt: string,\n  onlyTerm?: PaymentTermReference,\n): readonly CustomerPaymentTermPreference[] =>\n  preferences.flatMap((preference) => {\n    if (onlyTerm !== undefined && !sameTerm(preference.paymentTermRef, onlyTerm)) {\n      return [preference];\n    }\n    if (preference.effectiveTo !== undefined && preference.effectiveTo <= effectiveAt) {\n      return [preference];\n    }\n    if (preference.effectiveFrom >= effectiveAt) {\n      return [];\n    }\n    return [{ ...preference, effectiveTo: effectiveAt }];",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L205-L222",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "applyRemoval",
+          "lines": [
+            205,
+            222
+          ],
+          "quote": "  const cancellation = effectiveAt <= entitlement.effectiveFrom;\n  const replacement: CustomerPaymentTermEntitlement = cancellation\n    ? { ...entitlement, cancelledAt: effectiveAt, status: 'CANCELLED' }\n    : { ...entitlement, effectiveTo: effectiveAt };\n  const preferences = clearPreferencesAt(state.preferences, effectiveAt, entitlement.paymentTermRef);\n  const nextEntitlements = [...state.entitlements];\n  nextEntitlements[index] = replacement;\n  return {\n    _tag: 'REMOVAL_APPLIED',\n    changed: true,\n    preferenceCleared:\n      preferences.length !== state.preferences.length ||\n      preferences.some(\n        (value, preferenceIndex) => value.effectiveTo !== state.preferences[preferenceIndex]?.effectiveTo,\n      ),\n    removalKind: cancellation ? 'CANCELLED' : 'ENDED',\n    state: { ...state, entitlements: nextEntitlements, preferences },\n  };",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L225-L235",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "preferenceCoveredByEntitlement",
+          "lines": [
+            225,
+            235
+          ],
+          "quote": "const preferenceCoveredByEntitlement = (\n  preference: CustomerPaymentTermPreference,\n  entitlements: readonly CustomerPaymentTermEntitlement[],\n): boolean =>\n  entitlements.some(\n    (entitlement) =>\n      entitlement.status === 'ACTIVE' &&\n      sameTerm(entitlement.paymentTermRef, preference.paymentTermRef) &&\n      entitlement.effectiveFrom <= preference.effectiveFrom &&\n      (entitlement.effectiveTo === undefined ||\n        (preference.effectiveTo !== undefined && preference.effectiveTo <= entitlement.effectiveTo)),",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-terms.ts#L313-L321",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-terms.ts",
+          "symbol": "same-term nonoverlap grants allowed",
+          "lines": [
+            313,
+            321
+          ],
+          "quote": "  if (\n    state.entitlements.some(\n      (entitlement) =>\n        entitlement.status === 'ACTIVE' &&\n        sameTerm(entitlement.paymentTermRef, change.paymentTermRef) &&\n        effectivePeriodsOverlap(entitlement, change),\n    )\n  ) {\n    return { _tag: 'ENTITLEMENT_OVERLAP', paymentTermRef: change.paymentTermRef };",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/payment-term-contracts.ts#L59-L74",
+          "path": "app/verticals/commerce-customer-context/shared/domain/payment-term-contracts.ts",
+          "symbol": "entitlement + term-only preference schemas",
+          "lines": [
+            59,
+            74
+          ],
+          "quote": "export const CustomerPaymentTermEntitlementSchema = Schema.Struct({\n  cancelledAt: Schema.optionalKey(PaymentTermsTimestampSchema),\n  effectiveFrom: PaymentTermsTimestampSchema,\n  effectiveTo: Schema.optionalKey(PaymentTermsTimestampSchema),\n  entitlementRef: CustomerPaymentTermEntitlementRefSchema,\n  paymentTermRef: PaymentTermReferenceSchema,\n  semanticRevisionId: PaymentTermDefinitionSnapshotSchema.fields.semanticRevisionId,\n  status: Schema.Literals(['ACTIVE', 'CANCELLED']),\n});\nexport type CustomerPaymentTermEntitlement = typeof CustomerPaymentTermEntitlementSchema.Type;\n\nexport const CustomerPaymentTermPreferenceSchema = Schema.Struct({\n  effectiveFrom: PaymentTermsTimestampSchema,\n  effectiveTo: Schema.optionalKey(PaymentTermsTimestampSchema),\n  paymentTermRef: PaymentTermReferenceSchema,\n});",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/payment-term-persistence.ts#L1093-L1122",
+          "path": "app/verticals/commerce-customer-context/src/persistence/payment-term-persistence.ts",
+          "symbol": "remove domain state persisted",
+          "lines": [
+            1093,
+            1122
+          ],
+          "quote": "    const outcome = removeCustomerPaymentTerm({\n      effectiveAt: payload.effectiveAt,\n      entitlementRef: payload.entitlementRef,\n      expectedRevision: payload.expectedRevision,\n      state,\n    });\n    if (outcome._tag !== 'REMOVED') {\n      const mapped = yield* mapChangeOutcome(outcome);\n      return yield* actionFailure(\n        'OUTCOME_INDETERMINATE',\n        `Removal resolved to an unexpected ${mapped._tag} outcome`,\n        false,\n      );\n    }\n    const persisted = yield* persistActionResult(persistence.invoker, {\n      actionInvocationId: context.actionInvocationId,\n      changed: outcome.changed,\n      counterpartyResourceId: payload.counterpartyRef.resourceId,\n      expectedRevision: payload.expectedRevision,\n      principalId: context.scope.principalId,\n      profileKind: 'COUNTERPARTY',\n      profileResourceId: payload.profileRef.resourceId,\n      reason: payload.reason,\n      state: outcome.state,\n    });\n    return {\n      changed: persisted.changed,\n      preferenceCleared: outcome.preferenceCleared,\n      removalKind: outcome.removalKind,\n      state: persisted.state,",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909112241_payment-entitlement-routines/migration.sql#L495-L560",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909112241_payment-entitlement-routines/migration.sql",
+          "symbol": "SQL persists shortened still-covered preference",
+          "lines": [
+            495,
+            560
+          ],
+          "quote": "  FOR v_preference IN SELECT value FROM jsonb_array_elements(v_desired->'preferences') LOOP\n    UPDATE commerce_customer_context.customer_payment_term_preferences AS existing\n    SET effective_to = nullif(v_preference->>'effectiveTo', '')::timestamptz,\n        lifecycle = CASE WHEN v_preference ? 'effectiveTo' THEN 'ENDED' ELSE 'ACTIVE' END,\n        revision = v_desired_revision, action_invocation_id = v_action_invocation_id,\n        actor_principal_id = v_principal_id, reason = v_reason, recorded_at = now()\n    WHERE existing.tenant_id = p_tenant_id\n      AND existing.legal_entity_id = p_legal_entity_id\n      AND existing.customer_profile_id = v_profile_id\n      AND existing.lifecycle IN ('ACTIVE', 'ENDED')\n      AND existing.payment_term_resource_id = v_preference->'paymentTermRef'->>'resourceId'\n      AND existing.effective_from = (v_preference->>'effectiveFrom')::timestamptz\n      AND (\n        existing.effective_to IS DISTINCT FROM nullif(v_preference->>'effectiveTo', '')::timestamptz\n        OR existing.lifecycle IS DISTINCT FROM (\n          CASE WHEN v_preference ? 'effectiveTo' THEN 'ENDED' ELSE 'ACTIVE' END\n        )\n      );\n    IF NOT FOUND AND NOT EXISTS (\n      SELECT 1\n      FROM commerce_customer_context.customer_payment_term_preferences AS existing\n      WHERE existing.tenant_id = p_tenant_id\n        AND existing.legal_entity_id = p_legal_entity_id\n        AND existing.customer_profile_id = v_profile_id\n        AND existing.lifecycle IN ('ACTIVE', 'ENDED')\n        AND existing.payment_term_resource_id = v_preference->'paymentTermRef'->>'resourceId'\n        AND existing.effective_from = (v_preference->>'effectiveFrom')::timestamptz\n    ) THEN\n      INSERT INTO commerce_customer_context.customer_payment_term_preferences (\n        tenant_id, legal_entity_id, customer_profile_id, payment_term_resource_id,\n        effective_from, effective_to, lifecycle, revision, action_invocation_id,\n        actor_principal_id, reason\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_profile_id,\n        v_preference->'paymentTermRef'->>'resourceId',\n        (v_preference->>'effectiveFrom')::timestamptz,\n        nullif(v_preference->>'effectiveTo', '')::timestamptz,\n        CASE WHEN v_preference ? 'effectiveTo' THEN 'ENDED' ELSE 'ACTIVE' END,\n        v_desired_revision, v_action_invocation_id, v_principal_id, v_reason\n      );\n    END IF;\n  END LOOP;\n\n  IF EXISTS (\n    SELECT 1\n    FROM commerce_customer_context.customer_payment_term_preferences AS preference\n    WHERE preference.tenant_id = p_tenant_id\n      AND preference.legal_entity_id = p_legal_entity_id\n      AND preference.customer_profile_id = v_profile_id\n      AND preference.lifecycle IN ('ACTIVE', 'ENDED')\n      AND NOT EXISTS (\n        SELECT 1\n        FROM commerce_customer_context.customer_payment_term_entitlements AS entitlement\n        WHERE entitlement.tenant_id = p_tenant_id\n          AND entitlement.legal_entity_id = p_legal_entity_id\n          AND entitlement.customer_profile_id = v_profile_id\n          AND entitlement.payment_term_resource_id = preference.payment_term_resource_id\n          AND entitlement.lifecycle IN ('ACTIVE', 'ENDED')\n          AND entitlement.effective_from <= preference.effective_from\n          AND (entitlement.effective_to IS NULL OR (\n            preference.effective_to IS NOT NULL\n            AND preference.effective_to <= entitlement.effective_to\n          ))\n      )\n  ) THEN\n    RAISE EXCEPTION 'payment term preference is not covered by an entitlement' USING ERRCODE = '23514';",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        }
+      ],
+      "expected_behavior": "Cancel B future period without editing independent preference A, which remains fully backed by A entitlement. Preference semantically points to A via coverage, not all sameTerm lifetime periods.",
+      "scenario": "A [2027-01-01,2027-06-01), preference same interval; B sameTerm [2027-07-01,∞). B has separate exact entitlementRef. Remove B effectiveAt=2027-03-01 (B never effective). A/B valid nonoverlap, exact scope/revision; supported v2 owner definition.",
+      "actual_behavior": "ODVOZENO Z KÓDU: B.effectiveTo absent, cancellation true. clearPreferencesAt receives B.paymentTermRef, matches A.preference.sameTerm; preference.to June > March and from Jan < March → returns copy effectiveTo March. B CANCELLED, A entitlement retained, but A preference clipped, preferenceCleared true. Persist SQL updates preference effective_to/lifecycle; shortened preference remains covered by A, therefore final coverage constraint L538-560 does not reject it. Conditional production forecast: later resolution after March loses intended preference and may fallback/no usable term.",
+      "impact": "Nesouvisející stále platná customer preference je bez explicitního preference-change odstraněna od removal instantu. Actual domain/persist mapping prokázán staticky; tvrzení o konkrétním checkout výsledku/finanční změně by vyžadovalo policy and runtime.",
+      "interstage_importance": "Current preference/resolution → commercial preparation/approval handoff, nezávislé valid period setting ovlivněno již existujícím removal ownerem.",
+      "severity": "MEDIUM",
+      "confidence": "HIGH",
+      "counterevidence": [
+        "#259 zkráceně říká „clears preference when it points to removed term“; current scoped leaf #285 výslovně targets exact entitlement period a conditional removed entitlement. Stejný term není stejná perioda.",
+        "Preference schema nemá entitlementRef, ale setPreference vyžaduje coverage jednou exact entitlement period; scenario coverage A jednoznačná.",
+        "SQL guards zabraňují dangling preference a cross-profile změně, ale clipped A je still covered; guard nereparuje tento selection overreach.",
+        "Simple one-entitlement preference removal je správný a stávající test jej ověřuje; nevyvrací distinct-period case."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Commerce Customer Payment Terms",
+      "contract": "#285 exact entitlement-period remove/cancel + dependent preference only",
+      "issue_branches": [
+        259,
+        283,
+        284,
+        285,
+        335,
+        1140
+      ],
+      "status": "Nezávisle staticky ověřeno",
+      "verification": "schema + pure domain + Action→persistence→SQL + existing tests + comments + known #1179 repair",
+      "provider": "CCC assignment/removal owner",
+      "consumer": "Current preference + resolution/state persistence",
+      "limits": "Bez test run, DB deployment/permissions nejsou reprodukovány."
+    }
+  ],
+  "source_records": [
+    {
+      "path": "sources/issues.json",
+      "issues": [
+        259,
+        283,
+        284,
+        285
+      ],
+      "fetched_at": "2026-10-13T10:50:41.675752+00:00"
+    },
+    {
+      "path": "pp-verification-evidence.json"
+    },
+    {
+      "paths": [
+        "sources/pp-verify-comments-283.json",
+        "sources/pp-verify-comments-284.json",
+        "sources/pp-verify-comments-285.json"
+      ]
+    },
+    {
+      "path": "sources/prs.json",
+      "pr": 1179,
+      "known_repair": "merged ancestor, canonical owner semantics; neopravil local applyRemoval scopes/order"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not_run",
+      "reason": "Pouze statická kontrola existujících testů, žádné nové testy/PoC.",
+      "test_source": "customer-payment-terms.test.ts L277-350 testuje simple open-ended removal a cancellation; nikoli finite future cancellation nebo dvě neoverlap stejnotermové periody."
+    }
+  ],
+  "unresolved": [],
+  "suspicions": [],
+  "resolved": []
+}

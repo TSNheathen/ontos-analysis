@@ -1,0 +1,788 @@
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { and, eq } from 'drizzle-orm';
+3: import { DateTime, Effect, Match, Option, Schema } from 'effect';
+4: 
+5: import type { CatalogSelection } from '../../shared/domain/catalog-selection-evidence.ts';
+6: import { CatalogSelectionSchema } from '../../shared/domain/catalog-selection-evidence.ts';
+7: import {
+8:   packageContentRevisions,
+9:   packageDefinitions,
+10:   packageOptionRoleRevisions,
+11:   packageUnitDivisibility,
+12:   productUnitRuleRevisions,
+13:   productUnits,
+14:   productConfigurationDefinitions,
+15:   productVariants,
+16:   products,
+17:   setCompositions,
+18:   setCompositionRevisions,
+19:   variantUnitDivisibility,
+20: } from '../database/schema.ts';
+21: import { CatalogPersistenceUnavailable } from './errors.ts';
+22: import { resolveEffectiveRevision } from './package-persistence.ts';
+23: import { productConfigurationPersistenceForScope } from './product-configuration-persistence.ts';
+24: import { evaluateCurrentProductConfiguration } from './product-configuration-current-evaluator.ts';
+25: import type {
+26:   CurrentConfigurationAssessment,
+27:   TrustedConfigurationTarget,
+28: } from './product-configuration-current-evaluator.ts';
+29: 
+30: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+31: type Content = typeof packageContentRevisions.$inferSelect;
+32: type Definition = typeof packageDefinitions.$inferSelect;
+33: type Role = typeof packageOptionRoleRevisions.$inferSelect;
+34: interface Failure {
+35:   readonly reason: string;
+36:   readonly status: 'INVALID' | 'INDETERMINATE';
+37: }
+38: 
+39: interface PackageContentStep {
+40:   readonly amount: string;
+41:   readonly configurationKey: string | null;
+42:   readonly lowerCount: string | null;
+43:   readonly packageDefinitionId: string;
+44:   readonly revision: number;
+45:   readonly unitId: string;
+46: }
+47: 
+48: /** Product facts only. This never represents purchase-line quantity or an acceptance guarantee. */
+49: type CatalogSelectionPackageUnitBasis =
+50:   | {
+51:       readonly configuration?: CurrentConfigurationAssessment;
+52:       readonly contentPath: readonly PackageContentStep[];
+53:       readonly optionRevision?: number;
+54:       readonly productRevision: number;
+55:       readonly setCompositionRevision?: number;
+56:       readonly status: 'CURRENT';
+57:       readonly unit: {
+58:         readonly divisible: boolean;
+59:         readonly id: string;
+60:         readonly rounding: 'UP' | 'DOWN' | 'HALF_UP';
+61:         readonly ruleRevision: number;
+62:         readonly step: string;
+63:         readonly targetDivisibilityRevision: number;
+64:       };
+65:       readonly variantRevision: number;
+66:     }
+67:   | Failure;
+68: 
+69: interface PackageWalkState {
+70:   readonly failure?: Failure;
+71:   readonly firstContent?: Content;
+72:   readonly next: { readonly id: string; readonly revision: number } | null;
+73:   readonly optionRevision?: number | undefined;
+74:   readonly path: readonly PackageContentStep[];
+75:   readonly previousContent?: Content;
+76:   readonly visited: ReadonlySet<string>;
+77: }
+78: 
+79: const positiveDecimal = (value: string): { readonly coefficient: bigint; readonly scale: number } | null => {
+80:   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(value)) {
+81:     return null;
+82:   }
+83:   const [whole = '', fraction = ''] = value.split('.');
+84:   const coefficient = BigInt(`${whole}${fraction}`);
+85:   return coefficient > 0n ? { coefficient, scale: fraction.length } : null;
+86: };
+87: 
+88: const agreesWithLower = (upper: Content, lower: Content): boolean => {
+89:   const amount = positiveDecimal(upper.amount);
+90:   const lowerAmount = positiveDecimal(lower.amount);
+91:   const count = upper.lowerCount === null ? null : positiveDecimal(upper.lowerCount);
+92:   return (
+93:     amount !== null &&
+94:     lowerAmount !== null &&
+95:     count !== null &&
+96:     count.scale === 0 &&
+97:     upper.unitResourceId === lower.unitResourceId &&
+98:     upper.unitResourceType === lower.unitResourceType &&
+99:     upper.configurationKey === lower.configurationKey &&
+100:     upper.setCompositionResourceId === lower.setCompositionResourceId &&
+101:     upper.setCompositionRevision === lower.setCompositionRevision &&
+102:     amount.coefficient * 10n ** BigInt(lowerAmount.scale) ===
+103:       count.coefficient * lowerAmount.coefficient * 10n ** BigInt(amount.scale)
+104:   );
+105: };
+106: 
+107: const fail = (status: Failure['status'], reason: string): Failure => ({ reason, status });
+108: const missingContentReason = 'Exact Package Content owner proof is missing';
+109: const revisionValid = (revision: number): boolean => Number.isSafeInteger(revision) && revision > 0;
+110: const completeContentHistory = (definition: Definition, revisions: readonly Content[], id: string): boolean => {
+111:   if (!revisionValid(definition.currentRevision) || revisions.length === 0) {
+112:     return false;
+113:   }
+114:   const latest = revisions.length;
+115:   if (latest !== definition.currentRevision && latest !== definition.currentRevision + 1) {
+116:     return false;
+117:   }
+118:   // The definition pointer can lag exactly one immutable scheduled successor.
+119:   // Effectivity is checked separately, so conflicting times remain INVALID.
+120:   return revisions.every((revision) => revision.packageDefinitionId === id);
+121: };
+122: const contentAtRevision = (revisions: readonly Content[], revision: number): Content | undefined =>
+123:   revisions.find((row) => row.revision === revision);
+124: const effectiveContentRevision = (revisions: readonly Content[], at: Date): number | null =>
+125:   Match.value(resolveEffectiveRevision(revisions, at)).pipe(
+126:     Match.tag('invalid', () => null),
+127:     Match.tag('resolved', ({ revision }) => revision),
+128:     Match.exhaustive,
+129:   );
+130: const RoundingSchema = Schema.Literals(['UP', 'DOWN', 'HALF_UP']);
+131: const activeAt = (at: Date, now: Date): boolean =>
+132:   Option.isSome(DateTime.make(at)) &&
+133:   DateTime.toEpochMillis(DateTime.makeUnsafe(at)) <= DateTime.toEpochMillis(DateTime.makeUnsafe(now));
+134: const unavailable = (cause: unknown): CatalogPersistenceUnavailable => {
+135:   const error = new CatalogPersistenceUnavailable({
+136:     code: 'catalog_persistence_unavailable',
+137:     reason: 'Catalog package and Unit basis is unavailable',
+138:   });
+139:   Object.defineProperty(error, 'cause', { configurable: true, value: cause });
+140:   return error;
+141: };
+142: 
+143: const assessContent = (
+144:   definition: Definition | undefined,
+145:   content: Content | undefined,
+146:   productId: string,
+147:   variantId: string,
+148:   now: Date,
+149: ): Failure | undefined => {
+150:   if (definition === undefined || content === undefined) {
+151:     return fail('INDETERMINATE', missingContentReason);
+152:   }
+153:   if (
+154:     definition.productId !== productId ||
+155:     definition.variantId !== variantId ||
+156:     content.productId !== productId ||
+157:     content.variantId !== variantId
+158:   ) {
+159:     return fail('INVALID', 'Package Content targets another Product or Variant');
+160:   }
+161:   if (
+162:     content.lifecycleState !== 'ACTIVE' ||
+163:     content.unitResourceType !== 'commerce.catalog.product-unit' ||
+164:     !activeAt(content.effectiveAt, now)
+165:   ) {
+166:     return fail('INVALID', 'Package Content is not currently usable');
+167:   }
+168:   if (
+169:     (content.lowerPackageDefinitionId === null) !== (content.lowerRevision === null) ||
+170:     (content.lowerRevision === null) !== (content.lowerCount === null)
+171:   ) {
+172:     return fail('INDETERMINATE', 'Lower Package Content edge is incomplete');
+173:   }
+174:   if (positiveDecimal(content.amount) === null) {
+175:     return fail('INVALID', 'Package Content amount must be positive and exact');
+176:   }
+177:   if ((content.setCompositionResourceId === null) !== (content.setCompositionRevision === null)) {
+178:     return fail('INDETERMINATE', 'Package Set Composition reference is incomplete');
+179:   }
+180:   if (content.lowerRevision !== null && !revisionValid(content.lowerRevision)) {
+181:     return fail('INDETERMINATE', 'Lower Package Content revision is unusable');
+182:   }
+183:   return undefined;
+184: };
+185: 
+186: const assessRole = (
+187:   definition: Definition,
+188:   role: Role | undefined,
+189:   contentRevision: number,
+190:   effectiveRevision: number,
+191:   productId: string,
+192:   variantId: string,
+193:   now: Date,
+194: ): Failure | undefined => {
+195:   if (
+196:     definition.lifecycleState !== 'ACTIVE' ||
+197:     definition.optionState !== 'ACTIVE' ||
+198:     effectiveRevision !== contentRevision ||
+199:     !revisionValid(definition.currentOptionRevision)
+200:   ) {
+201:     return fail('INVALID', 'Selected Package Option is not Current');
+202:   }
+203:   if (role === undefined) {
+204:     return fail('INDETERMINATE', 'Current Package Option role proof is missing');
+205:   }
+206:   if (
+207:     role.state !== 'ACTIVE' ||
+208:     role.contentRevision !== contentRevision ||
+209:     role.productId !== productId ||
+210:     role.variantId !== variantId ||
+211:     !role.independentlyRequested ||
+212:     role.looseUnitsSubstitutable ||
+213:     !activeAt(role.effectiveAt, now)
+214:   ) {
+215:     return fail('INVALID', 'Package Option role does not attest the selected content');
+216:   }
+217:   return undefined;
+218: };
+219: 
+220: const readPackage = (
+221:   transaction: ScopedTransaction,
+222:   tenantId: string,
+223:   first: { readonly id: string; readonly revision: number },
+224:   productId: string,
+225:   variantId: string,
+226:   now: Date,
+227: ) =>
+228:   Effect.suspend(() => {
+229:     let state: PackageWalkState = { next: first, path: [], visited: new Set<string>() };
+230:     return Effect.whileLoop({
+231:       body: () =>
+232:         Effect.gen(function* walkPackage() {
+233:           const { next } = state;
+234:           if (next === null) {
+235:             return state;
+236:           }
+237:           if (state.visited.has(next.id) || state.visited.size >= 32) {
+238:             return {
+239:               ...state,
+240:               failure: fail('INDETERMINATE', 'Package content path cycles or exceeds the supported bound'),
+241:             };
+242:           }
+243:           const [definition] = yield* transaction
+244:             .select()
+245:             .from(packageDefinitions)
+246:             .where(and(eq(packageDefinitions.tenantId, tenantId), eq(packageDefinitions.packageDefinitionId, next.id)))
+247:             .limit(1);
+248:           if (definition === undefined) {
+249:             return { ...state, failure: fail('INDETERMINATE', missingContentReason) };
+250:           }
+251:           const revisions: Content[] = yield* transaction
+252:             .select()
+253:             .from(packageContentRevisions)
+254:             .where(
+255:               and(
+256:                 eq(packageContentRevisions.tenantId, tenantId),
+257:                 eq(packageContentRevisions.packageDefinitionId, definition.packageDefinitionId),
+258:               ),
+259:             );
+260:           const content = contentAtRevision(revisions, next.revision);
+261:           if (!completeContentHistory(definition, revisions, next.id)) {
+262:             return { ...state, failure: fail('INDETERMINATE', missingContentReason) };
+263:           }
+264:           const contentFailure = assessContent(definition, content, productId, variantId, now);
+265:           if (contentFailure !== undefined || definition === undefined || content === undefined) {
+266:             return {
+267:               ...state,
+268:               failure: contentFailure ?? fail('INDETERMINATE', missingContentReason),
+269:             };
+270:           }
+271:           if (state.previousContent !== undefined && !agreesWithLower(state.previousContent, content)) {
+272:             return { ...state, failure: fail('INVALID', 'Higher Package Content disagrees with its lower revision') };
+273:           }
+274:           let { optionRevision } = state;
+275:           if (state.path.length === 0) {
+276:             const effectiveRevision = effectiveContentRevision(revisions, now);
+277:             if (effectiveRevision === null) {
+278:               return { ...state, failure: fail('INVALID', 'Package Content has no unambiguous effective revision') };
+279:             }
+280:             const [role] = yield* transaction
+281:               .select()
+282:               .from(packageOptionRoleRevisions)
+283:               .where(
+284:                 and(
+285:                   eq(packageOptionRoleRevisions.tenantId, tenantId),
+286:                   eq(packageOptionRoleRevisions.packageDefinitionId, next.id),
+287:                   eq(packageOptionRoleRevisions.revision, definition.currentOptionRevision),
+288:                 ),
+289:               )
+290:               .limit(1);
+291:             const roleFailure = assessRole(
+292:               definition,
+293:               role,
+294:               next.revision,
+295:               effectiveRevision,
+296:               productId,
+297:               variantId,
+298:               now,
+299:             );
+300:             if (roleFailure !== undefined || role === undefined) {
+301:               return {
+302:                 ...state,
+303:                 failure: roleFailure ?? fail('INDETERMINATE', 'Current Package Option role proof is missing'),
+304:               };
+305:             }
+306:             optionRevision = role.revision;
+307:           }
+308:           const step: PackageContentStep = {
+309:             amount: content.amount,
+310:             configurationKey: content.configurationKey,
+311:             lowerCount: content.lowerCount,
+312:             packageDefinitionId: next.id,
+313:             revision: next.revision,
+314:             unitId: content.unitResourceId,
+315:           };
+316:           const lower =
+317:             content.lowerPackageDefinitionId === null || content.lowerRevision === null
+318:               ? null
+319:               : { id: content.lowerPackageDefinitionId, revision: content.lowerRevision };
+320:           return {
+321:             firstContent: state.firstContent ?? content,
+322:             next: lower,
+323:             optionRevision,
+324:             path: [...state.path, step],
+325:             previousContent: content,
+326:             visited: new Set([...state.visited, next.id]),
+327:           };
+328:         }),
+329:       step: (nextState) => {
+330:         state = nextState;
+331:       },
+332:       while: () => state.next !== null && state.failure === undefined,
+333:     }).pipe(Effect.map(() => state));
+334:   });
+335: 
+336: const readSet = Effect.fn('CatalogSelectionPackageUnitBasis.readSet')(function* readSet(
+337:   transaction: ScopedTransaction,
+338:   tenantId: string,
+339:   selected: CatalogSelection['setComposition'],
+340:   productId: string,
+341:   variantId: string,
+342:   now: Date,
+343: ) {
+344:   if (selected === undefined) {
+345:     return { status: 'NONE' as const };
+346:   }
+347:   const id = selected.resourceRef.resourceId;
+348:   const [composition] = yield* transaction
+349:     .select()
+350:     .from(setCompositions)
+351:     .where(and(eq(setCompositions.tenantId, tenantId), eq(setCompositions.compositionId, id)))
+352:     .limit(1);
+353:   if (composition === undefined) {
+354:     return fail('INDETERMINATE', 'Set Composition owner proof is missing');
+355:   }
+356:   const [revision] = yield* transaction
+357:     .select()
+358:     .from(setCompositionRevisions)
+359:     .where(
+360:       and(
+361:         eq(setCompositionRevisions.tenantId, tenantId),
+362:         eq(setCompositionRevisions.compositionId, composition.compositionId),
+363:         eq(setCompositionRevisions.revision, selected.revision),
+364:       ),
+365:     )
+366:     .limit(1);
+367:   if (composition === undefined || revision === undefined) {
+368:     return fail('INDETERMINATE', 'Set Composition owner proof is missing');
+369:   }
+370:   if (
+371:     composition.productId !== productId ||
+372:     composition.variantId !== variantId ||
+373:     revision.productId !== productId ||
+374:     revision.variantId !== variantId ||
+375:     composition.currentRevision !== selected.revision ||
+376:     revision.lifecycleState !== 'ACTIVE' ||
+377:     !activeAt(revision.effectiveFrom, now) ||
+378:     (revision.effectiveTo !== null && activeAt(revision.effectiveTo, now))
+379:   ) {
+380:     return fail('INVALID', 'Set Composition is not Current for this Variant');
+381:   }
+382:   return { revision: revision.revision, status: 'CURRENT' as const };
+383: });
+384: 
+385: const readUnit = Effect.fn('CatalogSelectionPackageUnitBasis.readUnit')(function* readUnit(
+386:   transaction: ScopedTransaction,
+387:   tenantId: string,
+388:   targetId: string,
+389:   isPackage: boolean,
+390: ) {
+391:   const [target] = isPackage
+392:     ? yield* transaction
+393:         .select()
+394:         .from(packageUnitDivisibility)
+395:         .where(
+396:           and(
+397:             eq(packageUnitDivisibility.tenantId, tenantId),
+398:             eq(packageUnitDivisibility.packageDefinitionId, targetId),
+399:           ),
+400:         )
+401:         .limit(1)
+402:     : yield* transaction
+403:         .select()
+404:         .from(variantUnitDivisibility)
+405:         .where(and(eq(variantUnitDivisibility.tenantId, tenantId), eq(variantUnitDivisibility.variantId, targetId)))
+406:         .limit(1);
+407:   if (target === undefined || !revisionValid(target.currentRevision)) {
+408:     return fail('INDETERMINATE', 'Target Unit or divisibility proof is missing');
+409:   }
+410:   const [unit] = yield* transaction
+411:     .select()
+412:     .from(productUnits)
+413:     .where(and(eq(productUnits.tenantId, tenantId), eq(productUnits.unitId, target.unitId)))
+414:     .limit(1);
+415:   if (unit === undefined || !revisionValid(unit.currentRuleRevision)) {
+416:     return fail('INDETERMINATE', 'Current Unit proof is missing');
+417:   }
+418:   if (unit.lifecycleState !== 'ACTIVE') {
+419:     return fail('INVALID', 'Product Unit is retired');
+420:   }
+421:   const [rule] = yield* transaction
+422:     .select()
+423:     .from(productUnitRuleRevisions)
+424:     .where(
+425:       and(
+426:         eq(productUnitRuleRevisions.tenantId, tenantId),
+427:         eq(productUnitRuleRevisions.unitId, unit.unitId),
+428:         eq(productUnitRuleRevisions.revision, unit.currentRuleRevision),
+429:       ),
+430:     )
+431:     .limit(1);
+432:   if (rule === undefined || rule.lifecycleState !== 'ACTIVE') {
+433:     return fail('INDETERMINATE', 'Current Unit rule is missing or unusable');
+434:   }
+435:   if (!Schema.is(RoundingSchema)(rule.rounding)) {
+436:     return fail('INDETERMINATE', 'Current Unit rounding is unusable');
+437:   }
+438:   return {
+439:     status: 'CURRENT' as const,
+440:     unit: {
+441:       divisible: target.divisible,
+442:       id: unit.unitId,
+443:       rounding: rule.rounding,
+444:       ruleRevision: rule.revision,
+445:       step: rule.step,
+446:       targetDivisibilityRevision: target.currentRevision,
+447:     },
+448:   };
+449: });
+450: 
+451: const readParents = Effect.fn('CatalogSelectionPackageUnitBasis.readParents')(function* readParents(
+452:   transaction: ScopedTransaction,
+453:   tenantId: string,
+454:   selection: CatalogSelection,
+455: ) {
+456:   const [product] = yield* transaction
+457:     .select()
+458:     .from(products)
+459:     .where(and(eq(products.tenantId, tenantId), eq(products.productId, selection.productRef.resourceId)))
+460:     .limit(1);
+461:   if (product === undefined) {
+462:     return fail('INDETERMINATE', 'Product owner proof is missing');
+463:   }
+464:   const [variant] = yield* transaction
+465:     .select()
+466:     .from(productVariants)
+467:     .where(
+468:       and(
+469:         eq(productVariants.tenantId, tenantId),
+470:         eq(productVariants.productId, product.productId),
+471:         eq(productVariants.variantId, selection.variantRef.resourceId),
+472:       ),
+473:     )
+474:     .limit(1);
+475:   if (variant === undefined) {
+476:     return fail('INDETERMINATE', 'Variant owner proof is missing');
+477:   }
+478:   if (
+479:     variant.productId !== product.productId ||
+480:     product.lifecycleState !== 'ACTIVE' ||
+481:     variant.lifecycleState !== 'ACTIVE'
+482:   ) {
+483:     return fail('INVALID', 'Product and Variant must be active and owned together');
+484:   }
+485:   if (!revisionValid(product.currentRevision) || !revisionValid(variant.currentRevision)) {
+486:     return fail('INDETERMINATE', 'Product or Variant revision is unusable');
+487:   }
+488:   return { product, status: 'CURRENT' as const, variant };
+489: });
+490: 
+491: const assessBinding = (
+492:   selection: CatalogSelection,
+493:   packageBasis: PackageWalkState | undefined,
+494: ): Failure | undefined => {
+495:   if (packageBasis?.path.some((step) => step.configurationKey !== null) ?? false) {
+496:     return fail('INDETERMINATE', 'Configuration binding requires owner-issued complete-value proof');
+497:   }
+498:   const content = packageBasis?.firstContent;
+499:   if (content === undefined) {
+500:     return undefined;
+501:   }
+502:   const selectedSet = selection.setComposition;
+503:   if (selectedSet === undefined && content.setCompositionResourceId !== null) {
+504:     return fail('INVALID', 'Package Content binds an unselected Set Composition');
+505:   }
+506:   if (
+507:     selectedSet !== undefined &&
+508:     (content.setCompositionResourceId !== selectedSet.resourceRef.resourceId ||
+509:       content.setCompositionRevision !== selectedSet.revision)
+510:   ) {
+511:     return fail('INVALID', 'Package Content and Set Composition differ');
+512:   }
+513:   return undefined;
+514: };
+515: 
+516: const assessOmittedConfiguration = Effect.fn('CatalogSelectionPackageUnitBasis.assessOmittedConfiguration')(
+517:   function* assessOmittedConfiguration(
+518:     transaction: ScopedTransaction,
+519:     scope: OperationalScope,
+520:     productId: string,
+521:     variantId: string,
+522:     packageDefinitionId: string | undefined,
+523:     now: Date,
+524:     selectedDefinitionId?: string,
+525:   ) {
+526:     const definitions = yield* transaction
+527:       .select({ definitionId: productConfigurationDefinitions.definitionId })
+528:       .from(productConfigurationDefinitions)
+529:       .where(
+530:         and(
+531:           eq(productConfigurationDefinitions.tenantId, scope.tenantId),
+532:           eq(productConfigurationDefinitions.productId, productId),
+533:         ),
+534:       );
+535:     if (selectedDefinitionId !== undefined && !definitions.some((item) => item.definitionId === selectedDefinitionId)) {
+536:       return fail('INDETERMINATE', 'Selected Configuration definition is absent from owner applicability');
+537:     }
+538:     const results = yield* Effect.forEach(
+539:       definitions.filter((definition) => definition.definitionId !== selectedDefinitionId),
+540:       (definition) => {
+541:         const target: TrustedConfigurationTarget = { definitionId: definition.definitionId, productId, variantId };
+542:         if (packageDefinitionId !== undefined) {
+543:           Object.assign(target, { packageDefinitionId });
+544:         }
+545:         return evaluateCurrentProductConfiguration(productConfigurationPersistenceForScope(transaction, scope), {
+546:           at: now,
+547:           target,
+548:           values: [],
+549:         }).pipe(Effect.orElseSucceed(() => null));
+550:       },
+551:       { concurrency: 1 },
+552:     );
+553:     if (results.some((assessment) => assessment === null || assessment.status === 'INDETERMINATE')) {
+554:       return fail('INDETERMINATE', 'Configuration applicability proof is unavailable');
+555:     }
+556:     const invalid = results.find((assessment) => assessment?.status === 'INVALID');
+557:     return invalid?.status === 'INVALID' ? fail('INVALID', `Configuration Current proof: ${invalid.code}`) : undefined;
+558:   },
+559: );
+560: 
+561: const assessSelectedConfiguration = Effect.fn('CatalogSelectionPackageUnitBasis.assessSelectedConfiguration')(
+562:   function* assessSelectedConfiguration(
+563:     transaction: ScopedTransaction,
+564:     scope: OperationalScope,
+565:     configuration: NonNullable<CatalogSelection['configuration']>,
+566:     productId: string,
+567:     variantId: string,
+568:     packageDefinitionId: string | undefined,
+569:     now: Date,
+570:   ) {
+571:     const target: TrustedConfigurationTarget = {
+572:       definitionId: configuration.definition.resourceRef.resourceId,
+573:       productId,
+574:       variantId,
+575:     };
+576:     if (packageDefinitionId !== undefined) {
+577:       Object.assign(target, { packageDefinitionId });
+578:     }
+579:     const assessment = yield* evaluateCurrentProductConfiguration(
+580:       productConfigurationPersistenceForScope(transaction, scope),
+581:       {
+582:         at: now,
+583:         target,
+584:         values: configuration.choices.map((choice) =>
+585:           choice.unit === undefined
+586:             ? { choiceKey: choice.choiceKey, kind: 'SINGLE_CHOICE' as const, optionKey: choice.value }
+587:             : {
+588:                 amount: choice.value,
+589:                 choiceKey: choice.choiceKey,
+590:                 kind: 'MEASURED_VALUE' as const,
+591:                 unitId: choice.unit.resourceRef.resourceId,
+592:               },
+593:         ),
+594:       },
+595:     ).pipe(Effect.orElseSucceed(() => null));
+596:     if (assessment === null) {
+597:       return fail('INDETERMINATE', 'Configuration owner Current proof is unavailable');
+598:     }
+599:     if (assessment.status !== 'VALID') {
+600:       return fail(assessment.status, `Configuration Current proof: ${assessment.code}`);
+601:     }
+602:     if (
+603:       assessment.definitionRevision !== configuration.definition.revision ||
+604:       assessment.target.productId !== productId ||
+605:       assessment.target.variantId !== variantId ||
+606:       assessment.target.packageDefinitionId !== packageDefinitionId ||
+607:       DateTime.toEpochMillis(DateTime.makeUnsafe(assessment.assessedAt)) !==
+608:         DateTime.toEpochMillis(DateTime.makeUnsafe(now)) ||
+609:       assessment.choiceRevisions.length !== configuration.choices.length ||
+610:       configuration.choices.some((choice) => {
+611:         const proven = assessment.choiceRevisions.find((item) => item.choiceKey === choice.choiceKey);
+612:         return (
+613:           proven === undefined ||
+614:           (choice.unit === undefined
+615:             ? proven.kind !== 'SINGLE_CHOICE'
+616:             : proven.kind !== 'MEASURED_VALUE' ||
+617:               proven.unitId !== choice.unit.resourceRef.resourceId ||
+618:               proven.unitRevision !== choice.unit.revision)
+619:         );
+620:       }) ||
+621:       assessment.choiceRevisions.some(
+622:         (choice) =>
+623:           choice.kind === 'MEASURED_VALUE' &&
+624:           !assessment.unitRevisions.some(
+625:             (unit) =>
+626:               unit.ref.moduleId === 'commerce.catalog' &&
+627:               unit.ref.resourceType === 'commerce.catalog.unit' &&
+628:               unit.ref.tenantId === scope.tenantId &&
+629:               unit.ref.resourceId === choice.unitId &&
+630:               unit.revision === choice.unitRevision,
+631:           ),
+632:       )
+633:     ) {
+634:       return fail('INDETERMINATE', 'Configuration proof does not match exact target, choices, or Unit revisions');
+635:     }
+636:     return { assessment, status: 'PROVEN' as const };
+637:   },
+638: );
+639: 
+640: const selectionInputFailure = (selection: CatalogSelection, tenantId: string, now: Date): Failure | undefined => {
+641:   if (
+642:     !Schema.is(CatalogSelectionSchema)(selection) ||
+643:     selection.productRef.tenantId !== tenantId ||
+644:     selection.configuration?.choices.some(
+645:       (choice) =>
+646:         choice.unit !== undefined &&
+647:         (choice.unit.resourceRef.moduleId !== 'commerce.catalog' ||
+648:           choice.unit.resourceRef.resourceType !== 'commerce.catalog.unit' ||
+649:           choice.unit.resourceRef.tenantId !== tenantId),
+650:     ) === true
+651:   ) {
+652:     return fail('INVALID', 'Selection is malformed or outside the trusted Tenant');
+653:   }
+654:   return Option.isNone(DateTime.make(now))
+655:     ? fail('INDETERMINATE', 'Trusted assessment time is unavailable')
+656:     : undefined;
+657: };
+658: 
+659: const assessSelectionConfiguration = Effect.fn('CatalogSelectionPackageUnitBasis.assessSelectionConfiguration')(
+660:   function* assessSelectionConfiguration(
+661:     transaction: ScopedTransaction,
+662:     scope: OperationalScope,
+663:     selection: CatalogSelection,
+664:     productId: string,
+665:     variantId: string,
+666:     now: Date,
+667:   ) {
+668:     const packageDefinitionId = selection.packageOption?.optionRef.resourceId;
+669:     if (selection.configuration === undefined) {
+670:       const failure = yield* assessOmittedConfiguration(
+671:         transaction,
+672:         scope,
+673:         productId,
+674:         variantId,
+675:         packageDefinitionId,
+676:         now,
+677:       );
+678:       return failure ?? { status: 'PROVEN' as const };
+679:     }
+680:     const selected = yield* assessSelectedConfiguration(
+681:       transaction,
+682:       scope,
+683:       selection.configuration,
+684:       productId,
+685:       variantId,
+686:       packageDefinitionId,
+687:       now,
+688:     );
+689:     if (selected.status !== 'PROVEN') {
+690:       return selected;
+691:     }
+692:     const remainingFailure = yield* assessOmittedConfiguration(
+693:       transaction,
+694:       scope,
+695:       productId,
+696:       variantId,
+697:       packageDefinitionId,
+698:       now,
+699:       selection.configuration.definition.resourceRef.resourceId,
+700:     );
+701:     return remainingFailure ?? selected;
+702:   },
+703: );
+704: 
+705: /** Read inside Core's scoped transaction; lower content edges remain pinned to exact revisions. */
+706: export const catalogSelectionPackageUnitBasisForScope = (transaction: ScopedTransaction, scope: OperationalScope) => ({
+707:   read: Effect.fn('CatalogSelectionPackageUnitBasis.read')(function* read(selection: CatalogSelection, now: Date) {
+708:     const { tenantId } = scope;
+709:     const inputFailure = selectionInputFailure(selection, tenantId, now);
+710:     if (inputFailure !== undefined) {
+711:       return inputFailure;
+712:     }
+713:     const parents = yield* readParents(transaction, tenantId, selection);
+714:     if (parents.status !== 'CURRENT') {
+715:       return parents;
+716:     }
+717:     const { product, variant } = parents;
+718:     const option = selection.packageOption;
+719:     const packageBasis =
+720:       option === undefined
+721:         ? undefined
+722:         : yield* readPackage(
+723:             transaction,
+724:             tenantId,
+725:             { id: option.optionRef.resourceId, revision: option.contentRevision.revision },
+726:             product.productId,
+727:             variant.variantId,
+728:             now,
+729:           );
+730:     if (packageBasis?.failure !== undefined) {
+731:       return packageBasis.failure;
+732:     }
+733:     const setBasis = yield* readSet(
+734:       transaction,
+735:       tenantId,
+736:       selection.setComposition,
+737:       product.productId,
+738:       variant.variantId,
+739:       now,
+740:     );
+741:     if (setBasis.status === 'INVALID' || setBasis.status === 'INDETERMINATE') {
+742:       return setBasis;
+743:     }
+744:     const bindingFailure = assessBinding(selection, packageBasis);
+745:     if (bindingFailure !== undefined) {
+746:       return bindingFailure;
+747:     }
+748:     const configuration = yield* assessSelectionConfiguration(
+749:       transaction,
+750:       scope,
+751:       selection,
+752:       product.productId,
+753:       variant.variantId,
+754:       now,
+755:     );
+756:     if (configuration.status !== 'PROVEN') {
+757:       return configuration;
+758:     }
+759:     const unitBasis = yield* readUnit(
+760:       transaction,
+761:       tenantId,
+762:       option?.optionRef.resourceId ?? variant.variantId,
+763:       option !== undefined,
+764:     );
+765:     if (unitBasis.status !== 'CURRENT') {
+766:       return unitBasis;
+767:     }
+768:     const basis: CatalogSelectionPackageUnitBasis = {
+769:       contentPath: packageBasis?.path ?? [],
+770:       productRevision: product.currentRevision,
+771:       status: 'CURRENT',
+772:       unit: unitBasis.unit,
+773:       variantRevision: variant.currentRevision,
+774:     };
+775:     if ('assessment' in configuration) {
+776:       Object.assign(basis, { configuration: configuration.assessment });
+777:     }
+778:     if (basis.status === 'CURRENT') {
+779:       if (packageBasis?.optionRevision !== undefined) {
+780:         Object.assign(basis, { optionRevision: packageBasis.optionRevision });
+781:       }
+782:       if (setBasis.status === 'CURRENT') {
+783:         Object.assign(basis, { setCompositionRevision: setBasis.revision });
+784:       }
+785:     }
+786:     return basis;
+787:   }, Effect.mapError(unavailable)),
+788: });

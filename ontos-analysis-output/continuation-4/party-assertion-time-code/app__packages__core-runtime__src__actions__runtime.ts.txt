@@ -1,0 +1,2248 @@
+1: import { Cause, Context, Effect, Exit, Layer, Option, Ref, Result, Schema } from 'effect';
+2: import type { SqlError } from 'effect/unstable/sql/SqlError';
+3: import { ConnectionError, UnknownError, isSqlError } from 'effect/unstable/sql/SqlError';
+4: 
+5: import {
+6:   decodeTrustedPrincipalContext,
+7:   isTrustedSupportRecoveryPrincipalContext,
+8:   readVerifiedGatewayCompositionRevision,
+9: } from '../auth/system-principal-context-provenance.ts';
+10: import { isDatabaseCommitAcknowledgementAmbiguous } from '../database/driver-failure.ts';
+11: import { findPostgresFailure } from '../database/postgres-failure.ts';
+12: import { CoreDatabase as CoreDatabaseService } from '../db/client.ts';
+13: import { installOperationalScope } from '../db/scoped-transaction.ts';
+14: import { trustedTransactionTime } from '../operations/transaction-time.ts';
+15: import type { CoreTransaction } from '../db/types.ts';
+16: import {
+17:   ActiveApplicationCompositionService,
+18:   validateActiveApplicationCompositionSnapshot,
+19: } from '../modules/active-application-composition.ts';
+20: import type { ActiveApplicationCompositionServiceContract } from '../modules/active-application-composition.ts';
+21: import { lockApplicationCompositionAuthority } from '../modules/application-composition-authority.ts';
+22: import type { OntosDeploymentIdentitySchema } from '../modules/manifest.ts';
+23: import type { ModuleEntrypointGatewayService } from '../modules/module-entrypoint-gateway.ts';
+24: import { ModuleEntrypointGateway } from '../modules/module-entrypoint-gateway.ts';
+25: import type { TenantModuleEntrypoint } from '../modules/module-entrypoint.ts';
+26: import type { ModuleStateGateService } from '../modules/module-state-gate.ts';
+27: import { ModuleStateGate } from '../modules/module-state-gate.ts';
+28: import type { OperationalScope, OperationalScopeResolverService } from '../operations/context.ts';
+29: import { OperationalScopeResolver } from '../operations/context.ts';
+30: import {
+31:   ContextAccess,
+32:   InventoryAuthorizationResourceIdSchema,
+33:   InventoryAuthorizationResourceTypeSchema,
+34:   PricingAuthorizationResourceIdSchema,
+35:   isBusinessPermissionTargetCompatible,
+36:   toAssortmentPermissionAccessKey,
+37:   toAssortmentPermissionAccessObjectId,
+38:   toAssortmentPermissionAccessObjectIdForTargets,
+39:   isAssortmentPermissionTargetValid,
+40:   assortmentPermissionTargetRequiresLegalEntity,
+41:   toBusinessPermissionAccessKey,
+42: } from '../permissions/context-access.ts';
+43: import { BusinessPermissionCodeSchema } from '../permissions/business-permission.ts';
+44: import { ActionAuthorizationPreflight } from '../permissions/action-authorization-preflight.ts';
+45: import type { ActionAuthorizationPreflightService } from '../permissions/action-authorization-preflight.ts';
+46: import {
+47:   OwnerAuthorizationOverlay,
+48:   failClosedOwnerAuthorizationOverlay,
+49: } from '../permissions/owner-authorization-overlay.ts';
+50: import type {
+51:   OwnerAuthorizationDecision,
+52:   OwnerAuthorizationTarget,
+53: } from '../permissions/owner-authorization-overlay.ts';
+54: import type { ActionPermissionService } from '../permissions/service.ts';
+55: import { ActionPermission } from '../permissions/service.ts';
+56: import { createActionCollector } from './collector.ts';
+57: import type { ActionTransportMetadata, CommittedActionDomainRejection, TrustedPrincipalContext } from './context.ts';
+58: import {
+59:   ActionTransportMetadataSchema,
+60:   CommittedActionDomainRejectionSchema,
+61:   commitActionThenReject,
+62:   getCommittedActionDomainError,
+63: } from './context.ts';
+64: import type {
+65:   ActionAssortmentPermissionTarget,
+66:   ActionBusinessPermissionTarget,
+67:   ActionDeniedAuditEvidenceDeclaration,
+68:   ActionLegalEntityPermission,
+69:   ActionRegistration,
+70:   ActionResourcePermissionTarget,
+71:   ActionTenantPermission,
+72: } from './definition.ts';
+73: import {
+74:   decodeActionPayload,
+75:   decodeActionResult,
+76:   getActionDecodedSuccessHook,
+77:   getActionBusinessPermissionTargetResolver,
+78:   getActionAssortmentPermissionTargetResolver,
+79:   getActionHandler,
+80:   getActionResourcePermissionTargetResolver,
+81:   getActionServiceFactory,
+82: } from './definition.ts';
+83: import {
+84:   ActionAlreadyCommitted,
+85:   ActionCollectorError,
+86:   ActionCommitIndeterminate,
+87:   ActionHandlerExecutionError,
+88:   ActionIdempotencyKeyRequired,
+89:   ActionInvocationPersistenceError,
+90:   ActionInvocationNotFound,
+91:   ActionInvocationStateError,
+92:   ActionPayloadValidationError,
+93:   ActionPermissionCheckError,
+94:   ActionPermissionDenied,
+95:   ActionPolicyDenied,
+96:   ActionPolicyEvaluationError,
+97:   ActionRequestHashConflict,
+98:   ActionResultValidationError,
+99:   ActionTransactionError,
+100:   ActionTrustedContextValidationError,
+101: } from './errors.ts';
+102: import type { ActionCoreError } from './errors.ts';
+103: import { createActionTransactionErrorWithCause } from './transaction-error.ts';
+104: import type { DomainEventContractMap } from './events.ts';
+105: import { ModuleStateCheckUnavailableError, ModuleStateDeniedError } from '../modules/module-state-gate-errors.ts';
+106: import {
+107:   OperationAuthenticationRequired,
+108:   OperationContextDenied,
+109:   OperationContextInvalid,
+110:   OperationContextUnavailable,
+111: } from '../operations/errors.ts';
+112: import type { ActionPolicy, ActionPolicyEvaluatorInput } from './policy.ts';
+113: import { PolicyDenied } from './policy.ts';
+114: import type {
+115:   ActionInvocationRecord,
+116:   ActionPolicyEvidence,
+117:   ActionRecordedRejection,
+118:   ActionRepositoryService,
+119: } from './repository.ts';
+120: import {
+121:   ActionRepository,
+122:   computeActionRequestHash,
+123:   computeCanonicalValueHash,
+124:   logActionInvocationPersistenceFailureCause,
+125:   logActionTransactionFailureCause,
+126: } from './repository.ts';
+127: 
+128: const requireIdempotencyKey = (idempotency: string, transport: ActionTransportMetadata) =>
+129:   idempotency === 'required' && transport.idempotencyKey === undefined
+130:     ? Effect.fail(
+131:         new ActionIdempotencyKeyRequired({
+132:           code: 'action_idempotency_key_required',
+133:           reason: 'This Action requires an idempotency key',
+134:         }),
+135:       )
+136:     : Effect.void;
+137: 
+138: const withOptionalProperty = <Base extends object, Key extends PropertyKey, Value, Trailing extends object>(
+139:   base: Base,
+140:   condition: boolean,
+141:   key: Key,
+142:   value: Value,
+143:   trailing: Trailing,
+144: ) => (condition ? { ...base, [key]: value, ...trailing } : { ...base, ...trailing });
+145: 
+146: const attachFailureCause = <Failure extends object, FailureCause>(failure: Failure, cause: FailureCause): Failure => {
+147:   Object.defineProperty(failure, 'cause', {
+148:     configurable: false,
+149:     enumerable: false,
+150:     value: cause,
+151:   });
+152:   return failure;
+153: };
+154: 
+155: // The descriptor's action-owned Schema is authoritative; this final object check only bounds the
+156: // generic runtime seam before opaque audit JSON is persisted.
+157: // oxlint-disable-next-line effect-native/no-json-schema-as-document-contract
+158: const DeniedAuditEvidenceJsonObjectSchema = Schema.Record(Schema.String, Schema.Json);
+159: 
+160: const resolveDeniedAuditEvidence = <Payload>(
+161:   declaration: ActionDeniedAuditEvidenceDeclaration<Payload>,
+162:   payload: Payload,
+163:   scope: OperationalScope,
+164: ): Effect.Effect<Readonly<Record<string, Schema.Schema.Type<typeof Schema.Json>>>, ActionPayloadValidationError> => {
+165:   const invalidEvidence = (reason: string, cause?: unknown) =>
+166:     attachFailureCause(
+167:       new ActionPayloadValidationError({
+168:         code: 'action_payload_invalid',
+169:         reason,
+170:       }),
+171:       cause,
+172:     );
+173:   return Effect.try({
+174:     catch: (cause) => invalidEvidence('The Action denial evidence could not be resolved safely', cause),
+175:     try: () => declaration.resolve(payload, scope),
+176:   }).pipe(
+177:     Effect.flatMap((resolved) =>
+178:       Schema.decodeEffect(declaration.schema)(resolved).pipe(
+179:         Effect.mapError((cause) =>
+180:           invalidEvidence('The Action denial evidence does not match its declared schema', cause),
+181:         ),
+182:       ),
+183:     ),
+184:     Effect.flatMap((decoded) =>
+185:       Schema.encodeUnknownEffect(Schema.make<Schema.ConstraintEncoder<unknown>>(declaration.schema.ast))(decoded).pipe(
+186:         Effect.mapError((cause) => invalidEvidence('The Action denial evidence cannot be encoded safely', cause)),
+187:       ),
+188:     ),
+189:     Effect.flatMap((encoded) =>
+190:       // oxlint-disable-next-line effect-native/no-json-schema-as-document-contract
+191:       Schema.decodeUnknownEffect(DeniedAuditEvidenceJsonObjectSchema)(encoded).pipe(
+192:         Effect.mapError((cause) => invalidEvidence('The Action denial evidence must be a JSON object', cause)),
+193:       ),
+194:     ),
+195:   );
+196: };
+197: 
+198: export const ACTION_RUNTIME_STAGES = [
+199:   'payload_decoded',
+200:   'trusted_context_validated',
+201:   'module_state_gate',
+202:   'invocation_prepared',
+203:   'authentication_boundary',
+204:   'permission_checked',
+205:   'policy_boundary',
+206:   'invocation_running',
+207:   'composition_authority_locked',
+208:   'invocation_locked',
+209:   'database_scope_installed',
+210:   'module_state_rechecked',
+211:   'handler_executed',
+212:   'success_evidence_flushed',
+213: ] as const;
+214: 
+215: export type ActionRuntimeStage = (typeof ACTION_RUNTIME_STAGES)[number];
+216: 
+217: export interface RunActionInput<
+218:   PayloadSchema extends Schema.ConstraintDecoder<unknown>,
+219:   ResultSchema extends Schema.ConstraintDecoder<unknown>,
+220:   DomainErrorSchema extends Schema.ConstraintDecoder<{ readonly _tag: string }>,
+221:   DomainEvents extends DomainEventContractMap,
+222:   Owner extends string = string,
+223:   Services = Readonly<Record<string, never>>,
+224:   HandlerRequirements = never,
+225: > {
+226:   /** Trusted receiving deployment audience for per-operation admission. */
+227:   readonly audience?: string;
+228:   readonly payload: unknown;
+229:   readonly principal: unknown;
+230:   readonly registration: ActionRegistration<
+231:     PayloadSchema,
+232:     ResultSchema,
+233:     DomainErrorSchema,
+234:     DomainEvents,
+235:     Owner,
+236:     Services,
+237:     HandlerRequirements
+238:   >;
+239:   readonly transport: unknown;
+240: }
+241: 
+242: export interface ResolveActionCommitInput {
+243:   readonly invocationId: unknown;
+244:   readonly principal: unknown;
+245: }
+246: 
+247: const ActionInvocationIdSchema = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('ActionInvocationId'));
+248: 
+249: const ActionCommitOpenSchema = Schema.TaggedStruct('ActionCommitOpen', {
+250:   invocationId: ActionInvocationIdSchema,
+251: });
+252: 
+253: export type ActionCommitOpen = typeof ActionCommitOpenSchema.Type;
+254: 
+255: export interface ActionRuntimeService {
+256:   readonly resolveActionCommit: (
+257:     input: ResolveActionCommitInput,
+258:   ) => Effect.Effect<
+259:     ActionCommitOpen,
+260:     | ActionAlreadyCommitted
+261:     | ActionCommitIndeterminate
+262:     | ActionInvocationNotFound
+263:     | ActionInvocationStateError
+264:     | ActionPayloadValidationError
+265:     | ActionTrustedContextValidationError
+266:   >;
+267:   readonly runAction: <
+268:     PayloadSchema extends Schema.ConstraintDecoder<unknown>,
+269:     ResultSchema extends Schema.ConstraintDecoder<unknown>,
+270:     DomainErrorSchema extends Schema.ConstraintDecoder<{
+271:       readonly _tag: string;
+272:     }>,
+273:     DomainEvents extends DomainEventContractMap,
+274:     Owner extends string,
+275:     Services,
+276:     HandlerRequirements,
+277:   >(
+278:     input: RunActionInput<
+279:       PayloadSchema,
+280:       ResultSchema,
+281:       DomainErrorSchema,
+282:       DomainEvents,
+283:       Owner,
+284:       Services,
+285:       HandlerRequirements
+286:     >,
+287:   ) => Effect.Effect<ResultSchema['Type'], ActionCoreError | DomainErrorSchema['Type'], HandlerRequirements>;
+288: }
+289: 
+290: export interface ActionRuntimeOptions {
+291:   readonly authorizationPreflight?: ActionAuthorizationPreflightService;
+292:   readonly contextAccess?: (typeof ContextAccess)['Service'];
+293:   readonly installScope?: typeof installOperationalScope;
+294:   readonly lockCompositionAuthority?: typeof lockApplicationCompositionAuthority;
+295:   readonly moduleEntrypointGateway: ModuleEntrypointGatewayService;
+296:   readonly moduleStateGate: ModuleStateGateService;
+297:   readonly onStage?: (stage: ActionRuntimeStage) => void;
+298:   readonly ownerAuthorizationOverlay?: (typeof OwnerAuthorizationOverlay)['Service'];
+299:   readonly resolveCompositionRevision?: (
+300:     principal: TrustedPrincipalContext,
+301:   ) => Effect.Effect<string, ActionTransactionError>;
+302:   readonly resolveHandler?: typeof getActionHandler;
+303:   readonly resolveServiceFactory?: typeof getActionServiceFactory;
+304: }
+305: 
+306: const logInvocationPersistenceFailure = (
+307:   failure: ActionInvocationPersistenceError,
+308:   annotations: Readonly<Record<string, string>>,
+309: ): Effect.Effect<void> => logActionInvocationPersistenceFailureCause(failure, annotations);
+310: 
+311: const isCommitAcknowledgementFailure = (failure: SqlError): boolean =>
+312:   isDatabaseCommitAcknowledgementAmbiguous(failure) ||
+313:   (Option.isNone(findPostgresFailure(failure)) &&
+314:     (Schema.is(ConnectionError)(failure.reason) || Schema.is(UnknownError)(failure.reason)));
+315: 
+316: const transactionFailure = () =>
+317:   new ActionTransactionError({
+318:     code: 'action_transaction_failed',
+319:     reason: 'The Action transaction did not complete successfully',
+320:   });
+321: 
+322: const ActionCoreErrorSchema = Schema.Union([
+323:   ActionAlreadyCommitted,
+324:   ActionCollectorError,
+325:   ActionCommitIndeterminate,
+326:   ActionHandlerExecutionError,
+327:   ActionIdempotencyKeyRequired,
+328:   ActionInvocationNotFound,
+329:   ActionInvocationPersistenceError,
+330:   ActionInvocationStateError,
+331:   ActionPermissionCheckError,
+332:   ActionPermissionDenied,
+333:   ActionPayloadValidationError,
+334:   ActionPolicyDenied,
+335:   ActionPolicyEvaluationError,
+336:   ActionRequestHashConflict,
+337:   ActionResultValidationError,
+338:   ActionTransactionError,
+339:   ActionTrustedContextValidationError,
+340:   ModuleStateCheckUnavailableError,
+341:   ModuleStateDeniedError,
+342:   OperationAuthenticationRequired,
+343:   OperationContextDenied,
+344:   OperationContextInvalid,
+345:   OperationContextUnavailable,
+346: ]);
+347: 
+348: const alreadyCommitted = (invocationId: string) =>
+349:   new ActionAlreadyCommitted({
+350:     code: 'action_already_committed',
+351:     invocationId,
+352:     reason: 'This idempotency key already committed successfully',
+353:   });
+354: 
+355: const permissionDeniedFailure = () =>
+356:   new ActionPermissionDenied({
+357:     code: 'action_permission_denied',
+358:     reason: 'The principal is not permitted to execute this Action',
+359:   });
+360: 
+361: const requestHashConflict = () =>
+362:   new ActionRequestHashConflict({
+363:     code: 'action_request_hash_conflict',
+364:     reason: 'This idempotency key was already used for a different Action request',
+365:   });
+366: 
+367: const permissionUnavailable = () =>
+368:   new ActionPermissionCheckError({
+369:     code: 'action_permission_check_failed',
+370:     reason: 'The authorization service could not determine permission safely',
+371:   });
+372: 
+373: const ownerAuthorizationFailure = (decision: Exclude<OwnerAuthorizationDecision, 'allowed'>) => {
+374:   if (decision === 'denied') {
+375:     return Effect.fail(
+376:       new ActionPermissionDenied({
+377:         code: 'action_permission_denied',
+378:         reason: 'The owner-local authorization state denies this Action',
+379:       }),
+380:     );
+381:   }
+382:   return Effect.fail(permissionUnavailable());
+383: };
+384: 
+385: const resolveActionTenantPermission = <Payload>(
+386:   payload: Payload,
+387:   resolver: ((payload: Payload) => ActionTenantPermission | undefined) | undefined,
+388: ): Effect.Effect<Option.Option<ActionTenantPermission>, ActionPermissionCheckError> =>
+389:   Effect.try({
+390:     catch: (cause) =>
+391:       attachFailureCause(
+392:         new ActionPermissionCheckError({
+393:           code: 'action_permission_check_failed',
+394:           reason: 'The declared tenant permission could not be resolved safely',
+395:         }),
+396:         cause,
+397:       ),
+398:     try: () => Option.fromNullishOr(resolver?.(payload)),
+399:   });
+400: 
+401: const ActionResourcePermissionTargetSchema = Schema.Struct({
+402:   permission: Schema.Literals(['read', 'write']),
+403:   resource: Schema.Struct({
+404:     moduleId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+405:       Schema.brand('ActionTargetModuleId'),
+406:     ),
+407:     resourceId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+408:       Schema.brand('ActionTargetResourceId'),
+409:     ),
+410:     resourceType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+411:       Schema.brand('ActionTargetResourceType'),
+412:     ),
+413:   }),
+414: });
+415: 
+416: const resolveActionResourcePermissionTarget = <Payload>(
+417:   payload: Payload,
+418:   scope: OperationalScope,
+419:   resolver: ((payload: Payload, scope: OperationalScope) => ActionResourcePermissionTarget) | undefined,
+420: ): Effect.Effect<Option.Option<ActionResourcePermissionTarget>, ActionPermissionCheckError> =>
+421:   Effect.suspend(() => {
+422:     if (resolver === undefined) {
+423:       return Effect.succeed(Option.none<ActionResourcePermissionTarget>());
+424:     }
+425:     return Effect.try({
+426:       catch: (cause) =>
+427:         attachFailureCause(
+428:           new ActionPermissionCheckError({
+429:             code: 'action_permission_check_failed',
+430:             reason: 'The declared Action permission target could not be resolved safely',
+431:           }),
+432:           cause,
+433:         ),
+434:       try: () => resolver(payload, scope),
+435:     }).pipe(
+436:       Effect.flatMap(Schema.decodeUnknownEffect(ActionResourcePermissionTargetSchema)),
+437:       Effect.mapError((cause) =>
+438:         attachFailureCause(
+439:           new ActionPermissionCheckError({
+440:             code: 'action_permission_check_failed',
+441:             reason: 'The declared Action permission target is invalid',
+442:           }),
+443:           cause,
+444:         ),
+445:       ),
+446:       Effect.map((target) =>
+447:         Option.some(
+448:           Object.freeze({
+449:             permission: target.permission,
+450:             resource: Object.freeze({ ...target.resource }),
+451:           }),
+452:         ),
+453:       ),
+454:     );
+455:   });
+456: 
+457: const BusinessTenantIdSchema = Schema.String.check(Schema.isUUID()).pipe(
+458:   Schema.brand('BusinessTenantId'),
+459:   Schema.decodeTo(Schema.String),
+460: );
+461: const BusinessLegalEntityIdSchema = Schema.String.check(Schema.isUUID()).pipe(
+462:   Schema.brand('BusinessLegalEntityId'),
+463:   Schema.decodeTo(Schema.String),
+464: );
+465: const BusinessProfileIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+466:   Schema.brand('BusinessProfileId'),
+467:   Schema.decodeTo(Schema.String),
+468: );
+469: const BusinessCounterpartyIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+470:   Schema.brand('BusinessCounterpartyId'),
+471:   Schema.decodeTo(Schema.String),
+472: );
+473: const BusinessStorefrontIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+474:   Schema.brand('BusinessStorefrontId'),
+475:   Schema.decodeTo(Schema.String),
+476: );
+477: const BusinessAccessTargetSchema = Schema.Union([
+478:   Schema.Struct({
+479:     kind: Schema.Literal('retail_profile'),
+480:     legalEntityId: BusinessLegalEntityIdSchema,
+481:     profileId: BusinessProfileIdSchema,
+482:     tenantId: BusinessTenantIdSchema,
+483:   }),
+484:   Schema.Struct({
+485:     counterpartyId: BusinessCounterpartyIdSchema,
+486:     kind: Schema.Literal('counterparty'),
+487:     legalEntityId: BusinessLegalEntityIdSchema,
+488:     tenantId: BusinessTenantIdSchema,
+489:   }),
+490:   Schema.Struct({
+491:     counterpartyId: BusinessCounterpartyIdSchema,
+492:     kind: Schema.Literal('counterparty_storefront'),
+493:     legalEntityId: BusinessLegalEntityIdSchema,
+494:     storefrontId: BusinessStorefrontIdSchema,
+495:     tenantId: BusinessTenantIdSchema,
+496:   }),
+497:   Schema.Struct({
+498:     kind: Schema.Literal('pricing_catalog'),
+499:     pricingCatalogId: PricingAuthorizationResourceIdSchema,
+500:     tenantId: BusinessTenantIdSchema,
+501:   }),
+502:   Schema.Struct({
+503:     kind: Schema.Literal('price_group'),
+504:     priceGroupId: PricingAuthorizationResourceIdSchema,
+505:     pricingCatalogId: PricingAuthorizationResourceIdSchema,
+506:     tenantId: BusinessTenantIdSchema,
+507:   }),
+508:   Schema.Struct({
+509:     kind: Schema.Literal('inventory_resource'),
+510:     resource: Schema.Struct({
+511:       moduleId: Schema.Literal('commerce.inventory'),
+512:       resourceId: InventoryAuthorizationResourceIdSchema,
+513:       resourceType: InventoryAuthorizationResourceTypeSchema,
+514:     }),
+515:     tenantId: BusinessTenantIdSchema,
+516:   }),
+517:   Schema.Struct({
+518:     kind: Schema.Literal('tax_selling_legal_entity'),
+519:     legalEntityId: BusinessLegalEntityIdSchema,
+520:     tenantId: BusinessTenantIdSchema,
+521:   }),
+522: ]);
+523: const ActionBusinessPermissionTargetSchema = Schema.Struct({
+524:   permission: BusinessPermissionCodeSchema,
+525:   target: BusinessAccessTargetSchema,
+526:   trustedStorefrontId: Schema.optionalKey(BusinessStorefrontIdSchema),
+527: });
+528: 
+529: const businessTargetResourceId = (target: ActionBusinessPermissionTarget['target']): string => {
+530:   if (target.kind === 'retail_profile') {
+531:     return target.profileId;
+532:   }
+533:   if (target.kind === 'counterparty') {
+534:     return target.counterpartyId;
+535:   }
+536:   if (target.kind === 'counterparty_storefront') {
+537:     return `${target.counterpartyId}:${target.storefrontId}`;
+538:   }
+539:   if (target.kind === 'pricing_catalog') {
+540:     return target.pricingCatalogId;
+541:   }
+542:   if (target.kind === 'price_group') {
+543:     return `${target.pricingCatalogId}:${target.priceGroupId}`;
+544:   }
+545:   if (target.kind === 'tax_selling_legal_entity') {
+546:     return target.legalEntityId;
+547:   }
+548:   return target.resource.resourceId;
+549: };
+550: 
+551: const resolveActionBusinessPermissionTarget = <Payload>(
+552:   payload: Payload,
+553:   scope: OperationalScope,
+554:   resolver: ((payload: Payload, scope: OperationalScope) => ActionBusinessPermissionTarget) | undefined,
+555: ): Effect.Effect<Option.Option<ActionBusinessPermissionTarget>, ActionPermissionCheckError> =>
+556:   Effect.suspend(() => {
+557:     if (resolver === undefined) {
+558:       return Effect.succeed(Option.none<ActionBusinessPermissionTarget>());
+559:     }
+560:     return Effect.try({
+561:       catch: (cause) =>
+562:         attachFailureCause(
+563:           new ActionPermissionCheckError({
+564:             code: 'action_permission_check_failed',
+565:             reason: 'The declared business permission target could not be resolved safely',
+566:           }),
+567:           cause,
+568:         ),
+569:       try: () => resolver(payload, scope),
+570:     }).pipe(
+571:       Effect.flatMap(Schema.decodeUnknownEffect(ActionBusinessPermissionTargetSchema)),
+572:       Effect.filterOrFail(
+573:         (resolved) => {
+574:           if (!isBusinessPermissionTargetCompatible(resolved)) {
+575:             return false;
+576:           }
+577:           if (resolved.target.tenantId !== scope.tenantId) {
+578:             return false;
+579:           }
+580:           if (resolved.target.kind === 'pricing_catalog' || resolved.target.kind === 'price_group') {
+581:             return (
+582:               scope.legalEntityId === undefined &&
+583:               scope.trustedStorefrontId === undefined &&
+584:               resolved.trustedStorefrontId === undefined
+585:             );
+586:           }
+587:           if (resolved.target.kind === 'inventory_resource') {
+588:             return resolved.trustedStorefrontId === undefined;
+589:           }
+590:           return (
+591:             resolved.target.legalEntityId === scope.legalEntityId &&
+592:             (resolved.target.kind === 'counterparty_storefront'
+593:               ? scope.trustedStorefrontId === resolved.target.storefrontId &&
+594:                 resolved.trustedStorefrontId === scope.trustedStorefrontId
+595:               : resolved.trustedStorefrontId === undefined)
+596:           );
+597:         },
+598:         () =>
+599:           new ActionPermissionCheckError({
+600:             code: 'action_permission_check_failed',
+601:             reason: 'The declared business permission target does not match trusted scope',
+602:           }),
+603:       ),
+604:       Effect.mapError((cause) =>
+605:         Schema.is(ActionPermissionCheckError)(cause)
+606:           ? cause
+607:           : attachFailureCause(
+608:               new ActionPermissionCheckError({
+609:                 code: 'action_permission_check_failed',
+610:                 reason: 'The declared business permission target is invalid',
+611:               }),
+612:               cause,
+613:             ),
+614:       ),
+615:       Effect.asSome,
+616:     );
+617:   });
+618: 
+619: const AssortmentResourceTargetSchema = Schema.Struct({
+620:   moduleId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+621:     Schema.brand('AssortmentModuleId'),
+622:   ),
+623:   resourceId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(
+624:     Schema.brand('AssortmentResourceId'),
+625:   ),
+626:   resourceType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)),
+627: });
+628: const AssortmentSelectorKindSchema = Schema.Literals(['ALL', 'CATEGORY', 'PRODUCT', 'VARIANT', 'PACKAGE_OPTION']);
+629: const AssortmentPurposeSchema = Schema.Literals(['VISIBILITY', 'PURCHASE']);
+630: const AssortmentEffectSchema = Schema.Literals(['ALLOW', 'DENY']);
+631: const AssortmentSubjectKindSchema = Schema.Literals(['RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY']);
+632: const AssortmentSelectorSchema = Schema.Struct({
+633:   kind: AssortmentSelectorKindSchema,
+634:   target: Schema.optionalKey(AssortmentResourceTargetSchema),
+635: }).check(
+636:   Schema.makeFilter((selector) =>
+637:     (selector.kind === 'ALL') === (selector.target === undefined)
+638:       ? undefined
+639:       : 'Assortment ALL selectors cannot carry a target and other selectors require one',
+640:   ),
+641: );
+642: const AssortmentScopeSchema = Schema.Struct({
+643:   channel: AssortmentResourceTargetSchema,
+644:   market: Schema.optionalKey(AssortmentResourceTargetSchema),
+645:   storefront: Schema.optionalKey(AssortmentResourceTargetSchema),
+646: });
+647: const AssortmentSubjectSchema = Schema.Union([
+648:   Schema.Struct({ kind: Schema.Literal('GUEST') }),
+649:   Schema.Struct({
+650:     kind: AssortmentSubjectKindSchema,
+651:     ref: AssortmentResourceTargetSchema,
+652:   }),
+653: ]);
+654: const AssortmentAdmissionSetSchema = Schema.Union([
+655:   Schema.Struct({
+656:     contentHash: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
+657:     entries: Schema.Tuple([]),
+658:     memberCount: Schema.Literal(0),
+659:     setKind: Schema.Literal('EMPTY'),
+660:   }),
+661:   Schema.Struct({
+662:     contentHash: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
+663:     entries: Schema.Array(AssortmentSelectorSchema).check(Schema.isMinLength(1)),
+664:     memberCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+665:     setKind: Schema.Literal('ENTRIES'),
+666:   }).check(
+667:     Schema.makeFilter((set) =>
+668:       set.entries.length === set.memberCount ? undefined : 'Admission Set count must match its complete entries',
+669:     ),
+670:   ),
+671: ]);
+672: const AssortmentPermissionTargetSchema = Schema.Union([
+673:   Schema.Struct({
+674:     kind: Schema.Literal('assortment_configuration'),
+675:     permission: Schema.Literal('assortment.configuration.read'),
+676:     resource: AssortmentResourceTargetSchema,
+677:   }),
+678:   Schema.Struct({
+679:     catalogSelection: AssortmentResourceTargetSchema,
+680:     commercialScope: AssortmentScopeSchema,
+681:     kind: Schema.Literal('assortment_decision'),
+682:     permission: Schema.Literal('assortment.decision.explain'),
+683:     purpose: AssortmentPurposeSchema,
+684:     subject: AssortmentSubjectSchema,
+685:   }),
+686:   Schema.Struct({
+687:     effect: AssortmentEffectSchema,
+688:     kind: Schema.Literal('assortment_rule'),
+689:     mode: Schema.Literal('create'),
+690:     permission: Schema.Literal('assortment.rule.create'),
+691:     purpose: AssortmentPurposeSchema,
+692:     selector: AssortmentSelectorSchema,
+693:     stableCode: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)),
+694:   }),
+695:   Schema.Struct({
+696:     effect: AssortmentEffectSchema,
+697:     kind: Schema.Literal('assortment_rule'),
+698:     mode: Schema.Literal('revision_create'),
+699:     permission: Schema.Literal('assortment.rule.revision.create'),
+700:     purpose: AssortmentPurposeSchema,
+701:     selector: AssortmentSelectorSchema,
+702:     stableRule: AssortmentResourceTargetSchema,
+703:   }),
+704:   Schema.Struct({
+705:     kind: Schema.Literal('assortment_rule'),
+706:     mode: Schema.Literal('retire'),
+707:     permission: Schema.Literal('assortment.rule.retire'),
+708:     stableRule: AssortmentResourceTargetSchema,
+709:   }),
+710:   Schema.Struct({
+711:     audience: Schema.Union([
+712:       Schema.Struct({ kind: Schema.Literal('SHARED') }),
+713:       Schema.Struct({ group: AssortmentResourceTargetSchema, kind: Schema.Literal('COMMERCE_CUSTOMER_GROUP') }),
+714:       Schema.Struct({
+715:         kind: Schema.Literal('SUBJECT'),
+716:         subject: Schema.Union([
+717:           Schema.Struct({
+718:             kind: AssortmentSubjectKindSchema,
+719:             ref: AssortmentResourceTargetSchema,
+720:           }),
+721:         ]),
+722:       }),
+723:     ]),
+724:     commercialScope: AssortmentScopeSchema,
+725:     effectiveFrom: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+726:     kind: Schema.Literal('assortment_binding'),
+727:     mode: Schema.Literal('create'),
+728:     permission: Schema.Literal('assortment.binding.create'),
+729:     ruleRevision: AssortmentResourceTargetSchema,
+730:   }),
+731:   Schema.Struct({
+732:     binding: AssortmentResourceTargetSchema,
+733:     kind: Schema.Literal('assortment_binding'),
+734:     mode: Schema.Literal('end'),
+735:     permission: Schema.Literal('assortment.binding.end'),
+736:   }),
+737:   Schema.Struct({
+738:     admissionSet: AssortmentAdmissionSetSchema,
+739:     commercialScope: AssortmentScopeSchema,
+740:     effectiveFrom: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+741:     kind: Schema.Literal('assortment_boundary'),
+742:     mode: Schema.Literal('create'),
+743:     permission: Schema.Literal('assortment.boundary.create'),
+744:     purpose: AssortmentPurposeSchema,
+745:     subject: Schema.Union([
+746:       Schema.Struct({
+747:         kind: AssortmentSubjectKindSchema,
+748:         ref: AssortmentResourceTargetSchema,
+749:       }),
+750:     ]),
+751:   }),
+752:   Schema.Struct({
+753:     boundary: AssortmentResourceTargetSchema,
+754:     kind: Schema.Literal('assortment_boundary'),
+755:     mode: Schema.Literal('end'),
+756:     permission: Schema.Literal('assortment.boundary.end'),
+757:   }),
+758: ]);
+759: const AssortmentPermissionTargetsSchema = Schema.Array(AssortmentPermissionTargetSchema).check(
+760:   Schema.isMinLength(1),
+761:   Schema.isMaxLength(8),
+762: );
+763: const AssortmentTargetJsonSchema = Schema.fromJsonString(Schema.Unknown);
+764: 
+765: const resolveActionAssortmentPermissionTargets = <Payload>(
+766:   payload: Payload,
+767:   scope: OperationalScope,
+768:   resolver: ((payload: Payload, scope: OperationalScope) => readonly ActionAssortmentPermissionTarget[]) | undefined,
+769: ): Effect.Effect<readonly ActionAssortmentPermissionTarget[], ActionPermissionCheckError> =>
+770:   Effect.suspend(() => {
+771:     if (resolver === undefined) {
+772:       return Effect.succeed([]);
+773:     }
+774:     return Effect.try({
+775:       catch: (cause) =>
+776:         attachFailureCause(
+777:           new ActionPermissionCheckError({
+778:             code: 'action_permission_check_failed',
+779:             reason: 'The declared Assortment permission targets could not be resolved safely',
+780:           }),
+781:           cause,
+782:         ),
+783:       try: () => resolver(payload, scope),
+784:     }).pipe(
+785:       Effect.flatMap((targets) => Schema.decodeUnknownEffect(AssortmentPermissionTargetsSchema)(targets)),
+786:       Effect.filterOrFail(
+787:         (targets) =>
+788:           targets.every((target) =>
+789:             target.kind === 'assortment_rule' && target.mode !== 'retire'
+790:               ? target.purpose === 'PURCHASE' || !['VARIANT', 'PACKAGE_OPTION'].includes(target.selector.kind)
+791:               : true,
+792:           ) &&
+793:           new Set(
+794:             targets.map((target) =>
+795:               Result.getOrElse(Schema.encodeResult(AssortmentTargetJsonSchema)(target), () => ''),
+796:             ),
+797:           ).size === targets.length &&
+798:           targets.every((target) => {
+799:             const storefront =
+800:               target.kind === 'assortment_decision' ||
+801:               (target.kind === 'assortment_binding' && target.mode === 'create') ||
+802:               (target.kind === 'assortment_boundary' && target.mode === 'create')
+803:                 ? target.commercialScope.storefront
+804:                 : undefined;
+805:             return storefront === undefined
+806:               ? true
+807:               : scope.trustedStorefrontId !== undefined && scope.trustedStorefrontId === storefront.resourceId;
+808:           }),
+809:         () =>
+810:           new ActionPermissionCheckError({
+811:             code: 'action_permission_check_failed',
+812:             reason: 'The declared Assortment permission targets do not match trusted scope',
+813:           }),
+814:       ),
+815:       Effect.map((targets) => Object.freeze(targets.map((target) => Object.freeze({ ...target })))),
+816:       Effect.mapError((cause) =>
+817:         Schema.is(ActionPermissionCheckError)(cause)
+818:           ? cause
+819:           : attachFailureCause(
+820:               new ActionPermissionCheckError({
+821:                 code: 'action_permission_check_failed',
+822:                 reason: 'The declared Assortment permission targets are invalid',
+823:               }),
+824:               cause,
+825:             ),
+826:       ),
+827:     );
+828:   });
+829: 
+830: const terminalInvocation = () =>
+831:   new ActionInvocationStateError({
+832:     code: 'action_invocation_state_invalid',
+833:     reason: 'This Action invocation is terminal and cannot execute again',
+834:   });
+835: 
+836: // A same-key retry of a rejected invocation reports the recorded rejection, so the outcome does
+837: // not depend on whether the retry arrived before or after the first request committed it.
+838: const recordedRejectionFailure = (rejection: Option.Option<ActionRecordedRejection>) => {
+839:   if (Option.isNone(rejection)) {
+840:     return terminalInvocation();
+841:   }
+842:   return rejection.value.stage === 'authz'
+843:     ? permissionDeniedFailure()
+844:     : new ActionPolicyDenied({
+845:         code: 'action_policy_denied',
+846:         policyReasonCode: rejection.value.policyReasonCode,
+847:         reason: 'A required Action Policy rejected this invocation',
+848:       });
+849: };
+850: 
+851: const verifyInvocation = (
+852:   invocation: ActionInvocationRecord,
+853:   requestHash: string,
+854:   recordedRejection: Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>,
+855: ): Effect.Effect<
+856:   void,
+857:   | ActionAlreadyCommitted
+858:   | ActionCommitIndeterminate
+859:   | ActionInvocationPersistenceError
+860:   | ActionInvocationStateError
+861:   | ActionPermissionDenied
+862:   | ActionPolicyDenied
+863:   | ActionRequestHashConflict
+864: > => {
+865:   if (invocation.requestHash !== requestHash) {
+866:     return Effect.fail(requestHashConflict());
+867:   }
+868:   if (invocation.status === 'succeeded') {
+869:     return Effect.fail(alreadyCommitted(invocation.actionInvocationId));
+870:   }
+871:   if (invocation.status === 'indeterminate') {
+872:     return Effect.fail(
+873:       new ActionCommitIndeterminate({
+874:         code: 'action_commit_indeterminate',
+875:         invocationId: invocation.actionInvocationId,
+876:         reason: 'This invocation requires commit resolution before it can execute',
+877:       }),
+878:     );
+879:   }
+880:   if ((invocation.status === 'received' || invocation.status === 'running') && invocation.completedAt === null) {
+881:     return Effect.void;
+882:   }
+883:   if (invocation.status === 'rejected') {
+884:     return recordedRejection.pipe(Effect.flatMap((rejection) => Effect.fail(recordedRejectionFailure(rejection))));
+885:   }
+886:   return Effect.fail(terminalInvocation());
+887: };
+888: 
+889: const StoppedCheckpointPayloadSchema = Schema.Struct({
+890:   checkpoint: Schema.Literal('stopped'),
+891: });
+892: 
+893: const validatePrincipal = <Input, Registration extends object = object, Payload = undefined>(
+894:   input: Input,
+895:   actionRegistration?: Registration,
+896:   payload?: Payload,
+897: ): Effect.Effect<TrustedPrincipalContext, ActionTrustedContextValidationError> =>
+898:   decodeTrustedPrincipalContext(input).pipe(
+899:     Effect.filterOrFail(
+900:       (principal) =>
+901:         !isTrustedSupportRecoveryPrincipalContext(principal) ||
+902:         (actionRegistration !== undefined &&
+903:           isTrustedSupportRecoveryPrincipalContext(principal, actionRegistration) &&
+904:           Schema.is(StoppedCheckpointPayloadSchema)(payload)),
+905:       () =>
+906:         new ActionTrustedContextValidationError({
+907:           code: 'action_trusted_context_invalid',
+908:           reason: 'The support recovery context does not authorize this Action',
+909:         }),
+910:     ),
+911:     Effect.mapError((cause) =>
+912:       attachFailureCause(
+913:         new ActionTrustedContextValidationError({
+914:           code: 'action_trusted_context_invalid',
+915:           reason: 'The trusted principal context is incomplete or invalid',
+916:         }),
+917:         cause,
+918:       ),
+919:     ),
+920:   );
+921: 
+922: const validateTransport = <Input>(input: Input): Effect.Effect<ActionTransportMetadata, ActionPayloadValidationError> =>
+923:   Schema.decodeUnknownEffect(ActionTransportMetadataSchema)(input).pipe(
+924:     Effect.mapError((cause) =>
+925:       attachFailureCause(
+926:         new ActionPayloadValidationError({
+927:           code: 'action_payload_invalid',
+928:           reason: 'The Action transport metadata is structurally invalid',
+929:         }),
+930:         cause,
+931:       ),
+932:     ),
+933:   );
+934: 
+935: const makeHandlerExecutionError = () =>
+936:   new ActionHandlerExecutionError({
+937:     code: 'action_handler_execution_failed',
+938:     reason: 'The Action handler failed unexpectedly',
+939:   });
+940: 
+941: const policyEvidence = <Payload, Owner extends string>(policy: ActionPolicy<Payload, Owner>): ActionPolicyEvidence =>
+942:   policy.scope === 'global'
+943:     ? { policyKey: policy.policyKey, scope: policy.scope }
+944:     : {
+945:         owningModuleKey: policy.owningModuleKey,
+946:         policyKey: policy.policyKey,
+947:         scope: policy.scope,
+948:       };
+949: 
+950: const validateInvocationId = <Input>(
+951:   input: Input,
+952: ): Effect.Effect<typeof ActionInvocationIdSchema.Type, ActionPayloadValidationError> =>
+953:   Schema.decodeUnknownEffect(ActionInvocationIdSchema)(input).pipe(
+954:     Effect.mapError((cause) =>
+955:       attachFailureCause(
+956:         new ActionPayloadValidationError({
+957:           code: 'action_payload_invalid',
+958:           reason: 'The Action invocation identifier is invalid',
+959:         }),
+960:         cause,
+961:       ),
+962:     ),
+963:   );
+964: 
+965: type ActionRuntimeConstruction = readonly [
+966:   database: (typeof CoreDatabaseService)['Service'],
+967:   repository: ActionRepositoryService,
+968:   permission: ActionPermissionService,
+969:   operationalScopeResolver: OperationalScopeResolverService,
+970:   options: ActionRuntimeOptions,
+971: ];
+972: 
+973: export const makeActionRuntime = (...construction: ActionRuntimeConstruction): ActionRuntimeService => {
+974:   const [database, repository, permission, operationalScopeResolver, options] = construction;
+975:   const {
+976:     authorizationPreflight,
+977:     contextAccess,
+978:     moduleEntrypointGateway,
+979:     moduleStateGate,
+980:     ownerAuthorizationOverlay = failClosedOwnerAuthorizationOverlay,
+981:   } = options;
+982:   const resolveHandler = options.resolveHandler ?? getActionHandler;
+983:   const resolveServiceFactory = options.resolveServiceFactory ?? getActionServiceFactory;
+984:   const installScope = options.installScope ?? installOperationalScope;
+985:   const lockCompositionAuthority = options.lockCompositionAuthority ?? lockApplicationCompositionAuthority;
+986:   const resolveCompositionRevision =
+987:     options.resolveCompositionRevision ??
+988:     (() =>
+989:       Effect.fail(
+990:         new ActionTransactionError({
+991:           code: 'action_transaction_failed',
+992:           reason: 'The Action has no approved Application Composition authority',
+993:         }),
+994:       ));
+995:   const notifyStage = (stage: ActionRuntimeStage): void => {
+996:     options.onStage?.(stage);
+997:   };
+998: 
+999:   const checkTenantActionPermission = (
+1000:     principal: TrustedPrincipalContext,
+1001:     tenantPermission: Option.Option<ActionTenantPermission>,
+1002:   ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {
+1003:     if (Option.isNone(tenantPermission)) {
+1004:       return Effect.succeed('allowed');
+1005:     }
+1006:     if (contextAccess === undefined) {
+1007:       return Effect.fail(permissionUnavailable());
+1008:     }
+1009:     return contextAccess
+1010:       .tenants({
+1011:         permission: tenantPermission.value,
+1012:         principalId: principal.principalId,
+1013:         tenantIds: [principal.tenantId],
+1014:       })
+1015:       .pipe(
+1016:         Effect.flatMap(([decision]) =>
+1017:           decision?.key === principal.tenantId && (decision.decision === 'allowed' || decision.decision === 'denied')
+1018:             ? Effect.succeed(decision.decision)
+1019:             : Effect.fail(permissionUnavailable()),
+1020:         ),
+1021:       );
+1022:   };
+1023: 
+1024:   const checkActionLegalEntityPermission = (
+1025:     scope: OperationalScope,
+1026:     legalEntityPermission: ActionLegalEntityPermission | undefined,
+1027:   ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {
+1028:     if (legalEntityPermission === undefined) {
+1029:       return Effect.succeed('allowed');
+1030:     }
+1031:     if (contextAccess === undefined || scope.legalEntityId === undefined) {
+1032:       return Effect.fail(permissionUnavailable());
+1033:     }
+1034:     return contextAccess
+1035:       .legalEntities({
+1036:         legalEntityIds: [scope.legalEntityId],
+1037:         permission: legalEntityPermission,
+1038:         principalId: scope.principalId,
+1039:         tenantId: scope.tenantId,
+1040:       })
+1041:       .pipe(
+1042:         Effect.flatMap(([decision]) =>
+1043:           decision !== undefined &&
+1044:           decision.key === scope.legalEntityId &&
+1045:           (decision.decision === 'allowed' || decision.decision === 'denied')
+1046:             ? Effect.succeed(decision.decision)
+1047:             : Effect.fail(permissionUnavailable()),
+1048:         ),
+1049:       );
+1050:   };
+1051: 
+1052:   const checkActionResourcePermission = (
+1053:     scope: OperationalScope,
+1054:     resourceTarget: Option.Option<ActionResourcePermissionTarget>,
+1055:   ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {
+1056:     if (Option.isNone(resourceTarget)) {
+1057:       return Effect.succeed('allowed');
+1058:     }
+1059:     if (contextAccess === undefined || scope.legalEntityId === undefined) {
+1060:       return Effect.fail(permissionUnavailable());
+1061:     }
+1062:     const target = resourceTarget.value;
+1063:     return contextAccess
+1064:       .resources({
+1065:         legalEntityId: scope.legalEntityId,
+1066:         permission: target.permission,
+1067:         principalId: scope.principalId,
+1068:         resources: [target.resource],
+1069:         tenantId: scope.tenantId,
+1070:       })
+1071:       .pipe(
+1072:         Effect.flatMap(([decision]) =>
+1073:           decision?.key ===
+1074:             `${target.resource.moduleId}:${target.resource.resourceType}:${target.resource.resourceId}` &&
+1075:           (decision.decision === 'allowed' || decision.decision === 'denied')
+1076:             ? Effect.succeed(decision.decision)
+1077:             : Effect.fail(permissionUnavailable()),
+1078:         ),
+1079:       );
+1080:   };
+1081: 
+1082:   const checkActionBusinessPermission = (
+1083:     scope: OperationalScope,
+1084:     businessTarget: Option.Option<ActionBusinessPermissionTarget>,
+1085:   ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {
+1086:     if (Option.isNone(businessTarget)) {
+1087:       return Effect.succeed('allowed');
+1088:     }
+1089:     if (contextAccess?.businessPermissions === undefined) {
+1090:       return Effect.fail(permissionUnavailable());
+1091:     }
+1092:     const resolved = businessTarget.value;
+1093:     const checkInput = withOptionalProperty(
+1094:       {
+1095:         principal: { principalId: scope.principalId, tenantId: scope.tenantId },
+1096:         targets: [{ permission: resolved.permission, target: resolved.target }],
+1097:       },
+1098:       scope.trustedStorefrontId !== undefined,
+1099:       'trustedStorefrontId',
+1100:       scope.trustedStorefrontId,
+1101:       {},
+1102:     );
+1103:     return contextAccess
+1104:       .businessPermissions(checkInput)
+1105:       .pipe(
+1106:         Effect.flatMap(([decision]) =>
+1107:           decision?.key === toBusinessPermissionAccessKey(resolved) &&
+1108:           (decision.decision === 'allowed' || decision.decision === 'denied')
+1109:             ? Effect.succeed(decision.decision)
+1110:             : Effect.fail(permissionUnavailable()),
+1111:         ),
+1112:       );
+1113:   };
+1114: 
+1115:   const checkActionAssortmentPermissions = (
+1116:     scope: OperationalScope,
+1117:     assortmentTargets: readonly ActionAssortmentPermissionTarget[],
+1118:   ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {
+1119:     if (assortmentTargets.length === 0) {
+1120:       return Effect.succeed('allowed');
+1121:     }
+1122:     if (
+1123:       contextAccess?.assortmentPermissions === undefined ||
+1124:       assortmentTargets.some((target) => !isAssortmentPermissionTargetValid(target)) ||
+1125:       (scope.legalEntityId === undefined && assortmentTargets.some(assortmentPermissionTargetRequiresLegalEntity))
+1126:     ) {
+1127:       return Effect.fail(permissionUnavailable());
+1128:     }
+1129:     const { legalEntityId } = scope;
+1130:     const checkInputBase = {
+1131:       principal: { principalId: scope.principalId, tenantId: scope.tenantId },
+1132:       targets: assortmentTargets.map((entry) => ({ target: entry })),
+1133:     };
+1134:     const checkInputWithStorefront =
+1135:       scope.trustedStorefrontId === undefined
+1136:         ? checkInputBase
+1137:         : { ...checkInputBase, trustedStorefrontId: scope.trustedStorefrontId };
+1138:     const checkInput =
+1139:       legalEntityId === undefined ? checkInputWithStorefront : { ...checkInputWithStorefront, legalEntityId };
+1140:     return contextAccess.assortmentPermissions(checkInput).pipe(
+1141:       Effect.flatMap((decisions) => {
+1142:         if (
+1143:           decisions.length !== assortmentTargets.length ||
+1144:           decisions.some(
+1145:             (decision, index) =>
+1146:               decision.key !==
+1147:                 (assortmentTargets[index] === undefined
+1148:                   ? undefined
+1149:                   : toAssortmentPermissionAccessKey(scope.tenantId, legalEntityId, assortmentTargets[index])) ||
+1150:               decision.decision === 'unavailable',
+1151:           )
+1152:         ) {
+1153:           return Effect.fail(permissionUnavailable());
+1154:         }
+1155:         return decisions.some(({ decision }) => decision === 'denied')
+1156:           ? Effect.succeed('denied' as const)
+1157:           : Effect.succeed('allowed' as const);
+1158:       }),
+1159:     );
+1160:   };
+1161: 
+1162:   const runAction: ActionRuntimeService['runAction'] = Effect.fn('ActionRuntime.runAction')(function* runActionEffect<
+1163:     PayloadSchema extends Schema.ConstraintDecoder<unknown>,
+1164:     ResultSchema extends Schema.ConstraintDecoder<unknown>,
+1165:     DomainErrorSchema extends Schema.ConstraintDecoder<{ readonly _tag: string }>,
+1166:     DomainEvents extends DomainEventContractMap,
+1167:     Owner extends string,
+1168:     Services,
+1169:     HandlerRequirements,
+1170:   >(
+1171:     input: RunActionInput<
+1172:       PayloadSchema,
+1173:       ResultSchema,
+1174:       DomainErrorSchema,
+1175:       DomainEvents,
+1176:       Owner,
+1177:       Services,
+1178:       HandlerRequirements
+1179:     >,
+1180:   ) {
+1181:     const prepareTrustedInputAndContext = Effect.fn('ActionRuntime.prepareTrustedInputAndContext')(
+1182:       function* prepareTrustedInputAndContextEffect() {
+1183:         const payload = yield* decodeActionPayload(input.registration.descriptor.payloadSchema, input.payload);
+1184:         notifyStage('payload_decoded');
+1185: 
+1186:         const principal = yield* validatePrincipal(input.principal, input.registration, payload);
+1187:         const transport = yield* validateTransport(input.transport);
+1188:         const scope = yield* operationalScopeResolver.resolve(
+1189:           withOptionalProperty(
+1190:             withOptionalProperty(
+1191:               {
+1192:                 correlationId: transport.correlationId,
+1193:                 legalEntityScope: input.registration.descriptor.legalEntityScope,
+1194:                 principal,
+1195:               },
+1196:               transport.traceId !== undefined,
+1197:               'traceId',
+1198:               transport.traceId,
+1199:               {},
+1200:             ),
+1201:             input.audience !== undefined,
+1202:             'audience',
+1203:             input.audience,
+1204:             {},
+1205:           ),
+1206:         );
+1207:         notifyStage('trusted_context_validated');
+1208:         const deniedAuditEvidenceDeclaration = input.registration.descriptor.deniedAuditEvidence;
+1209:         const deniedAuditEvidence =
+1210:           deniedAuditEvidenceDeclaration === undefined
+1211:             ? undefined
+1212:             : yield* resolveDeniedAuditEvidence(deniedAuditEvidenceDeclaration, payload, scope);
+1213:         return { deniedAuditEvidence, payload, principal, scope, transport };
+1214:       },
+1215:     );
+1216: 
+1217:     // oxlint-disable-next-line effect-native/no-wide-factory-signature -- Trusted scope and the four resolved optional permission targets are cohesive authorization data for this Action run.
+1218:     const buildOwnerAuthorizationTargets = (
+1219:       scope: OperationalScope,
+1220:       tenantPermission: Option.Option<ActionTenantPermission>,
+1221:       legalEntityPermission: ActionLegalEntityPermission | undefined,
+1222:       businessPermissionTarget: Option.Option<ActionBusinessPermissionTarget>,
+1223:       assortmentPermissionTargets: readonly ActionAssortmentPermissionTarget[],
+1224:       resourcePermissionTarget: Option.Option<ActionResourcePermissionTarget>,
+1225:     ): readonly OwnerAuthorizationTarget[] => {
+1226:       const targets: OwnerAuthorizationTarget[] = [];
+1227:       if (Option.isSome(tenantPermission)) {
+1228:         targets.push({ kind: 'tenant', permission: tenantPermission.value, tenantId: scope.tenantId });
+1229:       }
+1230:       if (legalEntityPermission !== undefined && scope.legalEntityId !== undefined) {
+1231:         targets.push({ kind: 'legal_entity', legalEntityId: scope.legalEntityId, permission: legalEntityPermission });
+1232:       }
+1233:       if (Option.isSome(businessPermissionTarget)) {
+1234:         const businessTarget = businessPermissionTarget.value;
+1235:         targets.push(
+1236:           withOptionalProperty(
+1237:             {
+1238:               kind: 'business_permission' as const,
+1239:               permission: businessTarget.permission,
+1240:               target: businessTarget.target,
+1241:             },
+1242:             businessTarget.trustedStorefrontId !== undefined,
+1243:             'trustedStorefrontId',
+1244:             businessTarget.trustedStorefrontId,
+1245:             {},
+1246:           ),
+1247:         );
+1248:       }
+1249:       for (const target of assortmentPermissionTargets) {
+1250:         targets.push({
+1251:           kind: 'assortment_permission',
+1252:           target,
+1253:         });
+1254:       }
+1255:       if (Option.isSome(resourcePermissionTarget)) {
+1256:         targets.push({
+1257:           kind: 'resource',
+1258:           permission: resourcePermissionTarget.value.permission,
+1259:           resource: resourcePermissionTarget.value.resource,
+1260:         });
+1261:       }
+1262:       return Object.freeze(targets);
+1263:     };
+1264: 
+1265:     type ActionTransportTarget = Pick<
+1266:       ActionTransportMetadata,
+1267:       'targetModuleKey' | 'targetResourceId' | 'targetResourceType'
+1268:     >;
+1269: 
+1270:     const buildGovernedTransport = (
+1271:       transport: ActionTransportMetadata,
+1272:       target: ActionTransportTarget,
+1273:     ): ActionTransportMetadata =>
+1274:       withOptionalProperty(
+1275:         withOptionalProperty(
+1276:           { correlationId: transport.correlationId, ...target },
+1277:           transport.idempotencyKey !== undefined,
+1278:           'idempotencyKey',
+1279:           transport.idempotencyKey,
+1280:           {},
+1281:         ),
+1282:         transport.traceId !== undefined,
+1283:         'traceId',
+1284:         transport.traceId,
+1285:         {},
+1286:       );
+1287: 
+1288:     /* oxlint-disable anti-slop/no-known-value-widening -- The normalized governed-target result intentionally preserves the existing owner authorization contract across all branches. */
+1289:     const prepareGovernedTarget = (
+1290:       transport: ActionTransportMetadata,
+1291:       scope: OperationalScope,
+1292:       businessPermissionTarget: Option.Option<ActionBusinessPermissionTarget>,
+1293:       assortmentPermissionTargets: readonly ActionAssortmentPermissionTarget[],
+1294:       resourcePermissionTarget: Option.Option<ActionResourcePermissionTarget>,
+1295:       hasCanonicalScopeTarget: boolean,
+1296:     ): Readonly<{
+1297:       actionTarget: Pick<ActionTransportMetadata, 'targetModuleKey' | 'targetResourceId' | 'targetResourceType'>;
+1298:       governedTransport: ActionTransportMetadata;
+1299:     }> => {
+1300:       if (Option.isSome(businessPermissionTarget)) {
+1301:         const { permission: targetPermission, target } = businessPermissionTarget.value;
+1302:         if (target.kind === 'inventory_resource') {
+1303:           const actionTarget = {
+1304:             targetModuleKey: target.resource.moduleId,
+1305:             targetResourceId: target.resource.resourceId,
+1306:             targetResourceType: target.resource.resourceType,
+1307:           };
+1308:           return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };
+1309:         }
+1310:         const actionTarget = {
+1311:           targetModuleKey: input.registration.descriptor.owningModuleKey,
+1312:           targetResourceId: businessTargetResourceId(target),
+1313:           targetResourceType: `${target.kind}:${targetPermission}`,
+1314:         };
+1315:         return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };
+1316:       }
+1317:       if (assortmentPermissionTargets.length > 0) {
+1318:         const [singleTarget] = assortmentPermissionTargets;
+1319:         const assortmentTargetResourceId =
+1320:           assortmentPermissionTargets.length === 1 && singleTarget !== undefined
+1321:             ? toAssortmentPermissionAccessObjectId(scope.tenantId, scope.legalEntityId, singleTarget)
+1322:             : toAssortmentPermissionAccessObjectIdForTargets(
+1323:                 scope.tenantId,
+1324:                 scope.legalEntityId,
+1325:                 assortmentPermissionTargets,
+1326:               );
+1327:         const actionTarget = {
+1328:           targetModuleKey: input.registration.descriptor.owningModuleKey,
+1329:           targetResourceId: assortmentTargetResourceId ?? 'assortment-unavailable',
+1330:           targetResourceType: 'assortment_permission',
+1331:         };
+1332:         return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };
+1333:       }
+1334:       if (Option.isSome(resourcePermissionTarget)) {
+1335:         const target = resourcePermissionTarget.value;
+1336:         const actionTarget = {
+1337:           targetModuleKey: target.resource.moduleId,
+1338:           targetResourceId: target.resource.resourceId,
+1339:           targetResourceType: target.resource.resourceType,
+1340:         };
+1341:         return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };
+1342:       }
+1343:       if (hasCanonicalScopeTarget) {
+1344:         const actionTarget = {};
+1345:         return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };
+1346:       }
+1347:       const actionTarget = withOptionalProperty(
+1348:         withOptionalProperty(
+1349:           withOptionalProperty(
+1350:             {},
+1351:             transport.targetModuleKey !== undefined,
+1352:             'targetModuleKey',
+1353:             transport.targetModuleKey,
+1354:             {},
+1355:           ),
+1356:           transport.targetResourceId !== undefined,
+1357:           'targetResourceId',
+1358:           transport.targetResourceId,
+1359:           {},
+1360:         ),
+1361:         transport.targetResourceType !== undefined,
+1362:         'targetResourceType',
+1363:         transport.targetResourceType,
+1364:         {},
+1365:       );
+1366:       return { actionTarget, governedTransport: transport };
+1367:     };
+1368:     /* oxlint-enable anti-slop/no-known-value-widening */
+1369: 
+1370:     const prepareAuthorizationContext = Effect.fn('ActionRuntime.prepareAuthorizationContext')(
+1371:       function* prepareAuthorizationContextEffect(
+1372:         payload: PayloadSchema['Type'],
+1373:         principal: TrustedPrincipalContext,
+1374:         scope: OperationalScope,
+1375:         transport: ActionTransportMetadata,
+1376:       ) {
+1377:         const moduleStateSnapshot = yield* moduleEntrypointGateway.prepareSnapshot(scope, [
+1378:           input.registration.descriptor.entrypoint,
+1379:         ]);
+1380:         yield* moduleEntrypointGateway.check(moduleStateSnapshot, input.registration.descriptor.entrypoint);
+1381:         notifyStage('module_state_gate');
+1382: 
+1383:         yield* requireIdempotencyKey(input.registration.descriptor.idempotency, transport);
+1384: 
+1385:         const tenantPermission = isTrustedSupportRecoveryPrincipalContext(principal, input.registration)
+1386:           ? Option.none<ActionTenantPermission>()
+1387:           : yield* resolveActionTenantPermission(payload, input.registration.descriptor.tenantPermission);
+1388:         const { legalEntityPermission } = input.registration.descriptor;
+1389:         const [businessPermissionTarget, assortmentPermissionTargets, resourcePermissionTarget] = yield* Effect.all(
+1390:           [
+1391:             resolveActionBusinessPermissionTarget(
+1392:               payload,
+1393:               scope,
+1394:               getActionBusinessPermissionTargetResolver(input.registration),
+1395:             ),
+1396:             resolveActionAssortmentPermissionTargets(
+1397:               payload,
+1398:               scope,
+1399:               getActionAssortmentPermissionTargetResolver(input.registration),
+1400:             ),
+1401:             resolveActionResourcePermissionTarget(
+1402:               payload,
+1403:               scope,
+1404:               getActionResourcePermissionTargetResolver(input.registration),
+1405:             ),
+1406:           ],
+1407:           { concurrency: 1 },
+1408:         );
+1409:         const hasCanonicalScopeTarget =
+1410:           Option.isSome(tenantPermission) ||
+1411:           legalEntityPermission !== undefined ||
+1412:           Option.isSome(businessPermissionTarget) ||
+1413:           assortmentPermissionTargets.length > 0;
+1414:         const frozenOwnerAuthorizationTargets = buildOwnerAuthorizationTargets(
+1415:           scope,
+1416:           tenantPermission,
+1417:           legalEntityPermission,
+1418:           businessPermissionTarget,
+1419:           assortmentPermissionTargets,
+1420:           resourcePermissionTarget,
+1421:         );
+1422:         const { actionTarget, governedTransport } = prepareGovernedTarget(
+1423:           transport,
+1424:           scope,
+1425:           businessPermissionTarget,
+1426:           assortmentPermissionTargets,
+1427:           resourcePermissionTarget,
+1428:           hasCanonicalScopeTarget,
+1429:         );
+1430:         return {
+1431:           actionTarget,
+1432:           assortmentPermissionTargets,
+1433:           businessPermissionTarget,
+1434:           frozenOwnerAuthorizationTargets,
+1435:           governedTransport,
+1436:           legalEntityPermission,
+1437:           resourcePermissionTarget,
+1438:           tenantPermission,
+1439:         };
+1440:       },
+1441:     );
+1442: 
+1443:     const prepareInvocation = Effect.fn('ActionRuntime.prepareInvocation')(function* prepareInvocationEffect(
+1444:       payload: PayloadSchema['Type'],
+1445:       principal: TrustedPrincipalContext,
+1446:       transport: ActionTransportMetadata,
+1447:       actionTarget: Pick<ActionTransportMetadata, 'targetModuleKey' | 'targetResourceId' | 'targetResourceType'>,
+1448:       governedTransport: ActionTransportMetadata,
+1449:     ) {
+1450:       const normalizedPayload = yield* Effect.try({
+1451:         catch: (cause) =>
+1452:           attachFailureCause(
+1453:             new ActionPayloadValidationError({
+1454:               code: 'action_payload_invalid',
+1455:               reason: 'The decoded Action payload cannot be encoded safely',
+1456:             }),
+1457:             cause,
+1458:           ),
+1459:         try: () =>
+1460:           Result.getOrThrow(
+1461:             Schema.encodeUnknownResult(
+1462:               Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.payloadSchema.ast),
+1463:             )(payload),
+1464:           ),
+1465:       });
+1466:       const requestHash = yield* Effect.try({
+1467:         catch: (cause) =>
+1468:           attachFailureCause(
+1469:             new ActionPayloadValidationError({
+1470:               code: 'action_payload_invalid',
+1471:               reason: 'The decoded Action payload cannot be normalized safely',
+1472:             }),
+1473:             cause,
+1474:           ),
+1475:         try: () =>
+1476:           computeActionRequestHash({
+1477:             actionKey: input.registration.descriptor.actionKey,
+1478:             normalizedPayload,
+1479:             owningModuleKey: input.registration.descriptor.owningModuleKey,
+1480:             principal,
+1481:             schemaVersion: input.registration.descriptor.schemaVersion,
+1482:             target: actionTarget,
+1483:           }),
+1484:       });
+1485:       const invocation = yield* repository
+1486:         .createOrResolveInvocation(database.executor, {
+1487:           actionKey: input.registration.descriptor.actionKey,
+1488:           idempotencyKey: transport.idempotencyKey,
+1489:           principal,
+1490:           requestHash,
+1491:           transport: governedTransport,
+1492:         })
+1493:         .pipe(
+1494:           Effect.tapError((error) =>
+1495:             logInvocationPersistenceFailure(error, {
+1496:               actionKey: input.registration.descriptor.actionKey,
+1497:               correlationId: transport.correlationId,
+1498:             }),
+1499:           ),
+1500:         );
+1501:       notifyStage('invocation_prepared');
+1502:       yield* verifyInvocation(
+1503:         invocation,
+1504:         requestHash,
+1505:         repository.loadRecordedRejection(database.executor, invocation.actionInvocationId),
+1506:       );
+1507:       return { invocation, requestHash };
+1508:     });
+1509: 
+1510:     const prepareInputAndContext = Effect.fn('ActionRuntime.prepareInputAndContext')(
+1511:       function* prepareInputAndContextEffect() {
+1512:         const { deniedAuditEvidence, payload, principal, scope, transport } = yield* prepareTrustedInputAndContext();
+1513:         const authorizationContext = yield* prepareAuthorizationContext(payload, principal, scope, transport);
+1514:         const { invocation, requestHash } = yield* prepareInvocation(
+1515:           payload,
+1516:           principal,
+1517:           transport,
+1518:           authorizationContext.actionTarget,
+1519:           authorizationContext.governedTransport,
+1520:         );
+1521: 
+1522:         return {
+1523:           ...authorizationContext,
+1524:           deniedAuditEvidence,
+1525:           invocation,
+1526:           payload,
+1527:           principal,
+1528:           requestHash,
+1529:           scope,
+1530:           transport,
+1531:         };
+1532:       },
+1533:     );
+1534:     const {
+1535:       actionTarget,
+1536:       assortmentPermissionTargets,
+1537:       businessPermissionTarget,
+1538:       deniedAuditEvidence,
+1539:       frozenOwnerAuthorizationTargets,
+1540:       governedTransport,
+1541:       invocation,
+1542:       legalEntityPermission,
+1543:       payload,
+1544:       principal,
+1545:       requestHash,
+1546:       resourcePermissionTarget,
+1547:       scope,
+1548:       tenantPermission,
+1549:       transport,
+1550:     } = yield* prepareInputAndContext();
+1551: 
+1552:     const logPermissionInvocationFailure = Effect.fn('ActionRuntime.logPermissionInvocationFailure')(
+1553:       function* logPermissionInvocationFailureEffect(failure: ActionInvocationPersistenceError) {
+1554:         yield* logInvocationPersistenceFailure(failure, {
+1555:           actionKey: input.registration.descriptor.actionKey,
+1556:           correlationId: transport.correlationId,
+1557:           invocationId: invocation.actionInvocationId,
+1558:         });
+1559:       },
+1560:     );
+1561:     const logPermissionTransactionFailure = Effect.fn('ActionRuntime.logPermissionTransactionFailure')(
+1562:       function* logPermissionTransactionFailureEffect(failure: ActionTransactionError) {
+1563:         yield* logActionTransactionFailureCause(failure, 'Unexpected permission denial persistence failure', {
+1564:           actionKey: input.registration.descriptor.actionKey,
+1565:           correlationId: transport.correlationId,
+1566:           invocationId: invocation.actionInvocationId,
+1567:         });
+1568:       },
+1569:     );
+1570:     const rejectPermission = () =>
+1571:       repository
+1572:         .rejectPermissionDenied(
+1573:           database.executor,
+1574:           withOptionalProperty(
+1575:             {
+1576:               actionInvocationId: invocation.actionInvocationId,
+1577:               actionKey: input.registration.descriptor.actionKey,
+1578:               auditProfile: input.registration.descriptor.auditProfile,
+1579:               principal,
+1580:               transport: governedTransport,
+1581:             },
+1582:             deniedAuditEvidence !== undefined,
+1583:             'deniedAuditEvidence',
+1584:             deniedAuditEvidence,
+1585:             {},
+1586:           ),
+1587:         )
+1588:         .pipe(
+1589:           Effect.tapErrorTag('ActionInvocationPersistenceError', logPermissionInvocationFailure),
+1590:           Effect.tapErrorTag('ActionTransactionError', logPermissionTransactionFailure),
+1591:           Effect.flatMap((earlierRejection) =>
+1592:             Effect.fail(
+1593:               Option.isSome(earlierRejection) ? recordedRejectionFailure(earlierRejection) : permissionDeniedFailure(),
+1594:             ),
+1595:           ),
+1596:         );
+1597: 
+1598:     const prepareAuthorizationPreflight = Effect.fn('ActionRuntime.prepareAuthorizationPreflight')(
+1599:       function* prepareAuthorizationPreflightEffect() {
+1600:         const decision =
+1601:           authorizationPreflight === undefined
+1602:             ? ({ outcome: 'not_applicable' } as const)
+1603:             : yield* authorizationPreflight
+1604:                 .prepare({
+1605:                   actionInvocationId: invocation.actionInvocationId,
+1606:                   actionKey: input.registration.descriptor.actionKey,
+1607:                   correlationId: transport.correlationId,
+1608:                   payload,
+1609:                   principal,
+1610:                   scope,
+1611:                 })
+1612:                 .pipe(Effect.tapError((error) => Effect.logError(error.reason)));
+1613:         const permit = decision.outcome === 'allowed' ? decision.permit : undefined;
+1614:         if (
+1615:           permit !== undefined &&
+1616:           (permit.actionInvocationId !== invocation.actionInvocationId ||
+1617:             permit.actionKey !== input.registration.descriptor.actionKey ||
+1618:             permit.principalId !== principal.principalId)
+1619:         ) {
+1620:           return yield* permissionUnavailable();
+1621:         }
+1622:         return { denied: decision.outcome === 'denied', permit };
+1623:       },
+1624:     );
+1625: 
+1626:     const hasPermissionDenial = Effect.fn('ActionRuntime.hasPermissionDenial')(function* hasPermissionDenialEffect(
+1627:       preflightDenied: boolean,
+1628:       hasPreflightPermit: boolean,
+1629:     ) {
+1630:       const permissionDecision = yield* permission
+1631:         .checkActionPermission({
+1632:           actionKey: input.registration.descriptor.actionKey,
+1633:           correlationId: transport.correlationId,
+1634:           principalId: principal.principalId,
+1635:         })
+1636:         .pipe(Effect.tapError((error) => Effect.logError(error.reason)));
+1637:       const tenantPermissionDecision = yield* checkTenantActionPermission(principal, tenantPermission);
+1638:       const legalEntityPermissionDecision = yield* checkActionLegalEntityPermission(scope, legalEntityPermission);
+1639:       const resourcePermissionDecision = yield* checkActionResourcePermission(scope, resourcePermissionTarget);
+1640:       const businessPermissionDecision = yield* checkActionBusinessPermission(scope, businessPermissionTarget);
+1641:       const assortmentPermissionDecision = yield* checkActionAssortmentPermissions(scope, assortmentPermissionTargets);
+1642:       return (
+1643:         preflightDenied ||
+1644:         (permissionDecision === 'denied' && !hasPreflightPermit) ||
+1645:         tenantPermissionDecision === 'denied' ||
+1646:         legalEntityPermissionDecision === 'denied' ||
+1647:         resourcePermissionDecision === 'denied' ||
+1648:         businessPermissionDecision === 'denied' ||
+1649:         assortmentPermissionDecision === 'denied'
+1650:       );
+1651:     });
+1652: 
+1653:     const authorizePermissions = Effect.fn('ActionRuntime.authorizePermissions')(
+1654:       function* authorizePermissionsEffect() {
+1655:         // The trusted context already represents authentication. Authorization
+1656:         // uses only the immutable Action key and trusted principal identity.
+1657:         notifyStage('authentication_boundary');
+1658:         const { denied: preflightDenied, permit: preflightPermit } = yield* prepareAuthorizationPreflight();
+1659:         const permissionDenied = yield* hasPermissionDenial(preflightDenied, preflightPermit !== undefined);
+1660:         notifyStage('permission_checked');
+1661:         if (permissionDenied) {
+1662:           return yield* rejectPermission();
+1663:         }
+1664:         if (preflightPermit !== undefined) {
+1665:           yield* preflightPermit.consume;
+1666:         }
+1667:         return rejectPermission;
+1668:       },
+1669:     );
+1670: 
+1671:     const evaluatePolicies = Effect.fn('ActionRuntime.evaluatePolicies')(function* evaluatePoliciesEffect() {
+1672:       notifyStage('policy_boundary');
+1673: 
+1674:       const policyInput: ActionPolicyEvaluatorInput<typeof payload> = Object.freeze({
+1675:         action: Object.freeze({
+1676:           actionKey: input.registration.descriptor.actionKey,
+1677:           owningModuleKey: input.registration.descriptor.owningModuleKey,
+1678:           schemaVersion: input.registration.descriptor.schemaVersion,
+1679:         }),
+1680:         payload,
+1681:         principal: Object.freeze({ ...principal }),
+1682:         target: Object.freeze({ ...actionTarget }),
+1683:         transport: Object.freeze(
+1684:           withOptionalProperty(
+1685:             {
+1686:               correlationId: transport.correlationId,
+1687:             },
+1688:             transport.traceId !== undefined,
+1689:             'traceId',
+1690:             transport.traceId,
+1691:             {},
+1692:           ),
+1693:         ),
+1694:       });
+1695:       const evaluateActionPolicy = Effect.fn('ActionRuntime.evaluatePolicy')(function* evaluatePolicy(
+1696:         policy: ActionPolicy<typeof payload, Owner>,
+1697:       ) {
+1698:         const policyExit = yield* Effect.exit(Effect.suspend(() => policy.evaluate(policyInput)));
+1699:         if (Exit.isSuccess(policyExit)) {
+1700:           return policyEvidence(policy);
+1701:         }
+1702: 
+1703:         const failureReasons = policyExit.cause.reasons.filter(Cause.isFailReason);
+1704:         const [failureReason] = failureReasons;
+1705:         if (
+1706:           failureReasons.length === policyExit.cause.reasons.length &&
+1707:           failureReason !== undefined &&
+1708:           Schema.is(PolicyDenied)(failureReason.error)
+1709:         ) {
+1710:           const denial = failureReason.error;
+1711:           const earlierRejection = yield* repository
+1712:             .finalizePolicyDenial(
+1713:               database.executor,
+1714:               withOptionalProperty(
+1715:                 {
+1716:                   actionInvocationId: invocation.actionInvocationId,
+1717:                   actionKey: input.registration.descriptor.actionKey,
+1718:                   auditProfile: input.registration.descriptor.auditProfile,
+1719:                   policy: policyEvidence(policy),
+1720:                   principal,
+1721:                   reasonCode: denial.reasonCode,
+1722:                   transport: governedTransport,
+1723:                 },
+1724:                 deniedAuditEvidence !== undefined,
+1725:                 'deniedAuditEvidence',
+1726:                 deniedAuditEvidence,
+1727:                 {},
+1728:               ),
+1729:             )
+1730:             .pipe(
+1731:               Effect.tapError((error) =>
+1732:                 logInvocationPersistenceFailure(error, {
+1733:                   actionKey: input.registration.descriptor.actionKey,
+1734:                   correlationId: transport.correlationId,
+1735:                   invocationId: invocation.actionInvocationId,
+1736:                   policyKey: policy.policyKey,
+1737:                 }),
+1738:               ),
+1739:             );
+1740:           if (
+1741:             Option.isSome(earlierRejection) &&
+1742:             !(
+1743:               earlierRejection.value.stage === 'policy' && earlierRejection.value.policyReasonCode === denial.reasonCode
+1744:             )
+1745:           ) {
+1746:             return yield* recordedRejectionFailure(earlierRejection);
+1747:           }
+1748:           return yield* new ActionPolicyDenied({
+1749:             code: 'action_policy_denied',
+1750:             policyReasonCode: denial.reasonCode,
+1751:             reason: denial.reason,
+1752:           });
+1753:         }
+1754: 
+1755:         yield* Effect.logError('Unexpected Action Policy evaluation failure', policyExit.cause);
+1756:         return yield* new ActionPolicyEvaluationError({
+1757:           code: 'action_policy_evaluation_failed',
+1758:           reason: 'A required Action Policy could not be evaluated',
+1759:         });
+1760:       });
+1761:       const allowedPolicies = yield* Effect.forEach(input.registration.descriptor.policies, evaluateActionPolicy, {
+1762:         concurrency: 1,
+1763:       });
+1764:       return allowedPolicies;
+1765:     });
+1766: 
+1767:     const authorizeAndEvaluatePolicies = Effect.fn('ActionRuntime.authorizeAndEvaluatePolicies')(
+1768:       function* authorizeAndEvaluatePoliciesEffect() {
+1769:         yield* authorizePermissions();
+1770:         const allowedPolicies = yield* evaluatePolicies();
+1771:         // Keep the public stage contract stable. The durable status transition happens inside the
+1772:         // owner-authorized transaction below, after the transaction-local fence has passed.
+1773:         notifyStage('invocation_running');
+1774:         return allowedPolicies;
+1775:       },
+1776:     );
+1777:     const allowedPolicies = yield* authorizeAndEvaluatePolicies();
+1778:     const admittedCompositionRevision = yield* resolveCompositionRevision(principal);
+1779: 
+1780:     const executeTransactionAndHandleExit = Effect.fn('ActionRuntime.executeTransactionAndHandleExit')(
+1781:       function* executeTransactionAndHandleExitEffect() {
+1782:         const transactionBodyCompleted = yield* Ref.make(false);
+1783:         const transactionBodyExit = yield* Ref.make<Exit.Exit<unknown, unknown> | null>(null);
+1784:         const transactionProgram: (
+1785:           drizzleTransaction: CoreTransaction,
+1786:         ) => Effect.Effect<
+1787:           ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>,
+1788:           ActionCoreError | DomainErrorSchema['Type'],
+1789:           HandlerRequirements
+1790:         > = Effect.fn('ActionRuntime.transaction')(function* executeTransaction(drizzleTransaction: CoreTransaction) {
+1791:           yield* lockCompositionAuthority(drizzleTransaction, admittedCompositionRevision, 'write').pipe(
+1792:             Effect.mapError((cause) =>
+1793:               createActionTransactionErrorWithCause(
+1794:                 {
+1795:                   code: 'action_transaction_failed',
+1796:                   reason: 'The approved Application Composition no longer admits owner writes',
+1797:                 },
+1798:                 cause,
+1799:               ),
+1800:             ),
+1801:           );
+1802:           notifyStage('composition_authority_locked');
+1803:           const lockedInvocation = yield* repository
+1804:             .lockInvocation(drizzleTransaction, invocation.actionInvocationId)
+1805:             .pipe(
+1806:               Effect.tapError((error) =>
+1807:                 logInvocationPersistenceFailure(error, {
+1808:                   actionKey: input.registration.descriptor.actionKey,
+1809:                   correlationId: transport.correlationId,
+1810:                   invocationId: invocation.actionInvocationId,
+1811:                 }),
+1812:               ),
+1813:             );
+1814:           notifyStage('invocation_locked');
+1815:           yield* verifyInvocation(
+1816:             lockedInvocation,
+1817:             requestHash,
+1818:             repository.loadRecordedRejection(drizzleTransaction, lockedInvocation.actionInvocationId),
+1819:           );
+1820: 
+1821:           const scopedTransaction = yield* installScope(drizzleTransaction, scope);
+1822:           notifyStage('database_scope_installed');
+1823: 
+1824:           const actionEntrypoint = input.registration.descriptor.entrypoint;
+1825:           if (actionEntrypoint.scope === 'tenant') {
+1826:             const tenantEntrypoint = Object.freeze({
+1827:               ...actionEntrypoint,
+1828:               scope: 'tenant' as const,
+1829:             }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;
+1830:             yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);
+1831:           }
+1832:           notifyStage('module_state_rechecked');
+1833:           const operationAt = yield* trustedTransactionTime(drizzleTransaction);
+1834:           const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(
+1835:             scopedTransaction,
+1836:             Object.freeze({
+1837:               operation: 'action' as const,
+1838:               operationAt,
+1839:               operationKey: input.registration.descriptor.actionKey,
+1840:               owningModuleKey: input.registration.descriptor.owningModuleKey,
+1841:               scope,
+1842:               targets: frozenOwnerAuthorizationTargets,
+1843:             }),
+1844:           );
+1845:           if (ownerAuthorizationDecision !== 'allowed') {
+1846:             return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);
+1847:           }
+1848:           const runningInvocation = yield* repository
+1849:             .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)
+1850:             .pipe(
+1851:               Effect.tapError((error) =>
+1852:                 logInvocationPersistenceFailure(error, {
+1853:                   actionKey: input.registration.descriptor.actionKey,
+1854:                   correlationId: transport.correlationId,
+1855:                   invocationId: invocation.actionInvocationId,
+1856:                 }),
+1857:               ),
+1858:             );
+1859:           yield* verifyInvocation(
+1860:             runningInvocation,
+1861:             requestHash,
+1862:             repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),
+1863:           );
+1864:           const serviceFactory = resolveServiceFactory(input.registration);
+1865:           const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);
+1866:           const handler = resolveHandler(input.registration);
+1867: 
+1868:           const collector = createActionCollector(
+1869:             input.registration.descriptor.domainEvents,
+1870:             input.registration.descriptor.owningModuleKey,
+1871:             input.registration.descriptor.accessEvidencePolicy,
+1872:             input.registration.descriptor.auditEvidenceSchema,
+1873:           );
+1874:           const handlerContext = Object.freeze({
+1875:             actionInvocationId: lockedInvocation.actionInvocationId,
+1876:             addDomainEvent: collector.addDomainEvent,
+1877:             addOutboxMessage: collector.addOutboxMessage,
+1878:             compositionRevision: admittedCompositionRevision,
+1879:             recordAuditEvidence: collector.recordAuditEvidence,
+1880:             recordDataAccess: collector.recordDataAccess,
+1881:             scope,
+1882:             services,
+1883:           });
+1884: 
+1885:           const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));
+1886: 
+1887:           if (Exit.isFailure(handlerExit)) {
+1888:             const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);
+1889:             const [failureReason] = failureReasons;
+1890:             if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {
+1891:               if (Schema.is(ActionCollectorError)(failureReason.error)) {
+1892:                 return yield* failureReason.error;
+1893:               }
+1894:               const decodedDomainError = yield* Effect.option(
+1895:                 Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),
+1896:               );
+1897:               if (Option.isSome(decodedDomainError)) {
+1898:                 return yield* Effect.fail(decodedDomainError.value);
+1899:               }
+1900:             }
+1901:             yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);
+1902:             return yield* makeHandlerExecutionError();
+1903:           }
+1904:           notifyStage('handler_executed');
+1905: 
+1906:           const handlerValue = handlerExit.value;
+1907:           let transactionValue: ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>;
+1908:           let resultHash: string;
+1909:           if (Schema.is(CommittedActionDomainRejectionSchema)(handlerValue)) {
+1910:             const committedDomainError = yield* Schema.encodeUnknownEffect(
+1911:               Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.domainErrorSchema.ast),
+1912:             )(getCommittedActionDomainError(handlerValue)).pipe(
+1913:               Effect.flatMap((encodedDomainError) =>
+1914:                 Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(encodedDomainError).pipe(
+1915:                   Effect.map((domainError) => ({ domainError, encodedDomainError })),
+1916:                 ),
+1917:               ),
+1918:               Effect.tapError((cause) =>
+1919:                 Effect.logError('Invalid committed Action domain rejection returned by handler', cause),
+1920:               ),
+1921:               Effect.mapError((cause) => attachFailureCause(makeHandlerExecutionError(), cause)),
+1922:             );
+1923:             transactionValue = commitActionThenReject(committedDomainError.domainError);
+1924:             resultHash = yield* Effect.try({
+1925:               catch: (cause) => attachFailureCause(makeHandlerExecutionError(), cause),
+1926:               try: () => computeCanonicalValueHash(committedDomainError.encodedDomainError),
+1927:             });
+1928:           } else {
+1929:             const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);
+1930:             transactionValue = result;
+1931:             resultHash = yield* Effect.try({
+1932:               catch: (cause) =>
+1933:                 attachFailureCause(
+1934:                   new ActionResultValidationError({
+1935:                     code: 'action_result_invalid',
+1936:                     reason: 'The decoded Action result cannot be normalized safely',
+1937:                   }),
+1938:                   cause,
+1939:                 ),
+1940:               try: () =>
+1941:                 computeCanonicalValueHash(
+1942:                   Result.getOrThrow(
+1943:                     Schema.encodeUnknownResult(
+1944:                       Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),
+1945:                     )(result),
+1946:                   ),
+1947:                 ),
+1948:             });
+1949:             const onDecodedSuccess = getActionDecodedSuccessHook(input.registration);
+1950:             if (onDecodedSuccess !== undefined) {
+1951:               const hookExit = yield* Effect.exit(
+1952:                 Effect.suspend(() =>
+1953:                   onDecodedSuccess(
+1954:                     Object.freeze({
+1955:                       actionInvocationId: lockedInvocation.actionInvocationId,
+1956:                       result,
+1957:                       scope,
+1958:                       services,
+1959:                     }),
+1960:                   ),
+1961:                 ),
+1962:               );
+1963:               if (Exit.isFailure(hookExit)) {
+1964:                 const failureReasons = hookExit.cause.reasons.filter(Cause.isFailReason);
+1965:                 const [failureReason] = failureReasons;
+1966:                 if (failureReasons.length === hookExit.cause.reasons.length && failureReason !== undefined) {
+1967:                   const decodedDomainError = yield* Effect.option(
+1968:                     Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),
+1969:                   );
+1970:                   if (Option.isSome(decodedDomainError)) {
+1971:                     return yield* Effect.fail(decodedDomainError.value);
+1972:                   }
+1973:                   if (Schema.is(ActionCoreErrorSchema)(failureReason.error)) {
+1974:                     return yield* Effect.failCause(Cause.fail(failureReason.error));
+1975:                   }
+1976:                 }
+1977:                 yield* Effect.logError('Unexpected Action decoded-success hook defect', hookExit.cause);
+1978:                 return yield* makeHandlerExecutionError();
+1979:               }
+1980:             }
+1981:           }
+1982:           yield* repository
+1983:             .flushSuccess(drizzleTransaction, {
+1984:               actionInvocationId: invocation.actionInvocationId,
+1985:               actionKey: input.registration.descriptor.actionKey,
+1986:               allowedPolicies,
+1987:               auditProfile: input.registration.descriptor.auditProfile,
+1988:               evidence: collector.snapshot(),
+1989:               principal,
+1990:               resultHash,
+1991:               transport: governedTransport,
+1992:             })
+1993:             .pipe(
+1994:               Effect.tapError((error) =>
+1995:                 logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {
+1996:                   actionKey: input.registration.descriptor.actionKey,
+1997:                   correlationId: transport.correlationId,
+1998:                   invocationId: invocation.actionInvocationId,
+1999:                 }),
+2000:               ),
+2001:             );
+2002:           notifyStage('success_evidence_flushed');
+2003:           yield* Ref.set(transactionBodyCompleted, true);
+2004:           return transactionValue;
+2005:         });
+2006:         // The driver/body stay interruptible; classify the settled Cause before interruption resumes.
+2007:         const transactionOutcomeExit = yield* Effect.exit(
+2008:           Effect.uninterruptibleMask(
+2009:             Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(
+2010:               restore: <Value, Failure, Requirements>(
+2011:                 effect: Effect.Effect<Value, Failure, Requirements>,
+2012:               ) => Effect.Effect<Value, Failure, Requirements>,
+2013:             ) {
+2014:               const transactionExit = yield* Effect.exit(
+2015:                 restore(
+2016:                   database.executor.transaction((transaction) =>
+2017:                     transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),
+2018:                   ),
+2019:                 ),
+2020:               );
+2021:               if (Exit.isSuccess(transactionExit)) {
+2022:                 return transactionExit.value;
+2023:               }
+2024: 
+2025:               const bodyExit = yield* Ref.get(transactionBodyExit);
+2026:               const bodyCompleted =
+2027:                 (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);
+2028:               if (
+2029:                 bodyExit !== null &&
+2030:                 Exit.isFailure(bodyExit) &&
+2031:                 transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))
+2032:               ) {
+2033:                 yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);
+2034:               }
+2035:               return yield* Effect.failCause(
+2036:                 Cause.fromReasons(
+2037:                   transactionExit.cause.reasons.map((reason) => {
+2038:                     if (Cause.isInterruptReason(reason)) {
+2039:                       return reason;
+2040:                     }
+2041:                     const failure = Cause.isFailReason(reason) ? reason.error : reason.defect;
+2042:                     if (!isSqlError(failure)) {
+2043:                       return reason;
+2044:                     }
+2045:                     return Cause.makeFailReason(
+2046:                       bodyCompleted && isCommitAcknowledgementFailure(failure)
+2047:                         ? new ActionCommitIndeterminate({
+2048:                             code: 'action_commit_indeterminate',
+2049:                             invocationId: invocation.actionInvocationId,
+2050:                             reason: 'The database did not confirm whether the Action commit completed',
+2051:                           })
+2052:                         : transactionFailure(),
+2053:                     );
+2054:                   }),
+2055:                 ),
+2056:               );
+2057:             }),
+2058:           ),
+2059:         );
+2060:         if (Exit.isFailure(transactionOutcomeExit)) {
+2061:           const ownerDenied = transactionOutcomeExit.cause.reasons.some(
+2062:             (reason) => Cause.isFailReason(reason) && Schema.is(ActionPermissionDenied)(reason.error),
+2063:           );
+2064:           if (ownerDenied) {
+2065:             return yield* rejectPermission();
+2066:           }
+2067:           return yield* Effect.failCause(transactionOutcomeExit.cause);
+2068:         }
+2069:         const transactionResult = transactionOutcomeExit.value;
+2070:         if (Schema.is(CommittedActionDomainRejectionSchema)(transactionResult)) {
+2071:           return yield* Effect.fail(getCommittedActionDomainError<DomainErrorSchema['Type']>(transactionResult));
+2072:         }
+2073:         return transactionResult;
+2074:       },
+2075:     );
+2076:     return yield* executeTransactionAndHandleExit();
+2077:   });
+2078: 
+2079:   const resolveActionCommit: ActionRuntimeService['resolveActionCommit'] = Effect.fn(
+2080:     'ActionRuntime.resolveActionCommit',
+2081:   )(function* resolveActionCommitEffect(input: ResolveActionCommitInput) {
+2082:     const principal = yield* validatePrincipal(input.principal);
+2083:     const invocationId = yield* validateInvocationId(input.invocationId);
+2084:     const invocation = yield* repository
+2085:       .resolveInvocation(database.executor, {
+2086:         invocationId,
+2087:         principal,
+2088:       })
+2089:       .pipe(
+2090:         Effect.tapError((error) =>
+2091:           Schema.is(ActionInvocationPersistenceError)(error)
+2092:             ? logInvocationPersistenceFailure(error, {
+2093:                 invocationId,
+2094:                 principalId: principal.principalId,
+2095:                 tenantId: principal.tenantId,
+2096:               })
+2097:             : Effect.void,
+2098:         ),
+2099:         Effect.mapError((error) =>
+2100:           Schema.is(ActionInvocationPersistenceError)(error)
+2101:             ? new ActionCommitIndeterminate({
+2102:                 code: 'action_commit_indeterminate',
+2103:                 invocationId,
+2104:                 reason: 'The database cannot confirm the Action commit state yet',
+2105:               })
+2106:             : error,
+2107:         ),
+2108:       );
+2109: 
+2110:     if (invocation.status === 'succeeded') {
+2111:       return yield* alreadyCommitted(invocation.actionInvocationId);
+2112:     }
+2113:     if (
+2114:       (invocation.status === 'received' || invocation.status === 'running' || invocation.status === 'indeterminate') &&
+2115:       invocation.completedAt === null
+2116:     ) {
+2117:       return Object.freeze({
+2118:         _tag: 'ActionCommitOpen',
+2119:         invocationId,
+2120:       }) satisfies ActionCommitOpen;
+2121:     }
+2122:     return yield* new ActionInvocationStateError({
+2123:       code: 'action_invocation_state_invalid',
+2124:       reason: 'This Action invocation has a terminal non-committed state',
+2125:     });
+2126:   });
+2127: 
+2128:   return Object.freeze({ resolveActionCommit, runAction });
+2129: };
+2130: 
+2131: export class ActionRuntime extends Context.Service<ActionRuntime, ActionRuntimeService>()(
+2132:   '@app/core-runtime/actions/runtime/ActionRuntime',
+2133: ) {}
+2134: 
+2135: const unavailableActionComposition = (cause?: unknown) =>
+2136:   createActionTransactionErrorWithCause(
+2137:     {
+2138:       code: 'action_transaction_failed',
+2139:       reason: 'The receiving owner release is not approved by the active Application Composition',
+2140:     },
+2141:     cause,
+2142:   );
+2143: 
+2144: /** Core-private resolver shared by the live runtime and its release-race regression tests. */
+2145: export const makeActionCompositionRevisionResolver = (
+2146:   applicationComposition: ActiveApplicationCompositionServiceContract,
+2147:   expectedDeployment: typeof OntosDeploymentIdentitySchema.Type,
+2148: ) => {
+2149:   const receivingDeployment = Object.freeze({ ...expectedDeployment });
+2150:   return Effect.fn('ActionRuntime.resolveCompositionRevision')(function* resolveCompositionRevision(
+2151:     principal: TrustedPrincipalContext,
+2152:   ) {
+2153:     const snapshot = yield* applicationComposition.load.pipe(
+2154:       Effect.flatMap(validateActiveApplicationCompositionSnapshot),
+2155:       Effect.mapError(unavailableActionComposition),
+2156:     );
+2157:     const selectedOwner = snapshot.composition.modules.find(
+2158:       (module) =>
+2159:         module.deployment.appId === receivingDeployment.appId &&
+2160:         module.deployment.buildMarker === receivingDeployment.buildMarker,
+2161:     );
+2162:     const shellDeployment = snapshot.composition.shell.deployment;
+2163:     const isSelectedShell =
+2164:       receivingDeployment.appId === shellDeployment.appId &&
+2165:       receivingDeployment.buildMarker === shellDeployment.buildMarker;
+2166:     const gatewayRevision = readVerifiedGatewayCompositionRevision(principal);
+2167:     if (
+2168:       (selectedOwner === undefined && !isSelectedShell) ||
+2169:       (gatewayRevision !== undefined && gatewayRevision !== snapshot.composition.revision)
+2170:     ) {
+2171:       return yield* unavailableActionComposition();
+2172:     }
+2173:     return snapshot.composition.revision;
+2174:   });
+2175: };
+2176: 
+2177: export const makeActionRuntimeLive = (expectedDeployment: typeof OntosDeploymentIdentitySchema.Type) =>
+2178:   Layer.effect(
+2179:     ActionRuntime,
+2180:     Effect.gen(function* makeActionRuntimeService() {
+2181:       const applicationComposition = yield* ActiveApplicationCompositionService;
+2182:       const ownerAuthorizationOverlay = yield* Effect.serviceOption(OwnerAuthorizationOverlay);
+2183:       const authorizationPreflight = yield* Effect.serviceOption(ActionAuthorizationPreflight);
+2184:       const [database, repository, permission, moduleEntrypointGateway, moduleStateGate, scopeResolver, contextAccess] =
+2185:         yield* Effect.all(
+2186:           [
+2187:             CoreDatabaseService,
+2188:             ActionRepository,
+2189:             ActionPermission,
+2190:             ModuleEntrypointGateway,
+2191:             ModuleStateGate,
+2192:             OperationalScopeResolver,
+2193:             ContextAccess,
+2194:           ] as const,
+2195:           { concurrency: 7 },
+2196:         );
+2197:       let runtimeOptions: ActionRuntimeOptions = {
+2198:         contextAccess,
+2199:         moduleEntrypointGateway,
+2200:         moduleStateGate,
+2201:         ownerAuthorizationOverlay: Option.isSome(ownerAuthorizationOverlay)
+2202:           ? ownerAuthorizationOverlay.value
+2203:           : failClosedOwnerAuthorizationOverlay,
+2204:         resolveCompositionRevision: makeActionCompositionRevisionResolver(applicationComposition, expectedDeployment),
+2205:       };
+2206:       if (Option.isSome(authorizationPreflight)) {
+2207:         runtimeOptions = { ...runtimeOptions, authorizationPreflight: authorizationPreflight.value };
+2208:       }
+2209:       return makeActionRuntime(database, repository, permission, scopeResolver, runtimeOptions);
+2210:     }),
+2211:   );
+2212: 
+2213: export const runAction = <
+2214:   PayloadSchema extends Schema.ConstraintDecoder<unknown>,
+2215:   ResultSchema extends Schema.ConstraintDecoder<unknown>,
+2216:   DomainErrorSchema extends Schema.ConstraintDecoder<{ readonly _tag: string }>,
+2217:   DomainEvents extends DomainEventContractMap,
+2218:   Owner extends string,
+2219:   Services,
+2220:   HandlerRequirements,
+2221: >(
+2222:   input: RunActionInput<
+2223:     PayloadSchema,
+2224:     ResultSchema,
+2225:     DomainErrorSchema,
+2226:     DomainEvents,
+2227:     Owner,
+2228:     Services,
+2229:     HandlerRequirements
+2230:   >,
+2231: ): Effect.Effect<
+2232:   ResultSchema['Type'],
+2233:   ActionCoreError | DomainErrorSchema['Type'],
+2234:   ActionRuntime | HandlerRequirements
+2235: > => ActionRuntime.pipe(Effect.flatMap((runtime) => runtime.runAction(input)));
+2236: 
+2237: export const resolveActionCommit = (
+2238:   input: ResolveActionCommitInput,
+2239: ): Effect.Effect<
+2240:   ActionCommitOpen,
+2241:   | ActionAlreadyCommitted
+2242:   | ActionCommitIndeterminate
+2243:   | ActionInvocationNotFound
+2244:   | ActionInvocationStateError
+2245:   | ActionPayloadValidationError
+2246:   | ActionTrustedContextValidationError,
+2247:   ActionRuntime
+2248: > => ActionRuntime.pipe(Effect.flatMap((runtime) => runtime.resolveActionCommit(input)));

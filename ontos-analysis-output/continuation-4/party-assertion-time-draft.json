@@ -1,0 +1,189 @@
+{
+  "schema_version": "1",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "package": "party-assertion-time",
+  "status": "candidate draft pro independent verification",
+  "findings": [
+    {
+      "candidate_id": "PARTY-ASSERTION-END-REUSE-01",
+      "title": "Identický opakovaný Official Identifier End vrací claim conflict místo idempotentního výsledku",
+      "summary": "Dva nezávislé autorizované End požadavky stejného identifieru se stejným effective validTo a reason nejsou ekvivalentně přijaty. Po prvním úspěchu shared service odmítne druhý na ENDED/isCurrent=false/validTo!==null; ani veřejný End, ani Update END_VALIDITY nemají unchanged větev.",
+      "type": "implementace vs explicitní lifecycle idempotence",
+      "domains": [
+        "Party Registry"
+      ],
+      "issues": [
+        179,
+        181,
+        199,
+        200,
+        201,
+        313
+      ],
+      "scope": "Existující canonical active identifier nearchivované Party; podporovaný immediate/backdated End. Druhý požadavek má novou Action identity, nikoli replay stejného idempotency key. Žádný future scheduling, Merge nebo DB manipulation.",
+      "flow": "public endPartyOfficialIdentifier → governed end Action → endOfficialIdentifierRecord → canonical assertion/claim; další stejný public požadavek → lifecycle conflict",
+      "history": "#179/#181 vlastní Official Identifier lifecycle. #201 Implementation fix výslovně požaduje „Opakovaný end je idempotentní.“ Fresh #201 comments jsou prázdné, closed/status:now je evidenční stav, nikoli doklad každé acceptance varianty. #313 je merged documentation-only PR, ne runtime oprava. PR387 dodal implementaci a acceptance a PR865 opravuje matching/review/onboarding/type-relationship integrity; v jejich načtených bodies/comments a review snapshots nebyla zjištěna supersession požadavku na opakovaný End.",
+      "conflicting_assertions": [
+        "#201 Implementation fix: „Opakovaný end je idempotentní.“",
+        "#220/#230 analogické End lifecycle explicitně oddělují stejný End od konfliktního nového boundary/reason; jejich implementace obsahují unchanged reuse.",
+        "Official Identifier service při každém validTo!==null nebo state!==ACTIVE vrátí conflict bez porovnání požadovaného boundary."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+          "symbol": "endOfficialIdentifierRecord lifecycle rejection",
+          "lines": "389-411",
+          "line_start": 389,
+          "line_end": 411,
+          "file_total_lines": 594,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L389-L411",
+          "quote": "export const endOfficialIdentifierRecord = Effect.fn(\n  'PartyOfficialIdentifierPersistenceService.endOfficialIdentifierRecord',\n)(function* endIdentifier(\n  transaction: Pick<PartyTransaction, 'select' | 'update' | 'delete'>,\n  tenantId: string,\n  officialIdentifierId: string,\n  validTo: string,\n) {\n  const matchedTarget = yield* matchIdentifierWriteTarget(transaction, tenantId, officialIdentifierId);\n  if (!matchedTarget.matched) {\n    return matchedTarget.result;\n  }\n  const { current, party } = matchedTarget.result;\n  const now = yield* DateTime.nowAsDate;\n  const effectiveEnd = instantAsDate(validTo);\n  if (\n    current.state !== 'ACTIVE' ||\n    !current.isCurrent ||\n    current.validTo !== null ||\n    effectiveEnd < current.validFrom ||\n    effectiveEnd > now\n  ) {\n    return { _tag: 'conflict' } as const;",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+          "symbol": "endOfficialIdentifierRecord atomic lifecycle/claim release",
+          "lines": "432-452",
+          "line_start": 432,
+          "line_end": 452,
+          "file_total_lines": 594,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L432-L452",
+          "quote": "  const [updated] = yield* transaction\n    .update(partyOfficialIdentifiers)\n    .set({ ...endedOfficialIdentifierTransition, validTo: effectiveEnd })\n    .where(\n      and(\n        eq(partyOfficialIdentifiers.tenantId, tenantId),\n        eq(partyOfficialIdentifiers.officialIdentifierId, officialIdentifierId),\n      ),\n    )\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  yield* transaction\n    .delete(partyIdentifierClaims)\n    .where(\n      and(\n        eq(partyIdentifierClaims.tenantId, tenantId),\n        eq(partyIdentifierClaims.officialIdentifierId, officialIdentifierId),\n      ),\n    )\n    .pipe(Effect.mapError(unavailable));\n  return updated === undefined ? yield* unavailable() : ({ _tag: 'found', previous: current, value: updated } as const);",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/end-party-official-identifier.action.ts",
+          "symbol": "makeEndService maps conflict",
+          "lines": "97-127",
+          "line_start": 97,
+          "line_end": 127,
+          "file_total_lines": 178,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/end-party-official-identifier.action.ts#L97-L127",
+          "quote": "const makeEndService = (transaction: Parameters<typeof endOfficialIdentifierRecord>[0], tenantId: string) =>\n  Effect.fn('endPartyOfficialIdentifierAction.end')(function* endIdentifier(\n    payload: EndPartyOfficialIdentifierPayload,\n  ) {\n    const result = yield* endOfficialIdentifierRecord(\n      transaction,\n      tenantId,\n      payload.officialIdentifierRef.resourceId,\n      DateTime.formatIso(DateTime.makeUnsafe(payload.validTo)),\n    );\n    return yield* Match.value(result).pipe(\n      Match.tag('not_found', () =>\n        Effect.fail(\n          new PartyNotFound({\n            code: 'party_not_found',\n            partyId: partyIdFromString(payload.officialIdentifierRef.resourceId),\n            reason: 'The Official Identifier does not exist',\n          }),\n        ),\n      ),\n      Match.tag('conflict', () =>\n        Effect.fail(\n          new OfficialIdentifierClaimConflict({\n            code: 'party_identifier_claim_conflict',\n            reason: 'The Official Identifier is not active',\n          }),\n        ),\n      ),\n      Match.tag('found', ({ value }) =>\n        Effect.succeed({\n          officialIdentifierRef: PartyOfficialIdentifierRefSchema.make({",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__src__actions__end-party-official-identifier.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/end-party-official-identifier.action.ts",
+          "symbol": "public Action authorization/idempotency",
+          "lines": "147-178",
+          "line_start": 147,
+          "line_end": 178,
+          "file_total_lines": 178,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/end-party-official-identifier.action.ts#L147-L178",
+          "quote": "      captureMode: 'metadata_only',\n      policyKey: 'party.registry.end-party-official-identifier.access.v1',\n    },\n    actionKey: 'party.registry.end-party-official-identifier',\n    auditProfile: 'standard',\n    domainErrorSchema: ErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'party.registry.end-party-official-identifier',\n      moduleKey: 'party.registry',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'optional',\n    owningModuleKey: 'party.registry',\n    payloadSchema: EndPartyOfficialIdentifierPayloadSchema,\n    policies: [],\n    resultSchema: EndPartyOfficialIdentifierResultSchema,\n    schemaVersion: '1',\n    tenantPermission: () => 'manage_party_identity',\n  },\n  handle,\n  (transaction, scope) =>\n    Effect.succeed({\n      end: makeEndService(transaction, scope.tenantId),\n    } satisfies Services),\n);",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__src__actions__end-party-official-identifier.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/api/party-command-server.ts",
+          "symbol": "public endPartyOfficialIdentifier consumer",
+          "lines": "161-170",
+          "line_start": 161,
+          "line_end": 170,
+          "file_total_lines": 245,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-server.ts#L161-L170",
+          "quote": "    )\n    .handle('endContactPoint', ({ payload, request }) =>\n      runPartyCommand(partyCommandRegistrations.endContactPoint, payload, request),\n    )\n    .handle('endPartyOfficialIdentifier', ({ payload, request }) =>\n      runPartyCommand(partyCommandRegistrations.endPartyOfficialIdentifier, payload, request),\n    )\n    .handle('endPartyRelationship', ({ payload, request }) =>\n      runPartyCommand(partyCommandRegistrations.endPartyRelationship, payload, request),\n    )",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__api__party-command-server.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/api/party-command-registrations.ts",
+          "symbol": "endPartyOfficialIdentifier production registration",
+          "lines": "39-45",
+          "line_start": 39,
+          "line_end": 45,
+          "file_total_lines": 55,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/party-command-registrations.ts#L39-L45",
+          "quote": "  createParty: createPartyAction,\n  createPartyRelationship: createPartyRelationshipAction,\n  dismissDuplicateCandidate: dismissDuplicateCandidateAction,\n  endContactPoint: endContactPointAction,\n  endPartyOfficialIdentifier: endPartyOfficialIdentifierAction,\n  endPartyRelationship: endPartyRelationshipAction,\n  markDuplicateCandidateNeedsEvidence: markDuplicateCandidateNeedsEvidenceAction,",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__api__party-command-registrations.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts",
+          "symbol": "END_VALIDITY alternate consumer and conflict",
+          "lines": "199-234",
+          "line_start": 199,
+          "line_end": 234,
+          "file_total_lines": 272,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/update-party-official-identifier.action.ts#L199-L234",
+          "quote": "      ) {\n        const result = yield* payload.change.type === 'END_VALIDITY'\n          ? endOfficialIdentifierRecord(\n              transaction,\n              scope.tenantId,\n              payload.officialIdentifierRef.resourceId,\n              DateTime.formatIso(payload.change.validTo),\n            )\n          : updateOfficialIdentifierVerificationRecord(\n              transaction,\n              scope.tenantId,\n              payload.officialIdentifierRef.resourceId,\n              {\n                expectedVerification: payload.change.expectedVerification,\n                matchRuleVersion: PARTY_EXACT_CLAIM_RULE_VERSION,\n                principalId: scope.principalId,\n                verification: payload.change.verification,\n              },\n            );\n        return yield* Match.value(result).pipe(\n          Match.tag('not_found', () =>\n            Effect.fail(\n              new PartyOfficialIdentifierNotFound({\n                code: 'party_official_identifier_not_found',\n                reason: 'The Official Identifier does not exist',\n              }),\n            ),\n          ),\n          Match.tag('conflict', () =>\n            Effect.fail(\n              new PartyOfficialIdentifierUpdateConflict({\n                code: 'party_official_identifier_update_conflict',\n                reason:\n                  'The identifier is not current, the Party is archived, verification changed concurrently, or the validity end is future or precedes its start',\n              }),\n            ),",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__verticals__party-registry__src__actions__update-party-official-identifier.action.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/repository.ts",
+          "symbol": "createOrResolveInvocation exact request identity",
+          "lines": "380-402",
+          "line_start": 380,
+          "line_end": 402,
+          "file_total_lines": 950,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L380-L402",
+          "quote": "    'makeActionRepository.createOrResolveInvocation',\n  )(function* createOrResolveInvocationEffect(executor: CoreDatabaseExecutor, input: PrepareActionInvocationInput) {\n    const failureReason = 'Unable to create or resolve the Action invocation';\n    const resolveExisting = (idempotencyKey: string) =>\n      executor\n        .select(invocationSelection)\n        .from(actionInvocations)\n        .where(\n          and(\n            eq(actionInvocations.tenantId, input.principal.tenantId),\n            eq(actionInvocations.actionKey, input.actionKey),\n            eq(actionInvocations.principalId, input.principal.principalId),\n            eq(actionInvocations.idempotencyKey, idempotencyKey),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));\n    const { idempotencyKey } = input;\n    if (idempotencyKey !== undefined) {\n      const [existing] = yield* resolveExisting(idempotencyKey);\n      if (existing !== undefined) {\n        return existing;\n      }",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__packages__core-runtime__src__actions__repository.ts.txt"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "verifyInvocation same-key completed/indeterminate safety",
+          "lines": "851-879",
+          "line_start": 851,
+          "line_end": 879,
+          "file_total_lines": 2248,
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L851-L879",
+          "quote": "const verifyInvocation = (\n  invocation: ActionInvocationRecord,\n  requestHash: string,\n  recordedRejection: Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>,\n): Effect.Effect<\n  void,\n  | ActionAlreadyCommitted\n  | ActionCommitIndeterminate\n  | ActionInvocationPersistenceError\n  | ActionInvocationStateError\n  | ActionPermissionDenied\n  | ActionPolicyDenied\n  | ActionRequestHashConflict\n> => {\n  if (invocation.requestHash !== requestHash) {\n    return Effect.fail(requestHashConflict());\n  }\n  if (invocation.status === 'succeeded') {\n    return Effect.fail(alreadyCommitted(invocation.actionInvocationId));\n  }\n  if (invocation.status === 'indeterminate') {\n    return Effect.fail(\n      new ActionCommitIndeterminate({\n        code: 'action_commit_indeterminate',\n        invocationId: invocation.actionInvocationId,\n        reason: 'This invocation requires commit resolution before it can execute',\n      }),\n    );\n  }",
+          "source_snapshot": "continuation-4/party-assertion-time-code/app__packages__core-runtime__src__actions__runtime.ts.txt"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/201",
+          "quote": "- Opakovaný end je idempotentní.",
+          "source_snapshot": "continuation-4/party-assertion-time-sources/201-issue.json"
+        }
+      ],
+      "expected": "Opakování již dosaženého stejného legitimního End výsledku má být businessově idempotentní. Jiný boundary/reason a correction nejsou tímto nálezem požadovány jako úspěšné.",
+      "scenario": [
+        "Canonical Party P má ACTIVE Official Identifier I, validFrom=Tstart, validTo=null, isCurrent=true.",
+        "Autorizovaný uživatel provede veřejný End I s validTo=Tend≤now, Tend≥Tstart, reason=R; první invocation uspěje a assertion je ENDED/isCurrent=false/validTo=Tend.",
+        "Stejný nebo další oprávněný actor nezávisle potvrdí přesně tento End se stejnou Tend a R, s novou idempotency identity.",
+        "Service pod stejným tenant/Party/assertion lockem načte committed ENDED assertion a vrátí conflict; veřejná End Action jej přeloží na OfficialIdentifierClaimConflict."
+      ],
+      "code_behavior": {
+        "classification": "ODVOZENO Z KÓDU",
+        "description": "První End nastaví state=ENDED/isCurrent=false/validTo. Druhý End odmítne guard397–411 dříve než může rozpoznat shodu. Public wiring vrací typed claim conflict, i když nedošlo k claim collision.",
+        "conditional_prediction": "PODMÍNĚNÁ PREDIKCE: dvě nezávislé stejné konvergentní lifecycle operace (i serialized concurrent End po commit první) vrátí success + rejection místo stabilního výsledku. Žádná concurrency ani produkční incident nebyly pozorovány."
+      },
+      "impact": "Zbytečný business conflict při již úspěšně dosaženém End a nesprávné označení jako claim conflict. Assertion a history se neztrácejí, claim zůstává bezpečně uvolněný; nejde o duplicate identity nebo data corruption.",
+      "inter_stage_importance": "End confirmation → canonical lifecycle → result/recovery musí oddělit business unchanged od skutečné collision. Standard commit-resolution chrání jednu invocation, nikoli všechny nezávislé shodné owner End operace.",
+      "severity": {
+        "level": "nízká",
+        "reason": "Podporovaná opakovaná lifecycle operace je odmítnuta, ale první požadavek už splnil zamýšlený stav; žádné ztracené údaje, obejití oprávnění ani mylný current match nejsou doloženy."
+      },
+      "severity_rationale": "Explicitní nesoulad je úzký a převážně chybně klasifikovaný redundantní požadavek. Core same-key recovery omezuje praktický dopad; neeskaluji na data-integrity závažnost.",
+      "confidence": {
+        "level": "vysoká pro mechanismus; střední pro business idempotence nad novým key",
+        "reason": "Code guard/public wiring jsou přímé. Explicitní #201 normu interpretuji jako operation-level idempotenci, protože stejná lifecycle formula v #220/#230 má skutečné unchanged větve. Runtime nedoložen."
+      },
+      "existing_remediation": "PR313 stanovuje normy; PR387 implementuje #179; PR865 neopravuje tuto End větev. První End claim release je atomický a locks existují. Neduplikuje ONT-AUD-0017 replay ani ONT-AUD-0018 Correction duplicate.",
+      "counterevidence_and_limits": [
+        "Stejný principal/action/idempotencyKey má Core invocation recovery a business handler se znovu nespustí; scénář tento chráněný replay nevyužívá.",
+        "První End je správný a historical assertion zachová; nové claimy nemohou vzniknout dvojmo kvůli tomuto mechanismu.",
+        "Identifier future validity scheduling je záměrně odmítáno a není součástí nálezu.",
+        "Pokud owner vykládá #201 „idempotentní“ výhradně jako tentýž Action key, normativní nesoulad vyžaduje upřesnění; taková supersession v načtených sources nenalezena.",
+        "Bez testů/PoC/provider/DB; bounded statická kontrola service + obou public consumers, nikoli completeness celé Party Registry."
+      ]
+    }
+  ]
+}

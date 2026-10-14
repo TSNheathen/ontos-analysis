@@ -1,0 +1,623 @@
+{
+  "schema_version": "1",
+  "audit_package": "authorization-lifecycle",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "created_at": "2026-10-13T12:42:45.245320+00:00",
+  "status": "ohraničený dílčí continuation-2 balík, nikoli úplný security audit",
+  "assumptions": [
+    "Aktivní trusted context a všechny nezávislé gates musí vyhovět pro scénář; odvozené flow není runtime observace.",
+    "Nepoužito nové remote main de3e8ca. Autorita podle otázky, ADR28 omezuje provisioning detaily ADR19."
+  ],
+  "constants_changed": [],
+  "findings": [
+    {
+      "candidate_id": "AUTH-PREFLIGHT-01",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "title": "Invitation claim preflight překryje definitivní zamítnutí Action executor oprávnění",
+      "summary": "Core zavolá plně konzistentní action#execute check, ale jeho denied výsledek ignoruje, pokud owner preflight vydal invocation-bound permit. Skutečný produkční provider vydává tento permit po ověření invitation proof a grantor authority pro explicitně klasifikovaný claim Action. To porušuje ADR-0019 a současný Action contract; není to report_only okno.",
+      "type": "implementace vs Accepted ADR a aktuální runtime kontrakt; authorization lifecycle provider–consumer",
+      "scope": {
+        "domains": [
+          "Core Action authorization",
+          "Commerce Customer Context invitation claim"
+        ],
+        "issues": [
+          173,
+          369,
+          254,
+          262,
+          326,
+          337,
+          338
+        ],
+        "provider": "commerce.customer-context InvitationClaimActionAuthorizationPreflight",
+        "consumer": "Core ActionRuntime.hasPermissionDenial / authorizePermissions",
+        "flow": "public claim HTTP → trusted context/module gate → invocation → owner proof preflight → action#execute → policy/owner overlay → private claim handler",
+        "search_scope": "Oba směry ActionAuthorizationPreflight a makeActionAuthorizationPreflightPermit v Core src a Commerce customer-context src/api, descriptors/manifest/registration, read runtime a permission provider; authority ADR19/5/14/28, OntOS+Commerce context; dedup canonical findings/coverage. Žádný live systém."
+      },
+      "history": "#173 je closed technické doručení s #315/#347; #369 je open samostatný production HITL gate. PR618 (merged 943de983...) přidal Commerce invitation preflight; git log zdrojové soubory ukazuje 55c53375 a b9da3d94. Leaf #326 má aktuální body a žádné comments; je cross-reference rootu #262, nikoli jeho REST child. #338 má explicitní executor požadavek v aktuálním body; starší comments o nedokončených journeys jsou historické a ne supersession ADR19. #254/#262 closed/tracking neprokazují splnění listovaných leaf. ADR28 superseduje stage source-controlled account provisioning, nikoli executor fail-closed invariant. V přečtených #173/#369/#326/#338/#254/#262 bodies/comments a PR618 body/reviews nebyla výjimka pro executor denial. Pořadí roadmapy je comment 5661414584, ne body #253. PARK #869 nebyl rozpracován.",
+      "conflicting_assertions": [
+        "ADR19: absent/incomplete/removed Action rule denies execution; žádný application-code bypass.",
+        "ACTIONS.md: plně konzistentní NO_PERMISSION durably rejects před Policy/service/handler.",
+        "Claim descriptor authorization = action_execution, provisioning = explicit; provider pouze ověřuje proof a inviter business authority.",
+        "runtime.ts:1644 (permissionDecision === denied && !hasPreflightPermit) maskuje definite denial při permit."
+      ],
+      "evidence": [
+        {
+          "evidence_id": "AUTH-E01",
+          "kind": "authority",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "docs/adr/0019-explicit-action-authorization.md",
+          "symbol": "ADR-0019",
+          "lines": "10-26",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L10-L26",
+          "quote": "Every Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation\nmust ensure each externally reachable Action is explicitly classified; an absent or indeterminate\nclassification fails closed."
+        },
+        {
+          "evidence_id": "AUTH-E02",
+          "kind": "authority",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/docs/architecture/ACTIONS.md",
+          "symbol": "Core Rules / Invocation Lifecycle",
+          "lines": "14-45",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md#L14-L45",
+          "quote": "- Every Action requires an explicit SpiceDB `executor` relationship. A fully consistent `action#execute` result of `NO_PERMISSION`, including an Action with no relationships, is a definite denial; there is no unconfigured allow path.\n- Every Action descriptor owns a structured `action`/`write` entrypoint. Business Actions are tenant-scoped; Core recovery capabilities are explicitly system-scoped as defined by [Module Entrypoints and Tenant State](./MODULE_ENTRYPOINTS.md).\n- A MicroVertical Action's `owningModuleKey`, key prefix, event producer, and access-policy identity use the manifest's dotted OntOS `moduleId`, never the topology deployment `appId`. The real Action value is published in the owner-authored manifest and bound to its private handler only in the owner-local runtime registration. See [OntOS Module Manifests](./MODULE_MANIFESTS.md).\n\nThe only installation exceptions are the first operator-invoked creation of a deployment's initial Tenant context and a statically defined, operator-invoked stage bootstrap context set. Each context may include its legal entity, human Principal/Auth binding, module state, and matching authorization relationships. An Action cannot perform these transitions because their trusted tenant and Principal do not exist yet. The stage set must be fixed in source control; callers cannot supply arbitrary Tenant or context data. Every bootstrap must be stage/environment gated, idempotent and conflict detecting, must stay inside a Core-owned Effect boundary, and must never run from normal application startup or an automatic deployment. Shell may create the matching Better Auth credentials, then pass only their provider user IDs in the fixed documented order to that Core installation boundary. Core owns the context definitions and their provider-user mapping. Every later or non-fixed state change uses an Action.\n\nBetter Auth credential and session lifecycle operations—sign-in, sign-out or revocation, refresh, active tenant selection, API-key provider mechanics, and mechanical impersonation-session creation/restoration—are Shell-owned authentication mechanics, not canonical business-state mutations. They use the strict typed Auth BFF and must not update Core business tables or emit Domain Events. Core Principal Auth Bindings remain the tenant-access authority, and a selected tenant ID stored on the Auth session grants no permission. Any later canonical Core or MicroVertical state change still requires an Action; authentication mechanics do not provide a bypass.\n\nAll Core identity changes use generated restricted `core.identity.*` Actions: non-human principal creation/status, self or managed API-key binding/status, and requested/started/stopped support checkpoints. Provider key IDs may appear only in private Shell orchestration and the binding Action payload; raw keys, hashes, cookies, provider user IDs, and session tokens may not. Identity handlers record invariant reads as Data Access Events. Support checkpoint handlers additionally attach the safe reason, original/effective principal IDs, checkpoint, and optional safe session reference to the sensitive `action.executed` evidence; the audit row supplies tenant, timestamp, and Action identity.\n\nAction execution and tenant role authorization are independent grants. The default environment rule is an explicit `action:<encoded-key>#executor@tenant:<fixed-tenant>#member` relationship, so it allows every authenticated active Principal in that trusted Tenant and nobody outside it. Direct `principal` executor relationships remain supported for narrower grants and rollout compatibility. The self-key Actions require their explicit Action executor. Principal creation/status and managed-key mutations require both their Action executor and tenant `manage_identity`; support start requires the support checkpoint executor and tenant `impersonate`. Provision Action relations with the lossless object ID from `toSpiceDbActionObjectId`, never a hand-maintained alternate encoding, and remove them when the role, membership, or workload authorization is revoked. The parameterless operator command `mise exec -- pnpm authorization:provision-current-actions` discovers the complete current Action catalog and provisions only the fixed development or stage Tenant sets. It is idempotent, accepts no caller-supplied Tenant or Action identifiers, and must never run during startup, migration, sandbox preparation, or automatic deployment. Bootstrap `allowed-principal` tuples are test-only. The generated Action descriptor declares the additional tenant permission, and Core evaluates it inside the canonical Action authorization boundary after the executor check. A definite tenant-role denial produces the same durable permission-denial outcome; an indeterminate check fails retryably. Only a decoded support `stopped` checkpoint omits the continuing `impersonate` requirement so secure termination remains possible, while its Action executor check is still mandatory.\n\nProvider cleanup is not an Action retry disguised as a new mutation. Shell compares the governed Core binding status with Auth's enabled metadata, reports disagreement as `cleanupPending`, and may retry only the provider mechanic when Core already holds the requested terminal state. A rotation must never return a retryable failure while leaving a newly active secret undisclosed: it first attempts to revoke the replacement, and if that rollback cannot be proven it returns the one-time secret with cleanup debt. Newly issued provider keys carry a private mechanical `binding_pending_v1` marker from the same provider insert that creates the credential. Shell clears the marker after it observes the Core binding; a repeated issuance reconciles any retained marker against Core and disables an orphan before creating another key. Each marker is scoped by the trusted tenant and issuing Principal and remains leased for five minutes, including retries with the same caller idempotency key, so concurrent requests cannot reclaim a credential that is still being bound. The marker is neither an OntOS permission nor public metadata. Stale-marker lookup is tenant/issuer/staleness-filtered and indexed in Auth, processes at most one bounded batch per request, and requires a retry before issuance when more cleanup remains.\n\nSupport start creates an Auth-owned non-secret recovery record after the provider session is initialized and before the started checkpoint commits; support stop therefore always has durable recovery state before Better Auth deletes or expires the impersonated session. The record carries only safe correlation, OntOS principal/binding IDs, reason, tenant, and safe session reference—not a token or cookie. Stopped evidence is idempotent; post-restore evidence or recovery cleanup failure still forwards the restored cookie and a repeated stop resumes the checkpoint. The recovery context is accepted only for the exact generated Action and a decoded `stopped` payload; it still performs the Action's normal SpiceDB permission check. Mechanical session termination therefore remains independent of evidence availability, while a denied or unavailable checkpoint remains pending instead of fabricating authorization.\n\n## Invocation Lifecycle\n\nProcess every Action request in this order:\n\n1. Decode the request and validate its structural input schema. A decoding or structural validation failure does not create an Action Invocation Log and does not enter the Action lifecycle. The Action handler remains responsible for domain invariants and may return a typed domain rejection.\n2. Resolve and validate trusted tenant, legal-entity, principal, authentication, and correlation context separately from the Action payload. A payload must never supply or override trusted identity. A Shell-user call crossing a MicroVertical seam obtains this context only after the receiving BFF verifies the Shell-issued EdDSA assertion for its exact topology app ID. The assertion proves authentication and context only; it grants no Action permission and carries no Policy decision or business payload.\n3. Acquire one request snapshot and gate the owning structured entrypoint before request hashing, invocation creation, SpiceDB, Policy, or private handler resolution. Definite denial creates no invocation/evidence; an unavailable check fails closed.\n4. Insert or resolve the Action Invocation Log outside and before the business transaction. The invocation is the durable idempotency anchor. If it cannot be persisted, stop processing with a typed infrastructure failure.\n5. Reject request-hash conflicts and treat an already `succeeded` invocation as committed without rerunning the handler or replaying a stored result.\n6. Enter the authentication boundary and check the Action permission through Core's SpiceDB service. The descriptor `actionKey` is losslessly encoded as `ak_` plus unpadded base64url for SpiceDB's restricted object-id alphabet; the trusted `principalId` remains the exact subject identifier.\n7. If permission allows, evaluate every referenced Policy sequentially and fail-fast in descriptor order. Policy input contains only the decoded payload, trusted principal context, sanitized transport/target metadata, and Action identity.\n8. If permission or a Policy denies, atomically finalize the still-`received` invocation as `rejected` outside the business transaction and return the corresponding typed denial. A permission-check or Policy-evaluation failure returns a sanitized typed error and leaves the invocation open for retry.\n9. Only after permission and all Policies allow, persist the accepted invocation transition from `received` to `running` independently so a definite business rollback leaves it open.\n10. Open the Core-owned transaction, lock and recheck the invocation, install and verify the transaction-local operational database scope, then lock the tenant and authoritatively recheck tenant `write` access. Only then may Core construct owner-local services, create the collector, resolve the private handler, and execute it. Competing requests may repeat read-only gates, but their handlers must never run concurrently.\n\nThe first Shell/Core runtime receives an already trusted principal context. Permission and Policy evaluation are both enforced before the invocation becomes `running`, the business transaction opens, or the handler and collector are created. Core performs one fully consistent `execute` check: `HAS_PERMISSION` allows and `NO_PERMISSION` durably rejects the invocation before Policy, service, or handler resolution. Timeout, unavailability, authentication/schema failure, conditional decisions, and every other indeterminate result return a sanitized retryable check error while leaving the invocation open in `received`. The legacy `restriction` relation and `is_restricted` permission remain in the compatible schema only for N/N-1 rollout; the candidate runtime does not read them. Remove them only in a later contract release after previous runtimes and tuples are gone."
+        },
+        {
+          "evidence_id": "AUTH-E03",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/permissions/service.ts",
+          "symbol": "classifyPermissionship / actionPermissionService",
+          "lines": "109-175",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/service.ts#L109-L175",
+          "quote": "const classifyPermissionship = <Response>(\n  response: Response,\n): Effect.Effect<'has' | 'none', ActionPermissionCheckError> => {\n  if (!Predicate.isObjectKeyword(response) || response === null || !('permissionship' in response)) {\n    return Effect.fail(checkFailure());\n  }\n\n  const { permissionship } = response;\n  if (permissionship === v1.CheckPermissionResponse_Permissionship.HAS_PERMISSION) {\n    return Effect.succeed('has');\n  }\n  if (permissionship === v1.CheckPermissionResponse_Permissionship.NO_PERMISSION) {\n    return Effect.succeed('none');\n  }\n  return Effect.fail(checkFailure());\n};\n\nconst runCheck = (\n  client: PermissionCheckClient,\n  request: v1.CheckPermissionRequest,\n): Effect.Effect<'has' | 'none', ActionPermissionCheckError> =>\n  client.checkPermission(request).pipe(Effect.mapError(checkFailure), Effect.flatMap(classifyPermissionship));\n\ninterface ActionPermissionRolloutOptions {\n  readonly emit: (event: AuthorizationWouldDenyEvent) => void;\n  readonly nowEpochMs: () => number;\n  readonly rollout: AuthorizationRolloutDecisionOptions['contract'];\n}\n\ntype PermissionRollout = ActionPermissionRolloutOptions;\n\nconst actionPermissionService = (\n  client: PermissionCheckClient,\n  rolloutOptions?: PermissionRollout,\n): ActionPermissionService =>\n  Object.freeze({\n    checkActionPermission: Effect.fn('ActionPermission.checkActionPermission')(function* checkActionPermissionEffect(\n      input: CheckActionPermissionInput,\n    ) {\n      const execution = yield* runCheck(client, executionRequest(input.actionKey, input.principalId));\n      if (execution === 'has') {\n        return 'allowed' as const;\n      }\n      if (rolloutOptions === undefined) {\n        return 'denied' as const;\n      }\n      const restricted = yield* runCheck(client, restrictionRequest(input.actionKey, input.principalId));\n      if (restricted === 'has') {\n        return 'denied' as const;\n      }\n      return yield* Effect.try({\n        catch: (cause) => checkFailure(cause),\n        try: () =>\n          decideAuthorizationRollout(\n            {\n              candidate: 'denied',\n              current: 'allowed',\n              denialReason: 'missing_policy',\n              entrypointKey: input.actionKey,\n              nowEpochMs: rolloutOptions.nowEpochMs(),\n              policyClass: 'action_execution',\n              surface: 'action',\n            },\n            { contract: rolloutOptions.rollout, emit: rolloutOptions.emit },\n          ),\n      });\n    }),"
+        },
+        {
+          "evidence_id": "AUTH-E04",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "buildOwnerAuthorizationTargets",
+          "lines": "1218-1263",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1218-L1263",
+          "quote": "    const buildOwnerAuthorizationTargets = (\n      scope: OperationalScope,\n      tenantPermission: Option.Option<ActionTenantPermission>,\n      legalEntityPermission: ActionLegalEntityPermission | undefined,\n      businessPermissionTarget: Option.Option<ActionBusinessPermissionTarget>,\n      assortmentPermissionTargets: readonly ActionAssortmentPermissionTarget[],\n      resourcePermissionTarget: Option.Option<ActionResourcePermissionTarget>,\n    ): readonly OwnerAuthorizationTarget[] => {\n      const targets: OwnerAuthorizationTarget[] = [];\n      if (Option.isSome(tenantPermission)) {\n        targets.push({ kind: 'tenant', permission: tenantPermission.value, tenantId: scope.tenantId });\n      }\n      if (legalEntityPermission !== undefined && scope.legalEntityId !== undefined) {\n        targets.push({ kind: 'legal_entity', legalEntityId: scope.legalEntityId, permission: legalEntityPermission });\n      }\n      if (Option.isSome(businessPermissionTarget)) {\n        const businessTarget = businessPermissionTarget.value;\n        targets.push(\n          withOptionalProperty(\n            {\n              kind: 'business_permission' as const,\n              permission: businessTarget.permission,\n              target: businessTarget.target,\n            },\n            businessTarget.trustedStorefrontId !== undefined,\n            'trustedStorefrontId',\n            businessTarget.trustedStorefrontId,\n            {},\n          ),\n        );\n      }\n      for (const target of assortmentPermissionTargets) {\n        targets.push({\n          kind: 'assortment_permission',\n          target,\n        });\n      }\n      if (Option.isSome(resourcePermissionTarget)) {\n        targets.push({\n          kind: 'resource',\n          permission: resourcePermissionTarget.value.permission,\n          resource: resourcePermissionTarget.value.resource,\n        });\n      }\n      return Object.freeze(targets);\n    };"
+        },
+        {
+          "evidence_id": "AUTH-E05",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "prepareAuthorizationPreflight / hasPermissionDenial / authorizePermissions",
+          "lines": "1598-1668",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1598-L1668",
+          "quote": "    const prepareAuthorizationPreflight = Effect.fn('ActionRuntime.prepareAuthorizationPreflight')(\n      function* prepareAuthorizationPreflightEffect() {\n        const decision =\n          authorizationPreflight === undefined\n            ? ({ outcome: 'not_applicable' } as const)\n            : yield* authorizationPreflight\n                .prepare({\n                  actionInvocationId: invocation.actionInvocationId,\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  payload,\n                  principal,\n                  scope,\n                })\n                .pipe(Effect.tapError((error) => Effect.logError(error.reason)));\n        const permit = decision.outcome === 'allowed' ? decision.permit : undefined;\n        if (\n          permit !== undefined &&\n          (permit.actionInvocationId !== invocation.actionInvocationId ||\n            permit.actionKey !== input.registration.descriptor.actionKey ||\n            permit.principalId !== principal.principalId)\n        ) {\n          return yield* permissionUnavailable();\n        }\n        return { denied: decision.outcome === 'denied', permit };\n      },\n    );\n\n    const hasPermissionDenial = Effect.fn('ActionRuntime.hasPermissionDenial')(function* hasPermissionDenialEffect(\n      preflightDenied: boolean,\n      hasPreflightPermit: boolean,\n    ) {\n      const permissionDecision = yield* permission\n        .checkActionPermission({\n          actionKey: input.registration.descriptor.actionKey,\n          correlationId: transport.correlationId,\n          principalId: principal.principalId,\n        })\n        .pipe(Effect.tapError((error) => Effect.logError(error.reason)));\n      const tenantPermissionDecision = yield* checkTenantActionPermission(principal, tenantPermission);\n      const legalEntityPermissionDecision = yield* checkActionLegalEntityPermission(scope, legalEntityPermission);\n      const resourcePermissionDecision = yield* checkActionResourcePermission(scope, resourcePermissionTarget);\n      const businessPermissionDecision = yield* checkActionBusinessPermission(scope, businessPermissionTarget);\n      const assortmentPermissionDecision = yield* checkActionAssortmentPermissions(scope, assortmentPermissionTargets);\n      return (\n        preflightDenied ||\n        (permissionDecision === 'denied' && !hasPreflightPermit) ||\n        tenantPermissionDecision === 'denied' ||\n        legalEntityPermissionDecision === 'denied' ||\n        resourcePermissionDecision === 'denied' ||\n        businessPermissionDecision === 'denied' ||\n        assortmentPermissionDecision === 'denied'\n      );\n    });\n\n    const authorizePermissions = Effect.fn('ActionRuntime.authorizePermissions')(\n      function* authorizePermissionsEffect() {\n        // The trusted context already represents authentication. Authorization\n        // uses only the immutable Action key and trusted principal identity.\n        notifyStage('authentication_boundary');\n        const { denied: preflightDenied, permit: preflightPermit } = yield* prepareAuthorizationPreflight();\n        const permissionDenied = yield* hasPermissionDenial(preflightDenied, preflightPermit !== undefined);\n        notifyStage('permission_checked');\n        if (permissionDenied) {\n          return yield* rejectPermission();\n        }\n        if (preflightPermit !== undefined) {\n          yield* preflightPermit.consume;\n        }\n        return rejectPermission;\n      },"
+        },
+        {
+          "evidence_id": "AUTH-E06",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "executeTransaction",
+          "lines": "1821-1885",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1821-L1885",
+          "quote": "          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });\n\n          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));"
+        },
+        {
+          "evidence_id": "AUTH-E07",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/permissions/action-authorization-preflight.ts",
+          "symbol": "makeActionAuthorizationPreflightPermit",
+          "lines": "105-132",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/action-authorization-preflight.ts#L105-L132",
+          "quote": "    reason: 'The proof-gated Action authorization permit could not be consumed safely',\n  });\n\n/**\n * Creates an invocation-bound permit without exposing proof material.  The closure is\n * intentionally one-shot: a retry must establish a fresh invitation preflight and cannot\n * replay an already accepted permit.\n */\nexport const makeActionAuthorizationPreflightPermit = (input: {\n  readonly actionInvocationId: string;\n  readonly actionKey: string;\n  readonly principalId: string;\n}): ActionAuthorizationPreflightPermit => {\n  let consumed = false;\n  return Object.freeze({\n    actionInvocationId: input.actionInvocationId,\n    actionKey: input.actionKey,\n    consume: Effect.suspend(() => {\n      if (consumed) {\n        return Effect.fail(permitUnavailable());\n      }\n      consumed = true;\n      return Effect.void;\n    }),\n    principalId: input.principalId,\n  });\n};\n"
+        },
+        {
+          "evidence_id": "AUTH-E08",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/invitation-claim-action-preflight.ts",
+          "symbol": "runInvitationClaimPreflight / makeInvitationClaimActionAuthorizationPreflight",
+          "lines": "80-183",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/invitation-claim-action-preflight.ts#L80-L183",
+          "quote": "const runInvitationClaimPreflight = Effect.fn('InvitationClaimActionPreflight.run')(\n  function* runInvitationClaimPreflight(\n    // oxlint-disable-next-line effect-native/no-dependency-parameters -- The operation captures the already-yielded Core preflight database seam; expires: 2027-03-31.\n    database: ActionAuthorizationPreflightDatabaseService,\n    contextAccess: Pick<(typeof ContextAccess)['Service'], 'businessPermissions'>,\n    // oxlint-disable-next-line effect-native/no-dependency-parameters -- The operation captures the already-yielded eligibility service for this owner-local preflight; expires: 2027-03-31.\n    eligibility: (typeof PrincipalEligibility)['Service'],\n    input: ActionAuthorizationPreflightInput,\n    payload: typeof ClaimCounterpartyAccessInvitationPayloadSchema.Type,\n  ): Effect.fn.Return<\n    void,\n    CounterpartyAccessDomainError | ActionPermissionCheckError | ActionTransactionError | EffectDrizzleQueryError\n  > {\n    const { legalEntityId } = input.scope;\n    if (legalEntityId === undefined) {\n      return yield* actionPermissionCheckUnavailable();\n    }\n    const eligible = yield* eligibility.resolve(payload.claimant);\n    if (eligible.decision === 'unavailable') {\n      return yield* actionPermissionCheckUnavailable();\n    }\n    if (eligible.decision !== 'eligible') {\n      return yield* new CounterpartyAccessContractViolation({\n        code: 'principal_not_eligible',\n        reason: 'The target Principal is not active and eligible in the trusted Tenant',\n      });\n    }\n\n    const verifyInScopedTransaction = Effect.fn('InvitationClaimActionPreflight.verifyInScopedTransaction')(\n      function* verifyInScopedTransaction(transaction: ActionAuthorizationPreflightTransaction) {\n        yield* transaction.execute(\n          sql`select set_config('ontos.tenant_id', ${input.scope.tenantId}, true), set_config('ontos.legal_entity_id', ${input.scope.legalEntityId}, true)`,\n          'objects',\n        );\n        const execute = (statement: Parameters<typeof transaction.execute>[0]) =>\n          transaction.execute(statement, 'objects');\n        const invoker = scopedRoutineInvokerFromTransaction(execute, input.scope);\n        const currentOwnerAccess = currentOwnerAccessForTransaction(invoker, {\n          legalEntityId,\n          tenantId: input.scope.tenantId,\n        });\n        return yield* verifyCounterpartyInvitationClaimAuthorityForOwnerScope(\n          {\n            contextAccess,\n            currentOwnerAccess,\n            transaction: invoker,\n          },\n          {\n            claimant: payload.claimant,\n            claimProofReference: payload.claimProofReference,\n            counterpartyRef: payload.counterpartyRef,\n            invitationRef: payload.invitationRef,\n            legalEntityId,\n            scope: payload.scope,\n          },\n        );\n      },\n    );\n    return yield* database.transaction(verifyInScopedTransaction);\n  },\n);\n\n// oxlint-disable-next-line effect-native/no-wide-factory-signature -- This public factory preserves the direct unit-test seam while capturing three already-yielded Core services; expires: 2027-03-31.\nexport const makeInvitationClaimActionAuthorizationPreflight = (\n  // oxlint-disable-next-line effect-native/no-dependency-parameters -- The factory captures the already-yielded Core preflight database seam; expires: 2027-03-31.\n  database: ActionAuthorizationPreflightDatabaseService,\n  contextAccess: Pick<(typeof ContextAccess)['Service'], 'businessPermissions'>,\n  // oxlint-disable-next-line effect-native/no-dependency-parameters -- The factory captures the already-yielded eligibility service for this owner-local preflight; expires: 2027-03-31.\n  eligibility: (typeof PrincipalEligibility)['Service'],\n): ActionAuthorizationPreflightService =>\n  Object.freeze({\n    prepare: (input: ActionAuthorizationPreflightInput) => {\n      if (input.actionKey !== claimActionKey) {\n        return Effect.succeed({ outcome: 'not_applicable' } as const);\n      }\n      const payload = decodedClaimPayload(input);\n      if (payload === undefined || !payloadMatchesTrustedClaim(payload, input)) {\n        return Effect.succeed({ outcome: 'denied' } as const);\n      }\n      return runInvitationClaimPreflight(database, contextAccess, eligibility, input, payload).pipe(\n        Effect.map(() => ({\n          outcome: 'allowed' as const,\n          permit: makeActionAuthorizationPreflightPermit({\n            actionInvocationId: input.actionInvocationId,\n            actionKey: input.actionKey,\n            principalId: input.principal.principalId,\n          }),\n        })),\n        // oxlint-disable-next-line promise/prefer-await-to-callbacks, promise/prefer-await-to-then -- Effect's typed catch combinator is not Promise chaining.\n        Effect.catch((error: InvitationClaimPreflightFailure) =>\n          isContractDenial(error)\n            ? Effect.succeed({ outcome: 'denied' } as const)\n            : Effect.fail(actionPermissionCheckUnavailable(error)),\n        ),\n      );\n    },\n  });\n\nexport const commerceCustomerContextInvitationClaimActionAuthorizationPreflightLive = Layer.effect(\n  ActionAuthorizationPreflight,\n  Effect.gen(function* makeInvitationClaimPreflightLive() {\n    const [database, contextAccess, eligibility] = yield* Effect.all(\n      [ActionAuthorizationPreflightDatabase, ContextAccess, PrincipalEligibility] as const,\n      { concurrency: 1 },"
+        },
+        {
+          "evidence_id": "AUTH-E09",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/invitation-claim-authority-persistence.ts",
+          "symbol": "verifyCounterpartyInvitationClaimAuthorityForOwnerScope",
+          "lines": "500-537",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/invitation-claim-authority-persistence.ts#L500-L537",
+          "quote": "  },\n);\n\n/**\n * Read-only owner proof gate used before Core's Action executor check.  It intentionally does\n * not redeem, consume, or retain the raw proof.  The claim Action repeats the authoritative\n * one-time consume inside its handler transaction, so a concurrent revoke/claim still fails at\n * the existing linearization point.\n */\nexport const verifyCounterpartyInvitationClaimAuthorityForOwnerScope = Effect.fn(\n  'InvitationClaimAuthorityPersistence.verifyClaimAuthority',\n)(function* verifyClaimAuthority(\n  ownerScope: Pick<ClaimAuthorityOwnerScope, 'contextAccess' | 'currentOwnerAccess' | 'transaction'>,\n  input: CounterpartyInvitationClaimPreflightInput,\n): Effect.fn.Return<void, CounterpartyAccessDomainError> {\n  yield* validatePreflightTenant(input);\n  const [row] = yield* ownerScope.transaction\n    .invoke(verifyInvitationClaimAuthorityRoutine, [\n      input.invitationRef.resourceId,\n      input.claimProofReference,\n      input.counterpartyRef.resourceId,\n      storefrontId(input.scope),\n      input.claimant.principalId,\n    ])\n    .pipe(Effect.mapError(routineFailure));\n  const verifiedRow = yield* validatePreflightOutcome(row);\n  const inviter = yield* validatePreflightBinding(verifiedRow, input);\n  return yield* requireInviterAuthority(ownerScope, {\n    counterpartyRef: input.counterpartyRef,\n    inviter,\n    legalEntityId: input.legalEntityId,\n    scope: input.scope,\n  });\n});\n\nconst registerAndStage = Effect.fn('InvitationClaimAuthorityPersistence.registerAndStage')(\n  function* registerInvitationProof(\n    ownerScope: ProofLifecycleOwnerScope,"
+        },
+        {
+          "evidence_id": "AUTH-E10",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/claim-counterparty-access-invitation.action.ts",
+          "symbol": "claimCounterpartyAccessInvitationAction",
+          "lines": "158-204",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/claim-counterparty-access-invitation.action.ts#L158-L204",
+          "quote": "  return result;\n});\n\nexport const claimCounterpartyAccessInvitationAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.customer-context.claim-counterparty-access-invitation.access.v1',\n    },\n    actionKey: 'commerce.customer-context.claim-counterparty-access-invitation',\n    auditEvidenceSchema: AccessAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    deniedAuditEvidence: {\n      resolve: (payload, scope) =>\n        deniedAccessAuditEvidence({\n          actor: principalRefFromContext(scope),\n          counterpartyRef: payload.counterpartyRef,\n          invitationId: payload.invitationRef.resourceId,\n          operation: 'invite',\n          recipient: { kind: 'principal', principalId: payload.claimant.principalId },\n          requestedScope: payload.scope,\n        }),\n      schema: AccessDeniedAuditEvidenceSchema,\n    },\n    domainErrorSchema: CounterpartyAccessDomainErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.customer-context.claim-counterparty-access-invitation',\n      moduleKey: 'commerce.customer-context',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'commerce.customer-context',\n    payloadSchema: ClaimCounterpartyAccessInvitationPayloadSchema,\n    policies: [],\n    resultSchema: ClaimCounterpartyAccessInvitationResultSchema,\n    schemaVersion: '1',\n  },\n  handle,\n  (transaction, scope) =>\n    counterpartyAccessServicesForTransaction(transaction, scope).pipe(\n      Effect.map((port) => ({ claim: port.claimInvitation })),\n    ),\n);"
+        },
+        {
+          "evidence_id": "AUTH-E11",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "actionRuntimeCoreLive / runtime dependencies",
+          "lines": "478-498",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L478-L498",
+          "quote": "const actionRuntimeDependenciesLive = Layer.mergeAll(\n  activeApplicationCompositionLive,\n  actionAuthorizationPreflightDatabaseWithCoreLive,\n  ActionRepositoryLive,\n  ActionPermissionLive,\n  ContextAccessLive,\n  moduleStateGateLive,\n  moduleEntrypointGatewayLive,\n  operationalScopeResolverLive,\n);\nconst actionRuntimeCoreLive = makeActionRuntimeLive(ultramodernDeliveryUnit).pipe(\n  Layer.provideMerge(commerceCustomerContextInvitationClaimActionAuthorizationPreflightLive),\n  Layer.provide(actionRuntimeDependenciesLive),\n);\n/**\n * The enrollment preparation rebuilds the compiled owner Action runtime per invocation with a composed preflight, so\n * it needs the very services that runtime is built from as well as the base runtime it wraps.\n */\nconst actionRuntimeServicesLive = commerceCustomerContextInvitationClaimActionAuthorizationPreflightLive.pipe(\n  Layer.provideMerge(actionRuntimeDependenciesLive),\n);"
+        },
+        {
+          "evidence_id": "AUTH-E12",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+          "symbol": "combineOwnerDecisions",
+          "lines": "34-46",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts#L34-L46",
+          "quote": "/** Positive-union semantics: a current ACTIVE owner grant wins over narrower stale rows. */\nconst combineOwnerDecisions = (decisions: readonly OwnerAuthorizationDecision[]): OwnerAuthorizationDecision => {\n  if (decisions.length === 0) {\n    return 'allowed';\n  }\n  if (decisions.some((decision) => decision === 'allowed')) {\n    return 'allowed';\n  }\n  if (decisions.some((decision) => decision === 'unavailable')) {\n    return 'unavailable';\n  }\n  return 'denied';\n};"
+        },
+        {
+          "evidence_id": "AUTH-E13",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+          "symbol": "makeCommerceCustomerContextOwnerAuthorizationOverlay",
+          "lines": "210-231",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts#L210-L231",
+          "quote": "export const makeCommerceCustomerContextOwnerAuthorizationOverlay = (\n  // oxlint-disable-next-line effect-native/no-dependency-parameters -- The pure helper is also exercised with a deterministic reader factory in unit tests.\n  readerFactory: (typeof ProfileRetailPermissionReaderFactory)['Service'],\n): OwnerAuthorizationOverlayService => ({\n  authorize: (transaction, input) =>\n    Effect.forEach(\n      input.targets,\n      (target) => {\n        if (target.kind !== 'business_permission') {\n          return Effect.succeed(Option.none<OwnerAuthorizationDecision>());\n        }\n        if (target.target.kind === 'retail_profile') {\n          return checkRetailTarget(transaction, target, input.scope, readerFactory).pipe(Effect.asSome);\n        }\n        return checkCounterpartyTarget(transaction, target, input.scope).pipe(Effect.asSome);\n      },\n      { concurrency: 1 },\n    ).pipe(\n      Effect.map((decisions) =>\n        combineOwnerDecisions(decisions.flatMap((decision) => (Option.isSome(decision) ? [decision.value] : []))),\n      ),\n    ),"
+        },
+        {
+          "evidence_id": "AUTH-E14",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/claim-counterparty-access-invitation-action-server.ts",
+          "symbol": "execute",
+          "lines": "22-56",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/claim-counterparty-access-invitation-action-server.ts#L22-L56",
+          "quote": "const execute = Effect.fn('ClaimCounterpartyAccessInvitationActionServer.execute')(\n  function* executeClaimCounterpartyAccessInvitation(\n    payload: typeof claimCounterpartyAccessInvitationAction.descriptor.payloadSchema.Encoded,\n    request: HttpServerRequest.HttpServerRequest,\n  ) {\n    const correlationId = request.headers['x-correlation-id'];\n    if (correlationId !== undefined && correlationId.length > 200) {\n      return yield* Effect.fail(claimCounterpartyAccessInvitationActionProblem.invalid());\n    }\n    const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n      Effect.mapError(claimCounterpartyAccessInvitationActionProblem.invalid),\n    );\n    const decoded = yield* Schema.decodeEffect(claimCounterpartyAccessInvitationAction.descriptor.payloadSchema)(\n      payload,\n    ).pipe(Effect.mapError(claimCounterpartyAccessInvitationActionProblem.invalid));\n    return yield* runActionHttp({\n      endpointHeaders,\n      internalProblem: claimCounterpartyAccessInvitationActionProblem.internal,\n      invalidCorrelationProblem: claimCounterpartyAccessInvitationActionProblem.invalid,\n      mapError: mapClaimCounterpartyAccessInvitationActionProblem,\n      payload: decoded,\n      registration: claimCounterpartyAccessInvitationAction,\n      requestHeaders: {\n        authorization: Redacted.make(request.headers['authorization']),\n        'x-correlation-id': correlationId,\n      },\n    });\n  },\n);\n\nexport const claimCounterpartyAccessInvitationActionApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'claimCounterpartyAccessInvitationAction',\n  (handlers) => handlers.handle('execute', ({ payload, request }) => execute(payload, request)),\n).pipe(Layer.provide(claimCounterpartyAccessInvitationActionSchemaErrorLive));"
+        },
+        {
+          "evidence_id": "AUTH-E15",
+          "kind": "code",
+          "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/prepared-owner-authority.ts",
+          "symbol": "prepareOwnerTransition",
+          "lines": "285-315",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/prepared-owner-authority.ts#L285-L315",
+          "quote": "  function* prepareOwnerTransitionEffect(\n    preparation: CommerceEnrollmentOwnerTransitionPreparation['Service'],\n    store: PreparedOwnerStore,\n    binding: CommerceEnrollmentPreparedOwnerBinding,\n    requiresResolution: boolean,\n  ) {\n    const result = yield* preparation.prepare(binding).pipe(Effect.flatMap(decodePreparationResult));\n    if (result.outcome === 'not_applicable') {\n      return { outcome: 'not_applicable' } as const;\n    }\n    if (result.outcome === 'denied') {\n      return { outcome: 'denied' } as const;\n    }\n    if (result.outcome === 'unavailable') {\n      return yield* permissionUnavailable();\n    }\n    if (requiresResolution && result.resolution === undefined) {\n      return { outcome: 'denied' } as const;\n    }\n    if (\n      result.resolution !== undefined &&\n      (result.resolution.actorPrincipalId !== binding.actorPrincipalId ||\n        String(result.resolution.reconciliationRef) === String(binding.ownerInvocationId))\n    ) {\n      return { outcome: 'denied' } as const;\n    }\n    store.register(binding, result);\n    // Owner preparation only stages evidence. Core's ordinary authorization and any other\n    // preflight remain authoritative for whether this Action reaches its handler.\n    return { outcome: 'not_applicable' } as const;\n  },"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/173",
+          "quote": "explicit Actions never receive blanket tenant-member grants.",
+          "updated_at": "2026-10-01T08:11:31Z"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/326",
+          "quote": "The invitation itself never becomes authorization. Successful claim invokes explicit #300 Counterparty Access Grant Actions for each intended atomic Permission.",
+          "updated_at": "2026-09-15T09:39:51Z"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/338",
+          "quote": "Use explicit Action executors and narrowly scoped Tenant/namespace provisioning authority.",
+          "updated_at": "2026-10-01T08:20:09Z"
+        },
+        {
+          "kind": "pull_request",
+          "url": "https://github.com/TechsioCZ/ontos/pull/618",
+          "quote": "preserving Counterparty invitation-claim persistence",
+          "note": "PR provenance; absence live PostgreSQL/SpiceDB verification recorded in body."
+        }
+      ],
+      "expected_behavior": "Definitivní NO_PERMISSION musí zůstat Action permission denial i při platném owner proof. Proof je doplňková owner/provenance kontrola, ne vztah action#executor. Chybějící či odebraný grant před Policy/service/handler vytvoří durable permission rejection podle Action contract.",
+      "scenario": "Aktivní autentizovaný Principal P ve správném Tenantu/legal entity s aktivním modulem a validním invitation claim proof od stále oprávněného inviteru. Explicitní executor vztah pro P/claim Action chybí nebo byl odebrán. Plně konzistentní check vrátí NO_PERMISSION; všechny ostatní context/owner/claim gates jsou dostupné a vyhoví. Nejde o anonymního nebo cross-tenant útočníka.",
+      "actual_behavior": {
+        "ODVOZENO Z KÓDU": "Produkční root instaluje owner preflight. Claim provider po owner verify vydá permit vázaný na Action/invocation/P. Core ověří vazbu, zavolá běžný SpiceDB check, ale definite denied s permit neoznačí za denial. Ostatní optional permission targets claim descriptor nedeklaruje, policies=[]; owner target list je prázdný a Commerce overlay vrátí allowed. Core nevolá rejectPermission, spotřebuje permit a může rozřešit a spustit private handler. Handler ještě kontroluje a consume proof; tím nevzniká executor relationship.",
+        "PODMÍNĚNÁ PREDIKCE": "Jsou-li všechny další context/composition/persistence/owner gates úspěšné, claim může commitnout invitation consumption a pending authorization mutation bez claimant Action executor grantu. Živý deployment ani konkrétní vztahy nebyly pozorovány; netvrdím úspěšný produkční exploit ani okamžitý Current grant."
+      },
+      "verification_type": "statická analýza kompletního provider→consumer flow na pinned SHA, veřejných contracts, production wiring a existujících testů bez jejich spuštění; GitHub read-only provenance",
+      "impact": "Odebrání executor vztahu nebo neprovisionovaná explicit claim Action nezastaví tuto operaci u Principal s platným proof. Centrální fail-closed a revocation gate není pro tento entrypoint autoritativní. Scope/Tenant, invitation expiry/revoke, inviter authority a nejistá infrastruktura nadále brání širšímu přístupu.",
+      "interstage_importance": "Při expand/provision/verify/deploy #173/#369 nelze z existence explicit descriptoru či deny-missing checku vyvozovat enforcement tohoto Actionu. Consumer přijme owner proof místo data-provisioned Action grant i v enforced režimu; problém leží mezi gateway/owner preflight a Core execute rozhodnutím.",
+      "severity": "high",
+      "confidence": "vysoká pro definite-denial bypass v kódu; střední pro konkrétní dostupný deployment scénář (bez runtime/projection dat)",
+      "existing_remediation": "#315/#347 jsou známé fail-closed opravy před Commerce preflight. #369 má promotion gate, není oprava tohoto branch. Enrollment prepared-owner-authority nyní vrací not_applicable po staging evidence, takže sám ordinary permission nepřekrývá; invitation preflight stále vydává allowed permit. Nezjištěna existující konkrétní oprava nebo accepted supersession pro invitation branch. Žádná doporučená oprava v tomto auditu.",
+      "counterevidence": [
+        "PermissionCheckError/conditional/malformed/timeout failuje ještě před denial boolean; tento nález netvrdí allow při neurčitém SpiceDB.",
+        "Permit je one-shot a Action/invocation/Principal-bound, input má exact Tenant/claimant/Storefront a owner ověřuje Current inviter authority; nejde o general unrestricted Action bypass.",
+        "Handler provádí nové authoritative proof consumption uvnitř transaction; claim revocation race nelze z tohoto nálezu tvrdit.",
+        "Aktuální rollout je enforced s prázdným compatibility baseline; report_only mechanismus není příčina.",
+        "Existující unit tests ověřují one-shot/mismatch/unavailable preflight, ale nejsou důkazem accepted architectural exception.",
+        "Invitation claim je pravděpodobně záměrně proof-gated; záměr v komentáři kódu nenahrazuje Accepted ADR19 ani explicit executor contract."
+      ],
+      "limitations": [
+        "Žádné nové testy/PoC, runtime/ops commands nebo živý SpiceDB; mise/dependencies nepřipraveny.",
+        "Neprověřeny všechny protected surfaces, worker/capability flows ani všechny domain owner overlays; není kompletní security audit.",
+        "Fresh sources mají vlastní timestamps a mohou být po baseline, kód/autorita jsou vždy pinned SHA.",
+        "Dedup proti canonical findings/coverage: žádný shodný authorization finding; CORE-ACTION-DOC-01 neopakován."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "contract": "Action explicit executor + owner proof preflight + lifecycle ordering",
+      "provider": "ActionPermission/InvitationClaimActionAuthorizationPreflight",
+      "consumer": "ActionRuntime + claim HTTP/descriptor/registration",
+      "issue_branches": [
+        173,
+        369,
+        254,
+        262,
+        326,
+        337,
+        338
+      ],
+      "files": [
+        "docs/adr/0019-explicit-action-authorization.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/packages/core-runtime/src/permissions/service.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/permissions/action-authorization-preflight.ts",
+        "app/verticals/commerce-customer-context/src/persistence/invitation-claim-action-preflight.ts",
+        "app/verticals/commerce-customer-context/src/persistence/invitation-claim-authority-persistence.ts",
+        "app/verticals/commerce-customer-context/src/actions/claim-counterparty-access-invitation.action.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+        "app/verticals/commerce-customer-context/api/claim-counterparty-access-invitation-action-server.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/prepared-owner-authority.ts"
+      ],
+      "verification_type": "statické celé nalezené flow oběma směry",
+      "status": "confirmed candidate AUTH-PREFLIGHT-01",
+      "limits": "Neznámá live authorization data; no runtime tests; nikoli anonymous/cross-tenant bypass."
+    },
+    {
+      "contract": "Governed Read declared target + context classification + owner overlay",
+      "provider": "ContextAccess + failClosedOwnerAuthorizationOverlay / Commerce overlay",
+      "consumer": "ReadRuntime.resolveReadPermissionTarget/checkPermissionTarget/checkEntrypointContextPermission/runRead",
+      "issue_branches": [
+        173,
+        262,
+        328
+      ],
+      "files": [
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/src/reads/definition.ts",
+        "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+        "app/verticals/commerce-customer-context/api/index.ts"
+      ],
+      "verification_type": "statická životní hranice + consumer/provider declarations",
+      "status": "checked-no-findings v ohraničeném seam",
+      "limits": "V any_of explicit pozitivní union může mít jednu allowed a jednu unavailable; neoznačeno jako fail-open, protože dostupná allowed alternativa je rozhodná authority. Všechny target combinations a report/search consumers nejsou prověřeny."
+    },
+    {
+      "contract": "Tenant/module state je jiná gate než permissions a owner-local business state",
+      "provider": "OperationalScopeResolver/ModuleEntrypointGateway/ModuleStateGate",
+      "consumer": "ActionRuntime/ReadRuntime owner-service/handler resolution",
+      "issue_branches": [
+        173,
+        369
+      ],
+      "files": [
+        "app/packages/core-runtime/src/operations/context.ts",
+        "app/packages/core-runtime/src/modules/module-entrypoint.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/docs/architecture/MODULE_ENTRYPOINTS.md"
+      ],
+      "verification_type": "statické trusted scope + gate pořadí + transaction recheck",
+      "status": "checked-no-findings v ohraničeném seam",
+      "limits": "Žádné SQL parity nebo concurrent runtime pro module state; composition už není priorita."
+    },
+    {
+      "contract": "Explicit/default Action provisioning a environment promotion",
+      "provider": "discoverCurrentActions/selectActionAuthorizationProvisioningTarget/provisionActionAuthorization",
+      "consumer": "ActionPermission.execute + authorization readiness + deployment guidance",
+      "issue_branches": [
+        173,
+        369
+      ],
+      "files": [
+        "app/scripts/provision-current-action-authorization.mts",
+        "app/packages/core-runtime/src/install/action-authorization-provisioning.ts",
+        "app/packages/core-runtime/src/install/stage-accounts-file.ts",
+        "docs/adr/0028-stage-accounts-from-operator-data.md",
+        "app/docs/architecture/DEPLOYMENT.md",
+        "app/scripts/check-authorization-readiness.mts"
+      ],
+      "verification_type": "statická input/tuple/check boundary; no operations",
+      "status": "checked-no-findings; documented development block resolved",
+      "limits": "Operator stage accounts file nečten; žádná tajemství či reálné granty. ADR28 superseduje source-controlled stage account constants. Additive TOUCH stale grants potřebují reviewed removal, výslovně dokumentované."
+    },
+    {
+      "contract": "report_only bounded missing-policy compatibility není nový runtime bypass",
+      "provider": "decideAuthorizationRollout/actionPermissionService",
+      "consumer": "ActionPermissionLive/default runtime + authorization-rollout.json/readiness",
+      "issue_branches": [
+        173,
+        369,
+        315,
+        347
+      ],
+      "files": [
+        "app/packages/core-runtime/src/authorization/rollout-decision.ts",
+        "app/packages/core-runtime/src/permissions/service.ts",
+        "app/topology/authorization-rollout.json",
+        "app/scripts/check-authorization-readiness.mts",
+        "app/scripts/authorization/protected-entrypoint-inventory.mts"
+      ],
+      "verification_type": "statické boundary/config + existing tests read",
+      "status": "checked-no-findings v default live",
+      "limits": "Default Live neinjectuje report options, enforced config má empty baseline. Hypotetický budoucí custom report service neauditován jako live stav. Inventory classification nelze považovat za fakt každé runtime permission."
+    }
+  ],
+  "source_records": [
+    {
+      "issue": 173,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/173",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-173-body.json",
+      "updated_at": "2026-10-01T08:11:31Z"
+    },
+    {
+      "issue": 173,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/173/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-173-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 369,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/369",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-369-body.json",
+      "updated_at": "2026-09-03T17:43:16Z"
+    },
+    {
+      "issue": 369,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/369/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-369-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 326,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/326",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-326-body.json",
+      "updated_at": "2026-09-15T09:39:51Z"
+    },
+    {
+      "issue": 326,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/326/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-326-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 315,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/315",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-315-body.json",
+      "updated_at": "2026-09-03T17:53:42Z"
+    },
+    {
+      "issue": 315,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/315/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-315-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 347,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/347",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-347-body.json",
+      "updated_at": "2026-09-03T17:37:38Z"
+    },
+    {
+      "issue": 347,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/347/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-347-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 338,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/338",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-338-body.json",
+      "updated_at": "2026-10-01T08:20:09Z"
+    },
+    {
+      "issue": 338,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/338/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-338-comments.json",
+      "updated_at": null
+    },
+    {
+      "kind": "commit_pulls",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/commits/b9da3d94ee3a6166c36af0fcba46650f3fb4a044/pulls",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/preflight-commit-pulls.json"
+    },
+    {
+      "issue": 179,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/179",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-179-body.json",
+      "updated_at": "2026-10-01T08:11:43Z"
+    },
+    {
+      "issue": 179,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/179/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-179-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 262,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/262",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-262-body.json",
+      "updated_at": "2026-10-01T08:17:13Z"
+    },
+    {
+      "issue": 262,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/262/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-262-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 300,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/300",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-300-body.json",
+      "updated_at": "2026-10-01T08:19:42Z"
+    },
+    {
+      "issue": 300,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/300/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-300-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 328,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/328",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-328-body.json",
+      "updated_at": "2026-09-10T12:45:20Z"
+    },
+    {
+      "issue": 328,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/328/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-328-comments.json",
+      "updated_at": null
+    },
+    {
+      "issue": 337,
+      "kind": "body",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/337",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-337-body.json",
+      "updated_at": "2026-10-01T08:20:06Z"
+    },
+    {
+      "issue": 337,
+      "kind": "comments",
+      "fetched_at": "2026-10-13T12:33:17.297184+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/337/comments",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-337-comments.json",
+      "updated_at": null
+    },
+    {
+      "kind": "issue-254-body",
+      "fetched_at": "2026-10-13T12:37:33.968370+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/254",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-254-body.json",
+      "updated_at": "2026-10-01T08:15:50Z"
+    },
+    {
+      "kind": "issue-254-comments",
+      "fetched_at": "2026-10-13T12:37:33.968703+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/254/comments?per_page=100",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/issue-254-comments.json",
+      "updated_at": null
+    },
+    {
+      "kind": "pr-618-body",
+      "fetched_at": "2026-10-13T12:37:33.969065+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/pr-618-body.json",
+      "updated_at": "2026-09-13T15:10:21Z"
+    },
+    {
+      "kind": "pr-618-reviews",
+      "fetched_at": "2026-10-13T12:37:33.969144+00:00",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618/reviews?per_page=100",
+      "path": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-sources/pr-618-reviews.json",
+      "updated_at": null
+    }
+  ],
+  "evidence_file": "/home/lost-the-game-fml/Techsio/ontos-analysis/ontos-analysis-output/continuation-2/authorization-lifecycle-evidence.json",
+  "tests": [
+    {
+      "status": "not-run",
+      "reason": "Podle zadání mise chybí, dependencies nepřipraveny; app/node_modules neexistuje; DEVELOPMENT požaduje isolated Locki services. Nebyly spuštěny produktové runtime/unit/integration ani ops commands.",
+      "reviewed_existing_tests": [
+        "app/packages/core-runtime/tests/unit/action-permission.test.ts",
+        "app/packages/core-runtime/tests/unit/action-authorization-rollout.test.ts",
+        "app/packages/core-runtime/tests/unit/owner-authorization-overlay.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/invitation-claim-action-preflight.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/enrollment-action-orchestration.test.ts",
+        "app/scripts/tests/provision-current-action-authorization.test.mts"
+      ],
+      "kind": "statické čtení testů, ne test pass evidence"
+    }
+  ],
+  "unresolved": [
+    {
+      "scope": "Live granted relationships/projection and production readiness artifacts",
+      "reason": "Read-only static audit; #369 approval remains distinct from merged implementation. Live systems and operator accounts/secrets excluded."
+    }
+  ],
+  "suspicions": [
+    {
+      "scope": "app/DEVELOPMENT.md sandbox authorization checkpoint",
+      "note": "Guide očekává development provision twice→allow, ale DEPLOYMENT.md dokumentuje explicit catalog block. Nezařazeno jako nový finding: limit je současně výslovně popsaný; není důkaz runtime bypass ani unsupported requirement."
+    }
+  ],
+  "resolved": [
+    {
+      "candidate_id": "AUTH-DEV-PROVISION-SUSPECT",
+      "conclusion": "Zamítnuto jako runtime/provisioning defect: development nemá explicit assertions, katalog explicit Actions tedy command zamítne před write. DEPLOYMENT.md:149 tento block výslovně definuje; bezpečná absence policy, ne missing implementation automaticky nález.",
+      "evidence_ids": [
+        "AUTH-E16",
+        "AUTH-E20",
+        "AUTH-E21"
+      ]
+    },
+    {
+      "candidate_id": "AUTH-ENROLL-PREPARATION-SUSPECT",
+      "conclusion": "Prepared enrollment owner evidence nevydává allowed permit: prepareOwnerTransition vrací not_applicable. Ordinary executor zůstává rozhodný. Nezaměňovat s invitation claim preflight.",
+      "evidence_ids": [
+        "AUTH-E15"
+      ]
+    }
+  ]
+}

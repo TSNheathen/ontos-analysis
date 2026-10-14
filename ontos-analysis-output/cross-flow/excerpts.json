@@ -1,0 +1,56 @@
+[
+  {
+    "path": "docs/contexts/commerce/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      266,
+      272
+    ],
+    "text": "266: **Payment Term** — Payment-owned reusable credit-term definition, separate from a Payment\n267: transaction, receivable, invoice, customer entitlement, and Principal authorization. Canonical\n268: `IMMEDIATE` means no deferred net-days term; canonical `NET_DAYS` means the invoice issue DATE plus\n269: calendar days. Billing owns concrete due-date calculation; a Payment Term defines neither a\n270: collection instant nor a timezone rule. Payment publishes the semantic snapshot and lifecycle\n271: contract; Commerce consumes that contract rather than redefining its meaning.\n272: "
+  },
+  {
+    "path": "docs/contexts/commerce/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      869,
+      875
+    ],
+    "text": "869: **Order Commitment Time** — Trusted server-side business instant captured once when the final\n870: Checkout submission freezes one exact purchase candidate for commitment. Every commitment-time\n871: decision for that candidate uses the same instant; if commitment succeeds, it is preserved as the\n872: Accepted Order's acceptance time.\n873: _Avoid_: browser/client click timestamp as authority, database commit timestamp as the business\n874: acceptance time, different commitment times for different owners in one purchase commitment.\n875: "
+  },
+  {
+    "path": "docs/contexts/tax/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      266,
+      276
+    ],
+    "text": "266: \n267: ## Accepted history\n268: \n269: **Accepted Tax Terms** — Immutable Tax meaning actually used by one successful historical handoff,\n270: including exact Taxable Supply Unit mapping, the Order Commitment Time used as Tax-Relevant Time,\n271: Tax Rounding policy/revision, amounts, and safe source/rule evidence. For an Accepted Order they\n272: preserve lineage to the exact final Tax Decision/Tax Result from the accepted Bundle and its\n273: original Order Commitment Time, which is the Order's business acceptance time; actual\n274: recording/proof times stay separate. Later Current changes never recompute that Order. An ordinary\n275: supported return or correction gets no fresh Tax determination: it uses the fixed Tax and final\n276: prices of the Authoritative Original Accepted Record and yields a Tax Correction Delta. Only a"
+  },
+  {
+    "path": "app/packages/payment-term-catalog-contracts/src/domain/payment-term.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      58,
+      104
+    ],
+    "text": "58: // Version 1 retains the original accepted-at/elapsed-UTC-day meaning for history.\n59: // It must never be relabeled as version 2 or accepted as a new canonical definition.\n60: export const LegacyImmediatePaymentTermSemanticsSchema = Schema.Struct({\n61:   calculationRuleVersion: Schema.Literal(1),\n62:   calendarRule: Schema.Literal('NOT_APPLICABLE'),\n63:   kind: Schema.Literal('IMMEDIATE'),\n64: });\n65: export const LegacyNetDaysPaymentTermSemanticsSchema = Schema.Struct({\n66:   calculationRuleVersion: Schema.Literal(1),\n67:   calendarRule: Schema.Literal('CALENDAR_DAYS_UTC'),\n68:   days: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),\n69:   dueDateAnchor: Schema.Literal('INVOICE_ISSUED_AT'),\n70:   kind: Schema.Literal('NET_DAYS'),\n71: });\n72: export const PaymentTermLegacySemanticsSchema = Schema.Union([\n73:   LegacyImmediatePaymentTermSemanticsSchema,\n74:   LegacyNetDaysPaymentTermSemanticsSchema,\n75: ]);\n76: export type PaymentTermLegacySemantics = typeof PaymentTermLegacySemanticsSchema.Type;\n77: \n78: // Version 2 describes reusable credit terms, without a collection instant or timezone.\n79: export const ImmediatePaymentTermSemanticsSchema = Schema.Struct({\n80:   calculationRuleVersion: Schema.Literal(2),\n81:   calendarRule: Schema.Literal('NOT_APPLICABLE'),\n82:   kind: Schema.Literal('IMMEDIATE'),\n83: });\n84: export type ImmediatePaymentTermSemantics = typeof ImmediatePaymentTermSemanticsSchema.Type;\n85: \n86: export const NetDaysPaymentTermSemanticsSchema = Schema.Struct({\n87:   calculationRuleVersion: Schema.Literal(2),\n88:   calendarRule: Schema.Literal('CALENDAR_DAYS'),\n89:   days: Schema.Finite.check(Schema.isInt(), Schema.isBetween({ maximum: Number.MAX_SAFE_INTEGER, minimum: 0 })),\n90:   dueDateAnchor: Schema.Literal('INVOICE_ISSUE_DATE'),\n91:   kind: Schema.Literal('NET_DAYS'),\n92: });\n93: export type NetDaysPaymentTermSemantics = typeof NetDaysPaymentTermSemanticsSchema.Type;\n94: \n95: export const PaymentTermCanonicalSemanticsSchema = Schema.Union([\n96:   ImmediatePaymentTermSemanticsSchema,\n97:   NetDaysPaymentTermSemanticsSchema,\n98: ]);\n99: export type PaymentTermCanonicalSemantics = typeof PaymentTermCanonicalSemanticsSchema.Type;\n100: export const PaymentTermSemanticsSchema = Schema.Union([\n101:   PaymentTermCanonicalSemanticsSchema,\n102:   PaymentTermLegacySemanticsSchema,\n103: ]);\n104: export type PaymentTermSemantics = typeof PaymentTermSemanticsSchema.Type;"
+  },
+  {
+    "path": "app/packages/payment-term-catalog-contracts/tests/unit/payment-term-public-contracts.test.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      112,
+      125
+    ],
+    "text": "112:       expect(\n113:         yield* Schema.decodeEffect(PaymentTermCanonicalSemanticsSchema)({\n114:           calculationRuleVersion: 2,\n115:           calendarRule: 'NOT_APPLICABLE',\n116:           kind: 'IMMEDIATE',\n117:         }),\n118:       ).toEqual({ calculationRuleVersion: 2, calendarRule: 'NOT_APPLICABLE', kind: 'IMMEDIATE' });\n119:       expect(publicContracts).not.toHaveProperty('PaymentTermConsumerCompatibilitySchema');\n120:       expect(publicContracts).not.toHaveProperty('PaymentTermDueDateInputSchema');\n121:       expect(publicContracts).not.toHaveProperty('PaymentTermDueDateResultSchema');\n122:       expect(publicContracts).not.toHaveProperty('calculatePaymentTermDueDate');\n123:     }),\n124:   );\n125: "
+  },
+  {
+    "path": "app/verticals/commerce-customer-context/shared/domain/purchasing-approval.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      350,
+      376
+    ],
+    "text": "350: });\n351: export type ReroutePurchaseApprovalRequestInput = typeof ReroutePurchaseApprovalRequestInputSchema.Type;\n352: \n353: export const RevalidatePurchaseApprovalInputSchema = Schema.Struct({\n354:   buyerPermission: BuyerPermissionSchema,\n355:   checkedAt: instant,\n356:   commitmentCorrelationId: CommitmentCorrelationIdSchema,\n357:   counterpartyRef: CoreSearchResourceRefSchema,\n358:   decisionBundleHash: sha256,\n359:   decisionBundleVersion: DecisionBundleVersionSchema,\n360:   decisionRef: ApprovalDecisionRefSchema,\n361:   expectedProposalHash: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),\n362:   hierarchyRef: ApprovalHierarchyRefSchema,\n363:   idempotencyKey: IdempotencyKeySchema,\n364:   profileState: ProfileStateSchema,\n365:   proposalRevisionRef: PurchaseProposalRevisionRefSchema,\n366:   requestRef: PurchaseApprovalRequestRefSchema,\n367:   routeCurrent: Schema.Boolean,\n368:   routeRef: ApprovalRouteRefSchema,\n369:   sourceRevisions: Schema.Array(Schema.Struct({ revision, source: shortText })).check(\n370:     Schema.isMinLength(1),\n371:     Schema.isMaxLength(100),\n372:   ),\n373:   storefrontId: StorefrontIdSchema,\n374:   validUntil: instant,\n375: });\n376: export type RevalidatePurchaseApprovalInput = typeof RevalidatePurchaseApprovalInputSchema.Type;"
+  }
+]

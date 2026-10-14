@@ -1,0 +1,397 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/assortment/shared/domain/boundary-resolution.ts
+1: import { DateTime, Schema } from 'effect';
+2: 
+3: import {
+4:   AssortmentCatalogSelectionSchema,
+5:   AssortmentCommercialScopeSchema,
+6:   AssortmentClosedBoundarySchema,
+7:   AssortmentDecisionPurposeSchema,
+8:   AssortmentPurchasingSubjectSchema,
+9:   AssortmentSetCompletenessEvidenceSchema,
+10:   AssortmentTenantIdSchema,
+11:   AssortmentTrustedCommerceContextSchema,
+12:   CatalogProductRefSchema,
+13: } from './decision-contracts.ts';
+14: import { AssortmentCategoryClassificationSchema } from './ports/owner-evidence.ts';
+15: import type {
+16:   AssortmentBoundaryPath,
+17:   AssortmentCatalogSelection,
+18:   AssortmentClosedBoundary,
+19:   AssortmentCommercialScope,
+20:   AssortmentOwnerResourceRef,
+21:   AssortmentPurchasingSubject,
+22:   AssortmentTrustedCommerceContext,
+23: } from './decision-contracts.ts';
+24: import type { AssortmentCategoryClassification } from './ports/owner-evidence.ts';
+25: 
+26: const InstantSchema = Schema.DateTimeUtcFromString;
+27: 
+28: const AssortmentBoundaryTargetSchema = Schema.Union([
+29:   Schema.Struct({
+30:     kind: Schema.Literal('PRODUCT'),
+31:     productRef: CatalogProductRefSchema,
+32:   }),
+33:   Schema.Struct({
+34:     kind: Schema.Literal('CATALOG_SELECTION'),
+35:     selection: AssortmentCatalogSelectionSchema,
+36:   }),
+37: ]);
+38: type AssortmentBoundaryTarget = typeof AssortmentBoundaryTargetSchema.Type;
+39: 
+40: const AssortmentBoundaryCompletenessScopeSchema = Schema.Struct({
+41:   commercialScope: AssortmentCommercialScopeSchema,
+42:   decisionPurpose: AssortmentDecisionPurposeSchema,
+43:   kind: Schema.Literal('APPLICABLE_CLOSED_BOUNDARIES'),
+44:   operationTime: InstantSchema,
+45:   subject: AssortmentPurchasingSubjectSchema,
+46:   tenantId: AssortmentTenantIdSchema,
+47: });
+48: 
+49: /** Completeness is typed to this exact Boundary predicate, not a generic query result. */
+50: const AssortmentBoundaryCompletenessEvidenceSchema = Schema.Struct({
+51:   evidence: AssortmentSetCompletenessEvidenceSchema,
+52:   scope: AssortmentBoundaryCompletenessScopeSchema,
+53: });
+54: 
+55: /**
+56:  * The Boundary owner supplies a complete aggregate collection for this exact
+57:  * decision predicate. The resolver never turns a partial query response into
+58:  * a no-Boundary or unique-Boundary result.
+59:  */
+60: export const AssortmentBoundaryResolutionInputSchema = Schema.Struct({
+61:   boundaries: Schema.Array(AssortmentClosedBoundarySchema),
+62:   categoryClassification: Schema.optionalKey(AssortmentCategoryClassificationSchema),
+63:   completeness: AssortmentBoundaryCompletenessEvidenceSchema,
+64:   decisionPurpose: AssortmentDecisionPurposeSchema,
+65:   subject: AssortmentPurchasingSubjectSchema,
+66:   target: AssortmentBoundaryTargetSchema,
+67:   tenantId: AssortmentTenantIdSchema,
+68:   trustedContext: AssortmentTrustedCommerceContextSchema,
+69: });
+70: export type AssortmentBoundaryResolutionInput = typeof AssortmentBoundaryResolutionInputSchema.Type;
+71: 
+72: const AssortmentBoundaryResolutionIndeterminateSchema = Schema.Struct({
+73:   kind: Schema.Literal('INDETERMINATE'),
+74:   reason: Schema.Literals([
+75:     'BOUNDARY_SET_INCOMPLETE',
+76:     'CATEGORY_SET_INCOMPLETE',
+77:     'CROSS_TENANT_INPUT',
+78:     'INVALID_BOUNDARY_INPUT',
+79:     'PURPOSE_TARGET_MISMATCH',
+80:     'SUBJECT_NOT_IDENTIFIED',
+81:   ]),
+82: });
+83: export type AssortmentBoundaryResolutionIndeterminate = typeof AssortmentBoundaryResolutionIndeterminateSchema.Type;
+84: 
+85: export type AssortmentBoundaryResolution = AssortmentBoundaryPath | AssortmentBoundaryResolutionIndeterminate;
+86: 
+87: const refEquals = (left: AssortmentOwnerResourceRef, right: AssortmentOwnerResourceRef): boolean =>
+88:   left.moduleId === right.moduleId &&
+89:   left.resourceId === right.resourceId &&
+90:   left.resourceType === right.resourceType &&
+91:   left.tenantId === right.tenantId;
+92: 
+93: const subjectRef = (subject: AssortmentPurchasingSubject): AssortmentOwnerResourceRef =>
+94:   subject.kind === 'RETAIL_CUSTOMER_PROFILE' ? subject.profileRef : subject.counterpartyRef;
+95: 
+96: const boundarySubjectMatches = (boundary: AssortmentClosedBoundary, subject: AssortmentPurchasingSubject): boolean => {
+97:   if (boundary.subject.kind !== subject.kind) {
+98:     return false;
+99:   }
+100:   return refEquals(
+101:     boundary.subject.kind === 'RETAIL_CUSTOMER_PROFILE'
+102:       ? boundary.subject.profileRef
+103:       : boundary.subject.counterpartyRef,
+104:     subjectRef(subject),
+105:   );
+106: };
+107: 
+108: const boundaryIsEffective = (boundary: AssortmentClosedBoundary, operationTime: DateTime.Utc): boolean => {
+109:   const operationMillis = DateTime.toEpochMillis(operationTime);
+110:   const effectiveFromMillis = DateTime.toEpochMillis(boundary.effectiveFrom);
+111:   const effectiveToMillis =
+112:     boundary.effectiveTo === undefined ? undefined : DateTime.toEpochMillis(boundary.effectiveTo);
+113:   return (
+114:     Number.isFinite(operationMillis) &&
+115:     Number.isFinite(effectiveFromMillis) &&
+116:     effectiveFromMillis <= operationMillis &&
+117:     (effectiveToMillis === undefined || (Number.isFinite(effectiveToMillis) && operationMillis < effectiveToMillis))
+118:   );
+119: };
+120: 
+121: const scopeRefMatches = (
+122:   boundary: AssortmentClosedBoundary,
+123:   trustedContext: AssortmentTrustedCommerceContext,
+124: ): boolean => {
+125:   const boundaryScope = boundary.commercialScope;
+126:   if (!refEquals(boundaryScope.channelRef, trustedContext.channelRef)) {
+127:     return false;
+128:   }
+129:   if (!refEquals(boundaryScope.sellingLegalEntityRef, trustedContext.sellingLegalEntityRef)) {
+130:     return false;
+131:   }
+132:   if (
+133:     boundaryScope.commerceMarketRef !== undefined &&
+134:     (trustedContext.commerceMarketRef === undefined ||
+135:       !refEquals(boundaryScope.commerceMarketRef, trustedContext.commerceMarketRef))
+136:   ) {
+137:     return false;
+138:   }
+139:   if (
+140:     boundaryScope.storefrontRef !== undefined &&
+141:     (trustedContext.storefrontRef === undefined ||
+142:       !refEquals(boundaryScope.storefrontRef, trustedContext.storefrontRef))
+143:   ) {
+144:     return false;
+145:   }
+146:   return true;
+147: };
+148: 
+149: /** Whether `narrower` strictly specializes the same applicable commercial scope as `broader`. */
+150: const scopeIsStrictlyNarrower = (narrower: AssortmentClosedBoundary, broader: AssortmentClosedBoundary): boolean => {
+151:   const narrowScope = narrower.commercialScope;
+152:   const broadScope = broader.commercialScope;
+153:   if (
+154:     !refEquals(narrowScope.channelRef, broadScope.channelRef) ||
+155:     !refEquals(narrowScope.sellingLegalEntityRef, broadScope.sellingLegalEntityRef)
+156:   ) {
+157:     return false;
+158:   }
+159: 
+160:   const marketNarrower =
+161:     narrowScope.commerceMarketRef !== undefined &&
+162:     (broadScope.commerceMarketRef === undefined ||
+163:       refEquals(narrowScope.commerceMarketRef, broadScope.commerceMarketRef));
+164:   const storefrontNarrower =
+165:     narrowScope.storefrontRef !== undefined &&
+166:     (broadScope.storefrontRef === undefined || refEquals(narrowScope.storefrontRef, broadScope.storefrontRef));
+167:   const compatible =
+168:     (broadScope.commerceMarketRef === undefined ||
+169:       (narrowScope.commerceMarketRef !== undefined &&
+170:         refEquals(narrowScope.commerceMarketRef, broadScope.commerceMarketRef))) &&
+171:     (broadScope.storefrontRef === undefined ||
+172:       (narrowScope.storefrontRef !== undefined && refEquals(narrowScope.storefrontRef, broadScope.storefrontRef)));
+173:   const addsMarket = broadScope.commerceMarketRef === undefined && narrowScope.commerceMarketRef !== undefined;
+174:   const addsStorefront = broadScope.storefrontRef === undefined && narrowScope.storefrontRef !== undefined;
+175: 
+176:   return compatible && (marketNarrower || storefrontNarrower) && (addsMarket || addsStorefront);
+177: };
+178: 
+179: const targetProductRef = (target: AssortmentBoundaryTarget): AssortmentOwnerResourceRef =>
+180:   target.kind === 'PRODUCT' ? target.productRef : target.selection.productRef;
+181: 
+182: const targetSelection = (target: AssortmentBoundaryTarget): AssortmentCatalogSelection | undefined =>
+183:   target.kind === 'CATALOG_SELECTION' ? target.selection : undefined;
+184: 
+185: const admissionEntryMatches = (
+186:   selector: AssortmentClosedBoundary['admissionSet'][number],
+187:   target: AssortmentBoundaryTarget,
+188:   categoryClassification: AssortmentCategoryClassification | undefined,
+189: ): boolean => {
+190:   if (selector.kind === 'ALL') {
+191:     return true;
+192:   }
+193:   const productRef = targetProductRef(target);
+194:   if (selector.kind === 'PRODUCT') {
+195:     return refEquals(selector.productRef, productRef);
+196:   }
+197:   if (selector.kind === 'CATEGORY') {
+198:     if (categoryClassification === undefined) {
+199:       return false;
+200:     }
+201:     const { ancestries, classifications } = categoryClassification;
+202:     const categories = [
+203:       ...classifications,
+204:       ...ancestries.flatMap((ancestry) => [ancestry.categoryRef, ...ancestry.ancestors]),
+205:     ];
+206:     return categories.some((categoryRef) => refEquals(categoryRef, selector.categoryRef));
+207:   }
+208: 
+209:   const selection = targetSelection(target);
+210:   if (selection === undefined) {
+211:     return false;
+212:   }
+213:   if (selector.kind === 'VARIANT') {
+214:     return refEquals(selector.variantRef, selection.variantRef);
+215:   }
+216:   return (
+217:     selection.packageOption !== undefined &&
+218:     refEquals(selector.packageOptionRef, selection.packageOption.packageOptionRef)
+219:   );
+220: };
+221: 
+222: const boundaryRefs = (boundary: AssortmentClosedBoundary): readonly { readonly tenantId: string }[] => [
+223:   boundary.boundaryRef,
+224:   boundary.subject.kind === 'RETAIL_CUSTOMER_PROFILE' ? boundary.subject.profileRef : boundary.subject.counterpartyRef,
+225:   boundary.commercialScope.channelRef,
+226:   boundary.commercialScope.sellingLegalEntityRef,
+227:   ...(boundary.commercialScope.commerceMarketRef === undefined ? [] : [boundary.commercialScope.commerceMarketRef]),
+228:   ...(boundary.commercialScope.storefrontRef === undefined ? [] : [boundary.commercialScope.storefrontRef]),
+229:   ...boundary.admissionSet.flatMap((selector) => {
+230:     if (selector.kind === 'ALL') {
+231:       return [];
+232:     }
+233:     if (selector.kind === 'CATEGORY') {
+234:       return [selector.categoryRef];
+235:     }
+236:     if (selector.kind === 'PRODUCT') {
+237:       return [selector.productRef];
+238:     }
+239:     if (selector.kind === 'VARIANT') {
+240:       return [selector.variantRef];
+241:     }
+242:     return [selector.packageOptionRef];
+243:   }),
+244: ];
+245: 
+246: const inputRefs = (input: AssortmentBoundaryResolutionInput): readonly { readonly tenantId: string }[] => {
+247:   const selection = targetSelection(input.target);
+248:   const completenessScope = input.completeness.scope;
+249:   return [
+250:     input.trustedContext.channelRef,
+251:     input.trustedContext.sellingLegalEntityRef,
+252:     ...(input.trustedContext.commerceMarketRef === undefined ? [] : [input.trustedContext.commerceMarketRef]),
+253:     ...(input.trustedContext.storefrontRef === undefined ? [] : [input.trustedContext.storefrontRef]),
+254:     completenessScope.commercialScope.channelRef,
+255:     completenessScope.commercialScope.sellingLegalEntityRef,
+256:     ...(completenessScope.commercialScope.commerceMarketRef === undefined
+257:       ? []
+258:       : [completenessScope.commercialScope.commerceMarketRef]),
+259:     ...(completenessScope.commercialScope.storefrontRef === undefined
+260:       ? []
+261:       : [completenessScope.commercialScope.storefrontRef]),
+262:     subjectRef(input.subject),
+263:     targetProductRef(input.target),
+264:     ...(selection === undefined ? [] : [selection.variantRef]),
+265:     ...(selection?.packageOption === undefined ? [] : [selection.packageOption.packageOptionRef]),
+266:     input.completeness.evidence.proof.evidenceRef,
+267:     ...(input.completeness.evidence.proof.sourceRevision === undefined
+268:       ? []
+269:       : [input.completeness.evidence.proof.sourceRevision.sourceRef]),
+270:     ...input.boundaries.flatMap(boundaryRefs),
+271:   ];
+272: };
+273: 
+274: const hasOneTenant = (tenantId: string, references: readonly { readonly tenantId: string }[]): boolean =>
+275:   references.every((reference) => reference.tenantId === tenantId);
+276: 
+277: const scopesEqual = (left: AssortmentCommercialScope, right: AssortmentCommercialScope): boolean =>
+278:   refEquals(left.channelRef, right.channelRef) &&
+279:   refEquals(left.sellingLegalEntityRef, right.sellingLegalEntityRef) &&
+280:   (left.commerceMarketRef === undefined
+281:     ? right.commerceMarketRef === undefined
+282:     : right.commerceMarketRef !== undefined && refEquals(left.commerceMarketRef, right.commerceMarketRef)) &&
+283:   (left.storefrontRef === undefined
+284:     ? right.storefrontRef === undefined
+285:     : right.storefrontRef !== undefined && refEquals(left.storefrontRef, right.storefrontRef));
+286: 
+287: const boundaryCompletenessIsForInput = (input: AssortmentBoundaryResolutionInput): boolean => {
+288:   const { scope } = input.completeness;
+289:   const { proof } = input.completeness.evidence;
+290:   return (
+291:     scope.kind === 'APPLICABLE_CLOSED_BOUNDARIES' &&
+292:     scope.tenantId === input.tenantId &&
+293:     scope.decisionPurpose === input.decisionPurpose &&
+294:     scope.subject.kind === input.subject.kind &&
+295:     refEquals(subjectRef(scope.subject), subjectRef(input.subject)) &&
+296:     scopesEqual(scope.commercialScope, input.trustedContext) &&
+297:     DateTime.toEpochMillis(scope.operationTime) === DateTime.toEpochMillis(input.trustedContext.operationTime) &&
+298:     proof.ownerModuleId === 'commerce.assortment' &&
+299:     proof.evidenceRef.moduleId === 'commerce.assortment' &&
+300:     proof.evidenceRef.tenantId === input.tenantId &&
+301:     (proof.sourceRevision === undefined || proof.sourceRevision.sourceRef.tenantId === input.tenantId)
+302:   );
+303: };
+304: 
+305: const categoryEvidenceIsForInput = (input: AssortmentBoundaryResolutionInput): boolean => {
+306:   const { categoryClassification } = input;
+307:   if (categoryClassification === undefined) {
+308:     return false;
+309:   }
+310:   return (
+311:     categoryClassification.completeness.state === 'COMPLETE' &&
+312:     refEquals(categoryClassification.productRef, targetProductRef(input.target)) &&
+313:     categoryClassification.productRef.tenantId === input.tenantId &&
+314:     categoryClassification.currentness.every((evidence) => evidence.state === 'CURRENT')
+315:   );
+316: };
+317: 
+318: const hasCategoryAdmission = (boundary: AssortmentClosedBoundary): boolean =>
+319:   boundary.admissionSet.some((selector) => selector.kind === 'CATEGORY');
+320: 
+321: const indeterminate = (reason: AssortmentBoundaryResolutionIndeterminate['reason']): AssortmentBoundaryResolution => ({
+322:   kind: 'INDETERMINATE',
+323:   reason,
+324: });
+325: 
+326: /**
+327:  * Selects and evaluates the Closed Boundary path for one identified subject.
+328:  *
+329:  * The input `boundaries` collection is intentionally required to carry a
+330:  * COMPLETE owner proof. Scope comparison is a partial order: Market-only and
+331:  * Storefront-only scopes are incomparable, and no identifier or array order is
+332:  * consulted when maximal Boundaries tie.
+333:  */
+334: export const resolveAssortmentBoundary = (input: AssortmentBoundaryResolutionInput): AssortmentBoundaryResolution => {
+335:   if (!Schema.is(AssortmentBoundaryResolutionInputSchema)(input)) {
+336:     return indeterminate('INVALID_BOUNDARY_INPUT');
+337:   }
+338:   if (input.completeness.evidence.state !== 'COMPLETE' || !boundaryCompletenessIsForInput(input)) {
+339:     return indeterminate('BOUNDARY_SET_INCOMPLETE');
+340:   }
+341:   if (input.subject.kind !== 'RETAIL_CUSTOMER_PROFILE' && input.subject.kind !== 'COUNTERPARTY') {
+342:     return indeterminate('SUBJECT_NOT_IDENTIFIED');
+343:   }
+344:   if (
+345:     (input.decisionPurpose === 'VISIBILITY' && input.target.kind !== 'PRODUCT') ||
+346:     (input.decisionPurpose === 'PURCHASE' && input.target.kind !== 'CATALOG_SELECTION')
+347:   ) {
+348:     return indeterminate('PURPOSE_TARGET_MISMATCH');
+349:   }
+350:   if (input.tenantId !== input.trustedContext.tenantId || !hasOneTenant(input.tenantId, inputRefs(input))) {
+351:     return indeterminate('CROSS_TENANT_INPUT');
+352:   }
+353: 
+354:   const applicable = input.boundaries.filter(
+355:     (boundary) =>
+356:       boundary.decisionPurpose === input.decisionPurpose &&
+357:       boundary.boundaryRef.tenantId === input.tenantId &&
+358:       boundaryIsEffective(boundary, input.trustedContext.operationTime) &&
+359:       boundarySubjectMatches(boundary, input.subject) &&
+360:       scopeRefMatches(boundary, input.trustedContext),
+361:   );
+362:   if (applicable.length === 0) {
+363:     return {
+364:       completeness: input.completeness.evidence,
+365:       kind: 'NO_APPLICABLE_BOUNDARY',
+366:     };
+367:   }
+368: 
+369:   const maximal = applicable.filter(
+370:     (candidate) => !applicable.some((other) => other !== candidate && scopeIsStrictlyNarrower(other, candidate)),
+371:   );
+372:   if (maximal.length !== 1) {
+373:     return {
+374:       boundaries: maximal,
+375:       completeness: input.completeness.evidence,
+376:       kind: 'BOUNDARY_CONFIGURATION_CONFLICT',
+377:     };
+378:   }
+379: 
+380:   const [boundary] = maximal;
+381:   if (boundary === undefined) {
+382:     return indeterminate('INVALID_BOUNDARY_INPUT');
+383:   }
+384:   if (hasCategoryAdmission(boundary) && !categoryEvidenceIsForInput(input)) {
+385:     return indeterminate('CATEGORY_SET_INCOMPLETE');
+386:   }
+387:   return {
+388:     admitted: boundary.admissionSet.some((selector) =>
+389:       admissionEntryMatches(selector, input.target, input.categoryClassification),
+390:     ),
+391:     boundary,
+392:     completeness: input.completeness.evidence,
+393:     kind: 'UNIQUE_MAXIMAL_BOUNDARY',
+394:   };
+395: };

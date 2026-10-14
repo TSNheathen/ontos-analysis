@@ -1,0 +1,215 @@
+SHA 70519ca01b2e725d796a784f6c18ddc1b93ea7ca
+PATH app/verticals/catalog/src/persistence/assortment-product-classification-v1.ts
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { eq } from 'drizzle-orm';
+3: import { DateTime, Effect, Option, Schema } from 'effect';
+4: 
+5: import { AssortmentProductClassificationFactsV1Schema } from '../../shared/apis/assortment-product-classification-v1.ts';
+6: import { ProductRefSchema } from '../../shared/resources/product.ts';
+7: import type {
+8:   AssortmentProductClassificationObservationV1,
+9:   AssortmentProductClassificationV1OperationRequest,
+10:   AssortmentProductClassificationV1ResponseSchema,
+11: } from '../../shared/apis/assortment-product-classification-v1.ts';
+12: import { productCategoryHierarchyRevisions } from '../database/schema.ts';
+13: import { CategoryPersistenceUnavailable } from './category-persistence.ts';
+14: import { categoryClassificationPersistenceForScope } from './category-classification-persistence.ts';
+15: 
+16: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+17: type Facts = typeof AssortmentProductClassificationFactsV1Schema.Type;
+18: type Response = typeof AssortmentProductClassificationV1ResponseSchema.Type;
+19: 
+20: const categoryPersistenceUnavailable = (reason: string, cause?: unknown): CategoryPersistenceUnavailable => {
+21:   const error = new CategoryPersistenceUnavailable({ code: 'category_persistence_unavailable', reason });
+22:   if (cause !== undefined) {
+23:     Object.defineProperty(error, 'cause', { configurable: true, value: cause });
+24:   }
+25:   return error;
+26: };
+27: 
+28: export interface AssortmentProductClassificationV1Source {
+29:   readonly read: (productId: string) => Effect.Effect<Option.Option<Facts>, CategoryPersistenceUnavailable>;
+30: }
+31: 
+32: const sameFacts = Schema.toEquivalence(AssortmentProductClassificationFactsV1Schema);
+33: const sameProductRef = Schema.toEquivalence(ProductRefSchema);
+34: 
+35: const categoryRef = (ref: { readonly resourceId: string; readonly tenantId: string }) => ({
+36:   moduleId: 'commerce.catalog' as const,
+37:   resourceId: ref.resourceId,
+38:   resourceType: 'commerce.catalog.product-category' as const,
+39:   tenantId: ref.tenantId,
+40: });
+41: 
+42: const observationFor = (
+43:   productId: string,
+44:   tenantId: string,
+45:   facts: Facts,
+46:   observedAt: DateTime.Utc,
+47:   effectiveAt: DateTime.Utc,
+48: ) => {
+49:   const directCategories = facts.directCategories.toSorted((left, right) =>
+50:     left.resourceId.localeCompare(right.resourceId),
+51:   );
+52:   const ancestors = facts.ancestors
+53:     .map(({ ancestorRef, viaDirectCategories }) => ({
+54:       ancestorRef: categoryRef(ancestorRef),
+55:       viaDirectCategories: viaDirectCategories
+56:         .map(categoryRef)
+57:         .toSorted((left, right) => left.resourceId.localeCompare(right.resourceId)),
+58:     }))
+59:     .toSorted((left, right) => left.ancestorRef.resourceId.localeCompare(right.ancestorRef.resourceId));
+60:   const normalized: Facts = {
+61:     ancestors,
+62:     directCategories: directCategories.map(categoryRef),
+63:     revision: facts.revision,
+64:   };
+65:   const predicateRef = `product-classification:${tenantId}:${productId}:effective-at:${DateTime.formatIso(effectiveAt)}`;
+66:   return {
+67:     completeness: {
+68:       observedAt: DateTime.formatIso(observedAt),
+69:       ownerRevision: `assignments:${facts.revision.assignments};hierarchy:${facts.revision.hierarchy}`,
+70:       scope: {
+71:         declaredScopeRef: `tenant-category-classification:${tenantId}`,
+72:         kind: 'SAFELY_BROADER_SCOPE' as const,
+73:         predicateRef,
+74:       },
+75:     },
+76:     effectiveAt,
+77:     facts: normalized,
+78:     observedAt,
+79:     productRef: {
+80:       moduleId: 'commerce.catalog' as const,
+81:       resourceId: productId,
+82:       resourceType: 'commerce.catalog.product' as const,
+83:       tenantId,
+84:     },
+85:   } satisfies AssortmentProductClassificationObservationV1;
+86: };
+87: 
+88: const sameObservation = (
+89:   observed: AssortmentProductClassificationObservationV1,
+90:   current: AssortmentProductClassificationObservationV1,
+91: ) =>
+92:   sameProductRef(observed.productRef, current.productRef) &&
+93:   DateTime.toEpochMillis(observed.effectiveAt) === DateTime.toEpochMillis(current.effectiveAt) &&
+94:   observed.completeness.ownerRevision === current.completeness.ownerRevision &&
+95:   observed.completeness.scope.kind === current.completeness.scope.kind &&
+96:   'declaredScopeRef' in observed.completeness.scope === 'declaredScopeRef' in current.completeness.scope &&
+97:   (!('declaredScopeRef' in observed.completeness.scope) ||
+98:     !('declaredScopeRef' in current.completeness.scope) ||
+99:     observed.completeness.scope.declaredScopeRef === current.completeness.scope.declaredScopeRef) &&
+100:   observed.completeness.scope.predicateRef === current.completeness.scope.predicateRef &&
+101:   sameFacts(observed.facts, current.facts);
+102: 
+103: export const observeOrVerifyAssortmentProductClassificationV1: (
+104:   request: AssortmentProductClassificationV1OperationRequest,
+105:   tenantId: string,
+106:   source: AssortmentProductClassificationV1Source,
+107: ) => Effect.Effect<Response, CategoryPersistenceUnavailable> = Effect.fn(
+108:   'observeOrVerifyAssortmentProductClassificationV1',
+109: )(function* observeOrVerify(
+110:   request: AssortmentProductClassificationV1OperationRequest,
+111:   tenantId: string,
+112:   source: AssortmentProductClassificationV1Source,
+113: ) {
+114:   if (request.operation === 'OBSERVE') {
+115:     if (request.productRef.tenantId !== tenantId) {
+116:       return yield* categoryPersistenceUnavailable('Classification could not be established for the trusted Tenant');
+117:     }
+118:     const result = yield* source.read(request.productRef.resourceId);
+119:     if (Option.isNone(result)) {
+120:       return yield* categoryPersistenceUnavailable('Product classification is unavailable');
+121:     }
+122:     return {
+123:       observation: observationFor(
+124:         request.productRef.resourceId,
+125:         tenantId,
+126:         result.value,
+127:         yield* DateTime.now,
+128:         request.effectiveAt,
+129:       ),
+130:       operation: 'OBSERVE',
+131:     } as const;
+132:   }
+133:   if (request.observation.productRef.tenantId !== tenantId) {
+134:     return {
+135:       operation: 'VERIFY_CURRENT',
+136:       reason: 'Classification could not be verified for the trusted Tenant',
+137:       status: 'UNAVAILABLE',
+138:     } as const;
+139:   }
+140:   if (DateTime.toEpochMillis(request.effectiveAt) !== DateTime.toEpochMillis(request.observation.effectiveAt)) {
+141:     return {
+142:       operation: 'VERIFY_CURRENT',
+143:       reason: 'The trusted effective time differs from the observed classification time',
+144:       status: 'STALE',
+145:     } as const;
+146:   }
+147:   const current = yield* source
+148:     .read(request.observation.productRef.resourceId)
+149:     .pipe(Effect.catchTag('CategoryPersistenceUnavailable', () => Effect.succeedNone));
+150:   if (Option.isNone(current)) {
+151:     return {
+152:       operation: 'VERIFY_CURRENT',
+153:       reason: 'Catalog cannot establish a complete Current classification set',
+154:       status: 'UNAVAILABLE',
+155:     } as const;
+156:   }
+157:   const observation = observationFor(
+158:     request.observation.productRef.resourceId,
+159:     tenantId,
+160:     current.value,
+161:     yield* DateTime.now,
+162:     request.observation.effectiveAt,
+163:   );
+164:   return sameObservation(request.observation, observation)
+165:     ? { observation, operation: 'VERIFY_CURRENT', status: 'CURRENT' }
+166:     : {
+167:         operation: 'VERIFY_CURRENT',
+168:         reason: 'The Product classification facts or completeness fence changed',
+169:         status: 'STALE',
+170:       };
+171: });
+172: 
+173: export const assortmentProductClassificationV1SourceForScope = (
+174:   transaction: ScopedTransaction,
+175:   scope: OperationalScope,
+176: ): AssortmentProductClassificationV1Source => ({
+177:   read: Effect.fn('AssortmentProductClassificationV1Source.read')(function* read(productId) {
+178:     // The global Tenant fence covers additions to an empty Product set as well as category moves.
+179:     // A missing legacy fence is unresolved state, never a synthetic empty revision zero.
+180:     const [fence] = yield* transaction
+181:       .select()
+182:       .from(productCategoryHierarchyRevisions)
+183:       .where(eq(productCategoryHierarchyRevisions.tenantId, scope.tenantId))
+184:       .for('share')
+185:       .limit(1)
+186:       .pipe(Effect.mapError((cause) => categoryPersistenceUnavailable('Classification fence read failed', cause)));
+187:     if (fence === undefined) {
+188:       return yield* categoryPersistenceUnavailable('Classification completeness fence is missing');
+189:     }
+190:     const persistence = yield* categoryClassificationPersistenceForScope(transaction, scope);
+191:     const result = yield* persistence.getClassification(productId);
+192:     if (Option.isNone(result)) {
+193:       return Option.none<Facts>();
+194:     }
+195:     if (result.value.status !== 'AVAILABLE') {
+196:       return yield* categoryPersistenceUnavailable('Classification snapshot is incomplete');
+197:     }
+198:     if (
+199:       result.value.revision.assignments !== fence.assignmentRevision ||
+200:       result.value.revision.hierarchy !== fence.hierarchyRevision
+201:     ) {
+202:       return yield* categoryPersistenceUnavailable('Classification facts do not match their completeness fence');
+203:     }
+204:     return Option.some({
+205:       ancestors: result.value.ancestors.map(({ ancestorRef, viaDirectCategories }) => ({
+206:         ancestorRef: categoryRef(ancestorRef),
+207:         viaDirectCategories: viaDirectCategories.map(categoryRef),
+208:       })),
+209:       directCategories: result.value.directCategories.map(categoryRef),
+210:       revision: result.value.revision,
+211:     });
+212:   }),
+213: });

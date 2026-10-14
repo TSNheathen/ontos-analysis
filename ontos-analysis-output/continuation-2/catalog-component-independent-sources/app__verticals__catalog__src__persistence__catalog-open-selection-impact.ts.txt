@@ -1,0 +1,64 @@
+1: import type { OperationalScope, ReadServiceFactory } from '@app/core-runtime';
+2: import { Effect, Schema } from 'effect';
+3: 
+4: import type {
+5:   CartOpenSelectionPopulationPort,
+6:   CatalogSelectionEvidenceReader,
+7: } from '../../shared/domain/catalog-open-selection-population.ts';
+8: import { openSelectionReferencesProduct } from '../../shared/domain/catalog-open-selection-population.ts';
+9: import type { ProductRef } from '../../shared/resources/product.ts';
+10: import { assessCatalogOpenSelectionImpact } from './catalog-selection-open-population.ts';
+11: import { catalogSelectionEvidenceForScope } from './catalog-selection-evidence-service.ts';
+12: 
+13: type ScopedTransaction = Parameters<ReadServiceFactory<Readonly<Record<string, never>>>>[0];
+14: 
+15: export class CatalogOpenSelectionImpactUnavailable extends Schema.TaggedError<CatalogOpenSelectionImpactUnavailable>()(
+16:   'CatalogOpenSelectionImpactUnavailable',
+17:   { code: Schema.Literal('catalog_open_selection_impact_unavailable'), reason: Schema.String },
+18: ) {}
+19: 
+20: const unavailable = (reason: string) =>
+21:   new CatalogOpenSelectionImpactUnavailable({ code: 'catalog_open_selection_impact_unavailable', reason });
+22: 
+23: /**
+24:  * Catalog has no durable registry of open Cart/checkout selections. A positive path exists only
+25:  * when the Cart owner injects a complete population port and Catalog reads a Current-VALID #479
+26:  * assessment for it. This is a thin action-facing adapter over the one canonical
+27:  * {@link assessCatalogOpenSelectionImpact} engine: an absent or failing owner contract and any
+28:  * affected-but-unproven selection stay a visible typed failure, and an attribute-value write is
+29:  * still blocked by any open selection that references the Product. An absent local row can never
+30:  * attest an empty population or authorize an impact write.
+31:  */
+32: export const catalogOpenSelectionImpactForScope = (
+33:   transaction: ScopedTransaction,
+34:   scope: OperationalScope,
+35:   population?: CartOpenSelectionPopulationPort,
+36:   assessOpenSelection?: CatalogSelectionEvidenceReader['assess'],
+37: ) => ({
+38:   assess: Effect.fn('CatalogOpenSelectionImpact.assess')(function* assess(productRef: ProductRef) {
+39:     const impacted = yield* assessCatalogOpenSelectionImpact({
+40:       affected: ({ selection }) => openSelectionReferencesProduct(selection, productRef),
+41:       assess:
+42:         assessOpenSelection ?? ((request) => catalogSelectionEvidenceForScope(transaction, scope).assess(request)),
+43:       population,
+44:       purpose: 'CART_VALIDATION',
+45:       tenantId: scope.tenantId,
+46:     }).pipe(
+47:       Effect.catchTag('CartOpenSelectionPopulationUnavailable', (failure) => Effect.fail(unavailable(failure.reason))),
+48:     );
+49:     if (impacted.kind === 'POPULATION_UNAVAILABLE') {
+50:       return yield* unavailable(impacted.reason);
+51:     }
+52:     if (impacted.kind === 'NOT_PROVEN') {
+53:       return yield* unavailable(`An affected open Catalog selection is not Current-VALID: ${impacted.reason}`);
+54:     }
+55:     if (impacted.evidence.length === 0) {
+56:       return yield* Effect.void;
+57:     }
+58:     return yield* unavailable(
+59:       `Product is referenced by ${impacted.evidence.length} open Catalog selection(s): ${impacted.evidence
+60:         .map((decision) => decision.status)
+61:         .join(', ')}`,
+62:     );
+63:   }),
+64: });
