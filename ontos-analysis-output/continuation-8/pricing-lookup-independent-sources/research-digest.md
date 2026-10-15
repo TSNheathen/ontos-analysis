@@ -1,0 +1,23 @@
+# Pricing exact lookup — nezávislá adversarial kontrola
+
+**SHA:** `70519ca01b2e725d796a784f6c18ddc1b93ea7ca`. Pouze statická analýza; žádné testy/DB/provider volání.
+
+## Závěr
+
+Primární kandidát `pricing-facts-native-proof-namespace` je nezávisle **potvrzen jako statický kontraktový nesoulad**, nikoli reprodukovaný runtime incident. Native ordinary lookup vrací `ownerRevision=pricing-exact-current-v1:<SHA256>`. Candidate-set read vrací UUID head revision, nebo pro nikdy nevytvořený key prefix `commerce.pricing.virtual-empty-price-set-revision:`. Full-schema `sameLookup` tyto neslučitelné hodnoty porovná jako totožné evidence. Rozdílná observation time není nutný předpoklad.
+
+Primární zdroje: [native v1 revision](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql#L405-L430), [v2 non-conflict pass-through](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql#L202-L206), [candidate authority](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L729-L740), [full equality consumer](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L334-L375).
+
+## Producent, protidůkazy a hranice
+
+Existující normal `DefinePrice` po source/support/Catalog/commercial gates skutečně volá native v3→terminal/result→source v2→schedule v1. INSERT trigger vytvoří candidate head UUID. Source trigger jej může posunout, stále na UUID. P7601/P7603 rejected native path rollbackuje inner mutations; nepopisuji partial commit. Source grant issuance/deployed grant však není prokázán. Positive scenario je podmíněný skutečným successful owner write, ne injected fake proof. Virtual-absence větev nepotřebuje canonical Price producer. Její Current CZK support může vzniknout existující `setSupportedCurrencies` Action (`ESTABLISH_CURRENT`, expected `ABSENT`, `[CZK]`) přes native v2 journal executor a unjournaled writer, který vloží root/value/schedule/head. Není potřeba manual DB fixture ani budoucí source-grant writer; skutečná activation/permissions/CCC context ovšem zůstávají podmíněné. [Normal producer](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/define-price.action.ts#L196-L259); [trigger](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L310-L374).
+
+Stejná DB transaction neznamená stejný `statement_timestamp`; native executor vytvoří samostatný SELECT pro každý invoke. Především nemůže sjednotit dvě rozdílné revision namespaces. Typed mismatch je před CatalogQuantity/Tier/Fee, tedy oddělen od ONT-AUD-0001/0020/0055/0056. Unit fixture kopíruje metadata z lookupu do authority, takže skutečné native rozdíly neověřuje; testy nebyly spuštěny.
+
+Při splnění dřívějších auth/subject/support/provider gates je veřejný výsledek podle kódu retryable `PRICING_INDETERMINATE / CURRENTNESS_UNVERIFIABLE`; není tvrzeno, že deployed současný provoz sem dosáhne. [Whole failure](https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L806-L815).
+
+## Normativní opora
+
+[#763](https://github.com/TechsioCZ/ontos/issues/763) rozlišuje jednu usable Current Price, owner-proven absence a inability to prove state. [#764](https://github.com/TechsioCZ/ontos/issues/764) vyžaduje complete owner proof, nikoli LIMIT1. [#765](https://github.com/TechsioCZ/ontos/issues/765) neztotožňuje unverifiability s legitimate absence. [#786](https://github.com/TechsioCZ/ontos/issues/786) vyžaduje tentýž contract přes schema/SQL/client/consumer. [#790](https://github.com/TechsioCZ/ontos/issues/790) požaduje ordinary exact lookup a typed no-price/whole result. Fresh bodies/comments/parents/subissues uchovány; šest závěrečných bodies/updated_at se shoduje se start snapshotem. GOLD samo neurčuje autoritu; zde comments zachovávají stejný scoped kontrakt a není doložena supersession do nepoužitelného native rendezvous.
+
+JSON: `../pricing-lookup-independent.json`. Přesné SHA/path/line/quotes: `code-evidence.json`; normativní výňatky `normative-evidence.json`. Whole-leaf/runtime acceptance=false. Bez oprav a bez přidělení ID.

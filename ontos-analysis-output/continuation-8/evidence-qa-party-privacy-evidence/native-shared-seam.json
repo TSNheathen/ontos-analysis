@@ -1,0 +1,54 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "evidence": [
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/client.ts",
+      "lines": [
+        30,
+        47
+      ],
+      "symbol": "makeCoreDatabase: native PgClient → drizzle makeWithDefaults",
+      "quote": "): Effect.fn.Return<(typeof CoreDatabase)['Service'], DatabaseConnectionError, Scope.Scope> {\n  const poolConfiguration = yield* configureDatabasePool(\n    Redacted.make(configuration.connectionString),\n    configuration.poolDeadlines,\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L30-L47"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1885,
+        1903
+      ],
+      "symbol": "handler failure preserved in business transaction",
+      "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1903"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1982,
+        2056
+      ],
+      "symbol": "native executor transaction; evidence flush; commit-indeterminate classification",
+      "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(\n                Cause.fromReasons(\n                  transactionExit.cause.reasons.map((reason) => {\n                    if (Cause.isInterruptReason(reason)) {\n                      return reason;\n                    }\n                    const failure = Cause.isFailReason(reason) ? reason.error : reason.defect;\n                    if (!isSqlError(failure)) {\n                      return reason;\n                    }\n                    return Cause.makeFailReason(\n                      bodyCompleted && isCommitAcknowledgementFailure(failure)\n                        ? new ActionCommitIndeterminate({\n                            code: 'action_commit_indeterminate',\n                            invocationId: invocation.actionInvocationId,\n                            reason: 'The database did not confirm whether the Action commit completed',\n                          })\n                        : transactionFailure(),\n                    );\n                  }),\n                ),\n              );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2056"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/api/index.ts",
+      "lines": [
+        161,
+        203
+      ],
+      "symbol": "actual default authorities unavailable",
+      "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,\n);\nconst productionReadRuntimeLive = ReadRuntimeLive.pipe(\n  Layer.provide(\n    Layer.mergeAll(CorePersistenceLive, ContextAccessLive, moduleEntrypointGatewayLive, operationalScopeResolverLive),\n  ),\n  Layer.provide(DatabaseConfigLive),\n  Layer.provideMerge(PrivacyApplicabilityBusinessFactAuthorityUnavailableLive),\n);\nconst productionActionRuntimeLive = makeActionRuntimeLive(ultramodernDeliveryUnit).pipe(\n  Layer.provide(\n    Layer.mergeAll(\n      CorePersistenceLive,\n      ActionRepositoryLive,\n      ActionPermissionLive,\n      ContextAccessLive,\n      moduleStateGateLive,\n      moduleEntrypointGatewayLive,\n      operationalScopeResolverLive,\n      ActionAuthorizationPreflightDatabaseLive.pipe(Layer.provideMerge(CorePersistenceLive)),\n      ActiveApplicationCompositionConfigLive.pipe(Layer.provide(compositionSourceLive)),\n    ),\n  ),\n  Layer.provide(DatabaseConfigLive),\n  Layer.provideMerge(privacyActionAuthorityUnavailableLive),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L203"
+    }
+  ],
+  "qualification": "Native transaction API is statically wired; no PostgreSQL/driver rollback actually executed or proved at runtime. API unavailable default is real configured producer, not injected future mock."
+}

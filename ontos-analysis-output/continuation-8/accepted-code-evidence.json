@@ -1,0 +1,538 @@
+[
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      279,
+      313
+    ],
+    "quote": "const ownerLookupFromCandidateSet = (\n  request: ExactPriceLookupRequest,\n  outcome: Effect.Success<ReturnType<ExactPriceCandidateSetPersistence['readExactCandidateSet']>>,\n): ExactPriceOwnerLookupResult => {\n  if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n    return { _tag: 'UNVERIFIABLE', reason: 'SET_COMPLETENESS_UNVERIFIABLE', request };\n  }\n  const evidence = {\n    effectiveAt: request.effectiveAt,\n    observedAt: outcome.authority.observedAt,\n    ownerRevision: outcome.authority.ownerRevision,\n  };\n  if (outcome.authority.nextApplicabilityBoundary !== undefined) {\n    Object.assign(evidence, { nextApplicabilityBoundary: outcome.authority.nextApplicabilityBoundary });\n  }\n  if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_CONFLICT') {\n    return {\n      _tag: 'EXACT_PRICE_CONFLICT_DIAGNOSTIC',\n      claimants: outcome.candidateSet.candidates,\n      evidence,\n      reason: 'COMPETING_CURRENT_EXACT_PRICES',\n      request,\n      verification: 'OWNER_VERIFIED_COMPLETE_CURRENT_SET',\n    };\n  }\n  const [candidate] = outcome.candidateSet.candidates;\n  return candidate === undefined\n    ? { _tag: 'ABSENT', evidence, request }\n    : {\n        _tag: 'FOUND',\n        evidence,\n        priceRef: candidate.priceRef,\n        priceRevision: candidate.priceRevision,\n        request,\n      };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L279-L313",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      334,
+      375
+    ],
+    "quote": "const sameLookup = Schema.toEquivalence(ExactPriceLookupResultSchema);\nconst MaterialExactPriceLookupSchema = Schema.Union([ExactPriceLookupAbsentSchema, ExactPriceLookupFoundSchema]);\nconst isMaterialPriceLookup = Schema.is(MaterialExactPriceLookupSchema);\nconst isAbsentPriceLookup = Schema.is(ExactPriceLookupAbsentSchema);\nconst isFoundPriceLookup = Schema.is(ExactPriceLookupFoundSchema);\n\nconst priceCandidateSetAuthorities = (\n  resolution: ExactPriceResolution,\n  persistence: Pick<ExactPriceCandidateSetPersistence, 'readExactCandidateSet'>,\n): Effect.Effect<readonly PricingExactPriceOwnerReadReceipt[], CurrentPricingDecisionOwnerReadFailure> =>\n  Effect.forEach(\n    priceLookups(resolution),\n    (lookup) => {\n      if (\n        Schema.is(ExactPriceLookupInvalidSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnavailableSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnverifiableSchema)(lookup)\n      ) {\n        return Effect.succeed<Option.Option<PricingExactPriceOwnerReadReceipt>>(Option.none());\n      }\n      return persistence\n        .readExactCandidateSet({ effectiveAt: lookup.request.effectiveAt, exactKey: lookup.request.exactKey })\n        .pipe(\n          Effect.mapError(unavailable(EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unavailable')),\n          Effect.flatMap((outcome) => {\n            if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n              return Effect.fail(\n                failure('UNVERIFIABLE', EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unverifiable'),\n              );\n            }\n            const reread = publicLookup(ownerLookupFromCandidateSet(lookup.request, outcome));\n            return sameLookup(reread, lookup)\n              ? Effect.succeedSome({\n                  authority: outcome.authority,\n                  factProofs: 'factProofs' in outcome ? outcome.factProofs : [],\n                })\n              : Effect.fail(\n                  failure(\n                    'UNVERIFIABLE',\n                    EXACT_PRICE_OWNER_REF,\n                    'Exact Price resolution does not match its transaction-scoped candidate-set authority',\n                  ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L334-L375",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      418,
+      429
+    ],
+    "quote": "    const trustedOperationAt = DateTime.makeUnsafe(request.decision.operationTime);\n    const buildSourceLine = Effect.fn('CurrentPricingDecisionAttemptSource.buildSourceLine')(\n      function* buildSourceLineProgram(line: (typeof request.decision.lines)[number]) {\n        const resolutionInput = yield* fallbackInput(request, line, ports.interpreter);\n        const exactPriceInput = { currencySupport: support, resolutionInput };\n        const exactPriceTrustedContext = {\n          legalEntityId: trusted.sellingLegalEntityId,\n          tenantId: trusted.tenantId,\n          trustedOperationAt,\n        };\n        const exactPrice = yield* ports.exactPrice.resolve(exactPriceInput, exactPriceTrustedContext);\n        const priceAuthorities = yield* priceCandidateSetAuthorities(exactPrice, ports.priceCandidateSets);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L418-L429",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      2421,
+      2467
+    ],
+    "quote": "  return Effect.all(\n    {\n      catalogEquivalence: catalogPricingPurposeEquivalencePortFromEnvironment(environment),\n      catalogQuantity: catalogQuantityBasisCompatibilityPortFromEnvironment(environment),\n      commercePriceGroup: commercePriceGroupResolutionPortFromEnvironment(environment),\n      currency: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n      discount: contractualDiscountPersistenceForScope(transaction, scope),\n      exactPrice: exactPriceResolutionServiceForScope(transaction, scope, compositionRevision),\n      externalOwnerEvidence: currentPricingDecisionExternalOwnerEvidencePortFromEnvironment(environment),\n      fee: commercialFeePersistenceForScope(transaction, scope),\n      floor: zeroFloorAuthorizationPersistenceForScope(transaction, scope),\n      price: pricePersistenceForScope(transaction, scope),\n      priceGroupCompatibility: priceGroupCompatibilityPortFromEnvironment({\n        compositionRevision,\n        requestCorrelation: scope.correlationId,\n        tenantId: scope.tenantId,\n      }),\n      tier: quantityTierPersistenceForScope(transaction, scope),\n    },\n    { concurrency: 12 },\n  ).pipe(\n    Effect.map(\n      ({\n        catalogEquivalence,\n        catalogQuantity,\n        commercePriceGroup,\n        currency,\n        discount,\n        exactPrice,\n        externalOwnerEvidence,\n        fee,\n        floor,\n        price,\n        priceGroupCompatibility,\n        tier,\n      }) => {\n        const interpreter = makePriceGroupInterpretationService({\n          commerce: commercePriceGroup,\n          compatibility: priceGroupCompatibility,\n        });\n        return {\n          attemptSource: makeCurrentPricingDecisionAttemptSource({\n            catalogQuantity,\n            exactPrice,\n            interpreter,\n            loadCurrencySupport: currency.loadCurrent,\n            priceCandidateSets: price,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L2421-L2467",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+    "lines": [
+      405,
+      435
+    ],
+    "quote": "  v_owner_revision := 'pricing-exact-current-v1:' || pg_catalog.encode(\n    public.digest(\n      pg_catalog.convert_to(pg_catalog.jsonb_build_object(\n        'effectiveAt', v_effective_at,\n        'exactKey', v_key,\n        'matchingRootCount', v_matching_root_count,\n        'exactSchedules', v_exact_schedule_state,\n        'currentTruths', v_current_state,\n        'supportId', v_support_id,\n        'supportRevisionId', v_support_revision_id,\n        'supportScheduleRevision', v_support_schedule_revision,\n        'supportedCurrencies', v_supported_currencies\n      )::text, 'UTF8'),\n      'sha256'\n    ),\n    'hex'\n  );\n  v_evidence := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'effectiveAt', v_request ->> 'effectiveAt',\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE pg_catalog.to_char(\n      v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ) END,\n    'observedAt', pg_catalog.to_char(\n      v_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ),\n    'ownerRevision', v_owner_revision\n  ));\n\n  IF v_current_price_count = 0 THEN\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      '_tag', 'ABSENT', 'evidence', v_evidence, 'request', v_request",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql#L405-L435",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql",
+    "lines": [
+      202,
+      206
+    ],
+    "quote": "  v_claimant_count := pg_catalog.jsonb_array_length(v_claimants);\n  IF v_distinct_claimant_count < 2 THEN\n    RETURN QUERY SELECT v_v1_result;\n    RETURN;\n  END IF;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql#L202-L206",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      729,
+      747
+    ],
+    "quote": "  v_observed_at := pg_catalog.to_char(v_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n  v_authority := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'kind', 'PERSISTENT',\n    'generation', v_head.generation,\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE\n      pg_catalog.to_char(v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,\n    'observedAt', v_observed_at,\n    'ownerRootRef', v_root.price_candidate_set_root_id::text,\n    'ownerRevision', v_head.price_candidate_set_revision_id::text,\n    'predicateRef', 'commerce.pricing.exact-price-candidates:' || v_root.price_candidate_set_root_id::text,\n    'verificationRef', 'commerce.pricing.exact-price-candidate-set-proof:' ||\n      v_root.price_candidate_set_root_id::text || ':' || v_head.price_candidate_set_revision_id::text || ':' || v_head.generation::text\n  ));\n  v_outcome := CASE WHEN v_valid_count > 1 THEN 'EXACT_PRICE_CANDIDATE_SET_CONFLICT'\n                    ELSE 'EXACT_PRICE_CANDIDATE_SET_CURRENT' END;\n  RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n    'authority', v_authority,\n    'candidateSet', pg_catalog.jsonb_build_object('candidates',v_candidates,'effectiveAt',p_input->>'effectiveAt','exactKey',v_key),\n    'outcome', v_outcome",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L729-L747",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      562,
+      579
+    ],
+    "quote": "    v_canonical_key := pg_catalog.jsonb_set(\n      v_key, '{unitBasis,quantity}',\n      pg_catalog.to_jsonb(v_stored_basis_quantity::text), false\n    );\n    v_predicate_digest := pg_catalog.encode(public.digest(pg_catalog.convert_to(v_canonical_key::text,'UTF8'),'sha256'),'hex');\n    v_observed_at := pg_catalog.to_char(v_effective_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n    v_authority := pg_catalog.jsonb_build_object(\n      'kind','VIRTUAL_EMPTY','generation',0,'observedAt',v_observed_at,\n      'ownerRootRef','commerce.pricing.virtual-empty-price-set-root:' || v_predicate_digest,\n      'ownerRevision','commerce.pricing.virtual-empty-price-set-revision:' || v_predicate_digest,\n      'predicateRef','commerce.pricing.exact-price-candidates:' || v_predicate_digest,\n      'verificationRef','commerce.pricing.virtual-empty-price-set-proof:' || v_predicate_digest\n    );\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      'authority',v_authority,\n      'candidateSet',pg_catalog.jsonb_build_object(\n        'candidates','[]'::jsonb,'effectiveAt',p_input->>'effectiveAt','exactKey',v_key),\n      'outcome','EXACT_PRICE_CANDIDATE_SET_CURRENT'",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L562-L579",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+    "lines": [
+      72,
+      100
+    ],
+    "quote": "  SELECT prior.payload INTO v_payload\n    FROM pricing.read_exact_price_candidate_set_unobserved_v1(p_tenant_id, p_legal_entity_id, p_input) AS prior;\n  IF v_at IS NULL OR v_at > v_observed THEN\n    RAISE EXCEPTION 'Exact Price requested instant follows owner observation' USING ERRCODE = '22023';\n  END IF;\n  IF v_payload ->> 'outcome' <> 'EXACT_PRICE_CANDIDATE_SET_CURRENT' THEN\n    RETURN QUERY SELECT v_payload;\n    RETURN;\n  END IF;\n  IF v_payload #>> '{authority,nextApplicabilityBoundary}' IS NOT NULL\n    AND (v_payload #>> '{authority,nextApplicabilityBoundary}')::timestamptz <= v_observed\n  THEN\n    RETURN QUERY SELECT jsonb_build_object(\n      'effectiveAt', p_input ->> 'effectiveAt', 'exactKey', p_input -> 'exactKey',\n      'outcome', 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE',\n      'reason', 'Exact Price applicability changed before owner observation');\n    RETURN;\n  END IF;\n  v_payload := jsonb_set(v_payload, '{authority,observedAt}', to_jsonb(v_observed_text));\n  v_authority := v_payload -> 'authority';\n  SELECT coalesce(jsonb_agg(jsonb_build_object(\n    'factRef', candidate.value #>> '{priceRef,resourceId}',\n    'factRevisionRef', candidate.value #>> '{priceRevision,revisionId}',\n    'verificationRef', v_authority ->> 'verificationRef')\n    ORDER BY candidate.value #>> '{priceRef,resourceId}',\n             candidate.value #>> '{priceRevision,revisionId}'), '[]'::jsonb)\n    INTO v_facts\n    FROM jsonb_array_elements(v_payload #> '{candidateSet,candidates}') AS candidate(value);\n  v_payload := jsonb_set(v_payload, '{factProofs}', v_facts, true);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql#L72-L100",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/price-persistence.service.ts",
+    "lines": [
+      73,
+      87
+    ],
+    "quote": "const lookupExactCurrentPriceRoutine = defineScopedRoutine({\n  name: 'lookup_exact_current_price_v2',\n  ownerModuleKey,\n  parameters: [...scopeParameters, { source: 'input', type: 'jsonb' }],\n  resultSchema: PriceRoutineRowSchema,\n  routineKey: 'pricing.lookup-exact-current-price-v2',\n  schema,\n});\nexport const readExactPriceCandidateSetRoutine = defineScopedRoutine({\n  name: 'read_exact_price_candidate_set_v1',\n  ownerModuleKey,\n  parameters: [...scopeParameters, { source: 'input', type: 'jsonb' }],\n  resultSchema: PriceRoutineRowSchema,\n  routineKey: 'pricing.read-exact-price-candidate-set-v1',\n  schema,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/price-persistence.service.ts#L73-L87",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/services/price-persistence.service.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/price-persistence.service.ts",
+    "lines": [
+      449,
+      490
+    ],
+    "quote": "export const pricePersistenceForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n): Effect.Effect<\n  PricePersistence &\n    ExactPriceLookupPersistence &\n    ExactPriceCandidateSetPersistence &\n    PriceActionResultLookupPersistence\n> =>\n  Effect.succeed({\n    define: (command) =>\n      transaction.invoke(definePriceRoutine, [command]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(DefinePricePersistenceOutcomeSchema, rows)),\n      ),\n    exactLookup: (request) =>\n      transaction.invoke(lookupExactCurrentPriceRoutine, [request]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(ExactPriceOwnerLookupResultSchema, rows)),\n      ),\n    lookupResult: (query) =>\n      transaction\n        .invoke(lookupPriceActionResultRoutine, [\n          { actingPrincipalId: scope.principalId, actionInvocationId: query.actionInvocationId },\n        ])\n        .pipe(\n          Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n          Effect.flatMap((rows) => decodePayload(PriceActionResultLookupOutcomeSchema, rows)),\n          Effect.filterOrFail(\n            (outcome) => outcome.actionInvocationId === query.actionInvocationId,\n            () => unavailable('Pricing Price result lookup did not bind the original Action invocation'),\n          ),\n        ),\n    readCurrent: (priceRef) =>\n      transaction.invoke(readCurrentPriceDefinitionRoutine, [priceRef.resourceId]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(PriceDefinitionResponseSchema, rows)),\n      ),\n    readExactCandidateSet: (query) =>\n      transaction.invoke(readExactPriceCandidateSetRoutine, [query]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(ReadExactPriceCandidateSetPersistenceOutcomeSchema, rows)),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/price-persistence.service.ts#L449-L490",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/services/price-persistence.service.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      800,
+      815
+    ],
+    "quote": "      readonly tierReader: CurrentPricingDecisionTierSetReaderPort;\n    },\n    request: CurrentPricingDecisionRequest,\n    trustedScope: CurrentPricingDecisionTrustedScope,\n    ordinal: 1 | 2,\n  ): Effect.fn.Return<CurrentPricingDecisionWholeAttempt> {\n    const opened = yield* effectEither(dependencies.attemptSource.loadFresh(request, trustedScope, ordinal));\n    if (opened.failed) {\n      const [ownerRef, ...remainingOwnerRefs] = opened.failure.ownerRefs;\n      if (ownerRef === undefined) {\n        return yield* Effect.die('Owner-read failure omitted its required owner reference');\n      }\n      const requiredOwnerRefs: CurrentPricingDecisionRequiredOwnerRefs = [ownerRef, ...remainingOwnerRefs];\n      const attempt = yield* unavailableAttempt(request, ordinal, requiredOwnerRefs);\n      return wholeForFailure(request, attempt, requiredOwnerRefs, opened.failure);\n    }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L800-L815",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      430,
+      435
+    ],
+    "quote": "  return {\n    candidate: identity,\n    inabilityEvidence: { attempts: attempt.attemptOrdinal, requiredOwnerRefs: failure.ownerRefs },\n    outcome: 'PRICING_INDETERMINATE',\n    reasonCode: failure.kind === 'UNAVAILABLE' ? 'OWNER_STATE_UNAVAILABLE' : 'CURRENTNESS_UNVERIFIABLE',\n    retryable: true,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L430-L435",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+    "lines": [
+      143,
+      166
+    ],
+    "quote": "    const verifiedAuthority = yield* verifySubjectAuthority(authorityInput).pipe(\n      Effect.mapError((failure) =>\n        Match.value(failure).pipe(\n          Match.tag('CurrentPricingDecisionSubjectAuthorityRejected', scopeDenied),\n          Match.tag('CurrentPricingDecisionSubjectAuthorityUnavailable', subjectAuthorityUnavailable),\n          Match.tag('CurrentPricingDecisionSubjectAuthorityUnverifiable', subjectAuthorityUnavailable),\n          Match.exhaustive,\n        ),\n      ),\n    );\n    if (!verifiedAuthorityMatches(verifiedAuthority, authorityInput)) {\n      return yield* subjectAuthorityUnavailable();\n    }\n    return yield* evaluate(input, {\n      purchaseContextEvidence: verifiedAuthority.evidence,\n      sellingLegalEntityId: trusted.legalEntityId,\n      tenantId: trusted.principal.tenantId,\n    }).pipe(\n      Effect.mapError(scopeDenied),\n      Effect.map((evaluation) =>\n        projectCurrentPricingDecisionResponse(\n          evaluation.kind === 'PRICE_RESOLVED' ? evaluation.projection : evaluation.outcome,\n        ),\n      ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/current-pricing-decision.read.ts#L143-L166",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      310,
+      339
+    ],
+    "quote": "CREATE FUNCTION pricing.initialize_price_and_fee_set_authority_v1()\nRETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER\nSET search_path = pg_catalog, pg_temp AS $function$\nDECLARE\n  v_root_id uuid := pg_catalog.gen_random_uuid();\n  v_revision_id uuid := pg_catalog.gen_random_uuid();\n  v_fee_root_id uuid;\n  v_fee_revision_id uuid;\nBEGIN\n  INSERT INTO pricing.price_candidate_set_roots (\n    price_candidate_set_root_id, tenant_id, legal_entity_id, catalog_selection,\n    channel_id, market_id, currency_code, unit_ref, basis_quantity,\n    price_group_selector, created_by_action_invocation_id, created_at\n  ) VALUES (\n    v_root_id, NEW.tenant_id, NEW.legal_entity_id, NEW.catalog_selection,\n    NEW.channel_id, NEW.market_id, NEW.currency_code, NEW.unit_ref, NEW.basis_quantity,\n    NEW.price_group_selector, NEW.created_by_action_invocation_id, NEW.created_at\n  );\n  INSERT INTO pricing.price_candidate_set_revisions (\n    price_candidate_set_revision_id, tenant_id, legal_entity_id, price_candidate_set_root_id,\n    generation, previous_price_candidate_set_revision_id, action_invocation_id,\n    mutation_kind, recorded_at\n  ) VALUES (\n    v_revision_id, NEW.tenant_id, NEW.legal_entity_id, v_root_id, 1, NULL,\n    NEW.created_by_action_invocation_id, 'PRICE_DEFINED', NEW.created_at\n  );\n  INSERT INTO pricing.price_candidate_set_heads (\n    tenant_id, legal_entity_id, price_candidate_set_root_id,\n    price_candidate_set_revision_id, generation\n  ) VALUES (NEW.tenant_id, NEW.legal_entity_id, v_root_id, v_revision_id, 1);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L310-L339",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      372,
+      374
+    ],
+    "quote": "CREATE TRIGGER pricing_prices_candidate_and_fee_set_authority_v1\nAFTER INSERT ON pricing.prices\nFOR EACH ROW EXECUTE FUNCTION pricing.initialize_price_and_fee_set_authority_v1();",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L372-L374",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/actions/define-price.action.ts",
+    "lines": [
+      213,
+      259
+    ],
+    "quote": "  const readiness = yield* services.assessExternalPriceInput({\n    actingPrincipalId: trusted.actingPrincipalId,\n    effectiveFrom: payload.effectiveFrom,\n    identityKey: payload.identityKey,\n    monetaryAmount: payload.monetaryAmount,\n    sourceAssertion: payload.sourceAssertion,\n    tenantId: trusted.tenantId,\n    trustedOperationAt: trusted.trustedOperationAt,\n  });\n  if (readiness.outcome !== 'READY_FOR_CANONICAL_WRITE') {\n    return readiness;\n  }\n  const currencySupportFailure = yield* requireSupportedCurrency(payload, trusted, services.loadCurrencySupport);\n  if (currencySupportFailure !== undefined) {\n    return currencySupportFailure;\n  }\n  const catalogFailure = yield* requireValidCatalogSelection(\n    payload.identityKey.catalogSelection,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCatalogSelection,\n  );\n  if (catalogFailure !== undefined) {\n    return catalogFailure;\n  }\n  const commercialContextFailure = yield* requireValidCommercialContext(\n    payload,\n    trusted,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCommercialContext,\n  );\n  if (commercialContextFailure !== undefined) {\n    return commercialContextFailure;\n  }\n\n  const persisted = yield* services\n    .define({\n      actingPrincipalId: trusted.actingPrincipalId,\n      actionInvocationId: trusted.actionInvocationId,\n      effectiveFrom: payload.effectiveFrom,\n      identityKey: payload.identityKey,\n      monetaryAmount: payload.monetaryAmount,\n      priceRef: payload.priceRef,\n      reason: payload.reason,\n      requestCorrelationId: trusted.requestCorrelationId,\n      sourceEvidence: readiness.evidence,\n      trustedOperationAt: trusted.trustedOperationAt,\n    })",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/define-price.action.ts#L213-L259",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/actions/define-price.action.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+    "lines": [
+      739,
+      797
+    ],
+    "quote": "  ELSE\n    v_created := true;\n    v_price_revision_id := pg_catalog.gen_random_uuid();\n    v_price_schedule_revision_id := pg_catalog.gen_random_uuid();\n    v_revision_number := 1;\n    INSERT INTO pricing.prices (\n      price_id, tenant_id, legal_entity_id, catalog_selection, channel_id, market_id,\n      currency_code, unit_ref, basis_quantity, price_group_selector,\n      created_by_action_invocation_id, created_by_principal_id\n    ) VALUES (\n      v_price_id, p_tenant_id, p_legal_entity_id, v_catalog, v_channel, v_market,\n      v_currency, v_unit, v_basis, v_group, v_action_invocation_id, v_acting_principal_id\n    );\n    INSERT INTO pricing.price_revisions (\n      price_revision_id, tenant_id, legal_entity_id, price_id, revision_number, amount,\n      currency_code, monetary_boundary, effective_from, effective_to, transition_kind,\n      action_invocation_id, acting_principal_id, reason\n    ) VALUES (\n      v_price_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, 1, v_amount,\n      v_currency, 'PRE_TAX', v_effective_from, NULL, 'INITIAL',\n      v_action_invocation_id, v_acting_principal_id, v_reason\n    );\n    INSERT INTO pricing.price_schedule_revisions (\n      price_schedule_revision_id, tenant_id, legal_entity_id, price_id, schedule_revision,\n      previous_schedule_revision_id, action_invocation_id, acting_principal_id, reason\n    ) VALUES (\n      v_price_schedule_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, 1,\n      NULL, v_action_invocation_id, v_acting_principal_id, v_reason\n    );\n    INSERT INTO pricing.price_schedule_entries (\n      tenant_id, legal_entity_id, price_id, price_revision_id, price_schedule_revision_id,\n      schedule_revision, effective_from, effective_to\n    ) VALUES (\n      p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, v_price_schedule_revision_id,\n      1, v_effective_from, NULL\n    );\n    INSERT INTO pricing.price_schedule_heads (\n      tenant_id, legal_entity_id, price_id, price_schedule_revision_id, schedule_revision\n    ) VALUES (p_tenant_id, p_legal_entity_id, v_price_id, v_price_schedule_revision_id, 1);\n  END IF;\n\n  INSERT INTO pricing.price_invocation_receipts (\n    tenant_id, legal_entity_id, action_invocation_id, requested_price_id, resolved_price_id,\n    resolved_price_revision_id, catalog_selection, channel_id, market_id, currency_code,\n    unit_ref, basis_quantity, price_group_selector, amount, monetary_boundary, effective_from,\n    acting_principal_id, reason\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, v_action_invocation_id, v_requested_price_id, v_price_id,\n    v_price_revision_id, v_catalog, v_channel, v_market, v_currency, v_unit, v_basis, v_group,\n    v_amount, 'PRE_TAX', v_effective_from, v_acting_principal_id, v_reason\n  );\n\n  v_definition := pricing.scheduled_price_revision_json_v1(\n    p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, v_effective_from, NULL\n  ) -> 'definition';\n  RETURN QUERY SELECT jsonb_build_object(\n    'definition', v_definition,\n    'outcome', CASE WHEN v_created THEN 'CREATED' ELSE 'REUSED' END\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L739-L797",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+    "lines": [
+      228,
+      243
+    ],
+    "quote": "  const authority = kind === 'RESOLVED' ? exactPriceAuthority : virtualEmptyPriceAuthority;\n  const expectedAuthority =\n    usedPrice.evidence.nextApplicabilityBoundary === undefined\n      ? {\n          ...authority,\n          observedAt: usedPrice.evidence.observedAt,\n          ownerRevision: usedPrice.evidence.ownerRevision,\n          predicateRef,\n        }\n      : {\n          ...authority,\n          nextApplicabilityBoundary: usedPrice.evidence.nextApplicabilityBoundary,\n          observedAt: usedPrice.evidence.observedAt,\n          ownerRevision: usedPrice.evidence.ownerRevision,\n          predicateRef,\n        };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts#L228-L243",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "lines": [
+      1399,
+      1442
+    ],
+    "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),\n            ).pipe(\n              Effect.mapError((failure) =>\n                sanitizeReadHandlerFailure(getReadDomainErrorSchema(input.registration), failure),\n              ),\n            );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1442",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/packages/core-runtime/src/reads/runtime.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+    "lines": [
+      372,
+      390
+    ],
+    "quote": "  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.define_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('CREATED', 'REUSED') THEN\n      v_price_id := (v_result #>> '{definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{definition,revision,revisionId}')::uuid;\n      v_binding := pricing.bind_price_source_provenance_v1(\n        p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n      );\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql#L372-L390",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+    "lines": [
+      285,
+      318
+    ],
+    "quote": "    IF v_result IS NULL OR jsonb_typeof(v_result) <> 'object' THEN\n      RAISE EXCEPTION 'Pricing Action returned no result' USING ERRCODE = 'P7602';\n    END IF;\n    IF (p_action_kind = 'DEFINE_PRICE' AND v_result ->> 'outcome' IN ('CREATED', 'REUSED'))\n      OR (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED'))\n      OR (p_action_kind = 'DEFINE_COMMERCIAL_FEE'\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_CREATED', 'COMMERCIAL_FEE_REUSED'))\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_REVISED', 'COMMERCIAL_FEE_UNCHANGED'))\n    THEN\n      INSERT INTO pricing.price_fee_action_result_receipts (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, request_payload, result_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input, v_result\n      );\n    ELSIF (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' = 'ACKNOWLEDGEMENT_REQUIRED')\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' = 'COMMERCIAL_FEE_ACKNOWLEDGEMENT_REQUIRED')\n    THEN\n      -- Keep the invocation claim and the owner-issued acknowledgement ledger.\n      -- A later attempt may add that exact acknowledgement while retaining the\n      -- same canonical business command and invocation.\n      NULL;\n    ELSE\n      -- Roll the pre-mutation claim back for a rejected/no-result command while\n      -- preserving its typed result in the local variable for the caller.\n      RAISE EXCEPTION 'Pricing Action did not commit' USING ERRCODE = 'P7603';\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7603' THEN\n    NULL;\n  END;\n  RETURN QUERY SELECT v_result;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L285-L318",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "lines": [
+      25,
+      39
+    ],
+    "quote": "/**\n * These ports are deliberately server-side and receive only the bounded public context plus trusted\n * operation scope. Their adapters must resolve candidate identifiers from owner-issued state. A\n * caller can never submit a Price Group interpretation, quantity assessment, or source assessment.\n *\n * The current #765 read context does not contain the profile/Guest subject, purchase occurrence and\n * quantity, or source assertion identity required to call the respective owners. Until the whole\n * candidate read supplies those trusted identifiers, leaving a port absent is intentional: the\n * classifier returns a typed indeterminate result instead of manufacturing evidence.\n */\nexport interface BrokenExplicitInputCandidateObservationPorts {\n  readonly priceGroup?: TrustedObservation<PriceGroupObservation>;\n  readonly quantityBasis?: TrustedObservation<QuantityBasisObservation>;\n  readonly sourceAssessment?: TrustedObservation<SourceAssessmentObservation>;\n}",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts#L25-L39",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "lines": [
+      186,
+      200
+    ],
+    "quote": "/**\n * Production owner-local composition for #765. Currency Support is available from Pricing's scoped\n * transaction today. Candidate-only observations remain absent until the trusted whole-candidate\n * read provides their non-public identifiers; the runtime therefore fails closed.\n */\nexport const brokenExplicitInputObservationPortForScope: ReadServiceFactory<BrokenExplicitInputObservationPort> = (\n  transaction,\n  scope,\n  compositionRevision,\n) =>\n  currencySupportPersistenceForScope(transaction, scope, compositionRevision).pipe(\n    Effect.map((currencySupport) =>\n      makeBrokenExplicitInputObservationPort({ loadCurrencySupport: currencySupport.loadCurrent }),\n    ),\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts#L186-L200",
+    "artifact": "continuation-8/pricing-facts-lookup-evidence/code/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "finding_id": "ONT-AUD-0057"
+  },
+  {
+    "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      160,
+      205
+    ],
+    "start_line": 160,
+    "end_line": 205,
+    "symbol": "insertPartyRecord native type/provenance producer",
+    "quote": "export const insertPartyRecord = Effect.fn('PartyIdentityPersistenceService.insertPartyRecord')(function* insertParty(\n  transaction: Pick<PartyTransaction, 'select' | 'insert'>,\n  tenantId: string,\n  candidate: PartyCandidate,\n  acceptance: {\n    readonly actionInvocationId: string;\n    readonly principalId: string;\n    readonly policyVersion: string;\n  },\n) {\n  yield* lockTenantIdentityWrites(transaction, tenantId);\n  const evaluation = yield* requirePartySubjectEvidence(candidate);\n  const externalEvidence =\n    candidate.provenance.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(candidate.provenance.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [party] = yield* transaction\n    .insert(parties)\n    .values({\n      currentDisplayName: candidate.displayName ?? null,\n      currentType: candidate.partyType,\n      tenantId,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (party === undefined) {\n    return yield* unavailable();\n  }\n  yield* transaction\n    .insert(partyFactAssertions)\n    .values([\n      {\n        acceptedByActionInvocationId: acceptance.actionInvocationId,\n        acceptedByPrincipalId: acceptance.principalId,\n        evidenceEvaluation: evaluation,\n        externalEvidence,\n        factKind: 'PARTY_TYPE',\n        normalizedValue: candidate.partyType,\n        partyId: party.partyId,\n        policyVersion: acceptance.policyVersion,\n        provenanceMethod: candidate.provenance.method,\n        provenanceSource: candidate.provenance.source,\n        tenantId,\n        validFrom: instantAsDate(candidate.validFrom),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L160-L205",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      35,
+      56
+    ],
+    "start_line": 35,
+    "end_line": 56,
+    "symbol": "Anonymous and DATA_SUBJECT variants",
+    "quote": "export const AnonymousPrivacyContextSchema = Schema.Struct({\n  addressability: Schema.Literals(['COOKIE', 'SESSION', 'DEVICE_BOUND']),\n  contextRef: NonEmptyText,\n  createdAt: PrivacyIsoTimestampSchema,\n  expiresAt: PrivacyIsoTimestampSchema,\n  kind: Schema.Literal('ANONYMOUS_PRIVACY_CONTEXT'),\n  provenance: Schema.Struct({\n    method: NonEmptyText,\n    source: NonEmptyText,\n  }),\n});\n\nexport const PrivacySubjectSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DATA_SUBJECT'), partyRef: PrivacyPartyRefSchema }),\n  Schema.Struct({ anonymousContext: AnonymousPrivacyContextSchema, kind: Schema.Literal('ANONYMOUS') }),\n]);\nexport type PrivacySubject = typeof PrivacySubjectSchema.Type;\n\nexport const DataSubjectSchema = Schema.Struct({\n  kind: Schema.Literal('DATA_SUBJECT'),\n  partyRef: PrivacyPartyRefSchema,\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L35-L56",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/shared/domain/party-reference.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1,
+      18
+    ],
+    "start_line": 1,
+    "end_line": 18,
+    "symbol": "opaque Party ref structural schema",
+    "quote": "import { Schema } from 'effect';\n\nconst PartyResourceIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(\n  Schema.brand('PartyResourceId'),\n);\nconst TenantIdSchema = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('TenantId'));\n\n/**\n * Consumer-side validation for Party Registry's published opaque Party reference.\n * Privacy stores the reference only; Party Registry remains its canonical owner.\n */\nexport const PrivacyPartyRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('party.registry'),\n  resourceId: PartyResourceIdSchema,\n  resourceType: Schema.Literal('party.registry.party'),\n  tenantId: TenantIdSchema,\n});\nexport type PrivacyPartyRef = typeof PrivacyPartyRefSchema.Type;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/party-reference.ts#L1-L18",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/actions/create-privacy-subject.action.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      25,
+      72
+    ],
+    "start_line": 25,
+    "end_line": 72,
+    "symbol": "public subject producer and native factory",
+    "quote": "const handleCreatePrivacySubject = Effect.fn('CreatePrivacySubjectAction.handle')(function* handleCreatePrivacySubject(\n  payload: CreatePrivacySubjectPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  if (payload.subjectRef.tenantId !== scope.tenantId) {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason: 'Privacy Subject must belong to the trusted Tenant',\n    });\n  }\n  const now = DateTime.formatIso(yield* DateTime.now);\n  const record = { createdAt: now, subject: payload.subject, subjectRef: payload.subjectRef, updatedAt: now };\n  const result = yield* context.services.createSubject(\n    { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n    { actionInvocationId: context.actionInvocationId, subject: record },\n  );\n  return yield* completePrivacyAction(context, 'create-privacy-subject', result.subjectRef.resourceId, result);\n});\n\nexport const createPrivacySubjectAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.create-privacy-subject.access.v1',\n    },\n    actionKey: 'privacy.core.create-privacy-subject',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.create-privacy-subject',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: CreatePrivacySubjectPayloadSchema,\n    policies: [],\n    resultSchema: CreatePrivacySubjectResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreatePrivacySubject,\n  privacyOperationRepositoryForScope,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-privacy-subject.action.ts#L25-L72",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1904,
+      1939
+    ],
+    "start_line": 1904,
+    "end_line": 1939,
+    "symbol": "createSubject complete native producer",
+    "quote": "    createSubject: Effect.fn('PrivacyOperationPostgresRepository.createSubject')(function* createSubjectEffect(\n      { legalEntityId, tenantId },\n      { actionInvocationId: _actionInvocationId, subject },\n    ) {\n      yield* assertScope(tenantId, legalEntityId);\n      const rows = yield* transaction\n        .select({ record: privacySubjects.subjectRecord })\n        .from(privacySubjects)\n        .where(\n          and(\n            eq(privacySubjects.tenantId, tenantId),\n            eq(privacySubjects.legalEntityId, legalEntityId),\n            eq(privacySubjects.privacySubjectId, subject.subjectRef.resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be loaded', cause)));\n      const row = rows.at(0);\n      if (row !== undefined) {\n        const current = yield* decode(PrivacySubjectRecordSchema, row.record, 'Privacy Subject');\n        return subjectEquivalent(current, subject) ? current : yield* conflict('Privacy Subject identity conflict');\n      }\n      yield* transaction\n        .insert(privacySubjects)\n        .values({\n          createdAt: date(subject.createdAt),\n          legalEntityId,\n          privacySubjectId: subject.subjectRef.resourceId,\n          subjectKind: subject.subject.kind,\n          subjectRecord: encode(PrivacySubjectRecordSchema, subject),\n          tenantId,\n          updatedAt: date(subject.updatedAt),\n        })\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be created', cause)));\n      return subject;\n    }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1904-L1939",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/database/schema.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      60,
+      82
+    ],
+    "start_line": 60,
+    "end_line": 82,
+    "symbol": "privacySubjects scope/type JSONB constraints",
+    "quote": "const recordedAt = () => timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull();\nconst scopeColumns = () => ({\n  legalEntityId: uuid('legal_entity_id').notNull(),\n  tenantId: uuid('tenant_id').notNull(),\n});\n\nexport const privacySubjects = privacySchema.table.withRLS(\n  'privacy_subjects',\n  {\n    privacySubjectId: uuid('privacy_subject_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    createdAt: recordedAt(),\n    subjectKind: text('subject_kind').notNull(),\n    subjectRecord: jsonb('subject_record').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    unique('privacy_subjects_scope_id_uk').on(table.tenantId, table.legalEntityId, table.privacySubjectId),\n    index('privacy_subjects_scope_kind_idx').on(table.tenantId, table.legalEntityId, table.subjectKind),\n    check('privacy_subjects_kind_ck', sql`${table.subjectKind} in ('DATA_SUBJECT', 'ANONYMOUS')`),\n    ...tenantLegalEntityRlsPolicies('privacy_subjects_scope', table.tenantId, table.legalEntityId),\n  ],\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts#L60-L82",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      135,
+      147
+    ],
+    "start_line": 135,
+    "end_line": 147,
+    "symbol": "native privacy_subjects DDL",
+    "quote": "CREATE TABLE \"privacy\".\"privacy_subjects\" (\n\t\"privacy_subject_id\" uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n\t\"tenant_id\" uuid NOT NULL,\n\t\"legal_entity_id\" uuid NOT NULL,\n\t\"subject_kind\" text NOT NULL,\n\t\"subject_record\" jsonb NOT NULL,\n\t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"privacy_subjects_scope_id_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"privacy_subject_id\"),\n\tCONSTRAINT \"privacy_subjects_kind_ck\" CHECK (\"subject_kind\" in ('DATA_SUBJECT', 'ANONYMOUS'))\n);\n--> statement-breakpoint\nALTER TABLE \"privacy\".\"privacy_subjects\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql#L135-L147",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      276,
+      279
+    ],
+    "start_line": 276,
+    "end_line": 279,
+    "symbol": "row-level scope policies not nested Party type",
+    "quote": "CREATE POLICY \"privacy_subjects_scope_select\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR SELECT TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_insert\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR INSERT TO \"ontos_runtime\" WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_update\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR UPDATE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid) WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_delete\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR DELETE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql#L276-L279",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      513,
+      529
+    ],
+    "start_line": 513,
+    "end_line": 529,
+    "symbol": "listSubjects decode persisted record",
+    "quote": "  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',\n  )(function* listSubjectsEffect(tenantId, legalEntityId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: privacySubjects.subjectRecord })\n      .from(privacySubjects)\n      .where(and(eq(privacySubjects.tenantId, tenantId), eq(privacySubjects.legalEntityId, legalEntityId)))\n      .orderBy(asc(privacySubjects.createdAt))\n      .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subjects could not be listed', cause)));\n    return yield* decodeAll(\n      PrivacySubjectRecordSchema,\n      rows.map(({ record }) => record),\n      'Privacy Subject',\n    );\n  });\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L513-L529",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/api/privacy-subjects.read.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      48,
+      70
+    ],
+    "start_line": 48,
+    "end_line": 70,
+    "symbol": "public Privacy Subject Read projection",
+    "quote": "      return Effect.fail(unavailable('A trusted Legal Entity scope is required'));\n    }\n    return Effect.gen(function* readPrivacySubjects() {\n      const [all, representations] = yield* Effect.all(\n        [\n          context.services.listSubjects(tenantId, legalEntityId),\n          context.services.listRepresentations(tenantId, legalEntityId),\n        ],\n        { concurrency: 2 },\n      );\n      const requested = new Set(\n        input.subjectRefs.flatMap((reference) => (reference.tenantId === tenantId ? [reference.resourceId] : [])),\n      );\n      const items = requested.size === 0 ? all : all.filter(({ subjectRef }) => requested.has(subjectRef.resourceId));\n      return {\n        evidence: { resultCount: items.length },\n        result: { items, metadata: { observedAt: DateTime.formatIso(yield* DateTime.now) }, representations },\n      };\n    }).pipe(Effect.mapError(unavailable));\n  },\n  (transaction, scope) => privacyOperationRepositoryForScope(transaction, scope),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/api/privacy-subjects.read.ts#L48-L70",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      3467,
+      3480
+    ],
+    "start_line": 3467,
+    "end_line": 3480,
+    "symbol": "scope-bound repository factory",
+    "quote": "export const privacyOperationRepositoryForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n): Effect.Effect<PrivacyOperationRepositoryService, OperationContextUnavailable> =>\n  scope.legalEntityId === undefined\n    ? Effect.fail(scopeUnavailable())\n    : Effect.succeed(\n        PrivacyOperationRepository.of(\n          makeRepository(transaction, {\n            legalEntityId: scope.legalEntityId,\n            tenantId: scope.tenantId,\n          }),\n        ),\n      );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L3467-L3480",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1928,
+      1948
+    ],
+    "start_line": 1928,
+    "end_line": 1948,
+    "symbol": "Action result schema decode",
+    "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1928-L1948",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1982,
+      2034
+    ],
+    "start_line": 1982,
+    "end_line": 2034,
+    "symbol": "success flush and native transaction/rollback",
+    "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2034",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "docs/contexts/privacy/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      79,
+      97
+    ],
+    "start_line": 79,
+    "end_line": 97,
+    "symbol": "natural-person and sufficiently resolved Privacy Subject",
+    "quote": "## Privacy subjects and responsibility\n\n**Data Subject** — Natural person whose personal data or rights are being considered. This privacy\nrole does not require creation of a Party, Principal, or account. Where a Party safely represents that\nperson, privacy uses its stable ResourceRef without taking identity ownership. A supplied name,\nContact Point, or account identifier is not automatically verified Data Subject identity.\n\n**Anonymous Privacy Context** — Bounded privacy context without an asserted canonical person identity,\nfor example a browser-scoped technology choice. It is not Party, Principal, Commerce Portal Account,\nor Commerce Guest Purchase Context. `Anonymous` here does not claim that the associated data is\nlegally anonymized. Later login, device reuse, matching, or technical continuity does not convert\nhistorical choices into personal Consent. Explicit linking preserves original provenance and does\nnot itself create a new Consent Decision.\n\n**Privacy Subject** — Explicit tagged subject of a privacy fact: a sufficiently resolved Data Subject\nreference or, only where supported, an Anonymous Privacy Context. It is not a new identity registry.\nUnresolved intake may be recorded without coercing uncertainty into a supposedly verified subject;\nsensitive reads and measures wait for their required assurance.\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L79-L97",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      86,
+      92
+    ],
+    "start_line": 86,
+    "end_line": 92,
+    "symbol": "record has no unverified claim/status",
+    "quote": "export const PrivacySubjectRecordSchema = Schema.Struct({\n  createdAt: PrivacyIsoTimestampSchema,\n  subject: PrivacySubjectSchema,\n  subjectRef: PrivacySubjectRefSchema,\n  updatedAt: PrivacyIsoTimestampSchema,\n});\nexport type PrivacySubjectRecord = typeof PrivacySubjectRecordSchema.Type;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L86-L92",
+    "finding_id": "ONT-AUD-0058"
+  },
+  {
+    "path": "app/verticals/privacy/api/create-privacy-subject-action-server.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      22,
+      48
+    ],
+    "start_line": 22,
+    "end_line": 48,
+    "symbol": "boundary decode and exact owner registration",
+    "quote": "const execute = Effect.fn('CreatePrivacySubjectActionServer.execute')(function* executeCreatePrivacySubject(\n  payload: typeof createPrivacySubjectAction.descriptor.payloadSchema.Encoded,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  const correlationId = request.headers['x-correlation-id'];\n  if (correlationId !== undefined && correlationId.length > 200) {\n    return yield* Effect.fail(createPrivacySubjectActionProblem.invalid());\n  }\n  const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  const decoded = yield* Schema.decodeEffect(createPrivacySubjectAction.descriptor.payloadSchema)(payload).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  return yield* runActionHttp({\n    endpointHeaders,\n    internalProblem: createPrivacySubjectActionProblem.internal,\n    invalidCorrelationProblem: createPrivacySubjectActionProblem.invalid,\n    mapError: mapCreatePrivacySubjectActionProblem,\n    payload: decoded,\n    registration: createPrivacySubjectAction,\n    requestHeaders: {\n      authorization: Redacted.make(request.headers['authorization']),\n      'x-correlation-id': correlationId,\n    },\n  });\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/create-privacy-subject-action-server.ts#L22-L48",
+    "finding_id": "ONT-AUD-0058"
+  }
+]

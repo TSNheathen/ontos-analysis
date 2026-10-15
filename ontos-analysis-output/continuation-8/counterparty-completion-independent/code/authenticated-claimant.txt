@@ -1,0 +1,85 @@
+411:   const principal = yield* authenticateOperationPrincipal(Redacted.make(request.headers['authorization']), {
+412:     authentication: () => commercePortalAuthEnrollmentAuthenticationProblem,
+413:     unavailable: () => commercePortalAuthEnrollmentUnavailableProblem(),
+414:   });
+415:   const { actorPrincipalId, tenantId } = yield* Effect.all(
+416:     {
+417:       actorPrincipalId: Schema.decodeEffect(EnrollmentPrincipalIdSchema)(principal.principalId),
+418:       tenantId: Schema.decodeEffect(EnrollmentTenantIdSchema)(principal.tenantId),
+419:       // Two independent in-memory decodes; neither reaches a shared downstream resource.
+420:     },
+421:     { concurrency: 2 },
+422:   ).pipe(Effect.mapError(commercePortalAuthEnrollmentInvalidProblem));
+423: 
+424:   const runner = yield* CommerceEnrollmentOwnerTransactionRunner;
+425:   const continuation = yield* CommerceEnrollmentContinuation;
+426:   const crypto = yield* Crypto.Crypto;
+427:   const store = commerceEnrollmentOwnerAttemptStoreForRun({ tenantId }, runner.run);
+428:   const attempt = yield* store
+429:     .read({ portalEnrollmentAttemptId, tenantId })
+430:     .pipe(
+431:       Effect.catch((error) =>
+432:         answerEnrollmentOwnerFailure(error.retryable, error, commercePortalAuthEnrollmentNotFoundProblem),
+433:       ),
+434:     );
+435:   const { accountSubject, invitationId, targetLegalEntityId } = attempt;
+436:   if (
+437:     !commercePortalAuthEnrollmentClaimableAttempt(attempt) ||
+438:     accountSubject === undefined ||
+439:     invitationId === undefined ||
+440:     targetLegalEntityId === undefined
+441:   ) {
+442:     // An Attempt of another journey, one that carries no invitation and one that is already
+443:     // terminal are all answered exactly as an absent Attempt is.
+444:     return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());
+445:   }
+446:   if (principal.legalEntityId !== String(targetLegalEntityId)) {
+447:     // The claim Action is Legal Entity scoped, and the only Legal Entity this Attempt may claim
+448:     // into is the one its own intent named.
+449:     return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());
+450:   }
+451: 
+452:   const operations = yield* Effect.forEach(
+453:     [
+454:       { ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY, transitionKey: RESERVE_PRINCIPAL_BINDING_TRANSITION_KEY },
+455:       { ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY, transitionKey: ACTIVATE_PRINCIPAL_BINDING_TRANSITION_KEY },
+456:       {
+457:         ownerModuleKey: COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,
+458:         transitionKey: CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,
+459:       },
+460:     ],
+461:     ({ ownerModuleKey, transitionKey }) =>
+462:       Schema.decodeEffect(ReadEnrollmentOwnerOperationInputSchema)({
+463:         ownerModuleKey,
+464:         portalEnrollmentAttemptId,
+465:         tenantId,
+466:         transitionKey,
+467:       }).pipe(
+468:         Effect.flatMap((identity) =>
+469:           store.readOwnerOperation(identity).pipe(
+470:             Effect.asSome,
+471:             Effect.catchTag('CommerceEnrollmentAttemptNotFound', () => Effect.succeedNone),
+472:           ),
+473:         ),
+474:       ),
+475:     // Three durable reads of the same Attempt, each in its own transaction.
+476:     { concurrency: 3 },
+477:   ).pipe(
+478:     Effect.map((entries) => entries.flatMap((entry) => (Option.isNone(entry) ? [] : [entry.value]))),
+479:     Effect.catch(answerEnrollmentFailure(() => commercePortalAuthEnrollmentUnavailableProblem())),
+480:   );
+481:   if (!commercePortalAuthEnrollmentClaimantBinding(operations, principal.authBindingId)) {
+482:     return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());
+483:   }
+484:   const provider = yield* CommercePortalAuthService;
+485:   const lifecycle = yield* CommercePortalAuthSessionLifecycle;
+486:   const session = yield* commercePortalAuthEnrollmentSessionSubject(
+487:     provider,
+488:     lifecycle,
+489:     requestHeaders(request.headers),
+490:   );
+491:   if (Option.isNone(session) || session.value.providerSubjectId !== accountSubject.providerSubjectId) {
+492:     return yield* Effect.fail(commercePortalAuthEnrollmentAuthenticationProblem);
+493:   }
+494:   if (!commercePortalAuthEnrollmentBindingEstablished(operations)) {
+495:     return yield* Effect.fail(commercePortalAuthEnrollmentBindingPendingProblem());

@@ -1,0 +1,844 @@
+{
+  "package": "pricing-floor-independent",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:29:45.340934+00:00",
+  "language": "cs",
+  "findings": [
+    {
+      "candidate_id": "PRADMIN-FLOOR-PREDICATE",
+      "title": "Native Current ZERO_FLOOR reader posílá occurrence label místo SQL predicate fingerprintu",
+      "summary": "Registered Current read váže per-line floor query na occurrence label. Native SQL vyžaduje jiný deterministic hash přes exact query. Wrapper nic nepřekládá, proto query, která tuto fázi dosáhne, skončí na SQL invalid input před floor vyhodnocením i pro kladnou line.",
+      "type": "implementace vs owner-read contract / provider-consumer nesoulad",
+      "domains": [
+        "Pricing"
+      ],
+      "issues": [
+        738,
+        779,
+        786,
+        790,
+        797,
+        890
+      ],
+      "flow": "governed CurrentPricingDecision → default whole evaluation → makeCurrentPricingDecisionZeroFloorSetReader → native readCurrentSet → receipt wrapper → predicate validation → closeFailure",
+      "history": {
+        "authority": "docs/README: context pro význam; #790 scoped Current owner requirement; #779 guard; current app owner-read mechanics; code only implementation",
+        "execution": "#738 closed status:tracking; #779/#790/#797 open specified status:done (not valid NOW inferred); static completed implementation/provenance only. #893 PARK not activated.",
+        "supersession": "Current root explicitly forbids treating body/GOLD/code as interchangeable rank. Fetched #779/#797 comments synchronize body; no narrower normative override of positive-line rounding or native predicate found. Latest public wrapper 20260928110015 retains old native validation by rename/call. No later migration redefining either predicate helper or floor set reader found in all Pricing migration.sql at pinned SHA.",
+        "delivery": "PR #1072 merged 2026-10-02T14:46:19Z merge a6741ac119c28ec5b174711b92b233eed29a37e1 predates pinned SHA; reviewed owner completion does not remove cited mismatch."
+      },
+      "incompatible_claims": [
+        "Normal adapter builds exactPredicateRef=`pricing-zero-floor:${tenant}:${candidate}:${occurrence}`.",
+        "Native zero_floor_predicate_ref_v1 returns `pricing-zero-floor-current-set:v1:` + management_fingerprint_v1(query minus effectiveAt/exactPredicateRef), and reader rejects differing exactPredicateRef.",
+        "Whole evaluation calls floorReader before positive raw NOT_REQUIRED shortcut; normative positive raw must proceed to final rounding."
+      ],
+      "evidence": {
+        "code": [
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+            "symbol": "makeCurrentPricingDecisionZeroFloorSetReader.loadCurrent",
+            "start_line": 1086,
+            "end_line": 1122,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L1086-L1122",
+            "quote": "1086:     return Effect.forEach(\n1087:       composition.lines,\n1088:       (composedLine, index) => {\n1089:         const decisionLine = request.decision.lines[index];\n1090:         const materialRevisionRefs = zeroFloorMaterialRevisionRefs(composedLine);\n1091:         if (decisionLine?.occurrenceId !== composedLine.occurrenceId || materialRevisionRefs === undefined) {\n1092:           return Effect.fail(\n1093:             failure(\n1094:               'UNVERIFIABLE',\n1095:               EXACT_PRICE_OWNER_REF,\n1096:               'ZERO_FLOOR input lost an ordered stable line or exact Price Revision',\n1097:             ),\n1098:           );\n1099:         }\n1100:         const query = {\n1101:           audienceRefs: zeroFloorAudienceRefs(request, composedLine),\n1102:           catalogSelection: composedLine.line.catalog.selection,\n1103:           commercialScope: request.decision.commercialScope,\n1104:           currencyCode: request.decision.currencyCode,\n1105:           effectiveAt: request.decision.operationTime,\n1106:           exactPredicateRef: `pricing-zero-floor:${request.decision.tenantId}:${composition.candidateRef}:${composedLine.occurrenceId}`,\n1107:           materialRevisionRefs,\n1108:           pricingBasis: decisionLine.pricingBasis,\n1109:           tenantId: request.decision.tenantId,\n1110:         };\n1111:         return persistence.readCurrentSet({ query }).pipe(\n1112:           Effect.mapError(unavailable('pricing-zero-floor:current-set', 'ZERO_FLOOR authority is unavailable')),\n1113:           Effect.map(({ authority, authorizationSet, factProofs }) => ({\n1114:             authority,\n1115:             authorizationSet,\n1116:             factProofs,\n1117:             occurrenceId: composedLine.occurrenceId,\n1118:           })),\n1119:         );\n1120:       },\n1121:       { concurrency: 16 },\n1122:     );"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+            "symbol": "read_current_zero_floor_authorization_set_v1 predicate validation",
+            "start_line": 187,
+            "end_line": 200,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql#L187-L200",
+            "quote": "187:   IF v_query IS NULL OR v_at IS NULL\n188:     OR v_query ->> 'tenantId' IS DISTINCT FROM p_tenant_id::text\n189:     OR v_query #>> '{commercialScope,sellingLegalEntityId}' IS DISTINCT FROM p_legal_entity_id::text\n190:     OR v_at > v_now\n191:   THEN RAISE EXCEPTION 'ZERO_FLOOR Current-set predicate is invalid' USING ERRCODE = '22023'; END IF;\n192:   v_predicate_ref := pricing.zero_floor_predicate_ref_v1(v_query);\n193:   IF v_query ->> 'exactPredicateRef' IS DISTINCT FROM v_predicate_ref THEN\n194:     RAISE EXCEPTION 'ZERO_FLOOR exact predicate reference mismatch' USING ERRCODE = '22023';\n195:   END IF;\n196:   SELECT * INTO v_head FROM pricing.zero_floor_set_heads\n197:    WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id;\n198:   IF NOT FOUND THEN\n199:     RAISE EXCEPTION 'ZERO_FLOOR set authority is not initialized' USING ERRCODE = 'P0002';\n200:   END IF;"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260928110007_pricing_discount_zero_floor_runtime_v1/migration.sql",
+            "symbol": "zero_floor_predicate_ref_v1",
+            "start_line": 105,
+            "end_line": 113,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110007_pricing_discount_zero_floor_runtime_v1/migration.sql#L105-L113",
+            "quote": "105: CREATE FUNCTION pricing.zero_floor_predicate_ref_v1(p_query jsonb)\n106: RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE\n107: SET search_path = pg_catalog, pg_temp AS $function$\n108: BEGIN\n109:   RETURN 'pricing-zero-floor-current-set:v1:' || pricing.management_fingerprint_v1(\n110:     p_query - 'effectiveAt' - 'exactPredicateRef'\n111:   );\n112: END;\n113: $function$;"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+            "symbol": "receipt wrapper forwards exact unchanged query",
+            "start_line": 203,
+            "end_line": 240,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql#L203-L240",
+            "quote": "203: ALTER FUNCTION pricing.read_current_zero_floor_authorization_set_v1(uuid, uuid, jsonb)\n204:   RENAME TO read_current_zero_floor_authorization_set_unreceipted_v1;\n205: REVOKE ALL ON FUNCTION pricing.read_current_zero_floor_authorization_set_unreceipted_v1(uuid, uuid, jsonb)\n206:   FROM PUBLIC, ontos_runtime;\n207: CREATE FUNCTION pricing.read_current_zero_floor_authorization_set_v1(\n208:   p_tenant_id uuid, p_legal_entity_id uuid, p_input jsonb\n209: )\n210: RETURNS TABLE(payload jsonb) LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n211: SET search_path = pg_catalog, pg_temp AS $function$\n212: DECLARE\n213:   v_payload jsonb;\n214:   v_authority jsonb;\n215:   v_facts jsonb;\n216:   v_record pricing.material_evidence_proof_receipts%ROWTYPE;\n217:   v_observed timestamptz;\n218: BEGIN\n219:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n220:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n221:   THEN RAISE EXCEPTION 'Zero Floor proof scope mismatch' USING ERRCODE = '42501'; END IF;\n222:   SELECT prior.payload INTO v_payload\n223:     FROM pricing.read_current_zero_floor_authorization_set_unreceipted_v1(\n224:       p_tenant_id, p_legal_entity_id, p_input) AS prior;\n225:   IF v_payload ->> 'outcome' <> 'ZERO_FLOOR_AUTHORIZATION_SET_CURRENT' THEN\n226:     RETURN QUERY SELECT v_payload;\n227:     RETURN;\n228:   END IF;\n229:   v_authority := v_payload -> 'authority';\n230:   v_observed := (v_authority ->> 'observedAt')::timestamptz;\n231:   IF v_observed IS NULL OR (p_input #>> '{query,effectiveAt}')::timestamptz > v_observed THEN\n232:     RAISE EXCEPTION 'Zero Floor owner observation is invalid' USING ERRCODE = '22023';\n233:   END IF;\n234:   SELECT coalesce(jsonb_agg(jsonb_build_object(\n235:     'factRef', auth.value ->> 'authorizationRef',\n236:     'factRevisionRef', auth.value ->> 'authorizationRevision',\n237:     'verificationRef', v_authority ->> 'verificationRef')\n238:     ORDER BY auth.value ->> 'authorizationRef', auth.value ->> 'authorizationRevision'), '[]'::jsonb)\n239:     INTO v_facts\n240:     FROM jsonb_array_elements(v_payload #> '{authorizationSet,authorizations}') AS auth(value);"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+            "symbol": "unconditional floorReader before raw>=0 evaluation",
+            "start_line": 1094,
+            "end_line": 1110,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L1094-L1110",
+            "quote": "1094:     const rawComposition = yield* composePricingRawLines(lineComposition.success);\n1095:     if (rawComposition.outcome !== 'RAW_COMPOSITION_READY') {\n1096:       return yield* closeFailure(malformed(requiredOwnerRefs, rawComposition.failure.reason));\n1097:     }\n1098:     const floorSet = yield* dependencies.floorReader.loadCurrent(request, attempt, rawComposition).pipe(effectEither);\n1099:     if (floorSet.failed) {\n1100:       return yield* closeFailure(floorSet.failure);\n1101:     }\n1102:     const preRound = yield* evaluatePricingLineValues({\n1103:       authorizationSets: floorSet.success.map(({ authorizationSet, occurrenceId }) => ({\n1104:         authorizationSet,\n1105:         occurrenceId,\n1106:       })),\n1107:       composition: rawComposition,\n1108:     });\n1109:     if (!('outcome' in preRound) || preRound.outcome !== 'PRE_ROUND_LINE_VALUES_READY') {\n1110:       return yield* closeFailure(malformed(requiredOwnerRefs, 'Raw/pre-round line evaluation refused publication'));"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+            "symbol": "production scopedAdapters native floor persistence",
+            "start_line": 2421,
+            "end_line": 2477,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L2421-L2477",
+            "quote": "2421:   return Effect.all(\n2422:     {\n2423:       catalogEquivalence: catalogPricingPurposeEquivalencePortFromEnvironment(environment),\n2424:       catalogQuantity: catalogQuantityBasisCompatibilityPortFromEnvironment(environment),\n2425:       commercePriceGroup: commercePriceGroupResolutionPortFromEnvironment(environment),\n2426:       currency: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n2427:       discount: contractualDiscountPersistenceForScope(transaction, scope),\n2428:       exactPrice: exactPriceResolutionServiceForScope(transaction, scope, compositionRevision),\n2429:       externalOwnerEvidence: currentPricingDecisionExternalOwnerEvidencePortFromEnvironment(environment),\n2430:       fee: commercialFeePersistenceForScope(transaction, scope),\n2431:       floor: zeroFloorAuthorizationPersistenceForScope(transaction, scope),\n2432:       price: pricePersistenceForScope(transaction, scope),\n2433:       priceGroupCompatibility: priceGroupCompatibilityPortFromEnvironment({\n2434:         compositionRevision,\n2435:         requestCorrelation: scope.correlationId,\n2436:         tenantId: scope.tenantId,\n2437:       }),\n2438:       tier: quantityTierPersistenceForScope(transaction, scope),\n2439:     },\n2440:     { concurrency: 12 },\n2441:   ).pipe(\n2442:     Effect.map(\n2443:       ({\n2444:         catalogEquivalence,\n2445:         catalogQuantity,\n2446:         commercePriceGroup,\n2447:         currency,\n2448:         discount,\n2449:         exactPrice,\n2450:         externalOwnerEvidence,\n2451:         fee,\n2452:         floor,\n2453:         price,\n2454:         priceGroupCompatibility,\n2455:         tier,\n2456:       }) => {\n2457:         const interpreter = makePriceGroupInterpretationService({\n2458:           commerce: commercePriceGroup,\n2459:           compatibility: priceGroupCompatibility,\n2460:         });\n2461:         return {\n2462:           attemptSource: makeCurrentPricingDecisionAttemptSource({\n2463:             catalogQuantity,\n2464:             exactPrice,\n2465:             interpreter,\n2466:             loadCurrencySupport: currency.loadCurrent,\n2467:             priceCandidateSets: price,\n2468:           }),\n2469:           composition: makeCurrentPricingDecisionWholeComposition(),\n2470:           discountReader: makeDiscountReader(discount),\n2471:           exactPrice,\n2472:           externalOwnerEvidence,\n2473:           feeReader: makeFeeReader(fee),\n2474:           floorReader: makeCurrentPricingDecisionZeroFloorSetReader(floor),\n2475:           promotion: promotionEvaluation,\n2476:           tierReader: tierReaderFor(tier, price, catalogEquivalence),\n2477:         };"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+            "symbol": "default registered public Current read factory uses native scoped whole evaluator",
+            "start_line": 251,
+            "end_line": 300,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/current-pricing-decision.read.ts#L251-L300",
+            "quote": "251:     return {\n252:       evaluate: evaluation.evaluate,\n253:       trustedScope,\n254:       verifySubjectAuthority: subjectAuthority.verify,\n255:     };\n256:   });\n257: \n258: export const currentPricingDecisionReadServiceFactory = makeCurrentPricingDecisionReadServiceFactory(\n259:   currentPricingDecisionWholeEvaluationForScope,\n260: );\n261: \n262: export const currentPricingDecisionRead = defineRead(\n263:   {\n264:     accessKind: 'detail',\n265:     entrypoint: currentPricingDecisionEntrypoint,\n266:     evidencePolicy: {\n267:       captureMode: 'metadata_only',\n268:       policyKey: 'commerce.pricing.api.current-pricing-decision.evidence.v1',\n269:     },\n270:     inputSchema: CurrentPricingDecisionRequestSchema,\n271:     legalEntityScope: 'required',\n272:     owningModuleKey: MODULE_KEY,\n273:     permissionTarget: 'module',\n274:     policies: [],\n275:     readKey: 'commerce.pricing.api.current-pricing-decision',\n276:     resultSchema: CurrentPricingDecisionResponseSchema,\n277:     schemaVersion: '1',\n278:   },\n279:   handleCurrentPricingDecision,\n280:   currentPricingDecisionReadServiceFactory,\n281:   () => ({ kind: 'module', moduleId: MODULE_KEY }),\n282: );"
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/services/zero-floor-authorization-persistence.service.ts",
+            "symbol": "native readCurrentSet forwards query",
+            "start_line": 470,
+            "end_line": 481,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/zero-floor-authorization-persistence.service.ts#L470-L481",
+            "quote": "470:     readCurrentSet: (query) =>\n471:       transaction.invoke(readCurrentZeroFloorAuthorizationSetRoutine, [query]).pipe(\n472:         Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n473:         Effect.flatMap((rows) => decodePayload(ReadCurrentZeroFloorAuthorizationSetPersistenceOutcomeSchema, rows)),\n474:       ),\n475:     readGovernanceProof: (query) =>\n476:       transaction.invoke(readCurrentZeroFloorAuthorizationGovernanceProofRoutine, [query]).pipe(\n477:         Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n478:         Effect.flatMap((rows) => decodePayload(ReadCurrentZeroFloorAuthorizationGovernanceProofOutcomeSchema, rows)),\n479:       ),\n480:     readSchedule: (query) =>\n481:       transaction.invoke(readZeroFloorAuthorizationScheduleRoutine, [query]).pipe("
+          },
+          {
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+            "symbol": "mock accepts occurrence predicate unlike native SQL",
+            "start_line": 420,
+            "end_line": 474,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts#L420-L474",
+            "quote": "420:       const queries: Parameters<ZeroFloorAuthorizationPersistence['readCurrentSet']>[0][] = [];\n421:       const readCurrentSet: ZeroFloorAuthorizationPersistence['readCurrentSet'] = ({ query }) => {\n422:         queries.push({ query });\n423:         const line = composition.lines.find(({ occurrenceId }) => query.exactPredicateRef.endsWith(occurrenceId));\n424:         if (line === undefined) {\n425:           return Effect.die(new Error('ZERO_FLOOR query lost its stable occurrence'));\n426:         }\n427:         const template = authorizationSetFor(line);\n428:         const [templateAuthorization] = template.authorizations;\n429:         if (templateAuthorization === undefined) {\n430:           return Effect.die(new Error('ZERO_FLOOR fixture requires one authorization'));\n431:         }\n432:         const ownerRevision = `zero-floor-set:${line.occurrenceId}`;\n433:         const verificationRef = `zero-floor-verification:${line.occurrenceId}`;\n434:         const authorization = {\n435:           ...templateAuthorization,\n436:           authorizationRef: `zero-floor-authorization:${line.occurrenceId}`,\n437:           authorizationRevision: `zero-floor-authorization-revision:${line.occurrenceId}`,\n438:           businessScope: {\n439:             catalogSelection: query.catalogSelection,\n440:             commercialScope: query.commercialScope,\n441:             pricingBasis: query.pricingBasis,\n442:             tenantId: query.tenantId,\n443:           },\n444:           coveredMeaning: {\n445:             audienceRefs: query.audienceRefs,\n446:             materialRevisionRefs: query.materialRevisionRefs,\n447:           },\n448:           currencyCode: query.currencyCode,\n449:         };\n450:         return Effect.succeed({\n451:           authority: {\n452:             generation: 1,\n453:             observedAt: query.effectiveAt,\n454:             ownerRevision,\n455:             ownerRootRef: `zero-floor-root:${line.occurrenceId}`,\n456:             predicateRef: query.exactPredicateRef,\n457:             verificationRef,\n458:           },\n459:           authorizationSet: {\n460:             ...template,\n461:             authorizations: [authorization],\n462:             completenessEvidence: {\n463:               observedAt: query.effectiveAt,\n464:               ownerRevision,\n465:               scope: { kind: 'EXACT_PREDICATE', predicateRef: query.exactPredicateRef },\n466:             },\n467:             currentness: {\n468:               evaluatedAt: query.effectiveAt,\n469:               observedAt: query.effectiveAt,\n470:               revalidatedAt: query.effectiveAt,\n471:               status: 'CURRENT',\n472:             },\n473:             exactPredicateRef: query.exactPredicateRef,\n474:             ownerRevision,"
+          }
+        ],
+        "normative": [
+          {
+            "url": "https://github.com/TechsioCZ/ontos/issues/790",
+            "updated_at": "2026-10-02T16:25:06Z",
+            "section": "Currency validace a Price calculation",
+            "quote": "PRICE_RESOLVED vznikne pouze s complete pre-Tax whole-candidate Resultem #791. Proven absence celé povolené exact cesty je NO_APPLICABLE_PRICE, explicitní nula validní."
+          },
+          {
+            "url": "https://github.com/TechsioCZ/ontos/issues/779",
+            "updated_at": "2026-10-02T16:23:52Z",
+            "section": "Non-negative final-line guard",
+            "quote": "raw >= 0 → final-line rounding"
+          }
+        ],
+        "independent_additional": [
+          {
+            "kind": "code",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/db/scoped-routine.ts",
+            "symbol": "native SQL error mapping",
+            "start_line": 404,
+            "end_line": 425,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-routine.ts#L404-L425",
+            "quote": "      Effect.flatMap((statement) =>\n        execute(statement).pipe(\n          Effect.mapError((failure) =>\n            invocationError(\n              routine,\n              'scoped_routine_invocation_failed',\n              'The scoped database routine could not be executed',\n              failure,\n            ),\n          ),\n        ),\n      ),\n      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.toType(routine.resultSchema)))),\n      Effect.mapError((failure) =>\n        Schema.is(ScopedRoutineInvocationError)(failure)\n          ? failure\n          : invocationError(\n              routine,\n              'scoped_routine_result_invalid',\n              'The scoped database routine returned an invalid result',\n            ),\n      ),"
+          },
+          {
+            "kind": "code",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/reads/runtime.ts",
+            "symbol": "owner tx / result validation / evidence write",
+            "start_line": 1399,
+            "end_line": 1469,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1469",
+            "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),\n            ).pipe(\n              Effect.mapError((failure) =>\n                sanitizeReadHandlerFailure(getReadDomainErrorSchema(input.registration), failure),\n              ),\n            );\n            stage('handler_executed');\n            const result = yield* Schema.decodeUnknownEffect(\n              Schema.toType(input.registration.descriptor.resultSchema),\n              {\n                onExcessProperty: 'error',\n              },\n            )(handlerResult.result).pipe(\n              Effect.mapError((parseIssue) =>\n                preserveFailureCause(\n                  new ReadResultValidationError({\n                    code: 'read_result_invalid',\n                    reason: 'The read result does not match its declared schema',\n                  }),\n                  parseIssue,\n                ),\n              ),\n            );\n            stage('result_decoded');\n            const resultPermissionResolver = getReadResultPermissionTargetResolver(input.registration);\n            if (resultPermissionResolver !== undefined) {\n              yield* checkResultPermissions(contextAccess, result, scope, permissionTarget, resultPermissionResolver);\n            }\n            const evidence = yield* validateReadEvidenceMetadata(\n              input.registration.descriptor.evidencePolicy.captureMode,\n              handlerResult.evidence,\n            );\n            yield* persistReadEvidence("
+          },
+          {
+            "kind": "code",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/reads/runtime.ts",
+            "symbol": "transaction failure mapping",
+            "start_line": 1505,
+            "end_line": 1527,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1505-L1527",
+            "quote": "            stage('evidence_persisted');\n            return result;\n          }),\n        )\n        .pipe(\n          Effect.catchDefect((defect) => (isSqlError(defect) ? Effect.fail(defect) : Effect.die(defect))),\n          Effect.tapError((failure) =>\n            Schema.is(SqlError)(failure)\n              ? Effect.logError('Unexpected governed read transaction failure', failure)\n              : Effect.void,\n          ),\n          Effect.mapError((transactionFailure) =>\n            Schema.is(SqlError)(transactionFailure)\n              ? preserveFailureCause(\n                  new ReadHandlerExecutionError({\n                    code: 'read_handler_execution_failed',\n                    reason: 'The governed read transaction failed',\n                  }),\n                  transactionFailure,\n                )\n              : transactionFailure,\n          ),\n        );"
+          },
+          {
+            "kind": "code",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+            "symbol": "normal owner-generated lineQuantity and candidateRef",
+            "start_line": 473,
+            "end_line": 506,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L473-L506",
+            "quote": "          (quantityBasis.outcome === 'NO_CONVERSION_REQUIRED' || quantityBasis.outcome === 'COMPATIBLE_CONVERSION') &&\n          (ownerDecision.outcome === 'NO_CONVERSION_REQUIRED' || ownerDecision.outcome === 'COMPATIBLE_CONVERSION')\n            ? {\n                exactPrice,\n                exactPriceInput,\n                exactPriceTrustedContext,\n                line,\n                lineQuantity: {\n                  quantity:\n                    ownerDecision.outcome === 'COMPATIBLE_CONVERSION'\n                      ? (ownerDecision.steps.find(({ from, to }) => from === 'PURCHASE' && to === 'PRICE')\n                          ?.toQuantity ?? quantityBasis.resultingPurchaseQuantity.amount)\n                      : quantityBasis.resultingPurchaseQuantity.amount,\n                  quantityBasis: {\n                    catalogQuantityBasis: ownerDecision.endpoints.price.quantityBasis,\n                    priceUnitBasis: usedPrice.request.exactKey.unitBasis,\n                  },\n                },\n                priceCandidateSetAuthorities: priceAuthorities,\n                quantityBasis,\n              }\n            : {\n                exactPrice,\n                exactPriceInput,\n                exactPriceTrustedContext,\n                line,\n                priceCandidateSetAuthorities: priceAuthorities,\n                quantityBasis,\n              };\n        return { exactPrice, source };\n      },\n    );\n    const lines = yield* Effect.forEach(request.decision.lines, buildSourceLine, { concurrency: 16 });\n    const candidateRef = `pricing-current:${request.decision.tenantId}:${request.decision.purchasingContext.contextRef}:${request.decision.purchasingContext.contextRevision}`;"
+          },
+          {
+            "kind": "code",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+            "symbol": "direct unit price calculation, no unavailable evidence port",
+            "start_line": 39,
+            "end_line": 89,
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/unit-price-calculation.service.ts#L39-L89",
+            "quote": "export const calculatePricingUnitPrice = Effect.fn('UnitPriceCalculationService.calculate')(\n  function* calculatePricingUnitPriceProgram(\n    attempt: PricingUnitPriceCalculationAttempt,\n  ): Effect.fn.Return<PricingUnitPriceCalculationSuccess, PricingUnitPriceCalculationFailure> {\n    const input = yield* validateUnitPriceMaterialEvidence(attempt);\n    const unitPrice = input.tierSelection.resultingUnitPrice;\n    const baseLineValue = yield* calculateExactBaseLineValue({\n      lineQuantity: input.lineQuantity.quantity,\n      unitPrice,\n    }).pipe(\n      Effect.mapError((cause) =>\n        Match.value(cause).pipe(\n          Match.tag(\n            'PricingCurrencyMismatchFailure',\n            (currencyCause) =>\n              new PricingUnitPriceCurrencyFailure({\n                cause: currencyCause,\n                occurrenceId: attempt.line.occurrenceId,\n              }),\n          ),\n          Match.orElse(\n            (precisionCause) =>\n              new PricingUnitPricePrecisionFailure({\n                cause: precisionCause,\n                occurrenceId: attempt.line.occurrenceId,\n              }),\n          ),\n        ),\n      ),\n    );\n\n    const result = {\n      _tag: 'UNIT_PRICE_CALCULATED',\n      arithmeticProfileVersion: PRICING_ARITHMETIC_PROFILE_VERSION,\n      baseLineValue,\n      input,\n      monetaryBoundary: 'PRE_TAX',\n      resultingQuantity: input.quantityBasis.resultingPurchaseQuantity,\n      unitPrice,\n    } satisfies PricingUnitPriceCalculationSuccess;\n    yield* encodeSuccess(result).pipe(\n      Effect.catchTag('SchemaError', () =>\n        Effect.fail(\n          new PricingUnitPriceInvalidFailure({\n            occurrenceId: attempt.line.occurrenceId,\n            reason: 'LINE_BINDING_INVALID',\n          }),\n        ),\n      ),\n    );\n    return result;"
+          }
+        ]
+      },
+      "expected_behavior": "Po validních upstream proofs a complete raw composition Current line s raw>=0 pokračuje na final rounding a owner publication; floor reader používá owner-verifiable přesný predicate, nikoli nekompatibilní label. Raw-negative má oddělené authorization outcome; ne fabricated absence.",
+      "scenario": {
+        "preconditions": "Jeden explicitní Variant line (N=1), validní authenticated subject/Guest context and owner evidence, initialized CZK support, exact Price P=100, compatible Quantity=1, complete Tier/Fee/Discount/Promotion evidence, žádné contributions (raw100). Validní normal Price lze dodat DefinePrice s accepted source grant/Catalog/Market evidence; fixture není tvrzení živé existence. Known earlier gates must succeed to reach floor.",
+        "steps": [
+          "Owner ordinary Current whole evaluation vytvoří RAW_COMPOSITION_READY.",
+          "Default native floorReader sestaví exact query s occurrence predicate label.",
+          "Persistence invokes public receipt wrapper; ten předá p_input unchanged unreceipted readeru.",
+          "Native helper hash namespace nemůže být rovný label namespace; raises SQLSTATE22023 před set-head lookup/authorization search.",
+          "SQL error mapuje interně na UNAVAILABLE/closeFailure před rounding/publication; native owner transaction je failed a výsledná veřejná odpověď může být top-level read/evidence failure. Žádný PRICE_RESOLVED."
+        ]
+      },
+      "observed_or_predicted": {
+        "classification": "ODVOZENO Z KÓDU; veřejný outcome PODMÍNĚNÁ PREDIKCE po úspěchu upstream gates",
+        "mechanism": "Porovnání je deterministicky neslučitelné prefixem, ne hash collision, observation latency ani chybějící C14 provider. Normální kladný raw flow dělá tentýž unconditional read.",
+        "not_claimed": "Není tvrzení že každá veřejná request dnes dosáhne floor nebo že jde o změřený incident.",
+        "native_public_outcome_qualification": "Deterministická podmínka guardu doložena; konkrétní HTTP outcome/test run nedoložen. Interní mapování UNAVAILABLE není proof, že se stejné typed business outcome vrátí klientovi přes native aborted transaction."
+      },
+      "impact": "Validní Current výpočet, který dosáhne native floor read, nemůže publikovat kladnou ani authorized-negative line; typed inability ztratí expected price result. Nejde o špatně aplikovaný discount ani záporné peníze.",
+      "between_stages": "Backend Current owner contract a Current-backed guarantee consumers nemohou bezpečně stavět na green mocked per-line floor readeru jako důkazu native complete evaluation. PARK Order/Checkout absence není nález.",
+      "severity": {
+        "level": "high",
+        "reason": "Obecný fail-closed owner-read blocker reached Current phase, nezávislý na ekonomické zápornosti; latent behind existing upstream blockers."
+      },
+      "confidence": {
+        "level": "high",
+        "mechanism": "Exact incompatible prefix + native forwarding + default public binding established statically.",
+        "runtime": "Žádný test/live DB; existence reachable deployed inputs nepotvrzena."
+      },
+      "existing_remediation": "Known PR #1072 already in baseline; no separate repair issue/PR found by complete issue bodies and Pricing titled PR metadata + relevant PR comments. No proposed fix.",
+      "counterevidence_checks_limits": {
+        "counterevidence": [
+          "Existing adapter unit test supplies mock readCurrentSet accepting exactPredicateRef.endsWith(occurrenceId), copying same label to proof; cannot contradict native SQL guard.",
+          "Existing native zero-floor integration test requests helper-produced hash, not actual ordinary Current adapter label.",
+          "20260928110015 wraps old routine and adds proof receipt/factProofs but does not normalize predicate.",
+          "Factory injection/custom ports can succeed but are not default registered native path."
+        ],
+        "rollback": "ODVOZENO Z KÓDU: SQLSTATE22023 nastává před floor proof-receipt INSERT a v native PostgreSQL transakci abortuje transakci. Effect mapError/closeFailure sám DB savepoint/rollback neprovádí. Core decode result a persistReadEvidence zůstávají v témže native tx (reads/runtime.ts1399–1469); následné SQL/evidence může skončit25P02 a top-level read error + rollback. Customer typed Pricing outcome proto není zaručen. Dříve committed Price/Authorization Actions se tím nevrací a žádný canonical ZERO_FLOOR effect se nezapisuje.",
+        "limits": "POUZE ODVOZENO Z KÓDU; žádný test spuštěn, žádný PoC. Native services/provider layers a SQL na pinned SHA; nasazení/DB/schema role configuration nebyly ověřeny. Předcházející authority/composition/0001/0020/0026/0027 gates mohou zastavit veřejný flow dříve.",
+        "dedup": "Different predicate mismatch from Catalog multi-equivalence0001, Fee observedAt0020, Group0026 and Promotion0027; same API consequence not same cause."
+      },
+      "independent_review": {
+        "worker": "pricing-floor-independent",
+        "verdict": "CONFIRMED_STATIC_PROVIDER_CONSUMER_MISMATCH",
+        "source_artifact": "pricing-floor-independent-sources/code-evidence.json",
+        "runtime_tested": false,
+        "final_classification": "aktuální latentní provider–consumer mismatch (HIGH confidence mechanism); public incident/reachability unproven; no new ID"
+      },
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Pricing / Core governed read",
+      "contract": "Public CurrentPricingDecision native ZERO_FLOOR query predicate → receipt SQL → underlying SQL",
+      "issue_branches": [
+        738,
+        748,
+        790,
+        745,
+        779,
+        749,
+        797,
+        809,
+        890
+      ],
+      "status": "prověřeno",
+      "provider": "zeroFloorAuthorizationPersistenceForScope → pricing.read_current_zero_floor_authorization_set_v1 + renamed unreceipted function",
+      "consumer": "default currentPricingDecisionReadServiceFactory → wholeEvaluation → unconditional floorReader",
+      "verification": "STATIC independent provider–consumer trace; no live/test execution",
+      "closure_category": "confirmed_static_mismatch_conditional_native_failure",
+      "limits": "N=1 genuine Price/current owner evidence path traced but not executed; normal native preconditions may fail earlier (authority/credentials, exact Price receipt equality, Quantity/Tier evidence, ONT-AUD-0020 Fee timestamps). NOT every public request failure claim. No deployment readiness.",
+      "examined_files": [
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+        "app/verticals/pricing/api/index.ts",
+        "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+        "app/verticals/pricing/drizzle/20260928110007_pricing_discount_zero_floor_runtime_v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+        "app/verticals/pricing/src/services/zero-floor-authorization-persistence.service.ts",
+        "app/packages/pricing-contracts/src/domain/line-composition.ts",
+        "docs/contexts/commerce/CONTEXT.md",
+        "app/verticals/pricing/src/actions/manage-zero-floor-authorization.action.ts",
+        "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+        "app/verticals/pricing/src/actions/revise-price.action.ts",
+        "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+        "app/packages/core-runtime/src/db/scoped-routine.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/src/db/client.ts",
+        "app/verticals/pricing/tests/integration/zero-floor-authorization-postgres.test.ts",
+        "app/verticals/pricing/src/services/commercial-fee-calculation.service.ts",
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/src/services/unit-price-calculation.service.ts",
+        "app/verticals/pricing/src/services/unit-price-material-evidence.service.ts"
+      ]
+    },
+    {
+      "domain": "Pricing governance",
+      "contract": "Approved ZERO_FLOOR business scope/economic bounds and fresh reusable coverage across ordinary source Revision changes",
+      "issue_branches": [
+        745,
+        779,
+        749,
+        797,
+        809,
+        890,
+        756,
+        755,
+        786,
+        787
+      ],
+      "status": "částečně prověřeno",
+      "provider": "APPROVE→CREATE persistent Authorization; normal VALUE_ONLY_CURRENT Price produces new R2",
+      "consumer": "SQL eligible member filter; evaluateZeroFloorAuthorization sameStringSet meaning gate before economic numeric check",
+      "verification": "STATIC independent model/query/evaluator trace; bounds validation and exact frozen grant contraevidence inspected",
+      "closure_category": "normative_scope_ambiguity_not_new_finding",
+      "limits": "High confidence R1→R2 filtered, but exact frozen coveredMeaning can intentionally restrict grant; sources do not decisively classify when actual concrete change is scope/meaning preserving. Predicate mismatch masks public path. No future owner equivalence integration implementation demanded.",
+      "examined_files": [
+        "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+        "app/verticals/pricing/src/services/zero-floor-authorization-evaluator.service.ts",
+        "app/packages/pricing-contracts/src/domain/line-composition.ts",
+        "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+        "app/verticals/pricing/src/actions/revise-price.action.ts",
+        "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "contract": "ZERO_FLOOR within-bounds cross-revision reuse versus intentionally frozen coveredMeaning",
+      "classification": "unresolved normative scope; not admitted independently",
+      "candidate": {
+        "candidate_id": "PRADMIN-FLOOR-REUSE",
+        "title": "ZERO_FLOOR nemá doloženou cestu reusable economic coverage přes ordinary source Revision změnu",
+        "summary": "Accepted reusable Authorization dovoluje same-scope within-bounds changes po Current verification. Native reader a evaluator však musí najít exact purchasing-context revision a všechny used Price/Tier/Fee/Discount/Promotion revision IDs. Ordinary Price amount Revision při stejném scope a raw stále uvnitř bounds odstraní původní Authorization z match.",
+        "type": "implementace vs reusable governed ZERO_FLOOR semantics",
+        "domains": [
+          "Pricing"
+        ],
+        "issues": [
+          738,
+          756,
+          779,
+          797,
+          802,
+          790
+        ],
+        "flow": "governed APPROVE→CREATE Authorization → accepted normal VALUE_ONLY_CURRENT Price revision → Current floor exact tuple query/filter → evaluator",
+        "history": {
+          "authority": "#779 scoped owner semantics + docs/contexts/commerce lines1138–1148 accepted reusable bounded governance, #797 management counterpart. Docs authority is scoped not latest wins.",
+          "supersession": "Fresh #779/#797 bodies and single synchronized GOLD comments use explicit within-bounds reuse and prohibit mechanical revision tuple as applicability/economic meaning. Full issue bodies search for ZERO_FLOOR mentions includes #751/#754/#765/#776 and tracking #745/#747/#738; no exact tuple freeze exception found. Same-scope economic change, not crossed bounds or expanded scope.",
+          "execution": "Read-only completed owner implementation/provenance; status:done does not mean NOW or readiness. No C14/C18 integration activation.",
+          "delivery": "PR1072 baseline has current implementation; no current source demonstrates dynamic approved equivalence/range mapping across revision IDs."
+        },
+        "incompatible_claims": [
+          "Accepted #779: same Authorization reusable after Current scope/bounds/time verification; within-bounds change itself does not require new governance decision.",
+          "Production query binds materialRevisionRefs to used Price Revision and contextRevision to audienceRefs.",
+          "Native eligible filter requires query revisions contained in authorization refs; evaluator adds exact sameStringSet equality. New unlisted revision ID is excluded even with identical approved economic coverage."
+        ],
+        "evidence": {
+          "code": [
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/src/services/zero-floor-authorization-evaluator.service.ts",
+              "symbol": "expectedMaterialRevisionRefs and exact coveredMeaning equality",
+              "start_line": 149,
+              "end_line": 220,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/zero-floor-authorization-evaluator.service.ts#L149-L220",
+              "quote": "149:   const tierDecision = unitPrice.input.tierSelection.evidence.decision;\n150:   const tierRevision =\n151:     unitPrice.input.tierSelection.outcome === 'QUANTITY_TIER_APPLIED' &&\n152:     tierDecision.kind === 'HIGHEST_REACHED_THRESHOLD'\n153:       ? tierDecision.winningTier.definition.revision.revisionId\n154:       : undefined;\n155:   return stableSortedSet([\n156:     path.usedPrice.priceRevision.revisionId,\n157:     ...(tierRevision === undefined ? [] : [tierRevision]),\n158:     ...request.composedLine.feeCalculation.contributions.map(({ fee }) => fee.definition.revision.revisionId),\n159:     ...request.composedLine.lineDiscountContributions.map(({ candidate }) => candidate.definition.revision.revisionId),\n160:     ...(request.composedLine.wholePurchaseAllocationRevisionRef === undefined\n161:       ? []\n162:       : [request.composedLine.wholePurchaseAllocationRevisionRef]),\n163:     ...(request.composedLine.promotionOwnerDecisionRevision === undefined\n164:       ? []\n165:       : [request.composedLine.promotionOwnerDecisionRevision]),\n166:   ]);\n167: };\n168: \n169: const authorizationMatchesCoveredMeaning = (\n170:   authorization: PricingZeroFloorAuthorization,\n171:   request: PricingZeroFloorEvaluationRequest,\n172: ): boolean =>\n173:   sameStringSet(authorization.coveredMeaning.audienceRefs, expectedAudienceRefs(request)) &&\n174:   sameStringSet(authorization.coveredMeaning.materialRevisionRefs, expectedMaterialRevisionRefs(request));\n175: \n176: const authorizationQueryMatchesEvaluation = (\n177:   authorizationSet: PricingZeroFloorCurrentAuthorizationSet,\n178:   request: PricingZeroFloorEvaluationRequest,\n179: ): boolean => {\n180:   const { decision } = request.composition;\n181:   const line = exactDecisionLine(request);\n182:   const { query } = authorizationSet;\n183:   return (\n184:     line !== undefined &&\n185:     query.tenantId === decision.tenantId &&\n186:     query.effectiveAt === decision.operationTime &&\n187:     query.currencyCode === decision.currencyCode &&\n188:     query.exactPredicateRef === authorizationSet.exactPredicateRef &&\n189:     sameCatalogSelection(query.catalogSelection, request.composedLine.line.catalog.selection) &&\n190:     sameCommercialScope(query.commercialScope, decision.commercialScope) &&\n191:     samePricingBasis(query.pricingBasis, line.pricingBasis) &&\n192:     sameStringSet(query.audienceRefs, expectedAudienceRefs(request)) &&\n193:     sameStringSet(query.materialRevisionRefs, expectedMaterialRevisionRefs(request))\n194:   );\n195: };\n196: \n197: const authorizationIdentity = (authorization: PricingZeroFloorAuthorization): string =>\n198:   `${authorization.authorizationRef}:${authorization.authorizationRevision}`;\n199: \n200: const distinctAuthorizations = (\n201:   authorizations: readonly PricingZeroFloorAuthorization[],\n202: ): readonly PricingZeroFloorAuthorization[] => {\n203:   const byIdentity = new Map<string, PricingZeroFloorAuthorization>();\n204:   for (const authorization of authorizations) {\n205:     const identity = authorizationIdentity(authorization);\n206:     const existing = byIdentity.get(identity);\n207:     if (existing === undefined || !sameZeroFloorAuthorization(existing, authorization)) {\n208:       byIdentity.set(existing === undefined ? identity : `${identity}:conflict`, authorization);\n209:     }\n210:   }\n211:   return [...byIdentity.values()];\n212: };\n213: \n214: const economicCoverageMatches = (\n215:   authorization: PricingZeroFloorAuthorization,\n216:   rawAmount: string,\n217:   floorAdjustment: string,\n218: ): boolean =>\n219:   compareDecimals(rawAmount, authorization.economicCoverage.minimumRawAmount) >= 0 &&\n220:   compareDecimals(floorAdjustment, authorization.economicCoverage.maximumFloorAdjustment) <= 0;"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+              "symbol": "native filter contains actual query revision IDs",
+              "start_line": 215,
+              "end_line": 234,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql#L215-L234",
+              "quote": "215:     SELECT revision -> 'authorization' AS auth_value FROM members\n216:      WHERE revision IS NOT NULL\n217:        AND revision #>> '{authorization,businessScope,tenantId}' = p_tenant_id::text\n218:        AND pricing.canonicalize_management_json_v1(revision #> '{authorization,businessScope,catalogSelection}') =\n219:            pricing.canonicalize_management_json_v1(v_query -> 'catalogSelection')\n220:        AND pricing.canonicalize_management_json_v1(revision #> '{authorization,businessScope,commercialScope}') =\n221:            pricing.canonicalize_management_json_v1(v_query -> 'commercialScope')\n222:        AND pricing.canonicalize_management_json_v1(revision #> '{authorization,businessScope,pricingBasis}') =\n223:            pricing.canonicalize_management_json_v1(v_query -> 'pricingBasis')\n224:        AND revision #>> '{authorization,currencyCode}' = v_query ->> 'currencyCode'\n225:        AND NOT EXISTS (\n226:          SELECT 1 FROM jsonb_array_elements_text(v_query -> 'audienceRefs') AS requested(value)\n227:           WHERE NOT (revision #> '{authorization,coveredMeaning,audienceRefs}' ? requested.value)\n228:        )\n229:        AND NOT EXISTS (\n230:          SELECT 1 FROM jsonb_array_elements_text(v_query -> 'materialRevisionRefs') AS requested(value)\n231:           WHERE NOT (revision #> '{authorization,coveredMeaning,materialRevisionRefs}' ? requested.value)\n232:        )\n233:        AND pricing.zero_floor_approval_for_v1(p_tenant_id, p_legal_entity_id,\n234:          revision -> 'authorization', v_at) IS NOT NULL"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+              "symbol": "native exact purchasing context and price/tier/fee/discount refs",
+              "start_line": 1031,
+              "end_line": 1067,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L1031-L1067",
+              "quote": "1031: const zeroFloorAudienceRefs = (\n1032:   request: CurrentPricingDecisionRequest,\n1033:   line: Parameters<CurrentPricingDecisionZeroFloorSetReaderPort['loadCurrent']>[2]['lines'][number],\n1034: ): readonly string[] => {\n1035:   const { path } = line.unitPriceCalculation.input.exactPrice;\n1036:   const priceGroupRef =\n1037:     'discountAudience' in path && path.discountAudience.kind === 'PRICE_GROUP'\n1038:       ? path.discountAudience.priceGroupRef.resourceId\n1039:       : undefined;\n1040:   return stableSortedSet([\n1041:     request.decision.purchasingContext.contextRef,\n1042:     request.decision.purchasingContext.contextRevision,\n1043:     ...(priceGroupRef === undefined ? [] : [priceGroupRef]),\n1044:   ]);\n1045: };\n1046: \n1047: const zeroFloorMaterialRevisionRefs = (\n1048:   line: Parameters<CurrentPricingDecisionZeroFloorSetReaderPort['loadCurrent']>[2]['lines'][number],\n1049: ): readonly string[] | undefined => {\n1050:   const { path } = line.unitPriceCalculation.input.exactPrice;\n1051:   if (!('usedPrice' in path)) {\n1052:     return undefined;\n1053:   }\n1054:   const tierDecision = line.unitPriceCalculation.input.tierSelection.evidence.decision;\n1055:   const tierRevision =\n1056:     line.unitPriceCalculation.input.tierSelection.outcome === 'QUANTITY_TIER_APPLIED' &&\n1057:     tierDecision.kind === 'HIGHEST_REACHED_THRESHOLD'\n1058:       ? tierDecision.winningTier.definition.revision.revisionId\n1059:       : undefined;\n1060:   return stableSortedSet([\n1061:     path.usedPrice.priceRevision.revisionId,\n1062:     ...(tierRevision === undefined ? [] : [tierRevision]),\n1063:     ...line.feeCalculation.contributions.map(({ fee }) => fee.definition.revision.revisionId),\n1064:     ...line.lineDiscountContributions.map(({ candidate }) => candidate.definition.revision.revisionId),\n1065:     ...(line.wholePurchaseAllocationRevisionRef === undefined ? [] : [line.wholePurchaseAllocationRevisionRef]),\n1066:     ...(line.promotionOwnerDecisionRevision === undefined ? [] : [line.promotionOwnerDecisionRevision]),\n1067:   ]);"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/src/actions/manage-zero-floor-authorization.action.ts",
+              "symbol": "normal governed APPROVE then readGovernanceProof then CREATE/SUCCESSOR producer",
+              "start_line": 270,
+              "end_line": 342,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/manage-zero-floor-authorization.action.ts#L270-L342",
+              "quote": "270:     const commandFields = trustedFields(payload, trusted);\n271:     if (payload.intent === 'APPROVE') {\n272:       if (payload.authorization.governanceEvidence.approvedByPrincipalRef !== trusted.actingPrincipalId) {\n273:         return yield* new ManageZeroFloorAuthorizationRejected({\n274:           code: 'manage_zero_floor_authorization_approval_principal_mismatch',\n275:           reason: 'ZERO_FLOOR governance approval must be recorded by its exact trusted approving Principal',\n276:         });\n277:       }\n278:       const command: ManageZeroFloorAuthorizationPersistenceCommand = {\n279:         ...commandFields,\n280:         approvalRevision: payload.approvalRevision,\n281:         authorization: payload.authorization,\n282:         expectedSetGeneration: payload.expectedSetGeneration,\n283:         intent: payload.intent,\n284:         validityPeriod: payload.validityPeriod,\n285:       };\n286:       return yield* services.manage(command).pipe(Effect.flatMap(managementResult));\n287:     }\n288:     if (\n289:       payload.intent !== 'CREATE' &&\n290:       payload.acknowledgement !== undefined &&\n291:       !acknowledgementMatchesPayload(payload, payload.acknowledgement, trusted, commandFields.trustedOperationAt)\n292:     ) {\n293:       return yield* new ManageZeroFloorAuthorizationRejected({\n294:         code: 'manage_zero_floor_authorization_acknowledgement_mismatch',\n295:         reason:\n296:           'ZERO_FLOOR schedule acknowledgement must bind the Principal, Tenant, target, and exact proposed change',\n297:       });\n298:     }\n299:     if (payload.intent === 'END_CURRENT') {\n300:       const command: ManageZeroFloorAuthorizationPersistenceCommand = {\n301:         ...commandFields,\n302:         ...acknowledgementField(payload.acknowledgement),\n303:         authorization: payload.authorization,\n304:         authorizationRef: payload.authorizationRef,\n305:         effectiveTo: payload.effectiveTo,\n306:         expectedCurrent: payload.expectedCurrent,\n307:         expectedSetGeneration: payload.expectedSetGeneration,\n308:         intent: payload.intent,\n309:       };\n310:       return yield* services.manage(command).pipe(Effect.flatMap(managementResult));\n311:     }\n312: \n313:     const governanceProof = yield* services.readGovernanceProof({\n314:       authorization: payload.authorization,\n315:       effectiveAt: commandFields.trustedOperationAt,\n316:     });\n317:     if (payload.intent === 'CREATE') {\n318:       const command: CreateZeroFloorAuthorizationPersistenceCommand = {\n319:         ...commandFields,\n320:         authorization: payload.authorization,\n321:         expectedSetGeneration: payload.expectedSetGeneration,\n322:         governanceProof,\n323:       };\n324:       return yield* services.create(command).pipe(Effect.flatMap(createResult));\n325:     }\n326:     const command: ManageZeroFloorAuthorizationPersistenceCommand =\n327:       payload.intent === 'SUCCESSOR'\n328:         ? {\n329:             ...commandFields,\n330:             ...acknowledgementField(payload.acknowledgement),\n331:             authorization: payload.authorization,\n332:             expectedCurrent: payload.expectedCurrent,\n333:             expectedSetGeneration: payload.expectedSetGeneration,\n334:             governanceProof,\n335:             intent: payload.intent,\n336:           }\n337:         : {\n338:             ...commandFields,\n339:             ...acknowledgementField(payload.acknowledgement),\n340:             authorization: payload.authorization,\n341:             expectedScheduleRevision: payload.expectedScheduleRevision,\n342:             expectedSetGeneration: payload.expectedSetGeneration,"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+              "symbol": "approved Authorization persisted unchanged under serializing lock",
+              "start_line": 453,
+              "end_line": 513,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql#L453-L513",
+              "quote": "453:   PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_legal_entity_id::text ||\n454:     ':zero-floor-ref:' || v_ref, 0));\n455:   PERFORM pricing.ensure_zero_floor_set_v1(p_tenant_id, p_legal_entity_id, v_action_id || ':initialize');\n456:   SELECT * INTO STRICT v_head FROM pricing.zero_floor_set_heads\n457:    WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id FOR UPDATE;\n458:   IF v_head.generation <> (p_input ->> 'expectedSetGeneration')::integer THEN\n459:     v_result := jsonb_build_object('outcome', 'ZERO_FLOOR_AUTHORIZATION_CONFLICT',\n460:       'authorizationRef', v_ref, 'reason', 'EXPECTED_GENERATION_STALE');\n461:   ELSIF pricing.zero_floor_governance_proof_matches_v1(\n462:     p_tenant_id, p_legal_entity_id, v_authorization, p_input -> 'governanceProof', v_at) IS NOT TRUE THEN\n463:     RAISE EXCEPTION 'ZERO_FLOOR CREATE lacks current persisted governance approval' USING ERRCODE = 'P0002';\n464:   END IF;\n465:   IF v_result IS NULL THEN\n466:     SELECT * INTO v_root FROM pricing.zero_floor_authorizations\n467:      WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n468:        AND authorization_ref = v_ref;\n469:     IF FOUND THEN\n470:       SELECT revision.schedule INTO v_schedule\n471:         FROM pricing.zero_floor_authorization_schedule_heads AS head\n472:         JOIN pricing.zero_floor_authorization_revisions AS revision\n473:           ON revision.zero_floor_authorization_revision_id = head.zero_floor_authorization_revision_id\n474:        WHERE head.tenant_id = p_tenant_id AND head.legal_entity_id = p_legal_entity_id\n475:          AND head.zero_floor_authorization_id = v_root.zero_floor_authorization_id;\n476:       v_revision := v_schedule #> '{revisions,0}';\n477:       IF jsonb_array_length(v_schedule -> 'revisions') = 1\n478:         AND pricing.canonicalize_management_json_v1(v_revision -> 'authorization') =\n479:           pricing.canonicalize_management_json_v1(v_authorization)\n480:       THEN\n481:         v_result := jsonb_build_object('outcome', 'ZERO_FLOOR_AUTHORIZATION_REUSED',\n482:           'revision', v_revision, 'setGeneration', v_head.generation);\n483:       ELSE\n484:         v_result := jsonb_build_object('outcome', 'ZERO_FLOOR_AUTHORIZATION_CONFLICT',\n485:           'authorizationRef', v_ref, 'reason', 'AUTHORIZATION_REF_ALREADY_BOUND');\n486:       END IF;\n487:     ELSE\n488:       v_revision := jsonb_build_object('authorization', v_authorization,\n489:         'lineage', jsonb_build_object('rootAuthorizationRef', v_ref, 'transition', 'CREATED'),\n490:         'recordedAt', pricing.zero_floor_instant_v1(v_at), 'revisionNumber', 1, 'scheduleRevision', 1,\n491:         'scheduleState', 'SCHEDULED');\n492:       v_schedule := jsonb_build_object('authorizationRef', v_ref,\n493:         'revisions', jsonb_build_array(v_revision), 'scheduleRevision', 1,\n494:         'tenantId', p_tenant_id::text);\n495:       INSERT INTO pricing.zero_floor_authorizations (\n496:         tenant_id, legal_entity_id, authorization_ref, created_by_action_invocation_id\n497:       ) VALUES (p_tenant_id, p_legal_entity_id, v_ref, v_action_id)\n498:       RETURNING * INTO v_root;\n499:       INSERT INTO pricing.zero_floor_authorization_revisions (\n500:         tenant_id, legal_entity_id, zero_floor_authorization_id, schedule_revision,\n501:         schedule, action_invocation_id, command_fingerprint, acting_principal_id, reason\n502:       ) VALUES (p_tenant_id, p_legal_entity_id, v_root.zero_floor_authorization_id, 1,\n503:         v_schedule, v_action_id, v_fingerprint, p_input ->> 'actingPrincipalId', p_input ->> 'reason')\n504:       RETURNING zero_floor_authorization_revision_id INTO v_revision_id;\n505:       INSERT INTO pricing.zero_floor_authorization_schedule_heads (\n506:         tenant_id, legal_entity_id, zero_floor_authorization_id,\n507:         zero_floor_authorization_revision_id, schedule_revision\n508:       ) VALUES (p_tenant_id, p_legal_entity_id, v_root.zero_floor_authorization_id, v_revision_id, 1);\n509:       v_generation := pricing.advance_zero_floor_set_v1(\n510:         p_tenant_id, p_legal_entity_id, v_action_id, 'AUTHORIZATION_CREATED');\n511:       v_result := jsonb_build_object('outcome', 'ZERO_FLOOR_AUTHORIZATION_CREATED',\n512:         'revision', v_revision, 'setGeneration', v_generation);\n513:     END IF;"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/packages/pricing-contracts/src/domain/line-composition.ts",
+              "symbol": "bounded floor authorization/query wire meaning",
+              "start_line": 182,
+              "end_line": 223,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/line-composition.ts#L182-L223",
+              "quote": "182: export const PricingZeroFloorAuthorizationSchema = Schema.Struct({\n183:   authorizationRef: stableReference,\n184:   authorizationRevision: stableReference,\n185:   businessScope: Schema.Struct({\n186:     catalogSelection: PricingCatalogSelectionSchema,\n187:     commercialScope: PricingCommercialScopeSchema,\n188:     pricingBasis: PricingUnitBasisSchema,\n189:     tenantId: PricingTenantIdSchema,\n190:   }),\n191:   coveredMeaning: Schema.Struct({\n192:     audienceRefs: Schema.Array(stableReference).check(Schema.isMaxLength(500)),\n193:     materialRevisionRefs: Schema.Array(stableReference).check(Schema.isMinLength(1), Schema.isMaxLength(1000)),\n194:   }),\n195:   currencyCode: PricingCurrencyCodeSchema,\n196:   economicCoverage: Schema.Struct({\n197:     maximumFloorAdjustment: PricingExactNonNegativeDecimalSchema,\n198:     minimumRawAmount: PricingStrictlyNegativeDecimalSchema,\n199:   }),\n200:   effectivePeriod: Schema.Struct({\n201:     endsAt: Schema.optionalKey(PricingInstantSchema),\n202:     startsAt: PricingInstantSchema,\n203:   }),\n204:   governanceEvidence: Schema.Struct({\n205:     approvalEvidenceRef: stableReference,\n206:     approvedByPrincipalRef: stableReference,\n207:     reason: boundedReason,\n208:   }),\n209: });\n210: export type PricingZeroFloorAuthorization = typeof PricingZeroFloorAuthorizationSchema.Type;\n211: const sameZeroFloorAuthorization = Schema.toEquivalence(PricingZeroFloorAuthorizationSchema);\n212: \n213: export const PricingZeroFloorAuthorizationQuerySchema = Schema.Struct({\n214:   audienceRefs: Schema.Array(stableReference).check(Schema.isMaxLength(500)),\n215:   catalogSelection: PricingCatalogSelectionSchema,\n216:   commercialScope: PricingCommercialScopeSchema,\n217:   currencyCode: PricingCurrencyCodeSchema,\n218:   effectiveAt: PricingInstantSchema,\n219:   exactPredicateRef: stableReference,\n220:   materialRevisionRefs: Schema.Array(stableReference).check(Schema.isMinLength(1), Schema.isMaxLength(1000)),\n221:   pricingBasis: PricingUnitBasisSchema,\n222:   tenantId: PricingTenantIdSchema,\n223: });"
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "docs/contexts/commerce/CONTEXT.md",
+              "symbol": "accepted reusable bounded ZERO_FLOOR semantics",
+              "start_line": 1138,
+              "end_line": 1148,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L1138-L1148",
+              "quote": "1138: **ZERO_FLOOR Authorization** — Pricing-owned reusable versioned governance permitting raw-negative\n1139: line arithmetic to be explicitly adjusted to zero only within its covered business scope, bounded\n1140: economic coverage and Effective Period, with governance/audit evidence. Without applicable coverage\n1141: the raw-negative calculation fails; the authorization is not a per-Order approval, Storefront\n1142: exception, Tenant-wide clamp, Discount, Fee, Promotion, Tax adjustment or rounding rule.\n1143: \n1144: **ZERO_FLOOR Economic Coverage** — Explicit approved bounds on the floor-relevant economic meaning\n1145: covered by one ZERO_FLOOR Authorization. Changes within those bounds and the same business scope may\n1146: reuse the authorization after current verification, while exceeding the bounds or expanding scope\n1147: requires a new/successor authorization and never rewrites Accepted evidence.\n1148: _Avoid_: unbounded enabled flag, revision tuple as economic coverage, automatic coverage expansion."
+            },
+            {
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/tests/unit/line-value-calculation-issue-779-acceptance.test.ts",
+              "symbol": "reuse fixture changes no material revision tuple",
+              "start_line": 682,
+              "end_line": 731,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/tests/unit/line-value-calculation-issue-779-acceptance.test.ts#L682-L731",
+              "quote": "682:   it.effect(\n683:     'reuses authorization within bounds, requires a successor for scope expansion, and ignores floor for nonnegative raw',\n684:     () =>\n685:       Effect.gen(function* preservesGovernanceBoundary() {\n686:         const negativeFixture = yield* makeScenario({ discounts: ['39', '40', '40'] });\n687:         const negativeRaw = yield* composePricingRawLines(negativeFixture.compositionRequest);\n688:         if (negativeRaw.outcome !== 'RAW_COMPOSITION_READY') {\n689:           return yield* Effect.die('Expected negative raw composition');\n690:         }\n691:         const line = firstRawLine(negativeRaw.lines);\n692:         const bounded = authorizationSetFor(line);\n693:         const [current] = bounded.authorizations;\n694:         if (current === undefined) {\n695:           return yield* Effect.die('Expected bounded authorization');\n696:         }\n697:         const reusable = yield* evaluateZeroFloorAuthorization({\n698:           authorizationSet: bounded,\n699:           composedLine: line,\n700:           composition: negativeRaw,\n701:         });\n702:         expect(reusable).toMatchObject({ floorAdjustment: money('19'), kind: 'AUTHORIZED_ZERO_FLOOR' });\n703: \n704:         const expanded = {\n705:           ...negativeFixture.compositionRequest.decision,\n706:           commercialScope: {\n707:             ...negativeFixture.compositionRequest.decision.commercialScope,\n708:             marketId: 'expanded-market',\n709:           },\n710:         };\n711:         expect(\n712:           yield* evaluateZeroFloorAuthorization({\n713:             authorizationSet: bounded,\n714:             composedLine: line,\n715:             composition: { ...negativeRaw, decision: expanded },\n716:           }),\n717:         ).toMatchObject({ kind: 'ZERO_FLOOR_FAILED', reasonCode: 'AUTHORIZATION_UNVERIFIABLE' });\n718: \n719:         const positiveFixture = yield* makeScenario({ discounts: ['10', '10', '10'] });\n720:         const positiveRaw = yield* composePricingRawLines(positiveFixture.compositionRequest);\n721:         if (positiveRaw.outcome !== 'RAW_COMPOSITION_READY') {\n722:           return yield* Effect.die('Expected nonnegative raw composition');\n723:         }\n724:         expect(\n725:           yield* evaluateZeroFloorAuthorization({\n726:             authorizationSet: { ...authorizationSetFor(firstRawLine(positiveRaw.lines)), authorizations: [] },\n727:             composedLine: firstRawLine(positiveRaw.lines),\n728:             composition: positiveRaw,\n729:           }),\n730:         ).toMatchObject({ floorAdjustment: money('0'), kind: 'NOT_REQUIRED', nonNegativePreRoundValue: money('70') });\n731:         return yield* Effect.void;"
+            }
+          ],
+          "additional_paths": [
+            "app/verticals/pricing/src/actions/revise-price.action.ts",
+            "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+          ],
+          "normative": [
+            {
+              "url": "https://github.com/TechsioCZ/ontos/issues/779",
+              "updated_at": "2026-10-02T16:23:52Z",
+              "section": "ZERO_FLOOR Authorization a economic coverage",
+              "quote": "Změna uvnitř schválených bounds může stejnou Authorization reuseovat. Nemateriální meaning-preserving změna sama nový governance decision nevyžaduje. Překročení bounds nebo rozšíření scope vyžaduje **novou/successor Authorization**; úprava samotných bounds/scope/effectivity je versioned transition bez přepisu historie. Existence recordu, equal JSON/amount/ID ani mechanický tuple všech revisions nejsou applicability proof."
+            },
+            {
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L1138-L1148",
+              "quote": "1138: **ZERO_FLOOR Authorization** — Pricing-owned reusable versioned governance permitting raw-negative\n1139: line arithmetic to be explicitly adjusted to zero only within its covered business scope, bounded\n1140: economic coverage and Effective Period, with governance/audit evidence. Without applicable coverage\n1141: the raw-negative calculation fails; the authorization is not a per-Order approval, Storefront\n1142: exception, Tenant-wide clamp, Discount, Fee, Promotion, Tax adjustment or rounding rule.\n1143: \n1144: **ZERO_FLOOR Economic Coverage** — Explicit approved bounds on the floor-relevant economic meaning\n1145: covered by one ZERO_FLOOR Authorization. Changes within those bounds and the same business scope may\n1146: reuse the authorization after current verification, while exceeding the bounds or expanding scope\n1147: requires a new/successor authorization and never rewrites Accepted evidence.\n1148: _Avoid_: unbounded enabled flag, revision tuple as economic coverage, automatic coverage expansion."
+            }
+          ],
+          "independent_additional": [
+            {
+              "kind": "code",
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "docs/contexts/commerce/CONTEXT.md",
+              "symbol": "accepted ZERO_FLOOR semantics",
+              "start_line": 1138,
+              "end_line": 1148,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md#L1138-L1148",
+              "quote": "**ZERO_FLOOR Authorization** — Pricing-owned reusable versioned governance permitting raw-negative\nline arithmetic to be explicitly adjusted to zero only within its covered business scope, bounded\neconomic coverage and Effective Period, with governance/audit evidence. Without applicable coverage\nthe raw-negative calculation fails; the authorization is not a per-Order approval, Storefront\nexception, Tenant-wide clamp, Discount, Fee, Promotion, Tax adjustment or rounding rule.\n\n**ZERO_FLOOR Economic Coverage** — Explicit approved bounds on the floor-relevant economic meaning\ncovered by one ZERO_FLOOR Authorization. Changes within those bounds and the same business scope may\nreuse the authorization after current verification, while exceeding the bounds or expanding scope\nrequires a new/successor authorization and never rewrites Accepted evidence.\n_Avoid_: unbounded enabled flag, revision tuple as economic coverage, automatic coverage expansion."
+            },
+            {
+              "kind": "code",
+              "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+              "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+              "symbol": "native VALUE_ONLY_CURRENT R1 to R2 producer",
+              "start_line": 1202,
+              "end_line": 1227,
+              "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L1202-L1227",
+              "quote": "  ELSIF v_intent = 'VALUE_ONLY_CURRENT' THEN\n    v_new_to := v_target_to;\n    v_previous_revision_id := v_target_revision_id;\n    v_transition := 'VALUE_ONLY_CURRENT';\n  ELSE\n    v_new_to := v_new_from;\n    v_previous_revision_id := v_target_revision_id;\n    v_transition := 'RETIREMENT';\n  END IF;\n\n  SELECT coalesce(max(revision.revision_number), 0) + 1 INTO v_new_revision_number\n    FROM pricing.price_revisions AS revision\n   WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n     AND revision.price_id = v_price_id;\n\n  INSERT INTO pricing.price_revisions (\n    price_revision_id, tenant_id, legal_entity_id, price_id, revision_number, amount,\n    currency_code, monetary_boundary, effective_from, effective_to, previous_revision_id,\n    corrected_revision_id, transition_kind, action_invocation_id, acting_principal_id, reason\n  ) VALUES (\n    v_new_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, v_new_revision_number, v_amount,\n    v_currency, 'PRE_TAX', CASE WHEN v_intent = 'RETIRE_CURRENT' THEN v_target_from ELSE v_new_from END,\n    CASE WHEN v_intent = 'RETIRE_CURRENT' THEN v_new_from ELSE v_new_to END,\n    v_previous_revision_id, CASE WHEN v_intent = 'CORRECT_REVISION' THEN v_target_revision_id ELSE NULL END,\n    v_transition, v_action_invocation_id, v_acting_principal_id, v_reason\n  );"
+            }
+          ]
+        },
+        "expected_behavior": "Same accepted business scope/currency/basis/audience and raw within minimumRawAmount and maximumFloorAdjustment may reuse authorization after fresh Current verification. Crossing bounds/expanded scope requires new/successor Authorization. This does not mean automatic reuse of arbitrary revisions without proof; claim is lack of semantic within-bounds path behind the mandatory exact tuple.",
+        "scenario": {
+          "preconditions": "Authorization A normally governed APPROVE then CREATE over actual same-scope R1 configuration: Price100, total independent Discounts−120, raw−20; bounds minimumRawAmount−50/maxFloorAdjustment50; A + governance proof remain Current. No Tier/Fee/Promotion source change.",
+          "steps": [
+            "Normal source-authorized VALUE_ONLY_CURRENT Price mutation changes amount100→110 at T, preserves key/interval, appends R2; correct expected state and schedule acknowledgement if needed.",
+            "Same subject/business scope and discount meaning; new raw−10 is within same approved bounds.",
+            "Native Current query replaces R1 with R2. A coveredMeaning has R1 and no R2.",
+            "SQL eligible filter excludes A; if a semantic superset record was supplied, evaluator still requires exact tuple.",
+            "Complete empty set yields AUTHORIZATION_ABSENT in direct evaluator, whereas unchanged tuple can succeed; public path is additionally masked by predicate candidate above."
+          ]
+        },
+        "observed_or_predicted": {
+          "classification": "ODVOZENO Z KÓDU for exact tuple requirement; PODMÍNĚNÁ PREDIKCE for native R1→R2 publication",
+          "qualification": "First predicate mismatch masks normal native route now. Does not claim observed runtime rejection or assume repair. Second issue remains deterministic semantic restriction in actual native service/evaluator, not future consumer absence."
+        },
+        "impact": "No normal owner-proven reuse path across ordinary material revision is established: implemented exact fields require another matching governance approval/transition. Whether a particular individually frozen A intentionally excludes R2 is not decided. When approved economic meaning covers that bounded change, the system cannot demonstrate reuse of A through the native path. Existing Accepted evidence is not overwritten. Fail-closed, not unauthorized floor excess.",
+        "between_stages": "Pricing admin governance and published owner interpretation encode different meaning of reusable economic authorization; subsequent valid revisions can make previous approved bounds practically unusable despite same covered scope.",
+        "severity": {
+          "level": "medium",
+          "reason": "Bounded reusable governance narrower than accepted semantics; no data corruption and masked public path."
+        },
+        "confidence": {
+          "level": "medium",
+          "mechanism": "Native tuple filter/equality high confidence.",
+          "normative": "Accepted bounded reuse requires a system path for current owner-proven reuse; an individual intentionally frozen exact grant need not approve every new R2. Current sources do not settle how frozen coveredMeaning versus reusable economic meaning is classified. Normative confidence MEDIUM, mechanism HIGH; no blind automatic R2 approval required."
+        },
+        "existing_remediation": "No separate within-bounds equivalence/renewal owner path found in bounded full source + complete Pricing migrations; #779/#797 already specify same fact. New/successor path exists and is expected for expanded scope, not evidence ordinary revision preservation works.",
+        "counterevidence_checks_limits": {
+          "counterevidence": [
+            "Economic min/max verification exists and enforces bounds; scope/currency/effective period proofs are not absent.",
+            "Within-bounds unit test changes no source revision IDs: fresh fixture and matching Authorization tuple. Therefore not proof across ordinary R1→R2.",
+            "Authorization can pre-enumerate additional revision IDs, but exact equality rejects extra unused material refs when applied; native newly generated Revision IDs cannot be general economic range.",
+            "Correction/successor and governance freshness guards exist; no unsafe floor write claimed.",
+            "Same revision tuple with changed resulting Quantity can legitimately reuse within bounds; conclusion limited to ordinary material Revision identity change at same approved economic scope."
+          ],
+          "rollback": "Normal Price mutation has verified source/expected/schedule and native append+receipt. Valid producer presumed commits under Core owner transaction. Any downstream service verification failure in same management tx rolls back normally. Later Current floor failure does not undo committed Price revision or A; no history mutation asserted.",
+          "limits": "POUZE ODVOZENO Z KÓDU; žádný test spuštěn, žádný PoC. Native services/provider layers a SQL na pinned SHA; nasazení/DB/schema role configuration nebyly ověřeny. Předcházející authority/composition/0001/0020/0026/0027 gates mohou zastavit veřejný flow dříve. Predicate mismatch is additional same-package mask.",
+          "dedup": "Does not repeat arithmetic/allocation c2 or lifecycle c3; narrowed to admin-approved bounded Authorization vs actual native read/evaluator revision interpretation."
+        },
+        "independent_review": {
+          "worker": "pricing-floor-independent",
+          "verdict": "CONFIRMED_STATIC_RESTRICTION_WITH_MEDIUM_NORMATIVE_CONFIDENCE",
+          "source_artifact": "pricing-floor-independent-sources/code-evidence.json",
+          "runtime_tested": false,
+          "qualification": "Samostatný systémový nesoulad: existuje numeric economic guard, ale reuse přes nový owner-confirmed meaning-preserving Revision je před bounds vyloučen tuple gate. Individuální frozen grant nemusí přijmout každou změnu; nezávislé ověření neposuzuje konkrétní budoucí ekvivalenci jako schválenou.",
+          "final_classification": "unresolved normative coverage question; NOT independently admitted new finding"
+        },
+        "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+      }
+    },
+    {
+      "contract": "full native Current positive path at pinned SHA",
+      "classification": "runtime_not_verified",
+      "detail": "Default public registration+source producer traced; no unitPriceEvidence unavailable/injected-binding service found on pinned source. Direct calculatePricingUnitPrice validates owner data. Native runtime reachability depends on upstream real Current sources and masks, not mock success."
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/738",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T14:46:21Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-738.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/779",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:23:52Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-779.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/790",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:25:06Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-790.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/797",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:25:41Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-797.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/890",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:26:30Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-890.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/745",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-09-26T13:21:45Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-745.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/749",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-09-26T13:21:53Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-749.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/748",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-09-26T13:21:51Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-748.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/809",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-09-26T13:24:33Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-809.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/786",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:24:39Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-786.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/787",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:24:45Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-787.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/756",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:20:55Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-756.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/755",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:20:49Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-755.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/758",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:21:08Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-758.json"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/800",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-02T16:25:54Z",
+      "state": "open",
+      "state_reason": null,
+      "execution_labels": [
+        "status:done"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-800.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/738/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T12:14:56Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-738-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/779/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:33:07Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-779-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/790/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:34:39Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-790-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/797/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:35:21Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-797-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/890/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [],
+      "snapshot": "pricing-floor-independent-sources/issue-890-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/745/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:28:51Z",
+        "2026-09-26T13:19:07Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-745-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/749/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:29:23Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-749-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/748/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T09:29:19Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-748-comments.json"
+    },
+    {
+      "kind": "comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/809/comments",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": [
+        "2026-09-26T12:16:36Z"
+      ],
+      "snapshot": "pricing-floor-independent-sources/issue-809-comments.json"
+    },
+    {
+      "kind": "PR",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1072",
+      "retrieved_at": "2026-10-14T10:22:39.376441+00:00",
+      "updated_at": "2026-10-02T14:46:20Z",
+      "state": "closed",
+      "merged_at": "2026-10-02T14:46:19Z",
+      "base_sha": "af9f652ab6cc6099c558a031f559356d026b5461",
+      "head_sha": "941e0002e844f454b405faaed144fabc1063c826",
+      "merge_sha": "a6741ac119c28ec5b174711b92b233eed29a37e1",
+      "merge_is_ancestor_of_pinned_main": true,
+      "snapshot": "pricing-floor-independent-sources/pr-1072.json"
+    }
+  ],
+  "tests": [
+    {
+      "status": "NEBĚŽELY",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "command": null,
+      "reason": "No isolated native DB/deps; static task, no product changes/new tests."
+    },
+    {
+      "status": "PASS",
+      "command": "git -C /var/folders/wm/b88rykjn48j2t2341b8f9m340000gn/T/ontos-audit-c7-grbnhiae/ontos merge-base --is-ancestor a6741ac119c28ec5b174711b92b233eed29a37e1 70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "exit_code": 0,
+      "scope": "PR1072 merge ancestry only; not test evidence"
+    }
+  ],
+  "limits": [
+    "Pouze statická kontrola na pinned main; žádné tests/PoC/deps/config/product/GitHub změny.",
+    "PR merge ancestry checked by read-only git command; no repin newer main.",
+    "Žádné .env čtení, DB/provider/live služby, deployment ani skutečné Current audience input nebyly použity.",
+    "Full native positive Current request nebyl testem prokázán: normální producent/source factory byly dohledány, veřejný průchod ovlivňují samostatné známé earlier gates.",
+    "Candidate2 samotný exact-revision freeze není automaticky neplatný; reportuje se unresolved systémový extent reusable coverage, nikoliv univerzální povinnost reuse každé R2.",
+    "Masked clause remains: public floor call runs after fee calculation, even raw-positive; native helper mismatch can be checked without invoking any future consumer.",
+    "End remote temporal state root snapshots available; bodies/authoritative comments inspected for bounded supersession."
+  ],
+  "constants_changed": [],
+  "independent_verdicts": [
+    {
+      "candidate_id": "PRADMIN-FLOOR-PREDICATE",
+      "verdict": {
+        "worker": "pricing-floor-independent",
+        "verdict": "CONFIRMED_STATIC_PROVIDER_CONSUMER_MISMATCH",
+        "source_artifact": "pricing-floor-independent-sources/code-evidence.json",
+        "runtime_tested": false,
+        "final_classification": "aktuální latentní provider–consumer mismatch (HIGH confidence mechanism); public incident/reachability unproven; no new ID"
+      }
+    },
+    {
+      "candidate_id": "PRADMIN-FLOOR-REUSE",
+      "verdict": {
+        "worker": "pricing-floor-independent",
+        "verdict": "CONFIRMED_STATIC_RESTRICTION_WITH_MEDIUM_NORMATIVE_CONFIDENCE",
+        "source_artifact": "pricing-floor-independent-sources/code-evidence.json",
+        "runtime_tested": false,
+        "qualification": "Samostatný systémový nesoulad: existuje numeric economic guard, ale reuse přes nový owner-confirmed meaning-preserving Revision je před bounds vyloučen tuple gate. Individuální frozen grant nemusí přijmout každou změnu; nezávislé ověření neposuzuje konkrétní budoucí ekvivalenci jako schválenou.",
+        "final_classification": "unresolved normative coverage question; NOT independently admitted new finding"
+      }
+    }
+  ],
+  "evidence_artifacts": [
+    "pricing-floor-independent-sources/code-evidence.json",
+    "pricing-floor-independent-sources/code-snapshots.json"
+  ],
+  "primary_artifact": "pricing-administration.json"
+}

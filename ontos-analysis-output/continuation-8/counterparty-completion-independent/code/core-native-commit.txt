@@ -1,0 +1,42 @@
+1982:           yield* repository
+1983:             .flushSuccess(drizzleTransaction, {
+1984:               actionInvocationId: invocation.actionInvocationId,
+1985:               actionKey: input.registration.descriptor.actionKey,
+1986:               allowedPolicies,
+1987:               auditProfile: input.registration.descriptor.auditProfile,
+1988:               evidence: collector.snapshot(),
+1989:               principal,
+1990:               resultHash,
+1991:               transport: governedTransport,
+1992:             })
+1993:             .pipe(
+1994:               Effect.tapError((error) =>
+1995:                 logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {
+1996:                   actionKey: input.registration.descriptor.actionKey,
+1997:                   correlationId: transport.correlationId,
+1998:                   invocationId: invocation.actionInvocationId,
+1999:                 }),
+2000:               ),
+2001:             );
+2002:           notifyStage('success_evidence_flushed');
+2003:           yield* Ref.set(transactionBodyCompleted, true);
+2004:           return transactionValue;
+2005:         });
+2006:         // The driver/body stay interruptible; classify the settled Cause before interruption resumes.
+2007:         const transactionOutcomeExit = yield* Effect.exit(
+2008:           Effect.uninterruptibleMask(
+2009:             Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(
+2010:               restore: <Value, Failure, Requirements>(
+2011:                 effect: Effect.Effect<Value, Failure, Requirements>,
+2012:               ) => Effect.Effect<Value, Failure, Requirements>,
+2013:             ) {
+2014:               const transactionExit = yield* Effect.exit(
+2015:                 restore(
+2016:                   database.executor.transaction((transaction) =>
+2017:                     transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),
+2018:                   ),
+2019:                 ),
+2020:               );
+2021:               if (Exit.isSuccess(transactionExit)) {
+2022:                 return transactionExit.value;
+2023:               }

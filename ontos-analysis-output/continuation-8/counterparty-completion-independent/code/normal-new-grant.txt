@@ -1,0 +1,56 @@
+958: const grantAccess = (
+959:   dependencies: CounterpartyAccessPersistenceContext,
+960:   input: GrantCounterpartyAccessInput,
+961:   bootstrap: boolean,
+962: ): ReturnType<CounterpartyAccessPortService['grant']> => {
+963:   if (
+964:     !exactScope(dependencies.scope, {
+965:       counterpartyRef: input.counterpartyRef,
+966:       legalEntityId: input.legalEntityId,
+967:       principalRefs: [input.actor, input.recipient],
+968:     }) ||
+969:     !isTrustedPermissionScope(dependencies, input.scope)
+970:   ) {
+971:     return Effect.fail(
+972:       violation('counterparty_scope_mismatch', 'The grant does not match the verified operation scope'),
+973:     );
+974:   }
+975:   return Effect.gen(function* persistAccessGrant() {
+976:     yield* requireEligible(dependencies.eligibility, input.recipient);
+977:     const rows = yield* dependencies.transaction
+978:       .invoke(beginAccessGrantRoutine, [
+979:         input.counterpartyRef.resourceId,
+980:         input.recipient.principalId,
+981:         input.permission,
+982:         scopeStorefront(input.scope),
+983:         input.actor.principalId,
+984:         input.actionInvocationId,
+985:         input.reason ?? null,
+986:         bootstrap,
+987:       ])
+988:       .pipe(Effect.mapError(accessUnavailable));
+989:     const row = yield* firstGrant(rows);
+990:     const grant = grantFromRow(dependencies.scope.tenantId, row);
+991:     if (row.operation_outcome === 'PROFILE_NOT_FOUND') {
+992:       return yield* violation('counterparty_scope_mismatch', 'The Counterparty is unavailable in scope');
+993:     }
+994:     if (row.operation_outcome === 'CONFLICT') {
+995:       return { grant, outcome: 'CONFLICT' as const };
+996:     }
+997:     if (row.operation_outcome === 'ALREADY_ACTIVE') {
+998:       return { grant, outcome: 'ALREADY_ACTIVE' as const };
+999:     }
+1000:     const reconciliation = yield* requireMutationIntent(row, 'grant');
+1001:     const completed = yield* transitionGrant(
+1002:       dependencies,
+1003:       row.grant_id,
+1004:       reconciliation.mutationId,
+1005:       'grant',
+1006:       'RECONCILIATION_REQUIRED',
+1007:     );
+1008:     return {
+1009:       grant: grantFromRow(dependencies.scope.tenantId, completed),
+1010:       outcome: 'RECONCILIATION_REQUIRED' as const,
+1011:       reconciliation,
+1012:     };
+1013:   });

@@ -1,0 +1,73 @@
+2163: const reconcileInvitationClaimPermissions = (
+2164:   scope: OutboxWorkerLegalEntityScope,
+2165:   rows: readonly (typeof InvitationClaimPermissionMutationRowSchema.Type)[],
+2166:   mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,
+2167: ) => {
+2168:   if (rows.some(({ mutation_staged: staged }) => staged)) {
+2169:     return Effect.succeed(false);
+2170:   }
+2171:   return Effect.forEach(
+2172:     rows,
+2173:     (row) => reconcileAccessRow({ scope, transaction: scope.routineInvoker }, mutation, row),
+2174:     { concurrency: 1 },
+2175:   ).pipe(Effect.map((results) => results.every(Boolean)));
+2176: };
+2177: 
+2178: const finalizeInvitationClaimForWorker = Effect.fn('AccessPersistence.finalizeInvitationClaimForWorker')(
+2179:   function* finalizeInvitationClaimEffect(scope: OutboxWorkerLegalEntityScope, request: DurableClaimRequest) {
+2180:     const [finalized] = yield* scope.routineInvoker
+2181:       .invoke(finalizeInvitationClaimRoutine, [request.mutationId])
+2182:       .pipe(
+2183:         Effect.mapError((cause) =>
+2184:           workerRejected('RECONCILIATION_UNAVAILABLE', 'Invitation claim finalization is unavailable', cause),
+2185:         ),
+2186:       );
+2187:     if (
+2188:       finalized === undefined ||
+2189:       finalized.operation_outcome === 'PENDING_AUTHORIZATION' ||
+2190:       finalized.claimed_at === null ||
+2191:       finalized.claimed_by_principal_id === null
+2192:     ) {
+2193:       return { outcome: 'INDETERMINATE' as const };
+2194:     }
+2195:     const { operation_outcome: _, ...invitationEvidence } = finalized;
+2196:     return {
+2197:       outcome: finalized.operation_outcome === 'CLAIMED' ? ('FINALIZED' as const) : ('ALREADY_FINAL' as const),
+2198:       terminal: {
+2199:         attestation: invitationClaimAttestation(scope, invitationEvidence, finalized.claimed_by_principal_id),
+2200:         completionId: finalized.claim_mutation_id,
+2201:         invitation: invitationFromRow(scope.tenantId, invitationEvidence),
+2202:         kind: 'INVITATION_CLAIM' as const,
+2203:         occurredAt: DateTime.toDateUtc(DateTime.makeUnsafe(finalized.claimed_at)),
+2204:         sourceActionInvocationId: finalized.source_action_invocation_id,
+2205:       },
+2206:     };
+2207:   },
+2208: );
+2209: 
+2210: const reconcileDurableClaim = Effect.fn('AccessPersistence.reconcileDurableClaim')(
+2211:   function* reconcileDurableClaimEffect(
+2212:     scope: OutboxWorkerLegalEntityScope,
+2213:     request: DurableClaimRequest,
+2214:     root: DurableClaimRoot,
+2215:     contextAccess: Pick<ContextAccessService, 'businessPermissions'>,
+2216:     mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,
+2217:     ownerAccessReader?: typeof currentOwnerAccessForTransaction,
+2218:   ) {
+2219:     if (root.state === 'REVOKED') {
+2220:       return yield* compensateInvitationClaim(scope, root, mutation);
+2221:     }
+2222:     const initialAuthority = yield* claimInviterAuthorityDecision(contextAccess, scope, root, ownerAccessReader);
+2223:     if (initialAuthority !== 'allowed') {
+2224:       return yield* compensateInvitationClaim(scope, root, mutation);
+2225:     }
+2226:     const pending = yield* stageInvitationClaimPermissions(scope, root, request);
+2227:     const permissionsReconciled = yield* reconcileInvitationClaimPermissions(scope, pending, mutation);
+2228:     if (!permissionsReconciled) {
+2229:       return { outcome: 'INDETERMINATE' as const };
+2230:     }
+2231:     const terminalAuthority = yield* claimInviterAuthorityDecision(contextAccess, scope, root, ownerAccessReader);
+2232:     if (terminalAuthority !== 'allowed') {
+2233:       return yield* compensateInvitationClaim(scope, root, mutation);
+2234:     }
+2235:     return yield* finalizeInvitationClaimForWorker(scope, request);

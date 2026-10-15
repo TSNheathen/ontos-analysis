@@ -1,0 +1,791 @@
+{
+  "package": "privacy-notice-independent",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:22:36.804575+00:00",
+  "verdict": "QUALIFIED",
+  "findings": [
+    {
+      "candidate_id": "PRIV-NOTICE-UTC-01",
+      "title": "Veřejný Notice Versions Read porovnává UTC zápisy lexikálně a může skrýt právě účinnou verzi",
+      "summary": "Nativní CreateNoticeVersion uchovává explicitní effectiveFrom/effectiveTo v JSON noticeRecord beze sjednocení zápisu. Public notice-versions Read používá řetězcové <= / <. Povolené UTC zápisy s různou přítomností zlomkové části proto mohou vrátit prázdný katalog i pro čas uvnitř Effective Period, nebo vrátit již ended verzi.",
+      "type": "implementace vs specifikace; public/native producer–consumer časový nesoulad",
+      "domains": [
+        "Consent + Privacy",
+        "Privacy Notice Version"
+      ],
+      "issues": [
+        527,
+        528,
+        529
+      ],
+      "flow": "CreateNoticeVersion API → Core Action → native privacy_operation repository/noticeRecord JSON → notice-versions governed Read → typed public response",
+      "history": {
+        "authority": "docs/README.md rozlišuje context semantics, current implementation guidance a scoped issues. #527/#528/#529 bodies a komentáře explicitně potvrzují Current body+context autoritu v tomto scope; synchronizované GOLD jsou provenance. Přijaté ADR0003/0016/0019 dál omezují Action/Read lifecycle, seams a authorization.",
+        "supersession": "V nezávisle načtených bodies/comments #509/#527/#528/#529 a PR863 body/issue comments nenalezena změna inclusive/exclusive Effective Period ani povinnost klienta používat jediný fixed-width UTC zápis. PR863 odkládá delivery authority/activation, nikoli nativní Notice catalog Read. Širší #527–533/reviews hledání uvádí primary worker, nikoli toto nezávislé ověření.",
+        "implementation": "PR863 merged foundation; pinned main zde auditován, nikoli jeho někdejší test head."
+      },
+      "contradiction": {
+        "normative": "#529 pravidlo2: Applicable verze musí odpovídat Controller scope, Purpose/Processing Scope, Effective Period a dalším explicitně material dimensions. Privacy context: Effective Period starts are inclusive and ends exclusive unless the owning capability explicitly defines otherwise.",
+        "implementation": "native producer ukládá input.effectiveFrom a input.effectiveTo do noticeRecord; public Read používá version.effectiveFrom <= input.asOf && (version.effectiveTo === null || input.asOf < version.effectiveTo), nikoli parsed instant ordering."
+      },
+      "evidence": [
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            8,
+            11
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L8-L11",
+          "quote": "export const PrivacyIsoTimestampSchema = Schema.toEncoded(Schema.DateTimeUtcFromString).check(\n  Schema.isPattern(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$/u),\n  Schema.makeFilter((value) => (Option.isSome(DateTime.make(value)) ? undefined : 'invalid UTC timestamp')),\n);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/tests/unit/wire-schema-compatibility.test.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            53,
+            62
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/tests/unit/wire-schema-compatibility.test.ts#L53-L62",
+          "quote": "it.effect('validates UTC wire timestamps without normalizing their spelling', () =>\n  Effect.gen(function* timestampWire() {\n    for (const wire of ['2026-09-14T10:00:00Z', '2026-09-14T10:00:00.000Z', '2026-09-14T10:00:00.123456Z']) {\n      const decoded = yield* Schema.decodeUnknownEffect(PrivacyIsoTimestampSchema)(wire);\n      expect(yield* Schema.encodeEffect(PrivacyIsoTimestampSchema)(decoded)).toBe(wire);\n    }\n    const invalid = yield* Effect.result(Schema.decodeUnknownEffect(PrivacyIsoTimestampSchema)('not-a-timestamp'));\n    expect(Result.isFailure(invalid)).toBe(true);\n  }),\n);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/shared/domain/privacy-notice-version.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            13,
+            37
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-notice-version.ts#L13-L37",
+          "quote": "export const PrivacyNoticeVersionSchema = Schema.Struct({\n  applicableScope: PrivacyApplicabilityScopeSchema,\n  contentIdentity: ContentIdentitySchema,\n  effectiveFrom: PrivacyIsoTimestampSchema,\n  effectiveTo: Schema.toEncoded(Schema.OptionFromNullOr(PrivacyIsoTimestampSchema)),\n  evidenceArtifactRef: Schema.toEncoded(Schema.OptionFromNullOr(ArtifactRefSchema)),\n  language: LanguageTagSchema,\n  noticeRef: PrivacyNoticeVersionRefSchema,\n  recordedAt: PrivacyIsoTimestampSchema,\n  versionId: Schema.toEncoded(UuidSchema.pipe(Schema.brand('PrivacyVersionId'))),\n  versionNumber: Schema.Int.check(Schema.isGreaterThan(0)),\n  wording: Schema.toEncoded(Schema.OptionFromNullOr(TextSchema)),\n});\nexport type PrivacyNoticeVersion = typeof PrivacyNoticeVersionSchema.Type;\n\nexport const CreatePrivacyNoticeVersionInputSchema = Schema.Struct({\n  applicableScope: PrivacyApplicabilityScopeSchema,\n  contentIdentity: ContentIdentitySchema,\n  effectiveFrom: Schema.optionalKey(PrivacyIsoTimestampSchema),\n  effectiveTo: Schema.optionalKey(Schema.toEncoded(Schema.OptionFromNullOr(PrivacyIsoTimestampSchema))),\n  evidenceArtifactRef: Schema.toEncoded(Schema.OptionFromNullOr(ArtifactRefSchema)),\n  language: LanguageTagSchema,\n  wording: Schema.toEncoded(Schema.OptionFromNullOr(TextSchema)),\n});\nexport type CreatePrivacyNoticeVersionInput = typeof CreatePrivacyNoticeVersionInputSchema.Type;",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/shared/actions/privacy-operations.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            97,
+            102
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/actions/privacy-operations.ts#L97-L102",
+          "quote": "export const CreateNoticeVersionPayloadSchema = Schema.Struct({\n  input: CreatePrivacyNoticeVersionInputSchema,\n  noticeId: Schema.toEncoded(Schema.String.check(Schema.isUUID()).pipe(Schema.brand('PrivacyNoticeId'))),\n});\nexport type CreateNoticeVersionPayload = typeof CreateNoticeVersionPayloadSchema.Type;\nexport { PrivacyNoticeVersionSchema as CreateNoticeVersionResultSchema } from '../domain/privacy-notice-version.ts';",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/api/create-notice-version-action-server.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            22,
+            47
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/create-notice-version-action-server.ts#L22-L47",
+          "quote": "const execute = Effect.fn('CreateNoticeVersionActionServer.execute')(function* executeCreateNoticeVersion(\n  payload: typeof createNoticeVersionAction.descriptor.payloadSchema.Encoded,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  const correlationId = request.headers['x-correlation-id'];\n  if (correlationId !== undefined && correlationId.length > 200) {\n    return yield* Effect.fail(createNoticeVersionActionProblem.invalid());\n  }\n  const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n    Effect.mapError(createNoticeVersionActionProblem.invalid),\n  );\n  const decoded = yield* Schema.decodeEffect(createNoticeVersionAction.descriptor.payloadSchema)(payload).pipe(\n    Effect.mapError(createNoticeVersionActionProblem.invalid),\n  );\n  return yield* runActionHttp({\n    endpointHeaders,\n    internalProblem: createNoticeVersionActionProblem.internal,\n    invalidCorrelationProblem: createNoticeVersionActionProblem.invalid,\n    mapError: mapCreateNoticeVersionActionProblem,\n    payload: decoded,\n    registration: createNoticeVersionAction,\n    requestHeaders: {\n      authorization: Redacted.make(request.headers['authorization']),\n      'x-correlation-id': correlationId,\n    },\n  });",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/actions/create-notice-version.action.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            23,
+            63
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-notice-version.action.ts#L23-L63",
+          "quote": "const handleCreateNoticeVersion = Effect.fn('CreateNoticeVersionAction.handle')(function* handleCreateNoticeVersion(\n  payload: CreateNoticeVersionPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  const result = yield* context.services.createNoticeVersion(\n    { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n    { actionInvocationId: context.actionInvocationId, input: payload.input, noticeId: payload.noticeId },\n  );\n  return yield* completePrivacyAction(context, 'create-notice-version', result.versionId, result);\n});\n\nexport const createNoticeVersionAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.create-notice-version.access.v1',\n    },\n    actionKey: 'privacy.core.create-notice-version',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.create-notice-version',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: CreateNoticeVersionPayloadSchema,\n    policies: [],\n    resultSchema: CreateNoticeVersionResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreateNoticeVersion,\n  privacyOperationRepositoryForScope,\n);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1831,
+            1903
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1831-L1903",
+          "quote": "    createNoticeVersion: Effect.fn('PrivacyOperationPostgresRepository.createNoticeVersion')(\n      // fallow-ignore-next-line complexity -- The owner transaction keeps notice version ordering, replay, scope, and evidence invariants in one atomic operation.\n      function* createNoticeVersionEffect(\n        { legalEntityId, tenantId },\n        { actionInvocationId: _actionInvocationId, input, noticeId },\n      ) {\n        yield* assertScope(tenantId, legalEntityId);\n        if (input.wording === null && input.evidenceArtifactRef === null) {\n          return yield* conflict('Notice Version requires wording or an evidence artifact reference');\n        }\n        const prior = yield* transaction\n          .select({\n            effectiveFrom: noticeVersions.effectiveFrom,\n            versionNumber: noticeVersions.versionNumber,\n          })\n          .from(noticeVersions)\n          .where(\n            and(\n              eq(noticeVersions.tenantId, tenantId),\n              eq(noticeVersions.legalEntityId, legalEntityId),\n              eq(noticeVersions.noticeId, noticeId),\n            ),\n          )\n          .orderBy(desc(noticeVersions.versionNumber))\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('Notice Version history could not be loaded', cause)));\n        const nowDateTime = yield* DateTime.now;\n        const recordedAt = DateTime.formatIso(nowDateTime);\n        const effectiveFrom = input.effectiveFrom ?? recordedAt;\n        if (input.effectiveTo !== undefined && input.effectiveTo !== null && input.effectiveTo <= effectiveFrom) {\n          return yield* conflict('Notice Version effective period is invalid');\n        }\n        const previous = prior.at(0);\n        if (previous !== undefined && effectiveFrom <= iso(previous.effectiveFrom)) {\n          return yield* conflict('Notice Version effective time must follow the latest retained version');\n        }\n        const version: PrivacyNoticeVersion = {\n          applicableScope: input.applicableScope,\n          contentIdentity: input.contentIdentity,\n          effectiveFrom,\n          effectiveTo: input.effectiveTo ?? null,\n          evidenceArtifactRef: input.evidenceArtifactRef,\n          language: input.language,\n          noticeRef: {\n            moduleId: PRIVACY_MODULE_ID,\n            resourceId: noticeId,\n            resourceType: 'privacy.core.privacy-notice-version',\n            tenantId,\n          },\n          recordedAt,\n          versionId: randomUUID(),\n          versionNumber: (previous?.versionNumber ?? 0) + 1,\n          wording: input.wording,\n        };\n        yield* transaction\n          .insert(noticeVersions)\n          .values({\n            contentIdentity: version.contentIdentity,\n            effectiveFrom: date(version.effectiveFrom),\n            effectiveTo: version.effectiveTo === null ? null : date(version.effectiveTo),\n            language: version.language,\n            legalEntityId,\n            noticeId,\n            noticeRecord: encode(PrivacyNoticeVersionSchema, version),\n            noticeVersionId: version.versionId,\n            recordedAt: DateTime.toDateUtc(nowDateTime),\n            tenantId,\n            versionNumber: version.versionNumber,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Notice Version could not be recorded', cause)));\n        return version;\n      },\n    ),",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            335,
+            346
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L335-L346",
+          "quote": "const decode = <A, I>(schema: Schema.Codec<A, I>, value: StoredPrivacyRecord, label: string) =>\n  Schema.decodeUnknownEffect(schema)(value).pipe(\n    Effect.mapError((cause) => persistenceFailure(`Stored ${label} could not be decoded`, cause)),\n  );\n\nconst decodeAll = <A, I>(schema: Schema.Codec<A, I>, rows: readonly StoredPrivacyRecord[], label: string) =>\n  Effect.forEach(rows, (row) => decode(schema, row, label), { concurrency: 1 });\n\n// Values reach this boundary only after their public schemas decoded them. Keeping the\n// synchronous encoder outside Effect generators avoids turning impossible encode failures\n// into undeclared defects while still writing the canonical JSON representation.\nconst encode = <A, I>(schema: Schema.Codec<A, I>, value: A): I => Result.getOrThrow(Schema.encodeResult(schema)(value));",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            647,
+            662
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L647-L662",
+          "quote": "  const listNoticeVersions: PrivacyOperationRepositoryService['listNoticeVersions'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listNoticeVersions',\n  )(function* listNoticeVersionsEffect(tenantId, legalEntityId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: noticeVersions.noticeRecord })\n      .from(noticeVersions)\n      .where(and(eq(noticeVersions.tenantId, tenantId), eq(noticeVersions.legalEntityId, legalEntityId)))\n      .orderBy(asc(noticeVersions.recordedAt))\n      .pipe(Effect.mapError((cause) => persistenceFailure('Notice Versions could not be listed', cause)));\n    return yield* decodeAll(\n      PrivacyNoticeVersionSchema,\n      rows.map(({ record }) => record),\n      'Notice Version',\n    );\n  });",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/shared/privacy-queries.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            85,
+            93
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/privacy-queries.ts#L85-L93",
+          "quote": "export const NoticeVersionsRequestSchema = Schema.Struct({\n  asOf: PrivacyIsoTimestampSchema,\n  languages: Refs,\n  noticeRefs: Refs,\n});\nexport const NoticeVersionsResponseSchema = Schema.Struct({\n  items: Schema.Array(PrivacyNoticeVersionSchema),\n  metadata: QueryMetadataSchema,\n});",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/api/notice-versions.read.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            20,
+            69
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/api/notice-versions.read.ts#L20-L69",
+          "quote": "const noticeVersionsEntrypoint = defineTenantModuleEntrypoint({\n  access: 'read',\n  authorization: { kind: 'context_permission', permission: 'privacy.notice.read' },\n  entrypointKey: 'privacy.core.api.notice-versions',\n  moduleKey: MODULE_KEY,\n  role: 'api',\n});\n\nexport const noticeVersionsRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: noticeVersionsEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.api.notice-versions.evidence.v1',\n    },\n    inputSchema: NoticeVersionsRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'module',\n    policies: [],\n    readKey: 'privacy.core.api.notice-versions',\n    resultSchema: NoticeVersionsResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<PrivacyOperationRepositoryService>) => {\n    const { legalEntityId, tenantId } = context.scope;\n    if (legalEntityId === undefined) {\n      return Effect.fail(unavailable('A trusted Legal Entity scope is required'));\n    }\n    return Effect.gen(function* readNotices() {\n      const all = yield* context.services.listNoticeVersions(tenantId, legalEntityId);\n      const noticeRefs = new Set(input.noticeRefs);\n      const languages = new Set(input.languages);\n      const items = all.filter(\n        (version) =>\n          (noticeRefs.size === 0 || noticeRefs.has(version.noticeRef.resourceId)) &&\n          (languages.size === 0 || languages.has(version.language)) &&\n          version.effectiveFrom <= input.asOf &&\n          (version.effectiveTo === null || input.asOf < version.effectiveTo),\n      );\n      return {\n        evidence: { resultCount: items.length },\n        result: { items, metadata: { observedAt: DateTime.formatIso(yield* DateTime.now) } },\n      };\n    }).pipe(Effect.mapError(unavailable));\n  },\n  (transaction, scope) => privacyOperationRepositoryForScope(transaction, scope),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),\n);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/src/database/schema.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            342,
+            367
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts#L342-L367",
+          "quote": "export const noticeVersions = privacySchema.table.withRLS(\n  'notice_versions',\n  {\n    noticeVersionId: uuid('notice_version_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    contentIdentity: text('content_identity').notNull(),\n    effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),\n    effectiveTo: timestamp('effective_to', { withTimezone: true }),\n    language: text('language').notNull(),\n    noticeId: uuid('notice_id').notNull(),\n    noticeRecord: jsonb('notice_record').notNull(),\n    recordedAt: recordedAt(),\n    versionNumber: integer('version_number').notNull(),\n  },\n  (table) => [\n    unique('privacy_notice_versions_scope_id_uk').on(table.tenantId, table.legalEntityId, table.noticeVersionId),\n    unique('privacy_notice_versions_number_uk').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.noticeId,\n      table.versionNumber,\n    ),\n    index('privacy_notice_versions_selection_idx').on(table.tenantId, table.legalEntityId, table.language),\n    ...tenantLegalEntityRlsPolicies('privacy_notice_versions_scope', table.tenantId, table.legalEntityId),\n  ],\n);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/vertical.manifest.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            72,
+            98
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts#L72-L98",
+          "quote": "export const privacyManifest: OntosModuleManifestInput = defineOntosModuleManifest({\n  activation: {\n    defaultState: 'inactive',\n    preservesHistoryWhenInactive: true,\n    scope: 'tenant',\n    supportedStates: ['inactive', 'active', 'read_only', 'suspended', 'quarantined', 'deprecated', 'archived'],\n  },\n  module: {\n    description: 'Privacy business capability.',\n    displayName: 'Privacy',\n    id: 'privacy.core',\n    implementedAs: 'ultramodern_microvertical',\n    kind: 'business_module',\n  },\n  publicSurface: {\n    actions: [\n      // <generated-module-manifest-actions>\n      addProcessingPurposeVersionAction,\n      assignDsrResolverAction,\n      assignLegalBasisAction,\n      assignPrivacyResponsibilityAction,\n      consentSelfServiceAction,\n      createDsrCaseAction,\n      createNoticeVersionAction,\n      createPrivacySubjectAction,\n      createProcessingActivityAction,\n      createProcessingPurposeAction,",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/definition.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            742,
+            783
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/definition.ts#L742-L783",
+          "quote": "export const decodeActionPayload = <PayloadSchema extends Schema.ConstraintDecoder<unknown>, Payload>(\n  schema: PayloadSchema,\n  payload: Payload,\n): Effect.Effect<PayloadSchema['Type'], ActionPayloadValidationError> => {\n  if (Object.is(schema, Schema.Void) && payload !== undefined) {\n    return Effect.fail(\n      new ActionPayloadValidationError({\n        code: 'action_payload_invalid',\n        reason: 'This Action does not accept a business payload',\n      }),\n    );\n  }\n\n  return Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })(payload).pipe(\n    Effect.mapError((cause) =>\n      preserveFailureCause(\n        new ActionPayloadValidationError({\n          code: 'action_payload_invalid',\n          reason: 'The Action payload does not match its declared schema',\n        }),\n        cause,\n      ),\n    ),\n  );\n};\n\nexport const decodeActionResult = <ResultSchema extends Schema.ConstraintDecoder<unknown>, Result>(\n  schema: ResultSchema,\n  result: Result,\n): Effect.Effect<ResultSchema['Type'], ActionResultValidationError> =>\n  Schema.encodeUnknownEffect(Schema.make<Schema.ConstraintEncoder<unknown>>(schema.ast))(result).pipe(\n    Effect.flatMap(Schema.decodeUnknownEffect(schema)),\n    Effect.mapError((cause) =>\n      preserveFailureCause(\n        new ActionResultValidationError({\n          code: 'action_result_invalid',\n          reason: 'The Action result does not match its declared schema',\n        }),\n        cause,\n      ),\n    ),\n  );",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1821,
+            1903
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1821-L1903",
+          "quote": "          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });\n\n          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1928,
+            1961
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1928-L1961",
+          "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });\n            const onDecodedSuccess = getActionDecodedSuccessHook(input.registration);\n            if (onDecodedSuccess !== undefined) {\n              const hookExit = yield* Effect.exit(\n                Effect.suspend(() =>\n                  onDecodedSuccess(\n                    Object.freeze({\n                      actionInvocationId: lockedInvocation.actionInvocationId,\n                      result,\n                      scope,\n                      services,\n                    }),\n                  ),\n                ),",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1982,
+            2027
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2027",
+          "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "context",
+          "path": "docs/contexts/privacy/CONTEXT.md",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            49,
+            53
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L49-L53",
+          "quote": "**Current** — Uses OntOS meaning: authoritative facts and Effective Periods at trusted operation time.\nA cached Consent, stored decision, queued task, export, or old policy result is not Current merely\nbecause it exists. Effective Period starts are inclusive and ends exclusive unless the owning\ncapability explicitly defines otherwise. Effective time and recorded time are distinguishable facts.\n",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "context",
+          "path": "docs/contexts/ontos/CONTEXT.md",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            40,
+            41
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md#L40-L41",
+          "quote": "**Effective Period** — Explicit interval during which a fact or assignment is valid. Unless an owning\ncapability states otherwise, `effective_from` is inclusive and `effective_to` is exclusive.",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/drizzle/20260914135828_privacy-activity-opaque-id/migration.sql",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            35,
+            60
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914135828_privacy-activity-opaque-id/migration.sql#L35-L60",
+          "quote": "CREATE OR REPLACE FUNCTION \"privacy\".\"reject_immutable_ledger_mutation\"()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE EXCEPTION 'privacy immutable ledger % does not allow %', TG_TABLE_NAME, TG_OP\n    USING ERRCODE = '55000';\nEND;\n$$;\n--> statement-breakpoint\nCREATE TRIGGER \"privacy_consent_decisions_immutable\"\nBEFORE UPDATE OR DELETE ON \"privacy\".\"consent_decisions\"\nFOR EACH ROW EXECUTE FUNCTION \"privacy\".\"reject_immutable_ledger_mutation\"();\n--> statement-breakpoint\nCREATE TRIGGER \"privacy_disposition_decisions_immutable\"\nBEFORE UPDATE OR DELETE ON \"privacy\".\"disposition_decisions\"\nFOR EACH ROW EXECUTE FUNCTION \"privacy\".\"reject_immutable_ledger_mutation\"();\n--> statement-breakpoint\nCREATE TRIGGER \"privacy_notice_provisions_immutable\"\nBEFORE UPDATE OR DELETE ON \"privacy\".\"notice_provisions\"\nFOR EACH ROW EXECUTE FUNCTION \"privacy\".\"reject_immutable_ledger_mutation\"();\n--> statement-breakpoint\nCREATE TRIGGER \"privacy_notice_versions_immutable\"\nBEFORE UPDATE OR DELETE ON \"privacy\".\"notice_versions\"\nFOR EACH ROW EXECUTE FUNCTION \"privacy\".\"reject_immutable_ledger_mutation\"();\n--> statement-breakpoint",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "code",
+          "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            90,
+            106
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql#L90-L106",
+          "quote": "CREATE TABLE \"privacy\".\"notice_versions\" (\n\t\"notice_version_id\" uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n\t\"tenant_id\" uuid NOT NULL,\n\t\"legal_entity_id\" uuid NOT NULL,\n\t\"notice_id\" uuid NOT NULL,\n\t\"version_number\" integer NOT NULL,\n\t\"language\" text NOT NULL,\n\t\"content_identity\" text NOT NULL,\n\t\"notice_record\" jsonb NOT NULL,\n\t\"effective_from\" timestamp with time zone NOT NULL,\n\t\"effective_to\" timestamp with time zone,\n\t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"privacy_notice_versions_scope_id_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"notice_version_id\"),\n\tCONSTRAINT \"privacy_notice_versions_number_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"notice_id\",\"version_number\")\n);\n--> statement-breakpoint\nALTER TABLE \"privacy\".\"notice_versions\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/529",
+          "updated_at": "2026-10-02T07:07:58Z",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+          "snapshot": "privacy-notice-independent-sources/issue-529.json",
+          "quote": "2. Applicable verze musí odpovídat Controller scope, Purpose/Processing Scope, Effective Period a dalším explicitně material dimensions."
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/509",
+          "updated_at": "2026-10-02T07:04:19Z",
+          "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+          "snapshot": "privacy-notice-independent-sources/issue-509.json",
+          "quote": "**Aktuální zadání je v body jednotlivých issues.** Starší planning/GOLD komentáře zůstávají historií discovery, nikoli paralelní verzí Current požadavků."
+        }
+      ],
+      "expected_behavior": "Verze začínající v 2026-10-13T10:00:00Z je od tohoto okamžiku účinná; asOf 2026-10-13T10:00:00.500Z je o půl sekundy později. S odpovídajícím noticeRef/language a effectiveTo=null patří do bounded katalogu. Verze s effectiveTo=2026-10-13T10:00:00Z není účinná v 10:00:00.500Z.",
+      "scenario": {
+        "preconditions": [
+          "Privacy owning entrypoint closure admitted, module active/write; authorized authenticated active Principal with CreateNoticeVersion explicit executor; governed Read has privacy.notice.read; matching trusted Tenant/Legal Entity. Tyto deployment/grant skutečnosti nebyly na live službě ověřeny.",
+          "První verze pro dosud nepoužitý validní UUID noticeId, platný applicableScope, language en, contentIdentity a nenulové wording, evidenceArtifactRef=null; effectiveTo vynechán nebo null.",
+          "Zvolený den/čas je při provedení již v minulosti. Žádný Content publish/archive ani approved channel authority není v katalogové CreateNoticeVersion/noticeVersions trase vyžadován."
+        ],
+        "steps": [
+          "Veřejný CreateNoticeVersion přijme input.effectiveFrom=2026-10-13T10:00:00Z. Samostatná CreatePrivacyNotice Action na tomto SHA neexistuje: první notice identity vzniká touto operací.",
+          "HTTP server decodeEffect, Core decodeActionPayload a result encode/decode používají string PrivacyIsoTimestampSchema; jeho toEncoded reprezentace nedefinuje DateTime transform. Existující wire-schema-compatibility test source výslovně očekává zachování všech podporovaných zápisů; test nebyl spuštěn.",
+          "Native repository nemá previous row ani invalid-period rejection pro tento validní vstup; vytvoří versionNumber=1 a uloží raw string do noticeRecord JSON. SQL effective_from se samostatně převede na Date, ale tento sloupec Read nečte.",
+          "Core handler dokončí audit evidence; result je schema-valid; flushSuccess běží ve stejné owner transaction. Při collector/result/persistence failure nastane rollback, takže scénář vyžaduje úspěšný commit; nevyužívá post-failure zbytkový zápis.",
+          "Pozdější veřejný noticeVersions Read se stejným noticeId/language a asOf=2026-10-13T10:00:00.500Z načte JSON noticeRecord; decodeAll nevytváří DateTime value a nenahrazuje effectiveFrom SQL sloupcem.",
+          "Katalogový filter vyhodnotí effectiveFrom<=asOf lexikálně false (Z řadí za .), přestože asOf je o 500 ms později; vrátí items=[] a resultCount=0."
+        ]
+      },
+      "actual_behavior": {
+        "verification": "ODVOZENO Z KÓDU — žádný test/run",
+        "result": "Za uvedených Core preconditions úspěšně vytvořená první native verze chybí v Public Read pro chronologicky platné asOf. Nejde o historickou Provision/evidence mutation ani public Channel workflow.",
+        "runtime_status": "PODMÍNĚNÁ PREDIKCE public úspěchu, protože activation, auth a DB nebyly spuštěny."
+      },
+      "impact": "Krátké časové okno při rozdílné UTC precision kolem začátku/konce: consumer může dostat false absence nebo ended version. Nejde o tvrzený produkční Consent grant/privacy breach; obecný catalog Read nic sám nepublikuje ani neprokazuje Provision.",
+      "between_stages": "Nativní veřejný katalog je provider budoucího Content/Channel/application Notice výběru. Zelené unit domain testy s jednotnými nonfraction časy nejsou důkaz shody public/native časových mezí; další fáze by mohla převzít nepravdivý availability stav.",
+      "severity": {
+        "level": "střední",
+        "rationale": "Dokázaný provider–consumer nesoulad podporovaných zápisů času; běžně úzké boundary okno, ne celý den nebo současný live incident."
+      },
+      "confidence": {
+        "level": "vysoká pro statický public/native ordering rozpor; runtime podmíněný",
+        "rationale": "První platná verze projde všemi viditelnými native business rejection větvemi; encoder/decoder je encoded string; source test výslovně zakazuje normalizaci; JSON loader nezískává SQL normalized timestamp. Zjištění není TESTEM REPRODUKOVÁNO."
+      },
+      "existing_remediation": {
+        "searched": "Všechny fresh issue bodies a PR metadata continuation-7; decisive fresh #509/#527/#528/#529 comments+bodies+actual subissues; PR863 metadata/body+issue comments; canonical50findings, coverage381, prior continuation1–6 finding JSON. Textové hledání noticeVersion/notice_versions/notice version/timestamp bez tvrzení úplného hledání všech GitHub comments.",
+        "found": "Merged PR863 dodává foundation, ale odkládá real Notice delivery/provision authority. Konkrétní UTC katalogový precision defect nenalezen. Není duplikát ONT-AUD-0012 (Outbox cycle clock) ani ONT-AUD-0050 (Party Controller cast)."
+      },
+      "counterevidence_and_limits": {
+        "counterevidence": [
+          "ISO UTC stejná fixed fractional precision má běžně lexikální ordering správné; DateTime.formatIso runtime defaults generuje jednotný formát. Proto scénář vyžaduje podporovaný explicitní effectiveFrom/effectiveTo a asOf jiného zápisu.",
+          "Database typed timestamp kolony mohou normalizovat SQL hodnotu, ale listNoticeVersions selectuje noticeRecord JSON; žádný native normalization roundtrip z této kolony není použit.",
+          "Core Action atomicity: typed handler/result/evidence failure vrací Effect.fail před settlement; database.executor.transaction vlastní rollback. U první platné verze žádný viditelný failure predicate neřeší UTC form difference; typově valid result a read items=[] nevyvolají rollback.",
+          "Privacy je inactive by default; základ bez aktivace/grantů Read neprojde. To kvalifikuje public runtime dopad, ne mění výraz v dodaném public/native contractu.",
+          "Historical evidence loader pro Consent hledá V1 versionId mezi všemi retained noticeRecords, ne Current Read; netvrdím přepis historické Provision.",
+          "SQL immutable BEFORE UPDATE OR DELETE trigger neprovádí INSERT normalization; v prohlédnutých 13 privacy SQL migracích nenalezen INSERT transformer notice_record. Tabulka nemá publication/archive status ani parent PrivacyNotice FK.",
+          "Žádný production/library runtime neimportován do REPL; toEncoded identity odvozena z deklarované encoded string reprezentace a explicitní existující wire-schema test source, ne z naměřeného decode."
+        ],
+        "limits": [
+          "Statická nezávislá kontrola. Bez node_modules v fresh checkoutu; žádné instalace, mise trust/config změny, nový test ani PoC.",
+          "Žádné .env, DB, provider, remote mutation, deployment.",
+          "Budoucí Channel/Content výběr a skutečné zobrazení Notice nejsou tvrzeny; absence future authority není finding.",
+          "Rozsah je výhradně native NoticeVersion public create → JSON load → katalogový temporal Read. Stejné chyby jiných privacy clocks nejsou automaticky generalizovány."
+        ],
+        "constants_changed": []
+      },
+      "independent_verdict": "QUALIFIED"
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Consent + Privacy / Privacy Notice Version",
+      "contract": "Public CreateNoticeVersion → native JSON noticeRecord → public NoticeVersions Read Effective Period membership; first version, optional UTC fractions",
+      "issue_branches": [
+        509,
+        527,
+        528,
+        529
+      ],
+      "status": "prověřeno",
+      "provider": "CreateNoticeVersion HTTP/Core/native PostgreSQL owner repository",
+      "consumer": "privacy.core.api.notice-versions / NoticeVersionsRequestSchema.asOf",
+      "verification": "nezávislá statická adversarial kontrola; QUALIFIED PRIV-NOTICE-UTC-01; bez runtime/testu",
+      "limits": [
+        "Statická nezávislá kontrola. Bez node_modules v fresh checkoutu; žádné instalace, mise trust/config změny, nový test ani PoC.",
+        "Žádné .env, DB, provider, remote mutation, deployment.",
+        "Budoucí Channel/Content výběr a skutečné zobrazení Notice nejsou tvrzeny; absence future authority není finding.",
+        "Rozsah je výhradně native NoticeVersion public create → JSON load → katalogový temporal Read. Stejné chyby jiných privacy clocks nejsou automaticky generalizovány."
+      ],
+      "examined_files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "app/README.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/packages/core-runtime/src/actions/definition.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/verticals/privacy/api/create-notice-version-action-server.ts",
+        "app/verticals/privacy/api/index.ts",
+        "app/verticals/privacy/api/notice-versions-read-server.ts",
+        "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+        "app/verticals/privacy/drizzle/20260914135828_privacy-activity-opaque-id/migration.sql",
+        "app/verticals/privacy/drizzle/20260914150557_brave_violations/migration.sql",
+        "app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql",
+        "app/verticals/privacy/drizzle/20260914160009_retention-evaluation-worker-routine/migration.sql",
+        "app/verticals/privacy/drizzle/20260914161231_fix-retention-evaluation-jsonb-comparisons/migration.sql",
+        "app/verticals/privacy/drizzle/20260914194011_slippery_thena/migration.sql",
+        "app/verticals/privacy/drizzle/20260915071434_unusual_colleen_wing/migration.sql",
+        "app/verticals/privacy/drizzle/20260915080323_clean_loki/migration.sql",
+        "app/verticals/privacy/drizzle/20260915080541_bumpy_forge/migration.sql",
+        "app/verticals/privacy/drizzle/20260915083027_confused_blazing_skull/migration.sql",
+        "app/verticals/privacy/drizzle/20260915083707_friendly_ezekiel_stane/migration.sql",
+        "app/verticals/privacy/drizzle/20260915123636_mature_triton/migration.sql",
+        "app/verticals/privacy/shared/actions/privacy-operations.ts",
+        "app/verticals/privacy/shared/apis/notice-versions.ts",
+        "app/verticals/privacy/shared/domain/privacy-notice-selection.ts",
+        "app/verticals/privacy/shared/domain/privacy-notice-version.ts",
+        "app/verticals/privacy/shared/domain/privacy-subject.ts",
+        "app/verticals/privacy/shared/privacy-queries.ts",
+        "app/verticals/privacy/src/actions/create-notice-version.action.ts",
+        "app/verticals/privacy/src/api/notice-versions.read.ts",
+        "app/verticals/privacy/src/database/schema.ts",
+        "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+        "app/verticals/privacy/tests/integration/privacy-consent-postgres.test.ts",
+        "app/verticals/privacy/tests/unit/wire-schema-compatibility.test.ts",
+        "app/verticals/privacy/vertical.manifest.ts",
+        "app/verticals/privacy/vertical.registration.ts",
+        "docs/README.md",
+        "docs/adr/0003-action-driven-core-evented-side-effects.md",
+        "docs/adr/0016-independently-deployable-microverticals.md",
+        "docs/adr/0019-explicit-action-authorization.md",
+        "docs/adr/README.md",
+        "docs/contexts/ontos/CONTEXT.md",
+        "docs/contexts/privacy/CONTEXT.md"
+      ],
+      "closure_category": "qualified_current_implemented_contract_defect"
+    },
+    {
+      "domain": "Consent + Privacy / Notice production presentation",
+      "contract": "Content/Channel publication, approved notice provision authority a activation readiness",
+      "issue_branches": [
+        509,
+        527,
+        530,
+        531,
+        532
+      ],
+      "status": "mimo rozsah",
+      "provider": "future approved channel/provision authority",
+      "consumer": "future information step",
+      "verification": "PR863 deferred-production hranice + #527 ownership; žádná kontrola úplnosti future práce",
+      "limits": [
+        "Nedodané presentation/provision integrations nejsou nález; jejich provoz nebyl vyvolán."
+      ],
+      "examined_files": [
+        "app/verticals/privacy/vertical.manifest.ts",
+        "docs/contexts/privacy/CONTEXT.md"
+      ],
+      "closure_category": "intentional_future_dependency_not_defect"
+    }
+  ],
+  "unresolved": [
+    {
+      "question": "Skutečný deployment výskyt při aktivaci a explicitních grantech",
+      "status": "runtime_neověřeno",
+      "reason": "Read-only audit bez DB/live providers; nejde o normativní nejasnost."
+    }
+  ],
+  "source_records": [
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/509",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-02T07:04:19Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "privacy-notice-independent-sources/issue-509.json",
+      "end_check": "body shodné s continuation-7 start snapshotem"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/527",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-02T07:04:33Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "privacy-notice-independent-sources/issue-527.json",
+      "end_check": "body shodné s continuation-7 start snapshotem"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/528",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-02T07:07:52Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ],
+      "snapshot": "privacy-notice-independent-sources/issue-528.json",
+      "end_check": "body shodné s continuation-7 start snapshotem"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/529",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-02T07:07:58Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ],
+      "snapshot": "privacy-notice-independent-sources/issue-529.json",
+      "end_check": "body shodné s continuation-7 start snapshotem"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/529#issuecomment-5602105817",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-09-11T09:15:12Z",
+      "snapshot": "privacy-notice-independent-sources/issue-529-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/527#issuecomment-5615063543",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-09-11T08:23:38Z",
+      "snapshot": "privacy-notice-independent-sources/issue-527-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/509#issuecomment-5616271664",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-09-11T08:07:49Z",
+      "snapshot": "privacy-notice-independent-sources/issue-509-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/509#issuecomment-5728583180",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-09-18T10:16:04Z",
+      "snapshot": "privacy-notice-independent-sources/issue-509-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/528#issuecomment-5602093423",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-09-11T09:14:47Z",
+      "snapshot": "privacy-notice-independent-sources/issue-528-comments.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509/sub_issues",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "snapshot": "privacy-notice-independent-sources/issue-509-subissues.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/527/sub_issues",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "snapshot": "privacy-notice-independent-sources/issue-527-subissues.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/863",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-12T13:05:57Z",
+      "state": "closed",
+      "merged_at": "2026-10-12T13:05:57Z",
+      "base_sha": "19f856f8871e197c35a0fe5ab1edc510a828fda9",
+      "head_sha": "f0d70253b493f22ddf78d3d72948ffb7aae87ea4",
+      "merge_commit_sha": "3d982bf8b6eb7917ed2b3e23c05caf3769256151",
+      "relation_to_pinned_main": "git merge-base --is-ancestor exit 0",
+      "snapshot": "privacy-notice-independent-sources/pr-863.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/863#issuecomment-5675263284",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-09T08:38:32Z",
+      "snapshot": "privacy-notice-independent-sources/pr-863-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/863#issuecomment-5675263767",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": "2026-10-12T12:47:50Z",
+      "snapshot": "privacy-notice-independent-sources/pr-863-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/privacy-queries.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/shared/privacy-queries.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/vertical.manifest.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914135828_privacy-activity-opaque-id/migration.sql",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/drizzle/20260914135828_privacy-activity-opaque-id/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/create-notice-version-action-server.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/api/create-notice-version-action-server.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/definition.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/packages/core-runtime/src/actions/definition.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-notice-version.action.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/src/actions/create-notice-version.action.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/contexts/ontos/CONTEXT.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/adr/0003-action-driven-core-evented-side-effects.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/src/database/schema.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/AGENTS.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/AGENTS.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/docs/architecture/ACTIONS.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/shared/domain/privacy-subject.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/README.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/adr/README.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0016-independently-deployable-microverticals.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/adr/0016-independently-deployable-microverticals.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/adr/0019-explicit-action-authorization.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/contexts/privacy/CONTEXT.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/README.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/docs/README.md"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/tests/unit/wire-schema-compatibility.test.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/tests/unit/wire-schema-compatibility.test.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/actions/privacy-operations.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/shared/actions/privacy-operations.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/api/notice-versions.read.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/src/api/notice-versions.read.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-notice-version.ts",
+      "retrieved_at": "2026-10-14T10:18:40.099075+00:00",
+      "updated_at": null,
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "snapshot": "privacy-notice-independent-sources/code/app/verticals/privacy/shared/domain/privacy-notice-version.ts"
+    }
+  ],
+  "tests": [],
+  "limits": [
+    "Statická nezávislá kontrola. Bez node_modules v fresh checkoutu; žádné instalace, mise trust/config změny, nový test ani PoC.",
+    "Žádné .env, DB, provider, remote mutation, deployment.",
+    "Budoucí Channel/Content výběr a skutečné zobrazení Notice nejsou tvrzeny; absence future authority není finding.",
+    "Rozsah je výhradně native NoticeVersion public create → JSON load → katalogový temporal Read. Stejné chyby jiných privacy clocks nejsou automaticky generalizovány."
+  ],
+  "constants_changed": [],
+  "commands": [
+    {
+      "command": "git -C \"/var/folders/wm/b88rykjn48j2t2341b8f9m340000gn/T/ontos-audit-c7-grbnhiae/ontos\" rev-parse HEAD; git -C \"/var/folders/wm/b88rykjn48j2t2341b8f9m340000gn/T/ontos-audit-c7-grbnhiae/ontos\" merge-base --is-ancestor 3d982bf8b6eb7917ed2b3e23c05caf3769256151 70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "exit_code": 0,
+      "output": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca\n",
+      "type": "read-only ancestry and SHA check"
+    }
+  ],
+  "dedup": {
+    "canonical_findings": 50,
+    "canonical_coverage": 381,
+    "prior_hits": [
+      [
+        "/Users/jiprochazka/Projects/Programming/TechsioCZ/ontos-analysis/ontos-analysis-output/continuation-3/privacy-subject-independent.json",
+        "Processing Eligibility může použít Consent jiného Privacy Subject pod stejným scopeRef",
+        null,
+        "PRIV-SUBJECT-01"
+      ],
+      [
+        "/Users/jiprochazka/Projects/Programming/TechsioCZ/ontos-analysis/ontos-analysis-output/continuation-5/privacy-authority-obligations.json",
+        "DSR Deadline vždy vybírá první obligation Controlleru; další exact scope téhož Controlleru nelze adresovat",
+        null,
+        "PRIV-C5-DEADLINE-OBLIGATION"
+      ]
+    ],
+    "distinct_from": [
+      "ONT-AUD-0012",
+      "ONT-AUD-0050"
+    ]
+  }
+}

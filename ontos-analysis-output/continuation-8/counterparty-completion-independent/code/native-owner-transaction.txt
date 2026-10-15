@@ -1,0 +1,29 @@
+72: /**
+73:  * One owner phase, one transaction, on the vertical's own governed database connection. Nothing
+74:  * here touches the Commerce portal-auth provider pool: the Enrollment Attempt journal is
+75:  * Commerce-owned business state, not provider state, and it must never share a transaction with
+76:  * the governed Action that prepared the owner binding.
+77:  */
+78: export const CommerceEnrollmentOwnerTransactionRunnerLive = Layer.effect(
+79:   CommerceEnrollmentOwnerTransactionRunner,
+80:   Effect.gen(function* makeCommerceEnrollmentOwnerTransactionRunnerLive() {
+81:     const database = yield* ActionAuthorizationPreflightDatabase;
+82:     const run: CommerceEnrollmentOwnerTransactionRun = (scope, operation) =>
+83:       database
+84:         .transaction((transaction) => runScopedOwnerPhase(transaction, scope, operation))
+85:         .pipe(
+86:           Effect.mapError((failure) =>
+87:             Schema.is(CommerceEnrollmentAttemptErrorSchema)(failure) ? failure : transactionUnavailable(failure),
+88:           ),
+89:         );
+90:     const runWorker: CommerceEnrollmentWorkerTransactionRun = (operation) =>
+91:       database
+92:         .transaction((transaction) => operation(workerExecution(transaction)))
+93:         .pipe(
+94:           Effect.mapError((failure) =>
+95:             Schema.is(CommerceEnrollmentAttemptErrorSchema)(failure) ? failure : transactionUnavailable(failure),
+96:           ),
+97:         );
+98:     return { run, runWorker };
+99:   }),
+100: );

@@ -1,0 +1,262 @@
+{
+  "timestamp-and-subject-schema": {
+    "kind": "code",
+    "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      8,
+      52
+    ],
+    "quote": "export const PrivacyIsoTimestampSchema = Schema.toEncoded(Schema.DateTimeUtcFromString).check(\n  Schema.isPattern(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$/u),\n  Schema.makeFilter((value) => (Option.isSome(DateTime.make(value)) ? undefined : 'invalid UTC timestamp')),\n);\n\nconst privacyTimestampMillis = (value: string): number | undefined =>\n  DateTime.make(value).pipe(Option.map(DateTime.toEpochMillis), Option.getOrUndefined);\n\n/** Compares timestamp strings by parsed instants; invalid values never authorize ordering. */\nexport const comparePrivacyInstants = (left: string, right: string): number | undefined => {\n  const leftMillis = privacyTimestampMillis(left);\n  const rightMillis = privacyTimestampMillis(right);\n  return leftMillis === undefined || rightMillis === undefined ? undefined : leftMillis - rightMillis;\n};\n\nexport const arePrivacyInstantsEqual = (left: string, right: string): boolean =>\n  comparePrivacyInstants(left, right) === 0;\n\nexport const isPrivacyInstantAfter = (candidate: string, boundary: string): boolean =>\n  (comparePrivacyInstants(candidate, boundary) ?? Number.NaN) > 0;\n\nexport const isPrivacyInstantAtOrBefore = (candidate: string, boundary: string): boolean =>\n  (comparePrivacyInstants(candidate, boundary) ?? Number.NaN) <= 0;\n\nexport const isPrivacyInstantBefore = (candidate: string, boundary: string): boolean =>\n  (comparePrivacyInstants(candidate, boundary) ?? Number.NaN) < 0;\n\nexport const AnonymousPrivacyContextSchema = Schema.Struct({\n  addressability: Schema.Literals(['COOKIE', 'SESSION', 'DEVICE_BOUND']),\n  contextRef: NonEmptyText,\n  createdAt: PrivacyIsoTimestampSchema,\n  expiresAt: PrivacyIsoTimestampSchema,\n  kind: Schema.Literal('ANONYMOUS_PRIVACY_CONTEXT'),\n  provenance: Schema.Struct({\n    method: NonEmptyText,\n    source: NonEmptyText,\n  }),\n});\n\nexport const PrivacySubjectSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DATA_SUBJECT'), partyRef: PrivacyPartyRefSchema }),\n  Schema.Struct({ anonymousContext: AnonymousPrivacyContextSchema, kind: Schema.Literal('ANONYMOUS') }),\n]);\nexport type PrivacySubject = typeof PrivacySubjectSchema.Type;\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L8-L52"
+  },
+  "subject-payload": {
+    "kind": "code",
+    "path": "app/verticals/privacy/shared/actions/privacy-operations.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      43,
+      49
+    ],
+    "quote": "export const CreatePrivacySubjectPayloadSchema = Schema.Struct({\n  subject: PrivacySubjectSchema,\n  subjectRef: PrivacySubjectRefSchema,\n});\nexport type CreatePrivacySubjectPayload = typeof CreatePrivacySubjectPayloadSchema.Type;\nexport { PrivacySubjectRecordSchema as CreatePrivacySubjectResultSchema } from '../domain/privacy-subject.ts';\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/actions/privacy-operations.ts#L43-L49"
+  },
+  "subject-create": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/actions/create-privacy-subject.action.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      25,
+      45
+    ],
+    "quote": "const handleCreatePrivacySubject = Effect.fn('CreatePrivacySubjectAction.handle')(function* handleCreatePrivacySubject(\n  payload: CreatePrivacySubjectPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  if (payload.subjectRef.tenantId !== scope.tenantId) {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason: 'Privacy Subject must belong to the trusted Tenant',\n    });\n  }\n  const now = DateTime.formatIso(yield* DateTime.now);\n  const record = { createdAt: now, subject: payload.subject, subjectRef: payload.subjectRef, updatedAt: now };\n  const result = yield* context.services.createSubject(\n    { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n    { actionInvocationId: context.actionInvocationId, subject: record },\n  );\n  return yield* completePrivacyAction(context, 'create-privacy-subject', result.subjectRef.resourceId, result);\n});\n\nexport const createPrivacySubjectAction = defineAction(",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-privacy-subject.action.ts#L25-L45"
+  },
+  "subject-native": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1904,
+      1939
+    ],
+    "quote": "    createSubject: Effect.fn('PrivacyOperationPostgresRepository.createSubject')(function* createSubjectEffect(\n      { legalEntityId, tenantId },\n      { actionInvocationId: _actionInvocationId, subject },\n    ) {\n      yield* assertScope(tenantId, legalEntityId);\n      const rows = yield* transaction\n        .select({ record: privacySubjects.subjectRecord })\n        .from(privacySubjects)\n        .where(\n          and(\n            eq(privacySubjects.tenantId, tenantId),\n            eq(privacySubjects.legalEntityId, legalEntityId),\n            eq(privacySubjects.privacySubjectId, subject.subjectRef.resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be loaded', cause)));\n      const row = rows.at(0);\n      if (row !== undefined) {\n        const current = yield* decode(PrivacySubjectRecordSchema, row.record, 'Privacy Subject');\n        return subjectEquivalent(current, subject) ? current : yield* conflict('Privacy Subject identity conflict');\n      }\n      yield* transaction\n        .insert(privacySubjects)\n        .values({\n          createdAt: date(subject.createdAt),\n          legalEntityId,\n          privacySubjectId: subject.subjectRef.resourceId,\n          subjectKind: subject.subject.kind,\n          subjectRecord: encode(PrivacySubjectRecordSchema, subject),\n          tenantId,\n          updatedAt: date(subject.updatedAt),\n        })\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be created', cause)));\n      return subject;\n    }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1904-L1939"
+  },
+  "subject-native-read": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      513,
+      528
+    ],
+    "quote": "  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',\n  )(function* listSubjectsEffect(tenantId, legalEntityId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: privacySubjects.subjectRecord })\n      .from(privacySubjects)\n      .where(and(eq(privacySubjects.tenantId, tenantId), eq(privacySubjects.legalEntityId, legalEntityId)))\n      .orderBy(asc(privacySubjects.createdAt))\n      .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subjects could not be listed', cause)));\n    return yield* decodeAll(\n      PrivacySubjectRecordSchema,\n      rows.map(({ record }) => record),\n      'Privacy Subject',\n    );\n  });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L513-L528"
+  },
+  "subject-registry-read": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/api/privacy-subjects.read.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      45,
+      69
+    ],
+    "quote": "  (input, context: ReadHandlerContext<PrivacyOperationRepositoryService>) => {\n    const { legalEntityId, tenantId } = context.scope;\n    if (legalEntityId === undefined) {\n      return Effect.fail(unavailable('A trusted Legal Entity scope is required'));\n    }\n    return Effect.gen(function* readPrivacySubjects() {\n      const [all, representations] = yield* Effect.all(\n        [\n          context.services.listSubjects(tenantId, legalEntityId),\n          context.services.listRepresentations(tenantId, legalEntityId),\n        ],\n        { concurrency: 2 },\n      );\n      const requested = new Set(\n        input.subjectRefs.flatMap((reference) => (reference.tenantId === tenantId ? [reference.resourceId] : [])),\n      );\n      const items = requested.size === 0 ? all : all.filter(({ subjectRef }) => requested.has(subjectRef.resourceId));\n      return {\n        evidence: { resultCount: items.length },\n        result: { items, metadata: { observedAt: DateTime.formatIso(yield* DateTime.now) }, representations },\n      };\n    }).pipe(Effect.mapError(unavailable));\n  },\n  (transaction, scope) => privacyOperationRepositoryForScope(transaction, scope),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/api/privacy-subjects.read.ts#L45-L69"
+  },
+  "consent-subject-lookup": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1007,
+      1039
+    ],
+    "quote": "  const requireConsentSubject = Effect.fn('PrivacyOperationPostgresRepository.requireConsentSubject')(\n    function* requireConsentSubjectEffect(tenantId: string, legalEntityId: string, decision: ConsentDecision) {\n      const rows = yield* transaction\n        .select({ privacySubjectId: privacySubjects.privacySubjectId, tenantId: privacySubjects.tenantId })\n        .from(privacySubjects)\n        .where(\n          and(\n            eq(privacySubjects.tenantId, tenantId),\n            eq(privacySubjects.legalEntityId, legalEntityId),\n            eq(privacySubjects.privacySubjectId, decision.scope.privacySubjectRef.resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure('Consent Privacy Subject could not be resolved', cause)));\n      const row = rows.at(0);\n      const authoritativeSubjectRef =\n        row === undefined\n          ? undefined\n          : {\n              moduleId: PRIVACY_MODULE_ID,\n              resourceId: row.privacySubjectId,\n              resourceType: 'privacy.core.privacy-subject' as const,\n              tenantId: row.tenantId,\n            };\n      if (\n        authoritativeSubjectRef === undefined ||\n        !privacySubjectRefEquivalent(authoritativeSubjectRef, decision.scope.privacySubjectRef)\n      ) {\n        return yield* notFound('Consent scope does not match an authoritative Privacy Subject identity');\n      }\n      return yield* Effect.void;\n    },\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1007-L1039"
+  },
+  "consent-native": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      2213,
+      2259
+    ],
+    "quote": "    recordConsentDecision: Effect.fn('PrivacyOperationPostgresRepository.recordConsentDecision')(\n      function* recordConsentDecisionEffect(tenantId, legalEntityId, actionInvocationId, decision) {\n        yield* assertScope(tenantId, legalEntityId);\n        const replayRows = yield* transaction\n          .select({ record: consentDecisions.decisionRecord })\n          .from(consentDecisions)\n          .where(\n            and(\n              eq(consentDecisions.tenantId, tenantId),\n              eq(consentDecisions.legalEntityId, legalEntityId),\n              eq(consentDecisions.actionInvocationId, actionInvocationId),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('Consent replay could not be resolved', cause)));\n        const replay = replayRows.at(0);\n        if (replay !== undefined) {\n          const previous = yield* decode(ConsentDecisionSchema, replay.record, 'Consent Decision');\n          return consentEquivalent(previous, decision)\n            ? previous\n            : yield* conflict('Consent Action invocation was replayed with a different decision');\n        }\n        yield* requireConsentPurpose(tenantId, legalEntityId, decision);\n        yield* requireConsentSubject(tenantId, legalEntityId, decision);\n        const validNoticeEvidence = yield* consentNoticeEvidenceIsValid(tenantId, legalEntityId, decision);\n        if (!validNoticeEvidence) {\n          return yield* notFound(\n            'Consent Decision notice evidence is not authoritative for the exact subject, controller, purpose version, scope, dimensions, language, and interaction',\n          );\n        }\n        yield* transaction\n          .insert(consentDecisions)\n          .values({\n            actionInvocationId,\n            decision: decision.decision,\n            decisionId: decision.decisionId,\n            decisionRecord: encode(ConsentDecisionSchema, decision),\n            effectiveAt: date(decision.effectiveAt),\n            idempotencyKey: decision.idempotencyKey ?? null,\n            legalEntityId,\n            recordedAt: date(decision.recordedAt),\n            scopeRef: decision.scope.scopeRef,\n            tenantId,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Consent Decision could not be recorded', cause)));\n        return decision;\n      },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L2213-L2259"
+  },
+  "consent-current-read": {
+    "kind": "code",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      2085,
+      2107
+    ],
+    "quote": "    readCurrentConsent: Effect.fn('PrivacyOperationPostgresRepository.readCurrentConsent')(\n      function* readCurrentConsentEffect(tenantId, legalEntityId, scopeRef) {\n        yield* assertScope(tenantId, legalEntityId);\n        const rows = yield* transaction\n          .select({ record: consentDecisions.decisionRecord })\n          .from(consentDecisions)\n          .where(\n            and(\n              eq(consentDecisions.tenantId, tenantId),\n              eq(consentDecisions.legalEntityId, legalEntityId),\n              eq(consentDecisions.scopeRef, scopeRef),\n            ),\n          )\n          .orderBy(asc(consentDecisions.effectiveAt), asc(consentDecisions.recordedAt))\n          .pipe(Effect.mapError((cause) => persistenceFailure('Consent history could not be loaded', cause)));\n        const history = yield* decodeAll(\n          ConsentDecisionSchema,\n          rows.map(({ record }) => record),\n          'Consent Decision',\n        );\n        return resolveCurrentConsent(history);\n      },\n    ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L2085-L2107"
+  },
+  "technology-expiry-helper": {
+    "kind": "code",
+    "path": "app/verticals/privacy/shared/domain/privacy-technology-consent.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      49,
+      103
+    ],
+    "quote": "  addressableUntil: PrivacyIsoTimestampSchema,\n  contextRef: Ref,\n  deviceContextRef: Schema.toEncoded(Schema.OptionFromNullOr(Ref)),\n  evidenceRefs: Schema.Array(Ref).check(Schema.isMaxLength(32)),\n  siteRef: Ref,\n  subject: PrivacySubjectSchema,\n});\nexport type TechnologyConsentContext = typeof TechnologyConsentContextSchema.Type;\n\nexport const TechnologyConsentChoiceSchema = Schema.Struct({\n  contextRef: Ref,\n  explicit: Schema.Boolean,\n  outcome: Schema.Literals(['GRANTED', 'REFUSED', 'ABSENT', 'UNKNOWN']),\n  recordedAt: PrivacyIsoTimestampSchema,\n  scope: ConsentScopeSchema,\n});\nexport type TechnologyConsentChoice = typeof TechnologyConsentChoiceSchema.Type;\n\nconst consentScopeEquivalence = Schema.toEquivalence(ConsentScopeSchema);\n\n/** Missing, lost, or indeterminate persistence is fail-closed, never a grant. */\n// fallow-ignore-next-line complexity -- Technology choice resolution intentionally enumerates every fail-closed validity and expiry state.\nexport const resolveTechnologyChoice = (input: {\n  readonly context: TechnologyConsentContext;\n  readonly now: string;\n  readonly persisted?: TechnologyConsentChoice;\n  readonly persistenceReliable: boolean;\n  readonly scope: ConsentScope;\n}): TechnologyConsentChoice['outcome'] => {\n  const anonymousContextExpiry =\n    input.context.subject.kind === 'ANONYMOUS' ? input.context.subject.anonymousContext.expiresAt : undefined;\n  if (\n    input.context.addressableUntil <= input.now ||\n    (anonymousContextExpiry !== undefined && anonymousContextExpiry <= input.now)\n  ) {\n    return 'UNKNOWN';\n  }\n  const choice = input.persisted;\n  if (!input.persistenceReliable || choice === undefined) {\n    return input.persistenceReliable ? 'ABSENT' : 'UNKNOWN';\n  }\n  if (choice.contextRef !== input.context.contextRef || !consentScopeEquivalence(choice.scope, input.scope)) {\n    return 'UNKNOWN';\n  }\n  if (!choice.explicit || choice.outcome === 'ABSENT' || choice.outcome === 'UNKNOWN') {\n    return 'UNKNOWN';\n  }\n  return choice.outcome;\n};\n\nexport const TechnologyConsentLinkingSchema = Schema.Struct({\n  anonymousContextRef: Ref,\n  dataSubjectRef: Ref,\n  evidenceRefs: Schema.Array(Ref).check(Schema.isMinLength(1), Schema.isMaxLength(32)),\n  explicit: Schema.Literal(true),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-technology-consent.ts#L49-L103"
+  },
+  "technology-link-helper": {
+    "kind": "code",
+    "path": "app/verticals/privacy/shared/domain/privacy-technology-consent.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      105,
+      119
+    ],
+    "quote": "  linkRef: Ref,\n});\nexport type TechnologyConsentLinking = typeof TechnologyConsentLinkingSchema.Type;\n\n/** Linking preserves anonymous provenance and is not itself a Consent Decision. */\nexport const validateTechnologyConsentLinking = (link: TechnologyConsentLinking): string | undefined =>\n  link.anonymousContextRef === link.dataSubjectRef\n    ? 'Technology Consent linking requires distinct anonymous and subject references'\n    : undefined;\n\nexport const TechnologyConsentReassessmentSchema = Schema.Struct({\n  currentScope: ConsentScopeSchema,\n  explicitMateriality: Schema.Boolean,\n  outcome: Schema.Literals(['NO_REPROMPT_REQUIRED', 'REPROMPT_REQUIRED', 'BLOCK_UNTIL_NEW_DECISION']),\n  policyRef: Schema.toEncoded(Schema.OptionFromNullOr(Ref)),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-technology-consent.ts#L105-L119"
+  },
+  "technology-test-consumer": {
+    "kind": "code",
+    "path": "app/verticals/privacy/tests/unit/privacy-technology-consent.test.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      86,
+      166
+    ],
+    "quote": "        providerSetRef: 'providers:one',\n        version: '1',\n      }),\n    ).toContain('duplicate');\n  });\n\n  it('does not turn first visit, close, or lost persistence into a grant', () => {\n    expect(resolveTechnologyChoice({ context, now: trustedNow, persistenceReliable: true, scope })).toBe('ABSENT');\n    expect(\n      resolveTechnologyChoice({\n        context,\n        now: trustedNow,\n        persisted: choice('ABSENT'),\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('UNKNOWN');\n    expect(\n      resolveTechnologyChoice({ context, now: trustedNow, persisted: choice(), persistenceReliable: false, scope }),\n    ).toBe('UNKNOWN');\n  });\n\n  it('accepts only an explicit choice for the exact bounded context and scope', () => {\n    expect(\n      resolveTechnologyChoice({ context, now: trustedNow, persisted: choice(), persistenceReliable: true, scope }),\n    ).toBe('GRANTED');\n    expect(\n      resolveTechnologyChoice({\n        context,\n        now: trustedNow,\n        persisted: { ...choice(), contextRef: 'anonymous:other' },\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('UNKNOWN');\n    expect(Schema.decodeUnknownSync(TechnologyConsentChoiceSchema)(choice('REFUSED')).outcome).toBe('REFUSED');\n  });\n\n  it('does not transfer anonymous consent when an anonymous context is linked', () => {\n    const linked = { anonymousContextRef: 'anonymous:one', dataSubjectRef: 'subject:one', linkRef: 'link:one' };\n    expect(\n      resolveTechnologyChoice({\n        context,\n        now: trustedNow,\n        persisted: { ...choice(), contextRef: linked.anonymousContextRef },\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('GRANTED');\n    expect(\n      resolveTechnologyChoice({\n        context: { ...context, contextRef: 'anonymous:new' },\n        now: trustedNow,\n        persisted: { ...choice(), contextRef: linked.anonymousContextRef },\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('UNKNOWN');\n  });\n\n  it('fails closed when trusted time reaches either anonymous-context expiry boundary', () => {\n    expect(\n      resolveTechnologyChoice({\n        context,\n        now: context.addressableUntil,\n        persisted: choice(),\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('UNKNOWN');\n    expect(\n      resolveTechnologyChoice({\n        context: { ...context, addressableUntil: '2027-01-01T00:00:00Z' },\n        now: context.subject.kind === 'ANONYMOUS' ? context.subject.anonymousContext.expiresAt : trustedNow,\n        persisted: choice(),\n        persistenceReliable: true,\n        scope,\n      }),\n    ).toBe('UNKNOWN');\n  });\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/tests/unit/privacy-technology-consent.test.ts#L86-L166"
+  },
+  "privacy-default-state": {
+    "kind": "code",
+    "path": "app/verticals/privacy/vertical.manifest.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      70,
+      78
+    ],
+    "quote": "  Result.getOrThrow(Schema.decodeResult(ShellPublicComponentContributionSchema)(value));\n\nexport const privacyManifest: OntosModuleManifestInput = defineOntosModuleManifest({\n  activation: {\n    defaultState: 'inactive',\n    preservesHistoryWhenInactive: true,\n    scope: 'tenant',\n    supportedStates: ['inactive', 'active', 'read_only', 'suspended', 'quarantined', 'deprecated', 'archived'],\n  },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/vertical.manifest.ts#L70-L78"
+  },
+  "auth-mask": {
+    "kind": "code",
+    "path": "app/verticals/privacy/api/auth/gateway-assertion-redemption.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      9,
+      26
+    ],
+    "quote": "\n/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/auth/gateway-assertion-redemption.ts#L9-L26"
+  },
+  "actual-api-mask-binding": {
+    "kind": "code",
+    "path": "app/verticals/privacy/api/index.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      278,
+      286
+    ],
+    "quote": "    handlers: apiHandlersLive,\n  });\n};\n\nconst apiRuntime = makePrivacyApiRuntime(\n  productionReadRuntimeLive,\n  productionActionRuntimeLive,\n  GovernedGatewayAssertionRedemptionLive,\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L278-L286"
+  },
+  "native-tx-handler": {
+    "kind": "code",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1885,
+      1910
+    ],
+    "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }\n          notifyStage('handler_executed');\n\n          const handlerValue = handlerExit.value;\n          let transactionValue: ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>;\n          let resultHash: string;\n          if (Schema.is(CommittedActionDomainRejectionSchema)(handlerValue)) {\n            const committedDomainError = yield* Schema.encodeUnknownEffect(",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1910"
+  },
+  "native-tx-driver": {
+    "kind": "code",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1982,
+      2036
+    ],
+    "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(\n                Cause.fromReasons(",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2036"
+  },
+  "privacy-current-norm": {
+    "kind": "normative_repository",
+    "path": "docs/contexts/privacy/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      49,
+      56
+    ],
+    "quote": "**Current** — Uses OntOS meaning: authoritative facts and Effective Periods at trusted operation time.\nA cached Consent, stored decision, queued task, export, or old policy result is not Current merely\nbecause it exists. Effective Period starts are inclusive and ends exclusive unless the owning\ncapability explicitly defines otherwise. Effective time and recorded time are distinguishable facts.\n\n**Historical truth** — Current changes do not recalculate Accepted Facts, retained Snapshots,\nConsent Decisions, Privacy Notice Provisions, or proven execution outcomes. Immutability of retained\nvalues is not unlimited retention of the Resource. Historical content needs its own applicable reason.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L49-L56"
+  },
+  "privacy-anonymous-norm": {
+    "kind": "normative_repository",
+    "path": "docs/contexts/privacy/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      86,
+      96
+    ],
+    "quote": "**Anonymous Privacy Context** — Bounded privacy context without an asserted canonical person identity,\nfor example a browser-scoped technology choice. It is not Party, Principal, Commerce Portal Account,\nor Commerce Guest Purchase Context. `Anonymous` here does not claim that the associated data is\nlegally anonymized. Later login, device reuse, matching, or technical continuity does not convert\nhistorical choices into personal Consent. Explicit linking preserves original provenance and does\nnot itself create a new Consent Decision.\n\n**Privacy Subject** — Explicit tagged subject of a privacy fact: a sufficiently resolved Data Subject\nreference or, only where supported, an Anonymous Privacy Context. It is not a new identity registry.\nUnresolved intake may be recorded without coercing uncertainty into a supposedly verified subject;\nsensitive reads and measures wait for their required assurance.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L86-L96"
+  },
+  "privacy-technology-norm": {
+    "kind": "normative_repository",
+    "path": "docs/contexts/privacy/CONTEXT.md",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      260,
+      272
+    ],
+    "quote": "**Technology Consent** — Common Consent lifecycle applied to cookies and comparable technologies,\nusing Anonymous Privacy Context or sufficiently evidenced personal context as supported. Site, device,\nTechnology Category, and Technology Provider Set matter where they change the meaning of the choice.\n`COOKIE_CONSENT` is a planning capability name for this specialization, not a second registry. A\nnecessary-technology label is not by itself a legal ground or allow decision. Missing/lost choice is\nnot a grant. Material Technology Provider Set or purpose changes require reassessment before new use.\n\nPersonal Consent is never reused for a different Data Subject. Cross-site/device reuse requires the\nsame legitimate scope and sufficient evidence; shared storage or login is insufficient. Anonymous\nlinking cannot rewrite who historically made a decision. Retail portal self-service uses Current\nRetail Portal Profile Binding and the concrete `retail.consent.manage` Permission under Commerce\ncontracts; non-account flows are strictly operation-scoped and still use governed system entrypoints.\nA verification token is sensitive access material, not durable Consent evidence.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L260-L272"
+  },
+  "issue-515-expiry-output": {
+    "kind": "normative_github",
+    "url": "https://github.com/TechsioCZ/ontos/issues/515",
+    "retrieved_at": "2026-10-14T15:18:40.399458+00:00",
+    "updated_at": "2026-10-02T07:07:09Z",
+    "snapshot": "anonymous-expiry/issue-515.json",
+    "quote": "Scénáře první návštěvy, návratu, shared device, loginu jiné osoby, explicitního linking flow, ztracené lokální volby a expiry bez vytvoření alternativní person identity."
+  },
+  "issue-515-loss": {
+    "kind": "normative_github",
+    "url": "https://github.com/TechsioCZ/ontos/issues/515",
+    "retrieved_at": "2026-10-14T15:18:40.399458+00:00",
+    "updated_at": "2026-10-02T07:07:09Z",
+    "snapshot": "anonymous-expiry/issue-515.json",
+    "quote": "Ztráta lokální technické persistence nesmí být nahrazena fabricated Consent; pokud Current volbu nelze spolehlivě určit, behavior fail-closed podle konkrétní technology policy."
+  },
+  "issue-547-current": {
+    "kind": "normative_github",
+    "url": "https://github.com/TechsioCZ/ontos/issues/547",
+    "retrieved_at": "2026-10-14T15:20:16.006495+00:00",
+    "updated_at": "2026-10-02T07:09:05Z",
+    "snapshot": "anonymous-expiry/issue-547.json",
+    "quote": "Return visit může použít Current choice pouze pokud je její context/scope/evidence stále spolehlivě addressable a Current podle applicable policy."
+  },
+  "issue-547-enforcement-owner": {
+    "kind": "normative_github",
+    "url": "https://github.com/TechsioCZ/ontos/issues/547",
+    "retrieved_at": "2026-10-14T15:20:16.006495+00:00",
+    "updated_at": "2026-10-02T07:09:05Z",
+    "snapshot": "anonymous-expiry/issue-547.json",
+    "quote": "Storefront/Channel Application vlastní presentation a capture interaction; Consent + Privacy vlastní decision/history; Measurement Adapter/technology owner vlastní technical enforcement."
+  },
+  "pr-863-deferrals": {
+    "kind": "normative_github",
+    "url": "https://github.com/TechsioCZ/ontos/pull/863",
+    "retrieved_at": "2026-10-14T15:18:40.844754+00:00",
+    "updated_at": "2026-10-12T13:05:57Z",
+    "snapshot": "anonymous-expiry/pr-863.json",
+    "quote": "The foundation does not claim completion of the entire #509 umbrella. Production activation still requires real providers and executable acceptance evidence for:"
+  }
+}

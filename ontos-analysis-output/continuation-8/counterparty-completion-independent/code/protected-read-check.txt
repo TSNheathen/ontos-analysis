@@ -1,0 +1,40 @@
+1389:     check: (input) => {
+1390:       if (
+1391:         !exactScope(dependencies.scope, {
+1392:           counterpartyRef: input.counterpartyRef,
+1393:           principalRefs: [input.principal],
+1394:         }) ||
+1395:         !isTrustedPermissionScope(dependencies, input.scope) ||
+1396:         dependencies.contextAccess.businessPermissions === undefined
+1397:       ) {
+1398:         return Effect.succeed('UNAVAILABLE' as const);
+1399:       }
+1400:       const target = businessTarget(dependencies.scope, input.counterpartyRef.resourceId, input.scope);
+1401:       const checkCore = dependencies.contextAccess
+1402:         .businessPermissions({
+1403:           principal: input.principal,
+1404:           targets: [{ permission: input.permission, target }],
+1405:           ...(input.scope.kind === 'storefront' && dependencies.trustedStorefrontId !== undefined
+1406:             ? { trustedStorefrontId: dependencies.trustedStorefrontId }
+1407:             : {}),
+1408:         })
+1409:         .pipe(Effect.map(([result]) => accessDecision(result)));
+1410:       if (dependencies.currentOwnerAccess === undefined) {
+1411:         // The owner-local grant is conjunctive with Core's relationship projection. Do not
+1412:         // silently downgrade to Core-only authorization when the owner adapter is absent.
+1413:         return Effect.succeed('UNAVAILABLE' as const);
+1414:       }
+1415:       return dependencies
+1416:         .currentOwnerAccess({
+1417:           counterpartyRef: input.counterpartyRef,
+1418:           legalEntityId: dependencies.scope.legalEntityId,
+1419:           permission: input.permission,
+1420:           principal: input.principal,
+1421:           scope: input.scope,
+1422:         })
+1423:         .pipe(
+1424:           Effect.filterOrElse(
+1425:             (decision) => decision !== 'ALLOWED',
+1426:             () => checkCore,
+1427:           ),
+1428:         );

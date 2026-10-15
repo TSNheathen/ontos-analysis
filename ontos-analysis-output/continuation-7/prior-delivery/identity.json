@@ -1,0 +1,1508 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "scope": "identity/Core/Commerce account/profile/access",
+  "findings": [
+    {
+      "candidate_id": "identity-redemption",
+      "title": "Default Commerce Customer Context API odmítá validní gateway assertions kvůli nenapojené redemption storage",
+      "summary": "Nasazený default API root injektuje always-fail redemption stub. Autentizované governed HTTP Reads/Actions i provider-verification workload endpoint tak nemohou projít k vlastním kontraktům, přestože testované alternativní assembly používají funkční in-memory store.",
+      "type": "Implementace veřejné HTTP hranice neodpovídá dodaným backendovým kontraktům; chybějící povinná runtime návaznost.",
+      "domains": [
+        "Core",
+        "Commerce Customer Context",
+        "Commerce Portal Account"
+      ],
+      "issues": [
+        254,
+        266,
+        267,
+        325,
+        337,
+        338,
+        339,
+        340
+      ],
+      "flow": "Shell/service gateway assertion → CCC authenticateOperationPrincipal → verifyAndRedeem → redemption.consume → žádný business handler. Commerce fresh-provider verification workload → stejná redemption storage.",
+      "history": "ADR-0017 odděluje staff, application a customer identity; #337/#338/#339 2026-09-16 převádějí browser/Storefront UI do PARK #869, ale backend HTTP/Action/read/security acceptance výslovně zůstává zde. PR #618 dodává CCC a merged #870/#872/#883 dodávají/revidují portal backend na historii pinned main. #338 comment 5740569825 zaznamenával historicky unavailable production preparation a chybějící journeys; comment 5745004208 uvádí jejich postupné dodání na #872. Tento nález není opakováním těchto již opravených preparation gaps: týká se default gateway redemption, který na auditovaném SHA stále vždy selže. Žádná přečtená supersession neodkládá funkční backend HTTP identity boundary do #869.",
+      "conflicting_assertions": [
+        "#338 zachovává real backend integration a API/Action/read/security tests v rozsahu, #339 vyžaduje validní receiving admission a authenticated public contracts.",
+        "Default api/index.ts dodává GovernedGatewayAssertionRedemptionLive; jeho consume nikdy neukládá/redemuje assertion a vždy failuje GatewayAssertionRedemptionUnavailableError.",
+        "Acceptance HTTP tests s makeCommerceCustomerContextApiRuntime nahrazují tento konkrétní runtime prvek singleUseRedemptionLive, takže neprokazují stejnou default assembly."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts#L10-L26",
+          "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+          "symbol": "gatewayAssertionRedemption.consume",
+          "lines": "10-26",
+          "quote": "/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,\n);",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L104-L112",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "GovernedGatewayAssertionRedemptionLive import alias",
+          "lines": "104-112",
+          "quote": "  commerceEnrollmentPreparedOwnerExecutionLive,\n  composeActionAuthorizationPreflights,\n} from '../src/enrollment/orchestration/prepared-owner-authority.ts';\n// <generated-governed-http-handler-support-imports>\nimport { ActionPrincipalVerifierLive as GovernedActionPrincipalVerifierLive } from './auth/action-principal.ts';\nimport { GatewayAssertionRedemptionLive as GovernedGatewayAssertionRedemptionLive } from './auth/gateway-assertion-redemption.ts';\n// </generated-governed-http-handler-support-imports>\nimport {\n  commerceCustomerContextOwnerRuntimeServicesLive,",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L979-L989",
+          "path": "app/verticals/commerce-customer-context/api/index.ts",
+          "symbol": "apiRuntime",
+          "lines": "979-989",
+          "quote": "const apiRuntime = makeCommerceCustomerContextApiRuntime(\n  productionReadRuntimeLive,\n  productionActionRuntimeLive,\n  GovernedGatewayAssertionRedemptionLive,\n  deploymentPortalAuthRuntimeLive,\n  Layer.empty,\n  DatabaseConfigLive,\n  ContextAccessLive,\n);\n\nexport default apiRuntime;",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/action-principal.ts#L23-L31",
+          "path": "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+          "symbol": "verifyOperationPrincipal",
+          "lines": "23-31",
+          "quote": "const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n\nconst verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n  GatewayAssertionRedemptionService.pipe(\n    Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n  );\n\n/** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\nexport const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/gateway-principal-verifier/src/server.ts#L524-L550",
+          "path": "app/packages/gateway-principal-verifier/src/server.ts",
+          "symbol": "verifyAndRedeem",
+          "lines": "524-550",
+          "quote": "  function verifyAndRedeem(\n    authorization: Redacted.Redacted<string | undefined>,\n    options: GatewayPrincipalVerificationWithRedemptionOptions,\n  ): Effect.Effect<\n    TrustedPrincipalContext,\n    ActionPrincipalError,\n    GatewayPrincipalVerifierConfiguration | ActiveApplicationCompositionService\n  > {\n    return verifyPrincipal(authorization, options).pipe(\n      Effect.tap(({ expiresAtEpochSeconds, issuer, jti }) =>\n        options.redemption\n          .consume({\n            audience: expectedAudience,\n            expiresAtEpochSeconds,\n            issuer,\n            jti,\n          })\n          .pipe(\n            Effect.catchTags({\n              GatewayAssertionRedemptionUnavailableError: mapRedemptionUnavailable,\n              GatewayAssertionReplayError: mapRedemptionReplay,\n            }),\n          ),\n      ),\n      Effect.map(({ compositionRevision, principal }) =>\n        trustVerifiedGatewayPrincipalContext(principal, compositionRevision),\n      ),",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/principal-authentication.ts#L36-L57",
+          "path": "app/packages/core-runtime/src/http/principal-authentication.ts",
+          "symbol": "makeMicroverticalHttpPrincipalAuthentication",
+          "lines": "36-57",
+          "quote": "export const makeMicroverticalHttpPrincipalAuthentication =\n  <Requirements>(verify: AudienceBoundOperationPrincipalVerifier<Requirements>) =>\n  <AuthenticationProblem, UnavailableProblem>(\n    authorization: Redacted.Redacted<string | undefined>,\n    problems: PrincipalAuthenticationProblems<AuthenticationProblem, UnavailableProblem>,\n  ): Effect.Effect<\n    TrustedPrincipalContext,\n    AuthenticationProblem | UnavailableProblem,\n    HttpServerRequest.HttpServerRequest | Requirements\n  > => {\n    const authentication = () => bearerChallenge.pipe(Effect.andThen(Effect.fail(problems.authentication())));\n    const unavailable = () => Effect.fail(problems.unavailable());\n    return verify(authorization).pipe(\n      Effect.catchTags({\n        ActionPrincipalConfigurationError: unavailable,\n        ActionPrincipalExpiredError: authentication,\n        ActionPrincipalInvalidError: authentication,\n        ActionPrincipalMissingError: authentication,\n        ActionPrincipalScopeError: authentication,\n        ActionPrincipalUnavailableError: unavailable,\n      }),\n    );",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts#L30-L42",
+          "path": "app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts",
+          "symbol": "customerProfileReadReadApiLive",
+          "lines": "30-42",
+          "quote": "export const customerProfileReadReadApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'customerProfileRead',\n  (handlers) =>\n    handlers.handle(\n      'execute',\n      makeGovernedReadHttpHandler({\n        authenticatePrincipal: authenticateOperationPrincipal,\n        problems,\n        registration: customerProfileReadRead,\n      }),\n    ),\n);",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts#L118-L133",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+          "symbol": "authorize",
+          "lines": "118-133",
+          "quote": "  const redemption = yield* GatewayAssertionRedemptionService;\n  const verifier = bindGatewayPrincipalVerifier(configuration.providerEndpointAudience, ultramodernApiMarker);\n  const principal = yield* verifier.verifyAndRedeem(input.authorization, { redemption }).pipe(\n    Effect.catchTags({\n      ActionPrincipalConfigurationError: gatewayVerificationUnavailable,\n      ActionPrincipalExpiredError: gatewayAssertionRejected,\n      ActionPrincipalInvalidError: gatewayAssertionRejected,\n      ActionPrincipalMissingError: gatewayAssertionRejected,\n      ActionPrincipalScopeError: gatewayAssertionRejected,\n      ActionPrincipalUnavailableError: gatewayVerificationUnavailable,\n    }),\n  );\n  const grant = configuration.grants.find((candidate) => matchesGrant(principal, input.request, candidate));\n  if (grant === undefined) {\n    return yield* Effect.fail(rejected('The workload principal is not granted for this exact Commerce request'));\n  }",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts#L859-L896",
+          "path": "app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts",
+          "symbol": "singleUseRedemptionLive / authenticatedRuntime",
+          "lines": "859-896",
+          "quote": "/** A redemption store that accepts each `jti` exactly once, as a deployed redemption store does. */\nconst singleUseRedemptionLive = Layer.sync(GatewayAssertionRedemptionService, () => {\n  const consumed = new Set<string>();\n  return {\n    consume: ({ jti }) =>\n      consumed.has(jti)\n        ? Effect.fail(new GatewayAssertionReplayError({ reason: 'The Bearer assertion was already redeemed' }))\n        : Effect.sync(() => {\n            consumed.add(jti);\n          }),\n  };\n});\n\nconst authenticatedRuntime = (\n  gateway: AcceptanceGatewayIssuer,\n  redemption: Layer.Layer<GatewayAssertionRedemptionService> = singleUseRedemptionLive,\n  /**\n   * The deployed Action runtime by default, which selects its enrollment owner preparation\n   * authority from the ambient `COMMERCE_PORTAL_AUTH_*`/`COMMERCE_CORE_IDENTITY_*` environment —\n   * absent here, so it is the fail-closed one. A scenario that drives a governed owner transition\n   * supplies the configured authority instead.\n   */\n  actionRuntime: Parameters<typeof makeCommerceCustomerContextApiRuntime>[1] = productionActionRuntimeLive,\n) =>\n  Effect.acquireRelease(\n    Effect.gen(function* buildAuthenticatedRuntime() {\n      const realmLive = yield* configuredRealmLive();\n      return makeCommerceCustomerContextApiRuntime(\n        productionReadRuntimeLive,\n        actionRuntime,\n        redemption,\n        realmLive,\n        // The verification material is a composition input of the deployed verifier, so no ambient\n        // environment is touched.\n        gateway.verificationLive,\n        DatabaseConfigLive,\n        ContextAccessLive,\n      ).createHandler();",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/338",
+          "path": "sources/issues.json#issue-338",
+          "symbol": "COMMERCE_PORTAL_ACCOUNT_ENROLLMENT",
+          "lines": null,
+          "quote": "Keep open until real backend integration and recovery/concurrency tests pass.",
+          "updated_at": "2026-10-01T08:20:09Z",
+          "state": "closed",
+          "state_reason": "completed",
+          "execution_labels": [
+            "status:now"
+          ]
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/339",
+          "path": "sources/issues.json#issue-339",
+          "symbol": "COMMERCE_PORTAL_PRINCIPAL_AUTH_BINDING",
+          "lines": null,
+          "quote": "Every new protected receiving call and retry using external authentication invokes a composition-installed trusted authentication admission boundary.",
+          "updated_at": "2026-10-01T08:20:12Z",
+          "state": "closed",
+          "state_reason": "completed",
+          "execution_labels": [
+            "status:now"
+          ]
+        }
+      ],
+      "expected_behavior": "Fresh platná audience-bound assertion má projít durable single-use redemption, poté přes Core Currentness/authorization/policy a vlastní Read/Action. Chybné/replayed/unavailable assertion musí fail-closed; tento nález nepožaduje implicitní allow. CCC backend použitelnost není odložená browserová integrace.",
+      "scenario": {
+        "preconditions": "Default BFF entry ./api/index (modern.config.ts); jinak správně nakonfigurované signing verification, active composition, Tenant/Principal/binding, module state a potřebná Permission; nový neopakovaný správně podepsaný bearer assertion.",
+        "initial_state": "Existující CCC retail profile nebo platný ensure-profile onboarding input; redemption key issuer/audience/jti ještě nepoužit.",
+        "input": "POST /commerce-customer-context-api/reads/customer-profile-read s validním request schema a bearer, případně ensure-retail-customer-profile Action.",
+        "steps": [
+          "API root instaluje stub GatewayAssertionRedemptionLive.",
+          "Generated read-server/Action runner získá Principal přes authenticateOperationPrincipal.",
+          "Gateway verifier nejprve ověří assertion; pak vždy volá redemption.consume.",
+          "Stub vrátí GatewayAssertionRedemptionUnavailableError; verifier jej mapuje na ActionPrincipalUnavailableError.",
+          "Core HTTP authentication mapuje unavailable na deklarovaný 503 Problem Details; Read/Action runtime ještě neproběhne."
+        ]
+      },
+      "actual_behavior": "ODVOZENO Z KÓDU: každý assertion, který dospěje do consume v této default assembly, skončí jako unavailable. Konkrétní CustomerProfileReadUnavailableProblem má HTTP 503. Totéž nastává při verifyAndRedeem na Commerce portal-auth verification workload endpointu. Samotná sign-in/session routa bez gateway redemption tím automaticky není zablokovaná.",
+      "verification_type": "ODVOZENO Z KÓDU; runtime test nebyl spuštěn.",
+      "impact": "Nedostupnost již deklarovaných CCC public HTTP Reads/Actions a receiving provider-verification service při default deployment entrypointu. Enrollment/profile ensure consumer získávající čerstvé API-key gateway assertion po Party kroku nemůže splnit CCC přechod; může zůstat nekompletní/reconciling. Nejde o neoprávněné povolení či únik dat; hranice bezpečně odmítá, ale odmítá i všechny legitimní calls.",
+      "interstage_importance": "Pricing, Assortment, Availability a další navazující domény mají používat public owner CCC contracts, ne private internals. Alternativní test assembly může ukazovat funkční kontrakt, který default runtime neumí zpřístupnit. Novější etapy proto mohou stavět na falešném předpokladu funkčního provideru; obě strany profile-owner executor i HTTP provider zde byly prohlédnuty.",
+      "severity": "VYSOKÁ — plošná nedostupnost affected authenticated HTTP closure; není doložen produkční provoz ani launch blocker.",
+      "confidence": "VYSOKÁ pro default assembly a deterministickou fail cestu; bez běhu neprokazuje konkrétní live deployment.",
+      "remediation": "V full snapshotu 868 non-PR issue bodies, 327 PR titles/bodies, issue comments #337–340/#255/#266/#269/#325 a relevant merged PR #618/#865/#870/#872/#883 nebyl nalezen samostatný redemption opravný záznam. PR #872/#883 opravují jiné portal/enrollment gaps a jsou na pinned historii; default stub zůstává. Kommentar ve stubu sám uznává povinnost durable insert před production wiring, ale není doložen execution odklad této veřejné backendové hranice.",
+      "counterevidence": [
+        "Default seam je explicitně fail-closed, nikoli bezpečnostní bypass.",
+        "makeCommerceCustomerContextApiRuntime dovoluje explicitní caller-injected redemption layer; test harnesses to skutečně využívají. Alternativní host assembly s funkčním store by tento projev neměla.",
+        "Celorepozitářové hledání *.ts/*.mts/*.md mimo node_modules našlo volání makeCommerceCustomerContextApiRuntime jen ve vlastní API a tests; modern.config.ts používá ./api/index.",
+        "Party Registry provider má oproti CCC concrete DB redemption runtime; nenaznačuje to autorizovaný globální odklad všech stores."
+      ],
+      "limitations": [
+        "Statická analýza default zdrojové assembly na SHA; nebyl ověřen skutečný deployment build nebo live config.",
+        "Spuštění testů vynecháno kvůli nepřipravené mise/dependencies a nutnosti oddělené PostgreSQL/SpiceDB/BetterAuth izolace.",
+        "Komentáře všech starších PR review threads nebyly načteny; známá náprava ověřena přes bodies/metadat relevant PR a rozhodující issue comments."
+      ]
+    },
+    {
+      "candidate_id": "identity-grant-completion",
+      "title": "Retail enrollment může být COMPLETE už při PENDING_GRANT, kdy retail access stále není Current",
+      "summary": "Retail binding enrollment owner vyhodnotí durably staged baseline jako SUCCEEDED, i když authorizationState=PENDING_GRANT. Completion odvodí COMPLETE z journal statusů; vlastní retail access provider tentýž pending stav odmítá jako AUTHORIZATION_UNAVAILABLE.",
+      "type": "Nesoulad orchestrace a owner currentness; implementace proti explicitní podmínce completion.",
+      "domains": [
+        "Commerce Portal Enrollment",
+        "Retail Portal Profile Binding",
+        "Core authorization/outbox"
+      ],
+      "issues": [
+        338,
+        325,
+        332,
+        337,
+        254
+      ],
+      "flow": "BindRetailPortalProfile Action commit(staged baseline,PENDING_GRANT) → enrollment owner SUCCEEDED → COMPLETE před outbox reconciliation/finalization → retail access denied.",
+      "history": "#325 odděluje Binding od jednotlivých Current Permission Grants a výslovně požaduje nekompletní/reconciling enrollment při grant indeterminate/partial state. #338 Current body vyžaduje COMPLETE až při všech durably complete and Current journey facts. Po PR #870 byl historically nextState owner-supplied a authentication-only COMPLETE (#338 comment 5740569825); PR #872 zavádí derived required transition completion. Tento nález je užší zbylý rozpor: required retail binding transition stále zaměňuje staging intentů za proven Current grants. Merged #883 opravuje verification/budget/ownership isolation/MFA malformed response, nikoli tento completion kriterium. Přečtené pozdější bodies/comments neobsahují schválené nahrazení významu COMPLETE na pouhé queued authorization intents.",
+      "conflicting_assertions": [
+        "#338: overall COMPLETE means every fact required by concrete journey is durably complete and Current; #325: Permission Grant failure or indeterminacy means incomplete/reconciling enrollment.",
+        "retailPortalGrantsAreComplete kontroluje přesný permission set, staged:true a operation:grant, ale nevyžaduje authorizationState ACTIVE. reconciledGrantsAreComplete výslovně přijme ACTIVE nebo PENDING_GRANT.",
+        "deriveEnrollmentAttemptState kontroluje pouze SUCCEEDED required transition proof; retail journey nemá další grant-finalization transition.",
+        "Actual decideRetailBindingAuthorizationCurrentness povolí ACTIVE jen binding ACTIVE + authorizationState ACTIVE; PENDING_GRANT je UNAVAILABLE a protected retail access denied."
+      ],
+      "evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/338",
+          "path": "sources/issues.json#issue-338",
+          "symbol": "COMMERCE_PORTAL_ACCOUNT_ENROLLMENT",
+          "lines": null,
+          "quote": "Overall COMPLETE means every fact required by that concrete journey is durably complete and Current. Authentication-only completion never claims retail/Counterparty access.",
+          "updated_at": "2026-10-01T08:20:09Z",
+          "state": "closed",
+          "state_reason": "completed",
+          "execution_labels": [
+            "status:now"
+          ]
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/325",
+          "path": "sources/issues.json#issue-325",
+          "symbol": "RETAIL_PORTAL_PROFILE_BINDING",
+          "lines": null,
+          "quote": "If the Binding succeeds and one required Permission Grant fails or becomes indeterminate, enrollment is incomplete/reconciling; it is never reported as complete profile access.",
+          "updated_at": "2026-09-15T09:34:58Z",
+          "state": "open",
+          "state_reason": null,
+          "execution_labels": []
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts#L224-L291",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+          "symbol": "retailPortalGrantsAreComplete / reconciledGrantsAreComplete / bindingVerdictFor",
+          "lines": "224-291",
+          "quote": "/**\n * The reviewed baseline must be staged exactly: same permissions, all staged, one grant\n * operation.  Anything else is a partially completed grant, not a bound portal profile.\n */\nexport const retailPortalGrantsAreComplete = (result: RetailPortalBindingResult): boolean => {\n  const { permissionMutations } = result;\n  if (permissionMutations === undefined) {\n    return false;\n  }\n  const permissions: readonly string[] = permissionMutations.map(({ permission }) => permission);\n  const expected = new Set<string>(RETAIL_PORTAL_SELF_SERVICE_BASELINE);\n  return (\n    result.authorizationOperation === 'grant' &&\n    permissions.length === expected.size &&\n    new Set(permissions).size === permissions.length &&\n    permissions.every((permission) => expected.has(permission)) &&\n    permissionMutations.every(({ operation, staged }) => staged && operation === 'grant')\n  );\n};\n\n/**\n * A reconciliation reads grant completeness from the durable authorization state, because the owner\n * keeps no copy of the Action's staged mutation list to republish once that response is gone.\n *\n * `PENDING_GRANT` is the state the binding Action itself leaves behind after staging the reviewed\n * baseline — dispatch calls that complete — and `ACTIVE` is the state the owner moves to only once\n * every baseline Permission is terminal. `RECONCILIATION_REQUIRED` is the owner's own record of the\n * partially completed grant, which is the halt the dispatch path records too.\n */\nconst reconciledGrantsAreComplete = (result: RetailPortalBindingResult): boolean => {\n  if (result.permissionMutations !== undefined) {\n    return retailPortalGrantsAreComplete(result);\n  }\n  return (\n    result.authorizationOperation === 'grant' &&\n    (result.authorizationState === 'ACTIVE' || result.authorizationState === 'PENDING_GRANT')\n  );\n};\n\nconst bindingVerdictFor = (\n  result: RetailPortalBindingResult,\n  grantsAreComplete: (result: RetailPortalBindingResult) => boolean,\n): CommerceOwnerVerdict => {\n  if (result.outcome !== 'BINDING_ACTIVATED' || result.state !== 'ACTIVE') {\n    return {\n      kind: 'REJECTED',\n      outcomeCode: 'retail_portal_binding_not_active',\n      reason: 'The Retail Portal Profile Binding did not activate for this enrollment',\n    };\n  }\n  return grantsAreComplete(result)\n    ? {\n        kind: 'SUCCEEDED',\n        outcomeCode: RETAIL_PORTAL_PROFILE_BOUND_OUTCOME_CODE,\n        resourceId: result.bindingRef.resourceId,\n      }\n    : {\n        kind: 'RECONCILE',\n        outcomeCode: RETAIL_PORTAL_GRANTS_INCOMPLETE_OUTCOME_CODE,\n        reason: 'The Retail Portal binding committed without the complete reviewed Permission baseline',\n      };\n};\n\nconst bindingVerdict = (result: RetailPortalBindingResult): CommerceOwnerVerdict =>\n  bindingVerdictFor(result, retailPortalGrantsAreComplete);\n\nconst reconciledBindingVerdict = (result: RetailPortalBindingResult): CommerceOwnerVerdict =>\n  bindingVerdictFor(result, reconciledGrantsAreComplete);",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts#L53-L85",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts",
+          "symbol": "RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS",
+          "lines": "53-85",
+          "quote": "const RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS: readonly JourneyTransitionSpec[] = [\n  {\n    ownerModuleKey: PORTAL_AUTH_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: PORTAL_ACCOUNT_CREATION_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: PARTY_REGISTRY_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: PARTY_CANDIDATE_SUBMISSION_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: COMMERCE_CUSTOMER_CONTEXT_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: ENSURE_RETAIL_CUSTOMER_PROFILE_TRANSITION_KEY,\n  },\n  {\n    ownerModuleKey: COMMERCE_CUSTOMER_CONTEXT_OWNER_MODULE_KEY,\n    required: true,\n    transitionKey: BIND_RETAIL_PORTAL_PROFILE_TRANSITION_KEY,\n  },\n];\n\n/**\n * Every transition of Retail self-enrollment gates completion.  A Retail Portal Profile Binding\n * without the Customer Profile, or a Principal Auth Binding without the portal binding, is an\n * incomplete journey and must never project as COMPLETE.\n */\nexport const retailSelfEnrollmentJourneyDefinition: JourneyDefinition = {\n  kind: 'RETAIL_SELF_ENROLLMENT',\n  optionalTransitions: [],\n  requiredTransitions: RETAIL_SELF_ENROLLMENT_REQUIRED_TRANSITIONS,\n};",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts#L61-L94",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+          "symbol": "deriveEnrollmentAttemptState",
+          "lines": "61-94",
+          "quote": "/** A required transition is proven only by a durable, final, required SUCCEEDED owner outcome. */\nconst isProven = (proofs: readonly EnrollmentTransitionProof[], transition: JourneyTransitionSpec): boolean =>\n  proofs.some((proof) => sameTransition(proof, transition) && proof.required && proof.status === 'SUCCEEDED');\n\nconst awaitsReconciliation = (proof: EnrollmentTransitionProof): boolean =>\n  proof.status === 'INDETERMINATE' || proof.status === 'RECONCILIATION_REQUIRED';\n\n/**\n * The single completion rule.\n *\n * An unresolved owner effect outranks everything: while any declared transition is indeterminate,\n * the Attempt cannot be described as progressing or finished, only as needing reconciliation.  A\n * failed outcome never completes a journey even when every required transition is already proven,\n * because the Attempt's last word would then contradict its own state.  Otherwise the Attempt is\n * COMPLETE exactly when every required transition the journey declares carries proof, and stays\n * IN_PROGRESS — or VERIFICATION_REQUIRED, when the owner asked for it — while one does not.\n */\nexport const deriveEnrollmentAttemptState = ({\n  definition,\n  outcomeStatus,\n  proofs,\n  signal,\n}: EnrollmentCompletionInput): DerivedEnrollmentAttemptState => {\n  if (signal === 'RECONCILIATION_REQUIRED' || proofs.some(awaitsReconciliation)) {\n    return 'RECONCILIATION_REQUIRED';\n  }\n  if (\n    outcomeStatus === 'SUCCEEDED' &&\n    definition.requiredTransitions.every((transition) => isProven(proofs, transition))\n  ) {\n    return 'COMPLETE';\n  }\n  return signal === 'VERIFICATION_REQUIRED' ? 'VERIFICATION_REQUIRED' : 'IN_PROGRESS';\n};",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts#L236-L250",
+          "path": "app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+          "symbol": "decideRetailBindingAuthorizationCurrentness",
+          "lines": "236-250",
+          "quote": "export const decideRetailBindingAuthorizationCurrentness = (input: {\n  readonly authorizationOperation: 'grant' | 'revoke';\n  readonly authorizationState: AuthorizationMutationState;\n  readonly bindingState: 'ACTIVE' | 'REVOKED';\n}): RetailBindingAuthorizationCurrentness => {\n  if (\n    input.bindingState === 'REVOKED' ||\n    input.authorizationState === 'REVOKED' ||\n    input.authorizationState === 'PENDING_REVOKE' ||\n    (input.authorizationOperation === 'revoke' && input.authorizationState === 'RECONCILIATION_REQUIRED')\n  ) {\n    return 'REVOKED';\n  }\n  return input.bindingState === 'ACTIVE' && input.authorizationState === 'ACTIVE' ? 'ACTIVE' : 'UNAVAILABLE';\n};",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts#L2781-L2828",
+          "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+          "symbol": "retailAccessDecision.decideAccess",
+          "lines": "2781-2828",
+          "quote": "                    const authorizationOperation = bindingAuthorization.operation;\n                    const authorizationStateFromBinding = bindingAuthorization.state;\n                    /* oxlint-disable sonarjs/no-nested-functions -- This callback intentionally captures binding, principal, provenance, and permission-read state from the enclosing transaction. */\n                    return transaction\n                      .invoke(readBindingAuthorizationRoutine, [raw.bindingId, authorizationOperation])\n                      .pipe(\n                        Effect.mapError(readUnavailableFromRoutineFailure),\n                        Effect.flatMap(\n                          ([authorizationRow]): Effect.Effect<\n                            RetailAccessDecisionResponse,\n                            ReadHandlerNotFound | ReadHandlerUnavailable\n                          > => {\n                            const authorization = bindingAuthorizationPayloadFromRow(authorizationRow);\n                            const authorizationState =\n                              authorization?.authorizationState ?? authorizationStateFromBinding;\n                            const authorizationFreshness = {\n                              observedAt: authorization?.updatedAt ?? raw.updatedAt,\n                              revision: raw.authorizationMutationId ?? String(raw.revision),\n                              sourceModuleId: 'commerce.customer-context' as const,\n                              status:\n                                authorization !== undefined &&\n                                bindingAuthorizationIsCurrent(\n                                  authorization.authorizationOperation,\n                                  authorization.authorizationState,\n                                )\n                                  ? ('CURRENT' as const)\n                                  : ('INDETERMINATE' as const),\n                            };\n                            return readRetailPermissionProjection(\n                              raw.bindingId,\n                              raw.profileId,\n                              principalId,\n                              raw.updatedAt,\n                            ).pipe(\n                              Effect.map(({ freshness, permissions }) => {\n                                const decision = decideRetailPortalAccess({\n                                  authorizationOperation,\n                                  authorizationState,\n                                  authorizationStatus:\n                                    authorizationFreshness.status === 'CURRENT' && freshness.status === 'CURRENT'\n                                      ? 'AVAILABLE'\n                                      : 'INDETERMINATE',\n                                  bindingState: raw.state,\n                                  boundProfile: { ...input.profileRef, kind: 'RETAIL' },\n                                  grantedPermissions: permissions,\n                                  requestedPermission: input.requiredPermission,\n                                  requestedProfile: { ...input.profileRef, kind: 'RETAIL' },\n                                });",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql#L159-L176",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql",
+          "symbol": "mutate_retail_portal_binding",
+          "lines": "159-176",
+          "quote": "    ELSE\n      INSERT INTO retail_portal_profile_bindings(\n        tenant_id, legal_entity_id, retail_customer_profile_id, principal_id, auth_binding_id,\n        enrollment_evidence_ref, lifecycle, authorization_operation, authorization_state,\n        revision, revoked_at, action_invocation_id, actor_principal_id, reason\n      ) VALUES (\n        p_tenant_id,p_legal_entity_id,p_profile_id,p_principal_id,p_auth_binding_id,\n        btrim(p_enrollment_evidence_ref),'ACTIVE','grant','PENDING_GRANT',\n        1,NULL,p_action_invocation_id,p_actor_principal_id,btrim(p_reason)\n      ) RETURNING * INTO v_binding;\n      v_next_state := 'ACTIVE';\n      v_next_revision := 1;\n      INSERT INTO retail_portal_profile_binding_history(\n        tenant_id,legal_entity_id,retail_portal_profile_binding_id,revision,from_lifecycle,\n        to_lifecycle,effective_at,enrollment_evidence_ref,action_invocation_id,actor_principal_id,reason\n      ) VALUES (\n        p_tenant_id,p_legal_entity_id,v_binding.retail_portal_profile_binding_id,1,NULL,'ACTIVE',\n        p_effective_at,btrim(p_enrollment_evidence_ref),p_action_invocation_id,p_actor_principal_id,btrim(p_reason)",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql#L1021-L1052",
+          "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+          "symbol": "record_portal_enrollment_owner_outcome completion gate",
+          "lines": "1021-1052",
+          "quote": "  IF p_next_state = 'RECONCILIATION_REQUIRED'\n     OR (p_status = 'FAILED' AND p_failure_code = 'owner_reconciliation_required')\n     OR EXISTS (\n       SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n        WHERE operation.tenant_id = p_tenant_id\n          AND operation.portal_enrollment_attempt_id = p_attempt_id\n          AND operation.status IN ('INDETERMINATE', 'RECONCILIATION_REQUIRED')\n     ) THEN\n    next_state := 'RECONCILIATION_REQUIRED';\n  ELSIF EXISTS (\n    SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n     WHERE operation.tenant_id = p_tenant_id\n       AND operation.portal_enrollment_attempt_id = p_attempt_id\n       AND operation.required\n       AND operation.status <> 'SUCCEEDED'\n  ) THEN\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  ELSIF p_next_state = 'COMPLETE'\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n         AND operation.status <> 'SUCCEEDED'\n    ) THEN\n    next_state := 'COMPLETE';",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts#L484-L523",
+          "path": "app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts",
+          "symbol": "bindingResult / staged baseline test",
+          "lines": "484-523",
+          "quote": "const bindingResult = (staged: boolean, complete = true): RetailPortalBindingResult => {\n  const baseline = complete ? RETAIL_PORTAL_SELF_SERVICE_BASELINE : RETAIL_PORTAL_SELF_SERVICE_BASELINE.slice(1);\n  return {\n    authorizationOperation: 'grant',\n    authorizationState: 'PENDING_GRANT',\n    bindingRef,\n    effectiveAt: '2026-09-19T10:00:00.000Z',\n    outcome: 'BINDING_ACTIVATED',\n    permissionMutations: baseline.map((permission, index) => permissionMutation(permission, index, staged)),\n    revision: 1,\n    state: 'ACTIVE',\n  };\n};\n\nconst bindingOwnerInput: RetailPortalBindingOwnerInput = {\n  compositionRevision: 'a'.repeat(64),\n  effectiveAt,\n  enrollmentEvidenceRef: 'enrollment-evidence-1',\n  principalRef,\n  profileRef,\n  reason: 'Retail self-enrollment',\n  requestCorrelation,\n  sellingLegalEntityRef,\n};\n\nconst bindingExecutors = (\n  overrides: Partial<RetailPortalBindingOwnerExecutors> = {},\n): RetailPortalBindingOwnerExecutors => ({\n  bindProfile: () => Effect.succeed(bindingResult(true)),\n  commitResolution: () => Effect.succeed({ result: bindingResult(true), state: 'COMMITTED' }),\n  ...overrides,\n});\n\nit.effect('binds the Retail Portal profile when the reviewed grant baseline is staged in full', () =>\n  Effect.gen(function* boundWithGrants() {\n    const outcome = yield* retailPortalBindingOwnerEffect(bindingOwnerInput, bindingExecutors()).dispatch(transition);\n    expect(outcome.status).toBe('SUCCEEDED');\n    expect(outcome.outcomeCode).toBe(RETAIL_PORTAL_PROFILE_BOUND_OUTCOME_CODE);\n    expect(outcome.resultReference).toBe(bindingRef.resourceId);\n  }),",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts#L113-L150",
+          "path": "app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts",
+          "symbol": "handleBindRetailPortalProfileEffect",
+          "lines": "113-150",
+          "quote": "  const permissionMutations = retailPortalBindingStagedPermissionMutations(result.permissionMutations);\n  if (permissionMutations === undefined && result.authorizationState === 'ACTIVE') {\n    return result;\n  }\n  if (permissionMutations === undefined) {\n    return yield* new RetailPortalBindingActionRejected({\n      code: 'OUTCOME_INDETERMINATE',\n      reason: 'The binding authorization intent set was not durably staged',\n      retryable: true,\n    });\n  }\n  const eventPayloadBase = {\n    bindingRef: result.bindingRef,\n    catalogVersion: '1' as const,\n    legalEntityId: yield* Schema.decodeEffect(LegalEntityIdSchema)(legalEntityId).pipe(Effect.orDie),\n    mutationId: context.actionInvocationId,\n    operation: 'grant' as const,\n    principalRef: payload.principalRef,\n    profileRef: payload.profileRef,\n    schemaVersion: '1' as const,\n    sellingLegalEntityRef: payload.sellingLegalEntityRef,\n    transition: 'activation' as const,\n  };\n  const eventPayload: BindRetailPortalProfileCommerceCustomerContextRetailPortalProfileBindingActivationAuthorizationMutationRequestedV1OutboxPayload =\n    {\n      ...eventPayloadBase,\n      permissionMutations: retailPortalBindingPermissionMutationPayloads(permissionMutations),\n    };\n  const event = yield* context.addDomainEvent({\n    eventType: 'commerce.customer-context.retail-portal-profile-binding-activation-authorization-mutation-requested.v1',\n    payloadJson: eventPayload,\n    producerModuleKey: MODULE_KEY,\n    subjectModuleKey: MODULE_KEY,\n    subjectResourceId: result.bindingRef.resourceId,\n    subjectResourceType: result.bindingRef.resourceType,\n  });\n  yield* context.addOutboxMessage(event, createAuthorizationMutationRequestedOutboxMessage(eventPayload));\n  return result;",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+        }
+      ],
+      "expected_behavior": "Podle #338/#325 se overall enrollment nemá reportovat jako complete profile access, dokud required Current grant set není prokázán. Je legitimní mít durably committed Binding/staged authorization intents před jejich projekcí; to samo ale dle aktuálního issue textu není Current required access. Neurčuje se zde jiný kontrakt ani konkrétní opravný mechanismus.",
+      "scenario": {
+        "preconditions": "Funkční explicitní receiving gateway redemption/admission assembly (jinak dominantní identity-redemption nález nedovolí dojít sem); retail journey po ověření account/Current Core identity/Party/profile; přesný baseline Bind Action povolen.",
+        "initial_state": "Žádná binding-grant projection; outbox authorization worker má zpoždění, je unavailable nebo se zasekne při reconciliation.",
+        "input": "Úspěšný BindRetailPortalProfile, který atomicky uloží lifecycle ACTIVE, authorizationState PENDING_GRANT a úplné staged permission intents.",
+        "steps": [
+          "SQL mutate_retail_portal_binding vytvoří ACTIVE Binding, ale grant authorization_state=PENDING_GRANT.",
+          "Action publikuje activation-authorization-mutation-requested outbox message a vrátí staged mutations.",
+          "Enrollment retailPortalGrantsAreComplete vrátí true, bindingVerdictFor SUCCEEDED.",
+          "Předchozí required owner transitions jsou SUCCEEDED; completion odvodí COMPLETE a SQL jej uloží bez čtení grant terminality.",
+          "Principal požádá retail profile/history/address-book capability; owner currentness PENDING_GRANT vrátí AUTHORIZATION_UNAVAILABLE, dokud worker/finalizer nedokáže ACTIVE."
+        ]
+      },
+      "actual_behavior": "ODVOZENO Z KÓDU: pending baseline se vyhodnotí jako SUCCEEDED; required-transition derivation dovolí COMPLETE. PODMÍNĚNÁ PREDIKCE runtime flow: pokud worker není terminal před tímto bodem, enrollment může být COMPLETE současně s retail denial. Unit test zdrojově výslovně konstruuje PENDING_GRANT a očekává SUCCEEDED; v tomto auditu nebyl spuštěn.",
+      "verification_type": "ODVOZENO Z KÓDU pro staged→SUCCEEDED→completion a owner denial; PODMÍNĚNÁ PREDIKCE pro interleaving před worker completion.",
+      "impact": "False-positive business completion: account/profile/binding facts mohou být committed, ale exact Current grant access není hotový. Následující retail request je denied/unavailable navzdory COMPLETE. Při dlouhém worker failure může tato mezera trvat; completed Attempt continuation se dále neadvancuje. Nenastává tím implicitní retail allow, Permission union ani Guest Order claim.",
+      "interstage_importance": "Následující portal/history/aftercare/privacy journeys mohou COMPLETE interpretovat jako plně dostupnou retail self-service authority. Etapový handoff se tak liší od skutečné owner Currentness. Zelené acceptance testy owner journalu nevylučují tento rozdíl, protože scripted baseline úspěch odděluje grant finalization.",
+      "severity": "STŘEDNÍ — nesprávný final completion a affected retail availability po queue/worker zpoždění nebo selhání; authorization zůstává fail-closed.",
+      "confidence": "VYSOKÁ pro rozpor completion a currentness; STŘEDNĚ VYSOKÁ pro praktické časové okno, které nebylo nově testováno.",
+      "remediation": "V full issue-body a PR-body snapshots nebyla nalezena zmínka PENDING_GRANT / grant-completeness remedy pro enrollment. #872 opravil širší authentication-only completion pomocí derived journey, ale zde ověřená retail predicate jej stále dokončuje na stagingu. #883 na pinned historii neřeší tento kriterium. Outbox worker a owner finalizer existují, řeší normal grant projection, nikoli doloženou změnu COMPLETE semantiky.",
+      "counterevidence": [
+        "Úplný reviewed permission set je durably staged atomicky, není ztracen ani za běžného provozu automaticky nesprávný. Po úspěšné worker finalization se grant stane ACTIVE.",
+        "Retail access kontroluje terminal currentness a nepovolí pending grants; nález není privilege escalation.",
+        "Kód/comments explicitně označují binding transition jako současný retail grant path a unit test očekává SUCCEEDED na stagingu. To je důkaz zamýšlené implementace, nikoli samo schválená supersession issue požadavku Current COMPLETE.",
+        "Existuje durable authorization reconciliation a outbox completion event; nebyla tvrzena absence této infrastruktury.",
+        "Dominantní default gateway stub může současný default flow zastavit dříve; nesoulad se projeví v již podporované assembly s konkrétní funkční redemption layer."
+      ],
+      "limitations": [
+        "Nebyl spuštěn race/worker-failure runtime test; žádný nový test/PoC vytvořen.",
+        "Nejsou tvrzeny pozorované zákaznické incidenty ani existence ještě nedodané Storefront UI.",
+        "Načteno rozhodující #338/#325 a známé #870/#872/#883 history, nikoli kompletní starší PR review threads."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Core / Commerce Customer Context",
+      "contract": "Audience-bound gateway authentication + single-use redemption v CCC default API; concrete reads/actions a provider-verification workload",
+      "issue_branches": [
+        254,
+        255,
+        266,
+        267,
+        337,
+        338,
+        339,
+        340
+      ],
+      "status": "prověřeno",
+      "verification": "Statické trasování obou konců; code, test assemblies, current issues/deciding comments; candidate identity-redemption",
+      "provider": "CCC default api/index.ts → gateway assertion redemption + core verifier",
+      "consumer": "generated customer-profile-read, ensure-profile action runner, native retail enrollment profile-owner HTTP client, portal verification workload",
+      "limits": "Bez runtime testu a live deployment; nedokazuje celý business scope #254",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+        "app/verticals/commerce-customer-context/api/index.ts",
+        "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+        "app/packages/gateway-principal-verifier/src/server.ts",
+        "app/packages/core-runtime/src/http/principal-authentication.ts",
+        "app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+        "app/verticals/commerce-customer-context/modern.config.ts",
+        "app/verticals/commerce-customer-context/api/action-http-runner.ts",
+        "app/verticals/party-registry/api/auth/gateway-assertion-redemption.ts"
+      ]
+    },
+    {
+      "domain": "Commerce Portal Enrollment / Retail Binding",
+      "contract": "Staged permission mutations versus Current grants; attempt COMPLETE versus retail access currentness",
+      "issue_branches": [
+        338,
+        325,
+        332,
+        255,
+        266
+      ],
+      "status": "prověřeno",
+      "verification": "Statické trasování Action SQL → owner verdict → required-transition completion → retail access decision; candidate identity-grant-completion",
+      "provider": "bind-retail-portal-profile Action, mutate_retail_portal_binding + authorization outbox worker",
+      "consumer": "retailSelfEnrollment owner effect + Attempt completion and retailAccessDecision",
+      "limits": "Bez běhu interleaving; runtime scenář podmíněn funkční receiving boundary",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+        "app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+        "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+        "app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql",
+        "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+        "app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-party-owner.ts",
+        "app/verticals/commerce-customer-context/src/workers/reconcile-retail-portal-profile-binding-activation-authorization-mutation.worker.ts",
+        "app/verticals/commerce-customer-context/src/workers/retail-binding-authorization-mutation-reconciliation.ts"
+      ]
+    },
+    {
+      "domain": "Core external identity / Commerce account",
+      "contract": "Provider-neutral fresh operation admission: opaque capability/nonce/audience/namespace/currentness seam",
+      "issue_branches": [
+        337,
+        339,
+        340
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Authority/current body/comment history; hlubší verifier.ts + Commerce adapter, HTTP verification receiver; bez nalezeného dalšího potvrzeného rozporu v uvedeném slice",
+      "provider": "Core makeTrustedAuthenticationAdmissionService / consumption capability store",
+      "consumer": "CommercePortalAuthAdmissionAdapter + verification HTTP workload",
+      "limits": "Neprověřeny všechny compositions jednotlivých domain receivers ani Core identity SQL reserve/activate/lifecycle souběhy; neprokazuje nepřítomnost jiných namespace/admission problémů",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+        "app/packages/core-runtime/src/auth/external-identity/verifier.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/admission/adapter.ts",
+        "app/packages/core-runtime/src/operations/external-authentication.ts"
+      ]
+    },
+    {
+      "domain": "Party merge / Commerce profile reconciliation",
+      "contract": "Production merge disabled, owner-local profile reconciliation a external unavailable owners",
+      "issue_branches": [
+        179,
+        186,
+        238,
+        239,
+        240,
+        241,
+        255,
+        327
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Accepted ADR-0018, Party implementation guidance; production merge disabled implementation; CCC local/external verifier routing; known merged repair #865",
+      "provider": "Party merge-readiness vždy mergeExecutionEnabled:false",
+      "consumer": "CCC resolve-profile-reconciliation owner verifier local delegation; APPROVAL/CONNECTOR_CORRELATION typed-unavailable",
+      "limits": "Neprověřen detail PartyMerged worker/persistence collision resolution; unavailable future external registry není vydán za chybu. Party merge není aktivována.",
+      "examined_files": [
+        "app/docs/architecture/PARTY_REGISTRY.md",
+        "app/verticals/commerce-customer-context/src/profile-reconciliation-owner-verifier.ts",
+        "app/verticals/commerce-customer-context/src/actions/resolve-profile-reconciliation.action.ts",
+        "app/verticals/party-registry/src/merge/merge-readiness.ts",
+        "docs/adr/0018-party-registry-operational-boundaries.md"
+      ]
+    },
+    {
+      "domain": "Commerce profile create/lifecycle and permissions",
+      "contract": "Retail/Counterparty business identity keys, profile lifecycle versus exact binding/grant authority",
+      "issue_branches": [
+        255,
+        264,
+        265,
+        266,
+        267,
+        268,
+        269,
+        325,
+        332,
+        262,
+        296,
+        297,
+        298,
+        299,
+        300,
+        301,
+        326,
+        328,
+        336
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Full bodies #266/#269/#325; #254 ownership map; selected profile decisions and retail overlay code. Actual tree IDs mapped.",
+      "provider": "CCC profile persistence/decision schemas + owner authorization overlay",
+      "consumer": "Enrollment profile/binding owner; selected retailAccessDecision",
+      "limits": "Neprověřeny všechny Counterparty actions/invitation SQL, addressbook/history consumers a granted permission catalogue; mapped branch neznamená audit celého leaf body/implementation",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+        "app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+        "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+        "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts"
+      ]
+    },
+    {
+      "domain": "Party Registry identity create/matching/correction/assertions",
+      "contract": "Atomic claim/matching/type/alias requirements a known merged #865 repairs",
+      "issue_branches": [
+        179,
+        180,
+        181,
+        182,
+        183,
+        184,
+        185,
+        187,
+        188,
+        189,
+        191,
+        192,
+        193,
+        194,
+        195,
+        235,
+        236,
+        237
+      ],
+      "status": "neprověřeno",
+      "verification": "Authority docs and actual issue-tree/status map + PR #865 history only; no complete implementation assessment",
+      "provider": "Party Registry",
+      "consumer": "CCC retail candidate client scanned; owner implementation nebyla detailně prověřena",
+      "limits": "Žádné tvrzení bez nálezu; přesné Party/create/matching/correction flows, ARES, assertion effective periods a transitive aliases zůstávají coverage backlog. Known repairs již main neotevřeny jako aktuální vady.",
+      "examined_files": [
+        "app/docs/architecture/PARTY_REGISTRY.md",
+        "docs/adr/0015-party-registry-owns-shared-identity.md",
+        "docs/adr/0018-party-registry-operational-boundaries.md"
+      ]
+    },
+    {
+      "domain": "Future application edges / migration / account mechanics",
+      "contract": "#869 Storefront/browser/support boundaries; Party migration; sign-in/session/MFA/recovery detail",
+      "issue_branches": [
+        869,
+        190,
+        340
+      ],
+      "status": "částečně prověřeno",
+      "verification": "Reviewed #337–340 scope/replan/currentness text and comment/PR supersession; implementation mechanics root indexing only",
+      "provider": "Commerce owned portal realm / future Storefront",
+      "consumer": "Not active future UI; existing CCC backend only",
+      "limits": "#869 PARK respected: no architecture discovery/planning. Session/recovery/MFA runtime detail not audited beyond known repairs #883; #190 dataset migrations not audited.",
+      "examined_files": [
+        "app/docs/architecture/COMMERCE_APPLICATIONS.md",
+        "docs/contexts/commerce/CONTEXT.md"
+      ]
+    }
+  ],
+  "source_records": [
+    {
+      "path": "sources/identity-comments-337.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/337/comments",
+      "fetched_at": "2026-10-13T10:54:19.210151+00:00"
+    },
+    {
+      "path": "sources/identity-comments-338.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/338/comments",
+      "fetched_at": "2026-10-13T10:54:19.210510+00:00"
+    },
+    {
+      "path": "sources/identity-comments-339.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/339/comments",
+      "fetched_at": "2026-10-13T10:54:19.210793+00:00"
+    },
+    {
+      "path": "sources/identity-comments-340.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/340/comments",
+      "fetched_at": "2026-10-13T10:54:19.211067+00:00"
+    },
+    {
+      "path": "sources/identity-comments-255.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/255/comments",
+      "fetched_at": "2026-10-13T10:54:19.211275+00:00"
+    },
+    {
+      "path": "sources/identity-comments-266.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/266/comments",
+      "fetched_at": "2026-10-13T10:54:19.211454+00:00"
+    },
+    {
+      "path": "sources/identity-comments-269.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/269/comments",
+      "fetched_at": "2026-10-13T10:54:19.211824+00:00"
+    },
+    {
+      "path": "sources/identity-comments-325.json",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/325/comments",
+      "fetched_at": "2026-10-13T10:54:19.211968+00:00"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+      "fetched_at": "2026-10-13T11:01:51.899421+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts",
+      "fetched_at": "2026-10-13T11:01:51.899432+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+      "fetched_at": "2026-10-13T11:01:51.899435+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/gateway-principal-verifier/src/server.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/gateway-principal-verifier/src/server.ts",
+      "fetched_at": "2026-10-13T11:01:51.899437+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/http/principal-authentication.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/principal-authentication.ts",
+      "fetched_at": "2026-10-13T11:01:51.899439+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/customer-profile-read-read-server.ts",
+      "fetched_at": "2026-10-13T11:01:51.899441+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/verification-http/workload-authorization.ts",
+      "fetched_at": "2026-10-13T11:01:51.899443+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/integration/enrollment-journeys-http.test.ts",
+      "fetched_at": "2026-10-13T11:01:51.899446+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+      "fetched_at": "2026-10-13T11:01:51.899449+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-contracts.ts",
+      "fetched_at": "2026-10-13T11:01:51.899452+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+      "fetched_at": "2026-10-13T11:01:51.899454+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/profile-decisions.ts",
+      "fetched_at": "2026-10-13T11:01:51.899456+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/profile-persistence.ts",
+      "fetched_at": "2026-10-13T11:01:51.899458+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909153000_profile-owner-verifier-and-binding-idempotency/migration.sql",
+      "fetched_at": "2026-10-13T11:01:51.899460+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+      "fetched_at": "2026-10-13T11:01:51.899462+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/tests/unit/enrollment-journey-retail-owners.test.ts",
+      "fetched_at": "2026-10-13T11:01:51.899464+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/bind-retail-portal-profile.action.ts",
+      "fetched_at": "2026-10-13T11:01:51.899465+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "AGENTS.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md",
+      "fetched_at": "2026-10-13T11:01:51.899467+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/AGENTS.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md",
+      "fetched_at": "2026-10-13T11:01:51.899469+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/README.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md",
+      "fetched_at": "2026-10-13T11:01:51.899471+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/README.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md",
+      "fetched_at": "2026-10-13T11:01:51.899473+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "CONTEXT-MAP.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/CONTEXT-MAP.md",
+      "fetched_at": "2026-10-13T11:01:51.899475+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md",
+      "fetched_at": "2026-10-13T11:01:51.899477+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md",
+      "fetched_at": "2026-10-13T11:01:51.899479+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/PARTY_REGISTRY.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md",
+      "fetched_at": "2026-10-13T11:01:51.899481+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/COMMERCE_APPLICATIONS.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/COMMERCE_APPLICATIONS.md",
+      "fetched_at": "2026-10-13T11:01:51.899483+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/modern.config.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/modern.config.ts",
+      "fetched_at": "2026-10-13T11:01:51.899485+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/action-http-runner.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/action-http-runner.ts",
+      "fetched_at": "2026-10-13T11:01:51.899486+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/profile-reconciliation-owner-verifier.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/profile-reconciliation-owner-verifier.ts",
+      "fetched_at": "2026-10-13T11:01:51.899488+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/actions/resolve-profile-reconciliation.action.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/resolve-profile-reconciliation.action.ts",
+      "fetched_at": "2026-10-13T11:01:51.899490+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/merge/merge-readiness.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/merge/merge-readiness.ts",
+      "fetched_at": "2026-10-13T11:01:51.899491+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-party-owner.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-party-owner.ts",
+      "fetched_at": "2026-10-13T11:01:51.899493+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/workers/reconcile-retail-portal-profile-binding-activation-authorization-mutation.worker.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/reconcile-retail-portal-profile-binding-activation-authorization-mutation.worker.ts",
+      "fetched_at": "2026-10-13T11:01:51.899495+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/workers/retail-binding-authorization-mutation-reconciliation.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/retail-binding-authorization-mutation-reconciliation.ts",
+      "fetched_at": "2026-10-13T11:01:51.899497+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+      "fetched_at": "2026-10-13T11:01:51.899499+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/auth/external-identity/verifier.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/external-identity/verifier.ts",
+      "fetched_at": "2026-10-13T11:01:51.899500+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/admission/adapter.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/admission/adapter.ts",
+      "fetched_at": "2026-10-13T11:01:51.899502+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/operations/external-authentication.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/external-authentication.ts",
+      "fetched_at": "2026-10-13T11:01:51.899504+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/api/auth/gateway-assertion-redemption.ts",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/api/auth/gateway-assertion-redemption.ts",
+      "fetched_at": "2026-10-13T11:01:51.899506+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0014-authenticated-principal-session.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0014-authenticated-principal-session.md",
+      "fetched_at": "2026-10-13T11:01:51.899507+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0015-party-registry-owns-shared-identity.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0015-party-registry-owns-shared-identity.md",
+      "fetched_at": "2026-10-13T11:01:51.899509+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0017-commerce-application-boundaries.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0017-commerce-application-boundaries.md",
+      "fetched_at": "2026-10-13T11:01:51.899511+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0018-party-registry-operational-boundaries.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0018-party-registry-operational-boundaries.md",
+      "fetched_at": "2026-10-13T11:01:51.899512+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "repository-read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md",
+      "fetched_at": "2026-10-13T11:01:51.899514+00:00",
+      "mode": "read-only static"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/179",
+      "number": 179,
+      "updated_at": "2026-10-01T08:11:43Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/254",
+      "number": 254,
+      "updated_at": "2026-10-01T08:15:50Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/337",
+      "number": 337,
+      "updated_at": "2026-10-01T08:20:06Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/185",
+      "number": 185,
+      "updated_at": "2026-10-01T08:11:58Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/183",
+      "number": 183,
+      "updated_at": "2026-10-01T08:11:54Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/180",
+      "number": 180,
+      "updated_at": "2026-10-01T08:11:46Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/190",
+      "number": 190,
+      "updated_at": "2026-10-02T07:32:08Z",
+      "state": "open",
+      "state_reason": "reopened",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/188",
+      "number": 188,
+      "updated_at": "2026-10-01T08:12:15Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/182",
+      "number": 182,
+      "updated_at": "2026-10-01T08:11:51Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/186",
+      "number": 186,
+      "updated_at": "2026-10-01T08:12:09Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/184",
+      "number": 184,
+      "updated_at": "2026-10-01T08:11:56Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/187",
+      "number": 187,
+      "updated_at": "2026-10-01T08:12:12Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/181",
+      "number": 181,
+      "updated_at": "2026-10-01T08:11:49Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/189",
+      "number": 189,
+      "updated_at": "2026-10-01T08:12:18Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/261",
+      "number": 261,
+      "updated_at": "2026-10-01T08:17:10Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/260",
+      "number": 260,
+      "updated_at": "2026-10-01T08:17:07Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/259",
+      "number": 259,
+      "updated_at": "2026-10-01T08:17:04Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/256",
+      "number": 256,
+      "updated_at": "2026-10-01T08:16:49Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/255",
+      "number": 255,
+      "updated_at": "2026-10-01T08:21:33Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/257",
+      "number": 257,
+      "updated_at": "2026-10-01T08:16:51Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/262",
+      "number": 262,
+      "updated_at": "2026-10-01T08:17:13Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/263",
+      "number": 263,
+      "updated_at": "2026-10-01T08:17:17Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/258",
+      "number": 258,
+      "updated_at": "2026-10-01T08:16:54Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:tracking"
+      ],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340",
+      "number": 340,
+      "updated_at": "2026-10-01T08:20:15Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/338",
+      "number": 338,
+      "updated_at": "2026-10-01T08:20:09Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339",
+      "number": 339,
+      "updated_at": "2026-10-01T08:20:12Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/266",
+      "number": 266,
+      "updated_at": "2026-10-01T08:17:25Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/269",
+      "number": 269,
+      "updated_at": "2026-10-01T08:17:41Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [
+        "specified",
+        "status:now"
+      ],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/325",
+      "number": 325,
+      "updated_at": "2026-09-15T09:34:58Z",
+      "state": "open",
+      "state_reason": null,
+      "labels": [],
+      "scope": "body substantively examined"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/332",
+      "number": 332,
+      "updated_at": "2026-09-15T09:35:17Z",
+      "state": "open",
+      "state_reason": null,
+      "labels": [],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "issue-snapshot",
+      "path": "sources/issues.json",
+      "url": "https://github.com/TechsioCZ/ontos/issues/327",
+      "number": 327,
+      "updated_at": "2026-09-10T12:45:14Z",
+      "state": "open",
+      "state_reason": null,
+      "labels": [],
+      "scope": "tree/status only"
+    },
+    {
+      "kind": "pull-request",
+      "path": "sources/relevant-prs.json",
+      "number": 883,
+      "url": "https://github.com/TechsioCZ/ontos/pull/883",
+      "state": "closed",
+      "merged_at": "2026-09-21T12:29:04Z",
+      "base": {
+        "ref": "main",
+        "sha": "a3bc593a323c51df41054b14861ed22b0491ecbe"
+      },
+      "head": {
+        "ref": "fix/338-verification-and-budget",
+        "sha": "737dfc9af6631aec23867e73342189a2064f65a3"
+      },
+      "merge_commit_sha": "284a003bee4d79cc7d263901499d0561952fe4a9",
+      "relation_to_pinned_main": "merged_commit_on_pinned_history"
+    },
+    {
+      "kind": "pull-request",
+      "path": "sources/relevant-prs.json",
+      "number": 870,
+      "url": "https://github.com/TechsioCZ/ontos/pull/870",
+      "state": "closed",
+      "merged_at": "2026-09-19T08:17:33Z",
+      "base": {
+        "ref": "main",
+        "sha": "69c05bdc59cbf6691f67e8c65dcf6326be97d0f1"
+      },
+      "head": {
+        "ref": "codex/commerce-portal-account-337#locki-4kvqfke4",
+        "sha": "4fb5873cff9e5eafe12d7fe6aa64c9d0742298ad"
+      },
+      "merge_commit_sha": "27800eafeab78bfafe6279a097cd6b8a66e275cd",
+      "relation_to_pinned_main": "merged_commit_on_pinned_history"
+    },
+    {
+      "kind": "pull-request",
+      "path": "sources/relevant-prs.json",
+      "number": 865,
+      "url": "https://github.com/TechsioCZ/ontos/pull/865",
+      "state": "closed",
+      "merged_at": "2026-10-12T18:35:04Z",
+      "base": {
+        "ref": "main",
+        "sha": "3d982bf8b6eb7917ed2b3e23c05caf3769256151"
+      },
+      "head": {
+        "ref": "codex/party-registry-audit-179-fixes",
+        "sha": "27fdc3195d152ae57c38e6c577562a446eb4f5c2"
+      },
+      "merge_commit_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "relation_to_pinned_main": "merged_commit_on_pinned_history"
+    },
+    {
+      "kind": "pull-request",
+      "path": "sources/relevant-prs.json",
+      "number": 618,
+      "url": "https://github.com/TechsioCZ/ontos/pull/618",
+      "state": "closed",
+      "merged_at": "2026-09-13T15:10:21Z",
+      "base": {
+        "ref": "main",
+        "sha": "d3b5ffc7d8085fcd1abb1a36ac50f2235063da6e"
+      },
+      "head": {
+        "ref": "codex/commerce-customer-context",
+        "sha": "cf8641cb6e7ec3dfac1653270312d7724bd99be2"
+      },
+      "merge_commit_sha": "943de983ceea3e81c9a6de33a6b9356734471681",
+      "relation_to_pinned_main": "merged_commit_on_pinned_history"
+    },
+    {
+      "kind": "pull-request",
+      "path": "sources/prs.json",
+      "number": 872,
+      "url": "https://github.com/TechsioCZ/ontos/pull/872",
+      "state": "closed",
+      "merged_at": "2026-09-20T23:38:22Z",
+      "base": {
+        "ref": "main",
+        "sha": "1a07b78ce40c6d4678542c68011e98c6c87cdb6b"
+      },
+      "head": {
+        "ref": "feat/337-closeout#locki-4kvqfke4",
+        "sha": "18780ec219d7b378d75fa074768af2da3cb22fe5"
+      },
+      "merge_commit_sha": "a3bc593a323c51df41054b14861ed22b0491ecbe",
+      "relation_to_pinned_main": "merged_commit_on_pinned_history; checked git merge-base --is-ancestor exit 0"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not-run",
+      "type": "runtime tests",
+      "reason": "Předpoklady bezpečné izolace nezajištěny: repository setup vyžaduje mise/pnpm plus PostgreSQL/SpiceDB/BetterAuth integration. Žádné nové testy ani produktové úpravy; existující unit/integration test source je pouze statický důkaz a není TESTEM REPRODUKOVÁNO."
+    },
+    {
+      "status": "passed",
+      "command": "git -C /tmp/ontos-audit-zcm2o889/ontos merge-base --is-ancestor a3bc593a323c51df41054b14861ed22b0491ecbe 70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "exit_code": 0,
+      "type": "history ancestry, not behavior test"
+    }
+  ],
+  "unresolved": [
+    {
+      "question": "Je COMPLETE v retail enrollment stále explicitně Current grants, nebo existuje nenačtené schválení pouze durable staging?",
+      "basis": "#338/#325 explicitně Current vs source tests staged baseline; žádné nalezené supersession",
+      "candidate_id": "identity-grant-completion"
+    },
+    {
+      "question": "Existuje deployment assembly mimo tracked default entrypoint dodávající CCC durable redemption?",
+      "basis": "modern.config.ts ./api/index; only alternative caller assembly found in tests",
+      "candidate_id": "identity-redemption"
+    }
+  ],
+  "suspicions": [],
+  "resolved": [
+    {
+      "title": "Historické preparation unavailable/journey absence a owner-supplied authentication-only completion po #870 nejsou v plném rozsahu stále aktuální",
+      "evidence": [
+        "sources/identity-comments-338.json#5740569825",
+        "sources/identity-comments-338.json#5745004208",
+        "sources/prs.json#872"
+      ],
+      "scope": "PR #872 merged do pinned history; nyní existují driver,journies,required completion. Užší pending-grant completion nález oddělen."
+    },
+    {
+      "title": "Party repair #865 není otevřená oprava mimo auditovaný main",
+      "evidence": [
+        "sources/relevant-prs.json#865"
+      ],
+      "scope": "merged_commit_on_pinned_history; konkrétní již opravené identifier/case/type/onboarding vady nejsou vydány za aktuální auditní nálezy."
+    },
+    {
+      "title": "Production Party Merge není chybně aktivována při neprokázané consumer recovery",
+      "evidence": [
+        "app/verticals/party-registry/src/merge/merge-readiness.ts:13–19,131–135"
+      ],
+      "scope": "explicitně disabled; nedostupní budoucí Approval/Connector verifier nejsou automatický bug."
+    }
+  ],
+  "artifacts": [
+    "identity-evidence.json",
+    "identity-candidates.txt"
+  ],
+  "limitations": [
+    "Auditní balík prioritizuje dva konkrétní end-to-end rozpory; není kompletní audit všech #179/#254 leaf implementací. Přesné mezery viz coverage.",
+    "No product files, tests, fixture, configuration, remote GitHub records changed; only OUTPUT_DIR source/report artifacts written.",
+    "Deciding GitHub source final update check coordinated by parent; comment snapshots captured here are fetched during audit, not immutable authority."
+  ]
+}

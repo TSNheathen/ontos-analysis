@@ -1,0 +1,160 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:21:56.297777+00:00",
+  "evidence": [
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/services/tax-rule-governance.service.ts",
+      "lines": [
+        298,
+        313
+      ],
+      "symbol": "const lockRule",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-rule-governance.service.ts#L298-L313",
+      "quote": "  const lockRule = (input: GovernedInvocation, taxRuleId: string) =>\n    query(\n      transaction\n        .select({ taxRuleId: taxRules.taxRuleId })\n        .from(taxRules)\n        .where(and(scoped(taxRules, input), eq(taxRules.taxRuleId, taxRuleId)))\n        .for('update')\n        .limit(1),\n    );\n\n  /** Complete owner state of one Tax Rule: every revision, end fact and confirmed correction. */\n  const loadRuleState = Effect.fn('taxRuleGovernancePersistence.loadRuleState')(function* loadRuleStateEffect(\n    input: GovernedInvocation,\n    taxRuleId: string,\n  ) {\n    const revisions = yield* query("
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/services/tax-rule-governance.service.ts",
+      "lines": [
+        629,
+        728
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-rule-governance.service.ts#L629-L728",
+      "quote": "  const correctTaxRuleRevision: TaxRuleGovernancePersistence['correctTaxRuleRevision'] = Effect.fn(\n    'taxRuleGovernancePersistence.correctTaxRuleRevision',\n  )(function* correctTaxRuleRevisionEffect(input) {\n    if (!trustedInvocation(scope, input, [input.wrongRevisionRef.tenantId])) {\n      return yield* unavailable();\n    }\n    const wrongRevisionId = input.wrongRevisionRef.resourceId;\n    const meaningFingerprint = taxRuleRevisionContentFingerprint(input.correctingContent);\n    const [replay] = yield* query(\n      transaction\n        .select()\n        .from(taxRuleCorrections)\n        .where(\n          and(\n            eq(taxRuleCorrections.tenantId, input.tenantId),\n            eq(taxRuleCorrections.idempotencyKey, input.actionInvocationId),\n          ),\n        )\n        .limit(1),\n    );\n    if (replay !== undefined) {\n      const [replayRevision] = yield* revisionByInvocation(input);\n      return matchesCorrectionReplay(replay, replayRevision, input)\n        ? {\n            correctingRevisionId: replay.correctingRevisionId,\n            created: false,\n            meaningFingerprint,\n            wrongRevisionId,\n          }\n        : conflict('IDEMPOTENCY_REUSED');\n    }\n    if (!isOwnerId(wrongRevisionId)) {\n      return notFound;\n    }\n    const [wrong] = yield* revisionById(input, wrongRevisionId);\n    if (wrong === undefined) {\n      return notFound;\n    }\n    yield* lockRule(input, wrong.taxRuleId);\n    const state = yield* loadRuleState(input, wrong.taxRuleId);\n    const basis = state.bases.find((candidate) => candidate.revisionId === wrongRevisionId);\n    if (basis === undefined) {\n      return yield* unavailable();\n    }\n    if (input.expectedBasisFingerprint !== taxRuleBasisFingerprint(wrong.taxRuleId, state.bases)) {\n      return staleBasis;\n    }\n    if (!keepsRuleMeaning(state.revisions, input.correctingContent)) {\n      return conflict('MEANING_CHANGED');\n    }\n    // An already-corrected revision is never applicable again; correcting it twice would fork historical truth.\n    if (basis.correctedBy.length > 0 || !coversExactPeriod(input.correctingContent, wrong, basis)) {\n      return conflict('LIFECYCLE');\n    }\n    const revisionNumber = yield* nextRevisionNumber(input, wrong.taxRuleId);\n    // The correcting revision and its provenance row commit atomically; the wrong revision is never mutated.\n    const rows = yield* mutation(\n      transaction\n        .insert(taxRuleRevisions)\n        .values(\n          revisionValues(input, {\n            content: input.correctingContent,\n            revisionNumber,\n            supersedesRevisionId: wrongRevisionId,\n            taxRuleId: wrong.taxRuleId,\n          }),\n        )\n        .returning({ taxRuleRevisionId: taxRuleRevisions.taxRuleRevisionId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [correcting] = rows;\n    if (correcting === undefined) {\n      return yield* unavailable();\n    }\n    const correction = yield* mutation(\n      transaction\n        .insert(taxRuleCorrections)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          confirmedAt: DateTime.toDateUtc(input.confirmedAt),\n          correctingRevisionId: correcting.taxRuleRevisionId,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          provenanceRef: input.provenanceRef,\n          reason: input.reason,\n          tenantId: input.tenantId,\n          wrongRevisionId,\n        })\n        .returning({ correctionId: taxRuleCorrections.taxRuleCorrectionId }),\n    );\n    if ('kind' in correction) {\n      return correction;\n    }\n    return {\n      correctingRevisionId: correcting.taxRuleRevisionId,\n      created: true,\n      meaningFingerprint,"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/actions/correct-tax-rule-revision.action.ts",
+      "lines": [
+        32,
+        49
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/actions/correct-tax-rule-revision.action.ts#L32-L49",
+      "quote": "export const handleCorrectTaxRuleRevision = Effect.fn('CorrectTaxRuleRevisionAction.handle')(\n  function* correctTaxRuleRevision(\n    payload: CorrectTaxRuleRevisionPayload,\n    context: ActionHandlerContext<typeof domainEvents, TaxRuleGovernancePersistence>,\n  ) {\n    const outcome = yield* context.services.correctTaxRuleRevision({\n      ...payload,\n      ...(yield* governedInvocation(context)),\n    });\n    if ('kind' in outcome) {\n      return yield* failGovernance(outcome, 'Tax Rule Revision');\n    }\n    yield* context.recordAuditEvidence({\n      action: 'CORRECT_TAX_RULE_REVISION',\n      changed: outcome.created,\n      expectedBasisFingerprint: payload.expectedBasisFingerprint,\n      meaningFingerprint: outcome.meaningFingerprint,\n      operation: 'CORRECT',"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1885,
+        1902
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1902",
+      "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/services/tax-governed-read.service.ts",
+      "lines": [
+        155,
+        205
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-governed-read.service.ts#L155-L205",
+      "quote": "        .leftJoin(\n          taxRuleCorrections,\n          and(\n            eq(taxRuleCorrections.tenantId, taxRuleRevisions.tenantId),\n            eq(taxRuleCorrections.legalEntityId, taxRuleRevisions.legalEntityId),\n            eq(taxRuleCorrections.wrongRevisionId, taxRuleRevisions.taxRuleRevisionId),\n          ),\n        )\n        .where(\n          and(eq(taxRuleRevisions.tenantId, tenantId), eq(taxRuleRevisions.legalEntityId, legalEntityId), predicate),\n        ),\n    );\n    const revisions = new Map<string, RevisionRow>();\n    const endFacts = new Map<string, EndFactRow>();\n    const corrections = new Map<string, CorrectionRow>();\n    for (const row of rows) {\n      revisions.set(row.revision.taxRuleRevisionId, row.revision);\n      if (row.endFact !== null) {\n        endFacts.set(row.endFact.taxRuleRevisionEndFactId, row.endFact);\n      }\n      if (row.correction !== null) {\n        corrections.set(row.correction.taxRuleCorrectionId, row.correction);\n      }\n    }\n    return {\n      corrections: [...corrections.values()],\n      endFacts: [...endFacts.values()],\n      revisions: [...revisions.values()],\n    };\n  });\n\n  const applicableTaxRuleSet: TaxGovernedReads['applicableTaxRuleSet'] = Effect.fn(\n    'taxGovernedReads.applicableTaxRuleSet',\n  )(function* applicableTaxRuleSetEffect(request) {\n    if (scope.legalEntityId === undefined) {\n      return yield* unavailable();\n    }\n    const predicate = { jurisdiction: request.jurisdiction, taxClassificationCode: request.taxClassificationCode };\n    // The complete predicate state in one owner transaction; no pagination or partial query (#942 F9-F12).\n    const { corrections, endFacts, revisions } = yield* revisionStates(\n      and(\n        eq(taxRuleRevisions.jurisdiction, request.jurisdiction),\n        eq(taxRuleRevisions.taxClassificationCode, request.taxClassificationCode),\n      ),\n    );\n    const bases = revisions.map((revision) => basisOf(revision, endFacts, corrections));\n    const predicateFingerprint = taxMeaningFingerprint({ ...predicate, legalEntityId });\n    const states = yield* Effect.forEach(\n      revisions,\n      (revision) =>\n        decodeStoredMeaning(revision).pipe("
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/domain/tax-rule-selection.ts",
+      "lines": [
+        128,
+        164
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-rule-selection.ts#L128-L164",
+      "quote": "    .flatMap((revision) =>\n      revision.correctedBy.map((correctingRevisionId) => ({\n        correctingRevisionId,\n        wrongRevisionId: revision.revisionId,\n      })),\n    )\n    .toSorted(\n      (left, right) =>\n        left.wrongRevisionId.localeCompare(right.wrongRevisionId, 'en') ||\n        left.correctingRevisionId.localeCompare(right.correctingRevisionId, 'en'),\n    );\n  const applicable = effective.filter((revision) => revision.correctedBy.length === 0).toSorted(byIdentity);\n  const [only] = applicable;\n  if (only === undefined) {\n    return { applicable, excludedByCorrection, kind: 'NOT_SELECTED', outcome: TaxRuleMissingSchema.make({}) };\n  }\n  if (applicable.length === 1) {\n    return {\n      excludedByCorrection,\n      kind: 'SELECTED',\n      predicateFingerprint: completeState.predicateFingerprint,\n      ratePercent: only.ratePercent,\n      ref: TaxRuleRevisionRefSchema.make({\n        revision: only.revisionNumber,\n        taxRuleId: TaxRuleIdSchema.make(only.taxRuleId),\n      }),\n      revision: only,\n      treatmentCategory: only.treatmentCategory,\n    };\n  }\n  return {\n    applicable,\n    excludedByCorrection,\n    kind: 'NOT_SELECTED',\n    outcome: hasIncompatibleRules(applicable) ? TaxRuleConflictSchema.make({}) : TaxRuleOverlapSchema.make({}),\n  };\n};"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/api/tax-correction-preview.read.ts",
+      "lines": [
+        53,
+        87
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/tax-correction-preview.read.ts#L53-L87",
+      "quote": "    return Effect.succeed({ evidence: { resultCount: 1 }, result: { _tag: 'TAX_DEPENDENCY_UNAVAILABLE' } });\n  }\n  if (isOriginalRecordUnavailable(terms)) {\n    return Effect.succeed({\n      evidence: { resultCount: 1 },\n      result: { _tag: TAX_HISTORICAL_INPUT_UNRESOLVED, unresolved: terms },\n    });\n  }\n  const { decision, result } = terms.finalTax;\n  const { purchaseBinding } = decision;\n  if (purchaseBinding.tenantId !== scope.tenantId || purchaseBinding.sellingLegalEntityRef !== scope.legalEntityId) {\n    return Effect.fail(\n      new ReadHandlerNotFound({\n        code: 'read_handler_not_found',\n        reason: 'The Accepted Tax Terms are not visible in this Tenant and Selling Legal Entity',\n      }),\n    );\n  }\n  return Effect.succeed({\n    evidence: { resultCount: 1 },\n    result: taxResultFollowsFromDecision(decision, result)\n      ? interpretDeclaredTaxPurpose(terms, input.declaredPurpose)\n      : { _tag: TAX_HISTORICAL_INPUT_UNRESOLVED, unresolved: { _tag: 'ORIGINAL_RECORD_INCONSISTENT' } },\n  });\n};\n\nexport const taxCorrectionPreviewRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: taxCorrectionPreviewEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.tax.api.tax-correction-preview.evidence.v1',\n    },\n    inputSchema: TaxCorrectionPreviewRequestSchema,"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/shared/domain/tax-kernel/accepted-tax-terms.ts",
+      "lines": [
+        15,
+        51
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/tax-kernel/accepted-tax-terms.ts#L15-L51",
+      "quote": "export const AuthoritativeOriginalAcceptedRecordSchema = Schema.Union([\n  Schema.TaggedStruct('ORDER_SNAPSHOT', {}),\n  Schema.TaggedStruct('BILLING_DOCUMENT', { billingDocumentRef: BoundedIdentifierSchema }),\n]);\n\n/** Whether the record is the accepted Billing Document, the only record a correction may use (H10). */\nexport const isBillingDocumentRecord = Schema.is(AuthoritativeOriginalAcceptedRecordSchema.members[1]);\n\n/** Exact lineage of the accepted Order and the Bundle whose final Tax the record retains (#945 D, #907 F183). */\nexport const OrderLineageSchema = Schema.Struct({\n  bundleRef: BoundedIdentifierSchema,\n  orderRef: BoundedIdentifierSchema,\n});\n\n/**\n * Accepted Tax Terms: the immutable Tax meaning actually used by one successful Accepted handoff. They are exactly\n * the final Tax Decision/Result of the accepted Bundle for its original Order Commitment Time T, never a second\n * acceptance-time determination, an older preview or a Current lookup. The Decision/Result already retain the exact\n * units, occurrence mapping and quantities, basis allocations, rate, governing Tax Rule revisions, Catalog and place\n * evidence, published amounts with currency and the Tax Rounding policy revision; Tax Evaluation Time stays distinct\n * provenance. Terms inherit the Seller VAT Regime and its declaration revision through `finalTax.decision`; no new\n * field is needed here (#945 D, F1-F9; #946 F2-F7; #907 F169-F178; ADR-0027; Unit 10 A5). A correction's Terms carry\n * the accepted Billing Document as their `authoritativeRecord`; the Order Snapshot member is used only within the\n * confirmed pre-document boundary and is never a correction baseline (H10).\n */\nexport const AcceptedTaxTermsSchema = Schema.Struct({\n  authoritativeRecord: AuthoritativeOriginalAcceptedRecordSchema,\n  finalTax: TaxOutcomeSuccessSchema,\n  orderCommitmentTime: OrderCommitmentTimeSchema,\n  orderLineage: OrderLineageSchema,\n}).check(\n  Schema.makeFilter(\n    ({ finalTax, orderCommitmentTime }) =>\n      DateTime.Equivalence(finalTax.decision.taxRelevantTime, orderCommitmentTime) ||\n      'Accepted Tax Terms must retain the original Order Commitment Time as their Tax-Relevant Time',\n  ),\n);"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/shared/domain/tax-kernel/tax-correction-delta.ts",
+      "lines": [
+        45,
+        57
+      ],
+      "symbol": null,
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/tax-kernel/tax-correction-delta.ts#L45-L57",
+      "quote": "/**\n * Billing-owned Accepted Cumulative Correction State of one original unit as handed to TAX: either no Accepted\n * correction yet (the original record is the initial state) or the state after all Accepted corrections with its\n * opaque version. TAX only reads and echoes it; Billing alone accepts the next state against that exact version\n * (#946 F15-F18, #948 F17, F26-F31; glossary Accepted Cumulative Correction State).\n */\nexport const AcceptedCumulativeCorrectionStateSchema = Schema.Union([\n  Schema.TaggedStruct('NO_ACCEPTED_CORRECTION', {}),\n  Schema.TaggedStruct('ACCEPTED', {\n    state: CumulativeUnitTaxStateSchema,\n    stateVersion: BoundedIdentifierSchema,\n  }),\n]);"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/domain/tax-correction-delta.ts",
+      "lines": [
+        277,
+        312
+      ],
+      "symbol": "export const calculateTaxCorrectionDelta",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-correction-delta.ts#L277-L312",
+      "quote": "export const calculateTaxCorrectionDelta = (request: TaxCorrectionRequest): TaxCorrectionOutcome => {\n  // H10: the original record of a correction is the accepted Billing Document. `TaxCorrectionRequestSchema`'s\n  // decode-time filter guarantees this at every public boundary, so `Option.getOrThrow` here cannot fail\n  // (the same \"cannot fail\" idiom `tax-rounding.ts` uses for its own decode-guaranteed invariants).\n  const authoritativeRecord = Option.getOrThrow(\n    Option.liftPredicate(request.acceptedTaxTerms.authoritativeRecord, isBillingDocumentRecord),\n  );\n  const calculations = pipe(\n    Arr.sort(request.units, byUnitId),\n    Arr.map((unit) => calculateUnit(request.acceptedTaxTerms, unit)),\n  );\n  const issues = Arr.getFailures(calculations);\n  const unresolved = issues.filter(isUnresolvedUnit);\n  const outOfBounds = issues.flatMap((issue) => (isUnresolvedUnit(issue) ? [] : issue));\n  const { decision, result } = request.acceptedTaxTerms.finalTax;\n  return Result.match(Result.all(calculations), {\n    onFailure: (): TaxCorrectionOutcome =>\n      Arr.isReadonlyArrayNonEmpty(unresolved)\n        ? { _tag: TAX_HISTORICAL_INPUT_UNRESOLVED, unresolved: { _tag: 'UNITS', units: unresolved } }\n        : { _tag: 'TAX_CORRECTION_OUT_OF_BOUNDS', units: outOfBounds },\n    onSuccess: (units): TaxCorrectionOutcome => ({\n      _tag: 'TAX_CORRECTION_DELTA',\n      correctionEventRef: request.correctionEventRef,\n      correctionReason: request.correctionReason,\n      correctionTaxDelta: signedTaxMonetaryAmountFromMinorUnits(\n        units.reduce((total, unit) => total + signedTaxMonetaryAmountMinorUnits(unit.taxCorrectionDelta), 0n),\n      ),\n      currency: result.currency,\n      originalOrderLineage: request.acceptedTaxTerms.orderLineage,\n      originalRecord: authoritativeRecord,\n      originalTaxDecisionId: decision.decisionId,\n      taxRoundingPolicy: result.taxRoundingPolicy,\n      units,\n    }),\n  });\n};"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/domain/shipping-allocation.ts",
+      "lines": [
+        138,
+        168
+      ],
+      "symbol": "export const allocateShippingTaxableBasis",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/shipping-allocation.ts#L138-L168",
+      "quote": "export const allocateShippingTaxableBasis = (\n  input: ShippingAllocationInput,\n): Result.Result<ShippingAllocation, ShippingAllocationFailure> =>\n  pipe(\n    requireAllocatableShippingCharge(input.shippingSource),\n    Result.flatMap((shipping): Result.Result<ShippingAllocation, ShippingAllocationFailure> => {\n      const affected = input.affectedTaxableSupplyUnits;\n      if (affected.length === 1 || taxExactRationalsEqual(shipping.amount, ZERO_TAX_EXACT_RATIONAL)) {\n        const component: ShippingAllocationBasis = {\n          _tag: 'SHIPPING_ALLOCATION',\n          amount: shipping.amount,\n          amountBasis: shipping.amountBasis,\n          shippingSourceRef: shipping.shippingSourceRef,\n        };\n        return Result.succeed({\n          ownerIssuedShippingAmount: shipping.amount,\n          unitAllocations: pipe(\n            affected,\n            Arr.map(({ taxableSupplyUnitId }) => ({ basisComponent: component, taxableSupplyUnitId })),\n          ),\n        });\n      }\n      return pipe(\n        proportionalAllocations(shipping, affected),\n        Option.match({\n          onNone: () => Result.fail(indeterminate),\n          onSome: (unitAllocations) => Result.succeed({ ownerIssuedShippingAmount: shipping.amount, unitAllocations }),\n        }),\n      );\n    }),\n  );"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/tax/src/domain/tax-rounding.ts",
+      "lines": [
+        131,
+        156
+      ],
+      "symbol": "export const finalizeTaxableSupplyUnitTax",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-rounding.ts#L131-L156",
+      "quote": "export const finalizeTaxableSupplyUnitTax = (\n  unit: TaxDecisionUnit,\n  policy: TaxRoundingPolicy,\n): TaxUnitRoundingEvidence => {\n  const exact = exactTaxContribution(unit.taxableBasisInterpretation, unit.treatment);\n  const publishedTaxAmount = publishedTaxAmountRoundedHalfUp(exact);\n  return {\n    exactTaxContribution: exact,\n    publishedTaxAmount,\n    taxableSupplyUnitId: unit.taxableSupplyUnit.unitId,\n    taxRoundingAdjustment: subtractTaxExactRationals(exactValueOf(publishedTaxAmount), exact),\n    taxRoundingPolicy: policy,\n  };\n};\n\n/**\n * Finalizes every unit of a Decision independently, even with equal rates or values; units are never merged into a\n * rate bucket or rounding group (#935 F20, F26, F31-F34; #907 F73, F98).\n */\nexport const finalizeTaxDecisionUnits = (\n  decision: TaxDecision,\n  policy: TaxRoundingPolicy,\n): NonEmptyReadonlyArray<TaxUnitRoundingEvidence> =>\n  pipe(\n    decision.units,\n    Arr.map((unit) => finalizeTaxableSupplyUnitTax(unit, policy)),"
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/1196",
+      "quote": "`classification` zde označuje klasifikaci vytvoření/změny (`INDEPENDENT_PRODUCT` versus nástupce), nikoli Product Category, Product Type ani Tax Classification. Tyto jiné pojmy se tím neruší."
+    },
+    {
+      "kind": "comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/948#issuecomment-6112419905",
+      "quote": "**Dnes (krok 12 TAX):** ponechat korekční výpočet přesně omezený na daňově existující originální basis a explicitní original lineage; nulový Tax Result neznamená cenu Shipping nula. Nedělat Order/Billing workflow ani generický `NON_PAYER Shipping refund` vstup do TAX."
+    }
+  ]
+}

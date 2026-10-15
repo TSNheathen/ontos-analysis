@@ -1,0 +1,460 @@
+{
+  "state": "pending_independent_final_artifact_not_canonical",
+  "candidate": {
+    "title": "Native SQL settlement verify-email obchází deklarovaný RecoveryUnavailable",
+    "summary": "Přímý Commerce owner consumeEmailVerificationWithAudit nad skutečným native Drizzle executor převádí pouze error channel. Native SQL settlement SqlError je podle current DATABASE authority defect; proto jej mapError nepřevede na RecoveryUnavailable, který tento konkrétní recovery kontrakt požaduje.",
+    "type": "implementation_vs_current_native_transaction_and_typed_recovery_contract",
+    "domains": [
+      "Commerce Portal Auth",
+      "native SQL transaction settlement"
+    ],
+    "contracts": [
+      "GET /api/portal-auth/verify-email",
+      "consumeEmailVerificationWithAudit",
+      "Native SqlError narrowing"
+    ],
+    "issues": [
+      337,
+      340
+    ],
+    "context_and_history": "#337/#340 ponechávají recovery provider mechanics v optional Commerce composition, ne v Core; frontend #869 je deferred. Aktuální DATABASE.md přidává výslovné narrow-only-SqlError pravidlo pro native settlement. Audit porovnává tento současný implementation guardrail a current pinned implementation; samotné Closed/GOLD se nepoužívá jako implementační důkaz.",
+    "incompatible_claims": [
+      {
+        "norm": "Native SQL settlement failures use the defect channel; transaction owners narrow only SqlError to their declared failure and preserve all other defects.",
+        "source": {
+          "kind": "norm",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/docs/architecture/DATABASE.md",
+          "lines": [
+            39,
+            41
+          ],
+          "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L41",
+          "retrieved_at": "2026-10-14T15:36:35.064773+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/DATABASE.md"
+        }
+      },
+      {
+        "owner_contract": "A transaction failure surfaces as CommercePortalAuthRecoveryUnavailable straight through this call",
+        "source": {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+          "lines": [
+            421,
+            478
+          ],
+          "quote": "    const verifyEmail = Effect.fn('CommercePortalAuthRecovery.verifyEmail')(function* verifyEmailEffect(\n      input: CommercePortalAuthEmailVerificationTokenBoundary,\n    ): Effect.fn.Return<\n      CommercePortalAuthEmailVerificationCompleted | CommercePortalAuthRecoveryReconciliationRequired,\n      CommercePortalAuthRecoveryFailure\n    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthEmailVerificationTokenSchema, {\n        onExcessProperty: 'error',\n      })(input).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before the ledger token is consumed: a conflict is terminal, and access\n      // must never be restored once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: VERIFY_EMAIL_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // Consuming the token marks the address verified, so the intent row goes in first: an audit\n      // store that cannot answer refuses the verification rather than restoring access silently.\n      const binding = yield* store.peekEmailVerificationLedger({ token: request.token });\n      yield* recordIntent({\n        correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n        eventType: 'commerce.portal-auth.email-verification-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: VERIFY_EMAIL_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n      });\n      const now = yield* DateTime.nowAsDate;\n      // Retiring the ledger token and recording that the verification completed are one\n      // transaction: consuming the token is what flips `user.emailVerified`, so a refused audit\n      // write here must undo the flip along with it rather than leave a verified address behind an\n      // audit outage. A transaction failure surfaces as `CommercePortalAuthRecoveryUnavailable`\n      // straight through this call — unlike the reset, nothing external was already asked to act,\n      // so there is no completed side effect to reconcile and no reason to answer anything but\n      // unavailable.\n      const subject = yield* store.consumeEmailVerificationWithAudit({\n        audit: {\n          correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n          eventType: 'commerce.portal-auth.email-verification-consumed.v1',\n          occurredAt: now,\n          operation: VERIFY_EMAIL_OPERATION,\n          outcome: 'success',\n          providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n        },\n        now,\n        token: request.token,\n      });\n      if (Option.isNone(subject)) {\n        return yield* rejected(\n          VERIFY_EMAIL_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal email verification token is invalid, expired, or already consumed',\n        );\n      }\n      return { outcome: 'EMAIL_VERIFICATION_COMPLETED_SAME_SUBJECT' };\n    });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L421-L478",
+          "retrieved_at": "2026-10-14T15:36:35.058025+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts"
+        }
+      },
+      {
+        "implementation": ".pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));",
+        "source": {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+          "lines": [
+            336,
+            410
+          ],
+          "quote": "    const consumeEmailVerificationWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit',\n    )(function* consumeEmailVerificationWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly now: Date;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<Option.Option<string>, CommercePortalAuthRecoveryUnavailable> {\n      const digest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('verification-token-hash', cause)),\n      );\n      const identifier = emailVerificationIdentifier(digest);\n      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));\n    });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L336-L410",
+          "retrieved_at": "2026-10-14T15:36:35.057166+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+        }
+      }
+    ],
+    "evidence": [
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts",
+        "lines": [
+          40,
+          57
+        ],
+        "quote": "  const poolConfiguration = yield* configureDatabasePool(configuration.connectionString).pipe(\n    Effect.mapError(\n      (error) =>\n        new CommercePortalAuthDatabaseConnectionError({\n          reason: error.reason,\n        }),\n    ),\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make(poolConfiguration).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(connectionFailure),\n  );\n  const executor = yield* makeWithDefaults({ relations: commercePortalAuthRelations }).pipe(\n    Effect.provideService(PgClient.PgClient, client),\n  );\n  const adapter = yield* makeEffectDrizzleAuthAdapter(executor, commercePortalAuthDatabaseSchema);\n  return { adapter, executor };",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts#L40-L57",
+        "retrieved_at": "2026-10-14T15:36:35.056134+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+        "lines": [
+          336,
+          410
+        ],
+        "quote": "    const consumeEmailVerificationWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit',\n    )(function* consumeEmailVerificationWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly now: Date;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<Option.Option<string>, CommercePortalAuthRecoveryUnavailable> {\n      const digest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('verification-token-hash', cause)),\n      );\n      const identifier = emailVerificationIdentifier(digest);\n      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));\n    });",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L336-L410",
+        "retrieved_at": "2026-10-14T15:36:35.057166+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+        "lines": [
+          421,
+          478
+        ],
+        "quote": "    const verifyEmail = Effect.fn('CommercePortalAuthRecovery.verifyEmail')(function* verifyEmailEffect(\n      input: CommercePortalAuthEmailVerificationTokenBoundary,\n    ): Effect.fn.Return<\n      CommercePortalAuthEmailVerificationCompleted | CommercePortalAuthRecoveryReconciliationRequired,\n      CommercePortalAuthRecoveryFailure\n    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthEmailVerificationTokenSchema, {\n        onExcessProperty: 'error',\n      })(input).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before the ledger token is consumed: a conflict is terminal, and access\n      // must never be restored once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: VERIFY_EMAIL_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // Consuming the token marks the address verified, so the intent row goes in first: an audit\n      // store that cannot answer refuses the verification rather than restoring access silently.\n      const binding = yield* store.peekEmailVerificationLedger({ token: request.token });\n      yield* recordIntent({\n        correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n        eventType: 'commerce.portal-auth.email-verification-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: VERIFY_EMAIL_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n      });\n      const now = yield* DateTime.nowAsDate;\n      // Retiring the ledger token and recording that the verification completed are one\n      // transaction: consuming the token is what flips `user.emailVerified`, so a refused audit\n      // write here must undo the flip along with it rather than leave a verified address behind an\n      // audit outage. A transaction failure surfaces as `CommercePortalAuthRecoveryUnavailable`\n      // straight through this call — unlike the reset, nothing external was already asked to act,\n      // so there is no completed side effect to reconcile and no reason to answer anything but\n      // unavailable.\n      const subject = yield* store.consumeEmailVerificationWithAudit({\n        audit: {\n          correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n          eventType: 'commerce.portal-auth.email-verification-consumed.v1',\n          occurredAt: now,\n          operation: VERIFY_EMAIL_OPERATION,\n          outcome: 'success',\n          providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n        },\n        now,\n        token: request.token,\n      });\n      if (Option.isNone(subject)) {\n        return yield* rejected(\n          VERIFY_EMAIL_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal email verification token is invalid, expired, or already consumed',\n        );\n      }\n      return { outcome: 'EMAIL_VERIFICATION_COMPLETED_SAME_SUBJECT' };\n    });",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L421-L478",
+        "retrieved_at": "2026-10-14T15:36:35.058025+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+        "lines": [
+          214,
+          249
+        ],
+        "quote": "const verifyEmail = Effect.fn('CommercePortalAuthRecoveryHttp.verifyEmail')(function* verifyEmailEffect(\n  token: string,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  yield* noStoreHeaders;\n  yield* consumeRecoveryBudget(verifyEmailRateLimit, request, token);\n  const recovery = yield* CommercePortalAuthRecoveryService;\n  return yield* recovery.verifyEmail({ token: Redacted.make(token) }).pipe(\n    Effect.timeoutOrElse({\n      duration: recoveryBridgeTimeout,\n      orElse: () =>\n        Effect.fail(\n          new CommercePortalAuthRecoveryUnavailable({\n            operation: VERIFY_EMAIL_OPERATION,\n            reason: 'Commerce portal email verification timed out',\n          }),\n        ),\n    }),\n    Effect.mapError(recoveryProblem),\n  );\n});\n\n/**\n * Root provides the recovery service, the recovery budget and the portal configuration this group\n * reads, so every mount of these routes counts against the one budget the deployment owns.\n */\nexport const portalAuthRecoveryApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'portalAuthRecovery',\n  (handlers) =>\n    handlers\n      .handle('requestPasswordReset', ({ payload, request }) => requestPasswordReset(payload, request))\n      .handle('resetPassword', ({ payload, request }) => resetPassword(payload, request))\n      .handle('resetPasswordCallback', ({ query }) => resetPasswordCallback(query.callbackURL))\n      .handle('verifyEmail', ({ query, request }) => verifyEmail(query.token, request)),\n).pipe(Layer.provide(commercePortalAuthRecoverySchemaErrorLive));",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts#L214-L249",
+        "retrieved_at": "2026-10-14T15:36:35.062151+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/index.ts",
+        "lines": [
+          249,
+          300
+        ],
+        "quote": "import { ultramodernApiMarker, ultramodernDeliveryUnit } from '../shared/ultramodern-build.ts';\n\nconst commercePortalAuthRecoveryStoreLive = CommercePortalAuthRecoveryStoreLive.pipe(\n  Layer.provideMerge(CommercePortalAuthDatabaseLive),\n);\nconst commercePortalAuthEmailDeliveryLive = CommercePortalAuthEmailDeliveryLive.pipe(\n  Layer.provide(CommercePortalAuthTransactionalEmailLive),\n  Layer.provideMerge(commercePortalAuthRecoveryStoreLive),\n);\n\n/** Installed only by portal-enabled composition; delivery and platform crypto remain explicit inputs. */\nexport const commercePortalAuthProviderLive = CommercePortalAuthLive.pipe(\n  Layer.provideMerge(commercePortalAuthEmailDeliveryLive),\n);\n\n/**\n * Everything the four portal-auth HttpApi groups read, composed once. `api/index.ts` is the\n * sanctioned composition root for this vertical: every provider layer is imported from the module\n * that declares it, and `portal-auth/deployment.ts` contributes only the host platform crypto. The\n * tiers below are ordered bottom-up so every layer sees the services the tier beneath it published\n * — `Layer.mergeAll` builds its operands in parallel and would not satisfy a dependency declared\n * beside it.\n */\nconst commercePortalAuthEmailTransportLive = ResendEmailDeliveryLive.pipe(Layer.provide(FetchHttpClient.layer));\nconst commercePortalAuthProviderRealmLive = commercePortalAuthProviderLive.pipe(\n  Layer.provideMerge(commercePortalAuthPlatformCryptoLive),\n  Layer.provideMerge(commercePortalAuthEmailTransportLive),\n);\nconst commercePortalAuthRealmPortsLive = Layer.mergeAll(\n  CommercePortalAuthAuditLive,\n  CommercePortalAuthServiceLive,\n  CommercePortalAuthSessionProviderLive,\n  CommercePortalAuthSessionStoreLive,\n  CommercePortalAuthSessionReaderLive,\n  CommercePortalAuthStepUpChallengeStoreLive,\n  CommercePortalAuthMfaProviderLive,\n  CommercePortalAuthMfaStepUpCodeVerifierLive,\n  CommercePortalAuthRecoveryProviderLive,\n  CommercePortalAuthRecoveryRateLimitLive,\n  // The recovery service reads this authority, so it is published one tier beneath it, beside the\n  // owner store it is built from rather than alongside its own consumer.\n  CommercePortalAuthRecoveryReconciliationServiceLive,\n  CommercePortalAuthStepUpHttpProviderUnavailableLive,\n).pipe(Layer.provideMerge(commercePortalAuthProviderRealmLive));\nconst commercePortalAuthLifecycleLive = CommercePortalAuthSessionLifecycleLive.pipe(\n  Layer.provideMerge(commercePortalAuthRealmPortsLive),\n);\nconst commercePortalAuthRealmServicesLive = Layer.mergeAll(\n  CommercePortalAuthMfaServiceLive,\n  CommercePortalAuthRecoveryServiceLive,\n  CommercePortalAuthStepUpLive,\n).pipe(Layer.provideMerge(commercePortalAuthLifecycleLive));",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L249-L300",
+        "retrieved_at": "2026-10-14T15:36:35.063140+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/index.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/index.ts",
+        "lines": [
+          514,
+          529
+        ],
+        "quote": "/**\n * The Commerce portal realm is opt-in. A deployment that supplied no `COMMERCE_PORTAL_AUTH_*`\n * value — the Node and workerd artifact proofs among them — gets the fail-closed realm instead of\n * the provider graph, so readiness and every business route still serve while the five portal\n * groups answer the owner's retryable 503. A deployment that opted in gets the real layers and any\n * error in them stays an error: opting in means configuring the realm completely.\n */\nconst selectPortalAuthRuntimeLive = (\n  configured: boolean,\n): Layer.Layer<CommercePortalAuthHandlerServices, Layer.Error<typeof portalAuthConfiguredRuntimeLive>> =>\n  configured ? portalAuthConfiguredRuntimeLive : commercePortalAuthRealmUnavailableLive([readShellOrigin()]);\n\nconst deploymentPortalAuthRuntimeLive = Layer.unwrap(\n  optionalCommercePortalAuthConfig.pipe(\n    Effect.map((configuration) => selectPortalAuthRuntimeLive(Option.isSome(configuration))),\n  ),",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L514-L529",
+        "retrieved_at": "2026-10-14T15:36:35.063383+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/index.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+        "lines": [
+          105,
+          110
+        ],
+        "quote": "const verificationRouteProblems = [\n  CommercePortalAuthRecoveryInvalidProblemSchema,\n  CommercePortalAuthRecoveryRejectedProblemSchema,\n  CommercePortalAuthRecoveryRateLimitedProblemSchema,\n  CommercePortalAuthRecoveryUnavailableProblemSchema,\n] as const;",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L105-L110",
+        "retrieved_at": "2026-10-14T15:36:35.063949+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+        "lines": [
+          154,
+          163
+        ],
+        "quote": "  .add(\n    HttpApiEndpoint.get('verifyEmail', '/api/portal-auth/verify-email', {\n      error: verificationRouteProblems,\n      // Better Auth issues the verification link with its own `callbackURL` query key.\n      query: Schema.Struct({ callbackURL: Schema.optionalKey(callbackURL), token: recoveryToken }),\n      success: Schema.Union([\n        CommercePortalAuthEmailVerificationCompletedResultSchema,\n        CommercePortalAuthRecoveryReconciliationRequiredResultSchema,\n      ]),\n    }),",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L154-L163",
+        "retrieved_at": "2026-10-14T15:36:35.064039+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts"
+      },
+      {
+        "kind": "norm",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/docs/architecture/DATABASE.md",
+        "lines": [
+          39,
+          41
+        ],
+        "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L41",
+        "retrieved_at": "2026-10-14T15:36:35.064773+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/DATABASE.md"
+      },
+      {
+        "kind": "norm",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/docs/architecture/ERRORS.md",
+        "lines": [
+          9,
+          19
+        ],
+        "quote": "- Model every expected failure as a tagged, typed Effect error.\n- Model BFF contracts with Effect HttpApi and declare each endpoint's input, success, and error schemas.\n- Declare every public backend error in the BFF endpoint's Effect Schema error contract.\n- Assign every declared public error its semantically correct HTTP status with the Effect HttpApi schema annotation.\n- Implement handlers as Effect programs that fail with declared errors. Do not hand-build error `Response` objects.\n- Serialize HTTP errors as RFC 9457 Problem Details using `application/problem+json`.\n- Derive the BFF client from the same contract. The client must decode declared backend failures back into its typed Effect error channel.\n- Keep client transport and response-decoding failures typed as well.\n- Handle typed client failures exhaustively in route or feature code before mapping them to a UI state.\n\nAn endpoint is incomplete when any path can return an undeclared error shape, an incorrect status, a thrown expected error, or an untyped Promise rejection.",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ERRORS.md#L9-L19",
+        "retrieved_at": "2026-10-14T15:36:35.065219+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/ERRORS.md"
+      },
+      {
+        "kind": "test_source_not_run",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+        "lines": [
+          99,
+          117
+        ],
+        "quote": "for (const phase of ['COMMIT', 'ROLLBACK']) {\n  it.effect(`native ${phase} failure surfaces the SQL defect`, () =>\n    Effect.gen(function* surfaceSettlementFailure() {\n      const failure = new SqlError({\n        reason: new ConnectionError({ cause: new Error(`${phase} failed`) }),\n      });\n      const h = yield* harness((statement) => (statement === phase ? Effect.fail(failure) : Effect.void));\n      const exit = yield* Effect.exit(\n        h.executor.transaction(() => (phase === 'COMMIT' ? Effect.succeed(42) : Effect.fail('body failure'))),\n      );\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === failure)).toBe(true);\n      expect(h.events).toEqual(['BEGIN', phase]);\n    }),\n  );\n}",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L99-L117",
+        "retrieved_at": "2026-10-14T15:36:35.065752+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/packages/shared-contracts/src/http-error-seam.ts",
+        "lines": [
+          25,
+          39
+        ],
+        "quote": "/**\n * Answers a request that fails its endpoint's params, headers, query or payload codec with the\n * RequestSchemaProblem naming each failing path. HttpApiBuilder raises an undeclared schema failure\n * as a defect, so the edge recovers exactly that defect; a response that fails its own codec stays\n * a defect. Endpoint-declared schema-error middleware, such as an Action's, answers first.\n */\nexport const RequestSchemaProblemLive = HttpRouter.middleware(\n  (httpEffect): Effect.Effect<HttpServerResponse.HttpServerResponse, Types.unhandled> =>\n    Effect.catchDefect(httpEffect, (defect) =>\n      HttpApiError.HttpApiSchemaError.is(defect) && !responseSchemaKinds.has(defect.kind)\n        ? requestSchemaProblem(defect)\n        : Effect.die(defect),\n    ),\n  { global: true },\n);",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/shared-contracts/src/http-error-seam.ts#L25-L39",
+        "retrieved_at": "2026-10-14T15:36:35.066110+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/shared-contracts/src/http-error-seam.ts"
+      },
+      {
+        "kind": "issue_norm",
+        "url": "https://github.com/TechsioCZ/ontos/issues/340",
+        "retrieved_at": "2026-10-14T15:33:54.037166+00:00",
+        "updated_at": "2026-10-01T08:20:15Z",
+        "lines": [
+          134,
+          154
+        ],
+        "quote": "Account/session callbacks and recovery requests use stable mechanic/idempotency identities where effects can repeat. Duplicate delivery does not create duplicate MFA factor/account state or business access.\n\n## Security controls and evidence\n\n- credential-stuffing/brute-force protection, account/IP/device risk limits and anomaly controls;\n- anti-replay for verification/recovery/MFA/step-up artifacts;\n- secret-safe telemetry and correlation;\n- explicit key/signing-secret rotation and rollback runbooks for the Commerce realm;\n- bounded cache/freshness rules for provider state, never a stale allow for sensitive operations;\n- audit of sign-in failure/success classes, sign-out, session revoke, verification, recovery, MFA/step-up, account disable/reactivation and Core-binding denial;\n- no passwords, raw session/verification/recovery tokens, cookies, MFA seeds, invitation secrets or unrestricted provider payloads in Domain Events/Evidence Artifacts.\n\nPrivacy retention/disposition follows the owner of each record; security evidence is not a reason to retain unrestricted provider payloads.\n\n## Typed outcomes\n\nAuthentication/session outcomes include `SESSION_CREATED`, `SESSION_REFRESHED`, `SESSION_REVOKED`, `AUTHENTICATION_FAILED`, `VERIFICATION_REQUIRED`, `STEP_UP_REQUIRED`, `ACCOUNT_DISABLED` and `RATE_LIMITED`.\n\nAccount Recovery distinguishes `ACCOUNT_RECOVERY_STARTED`, `ACCOUNT_RECOVERY_COMPLETED_SAME_SUBJECT`, `ACCOUNT_RECOVERY_RECONCILIATION_REQUIRED` and typed provider failure. `ACCOUNT_RECOVERY_COMPLETED_SAME_SUBJECT` means the exact Commerce Portal Account Subject is unchanged; it says nothing about Tenant-local Principal/profile/Counterparty access.\n\nProtected-operation identity resolution may additionally return `PRINCIPAL_AUTH_BINDING_NOT_CURRENT` or typed Core unavailability. These are not provider account failures.",
+        "snapshot": "portal-native-recovery-residual9-evidence/gh-340-issue-start.json"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts",
+        "lines": [
+          56,
+          83
+        ],
+        "quote": "    const sendVerificationEmail = Effect.fnUntraced(function* sendVerificationEmailEffect(\n      data: VerificationEmailData,\n    ): Effect.fn.Return<void, unknown> {\n      const metadata = yield* Schema.decodeEffect(verificationEmailDataSchema)({\n        email: data.user.email,\n        providerSubjectId: data.user.id,\n        token: data.token,\n      }).pipe(Effect.mapError((cause) => unavailable('verification-email-validation', cause)));\n      const now = yield* DateTime.nowAsDate;\n      const registered = yield* store.registerEmailVerificationToken({\n        email: normalizeCommercePortalAuthEmail(metadata.email),\n        expiresAt: expirationFrom(now),\n        providerSubjectId: metadata.providerSubjectId,\n        token: Redacted.make(metadata.token),\n      });\n      if (!registered) {\n        return yield* unavailable('verification-email-registration', 'VERIFICATION_BINDING_REJECTED');\n      }\n      return yield* Effect.tryPromise({\n        catch: (cause) => unavailable('verification-email-delivery', cause),\n        try: raw.sendVerificationEmail.bind(raw, data),\n      }).pipe(\n        Effect.timeoutOrElse({\n          duration: Duration.millis(COMMERCE_PORTAL_AUTH_POLICY.accountCreation.providerCallTimeoutMilliseconds),\n          orElse: () => Effect.fail(unavailable('verification-email-delivery-timeout', 'PROVIDER_TIMEOUT')),\n        }),\n      );\n    }, runEmailDeliveryEffect);",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts#L56-L83",
+        "retrieved_at": "2026-10-14T15:42:22.420249+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts"
+      },
+      {
+        "kind": "test_source_not_run",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+        "lines": [
+          63,
+          79
+        ],
+        "quote": "for (const [name, cause] of [\n  ['typed failure', Cause.fail({ _tag: 'ExpectedFailure', identity: {} })],\n  ['defect', Cause.die(new Error('body defect'))],\n] as const) {\n  it.effect(`native ${name} rolls back with the original cause`, () =>\n    Effect.gen(function* rollbackOriginalCause() {\n      const h = yield* harness();\n      const exit = yield* Effect.exit(h.executor.transaction(() => Effect.failCause(cause)));\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause).toEqual(cause);\n      expect(h.events).toEqual(['BEGIN', 'ROLLBACK']);\n    }),\n  );\n}",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L63-L79",
+        "retrieved_at": "2026-10-14T15:42:22.425924+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/src/portal-auth/audit/audit-transaction.ts",
+        "lines": [
+          1,
+          35
+        ],
+        "quote": "import { Effect } from 'effect';\n\nimport type { CommercePortalAuthDatabaseExecutor } from '../persistence/portal-auth-database-types.ts';\nimport type { CommercePortalAuthAuditEvent } from './audit-contracts.ts';\nimport { commercePortalAuthAuditRow } from './audit-mapping.ts';\nimport { portalAuthAuditEvent } from './audit-tables.ts';\nimport { commercePortalAuthAuditUnavailable } from './audit-unavailable.ts';\nimport type { CommercePortalAuthAuditUnavailable } from './audit-unavailable.ts';\n\n/** The handle the executor hands a transaction body; it writes the same tables the executor does. */\nexport type CommercePortalAuthDatabaseTransaction = Parameters<\n  Parameters<CommercePortalAuthDatabaseExecutor['transaction']>[0]\n>[0];\n\n/**\n * The audit row for a mutation that actually changed state, written on that mutation's own\n * transaction handle. A refused insert fails the transaction, so the state change rolls back with\n * it and the operation reports the outage instead of committing without evidence. A transaction\n * that changed nothing passes `undefined`: that outcome is a decision, not a state change, and the\n * caller records it through the lenient recorder.\n *\n * Shared by every store that owns such a mutation — the session store's revokes, rotations and\n * account disable, and the recovery store's password-reset ledger consumption — so \"the evidence\n * commits with the state change\" is one implementation rather than one per owner.\n */\nexport const writeCommercePortalAuthAuditRow = (\n  transaction: CommercePortalAuthDatabaseTransaction,\n  audit: CommercePortalAuthAuditEvent | undefined,\n): Effect.Effect<void, CommercePortalAuthAuditUnavailable> =>\n  audit === undefined\n    ? Effect.void\n    : transaction\n        .insert(portalAuthAuditEvent)\n        .values(commercePortalAuthAuditRow(audit))\n        .pipe(Effect.asVoid, Effect.mapError(commercePortalAuthAuditUnavailable));",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/audit/audit-transaction.ts#L1-L35",
+        "retrieved_at": "2026-10-14T15:42:22.426811+00:00",
+        "updated_at": null,
+        "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/audit/audit-transaction.ts"
+      },
+      {
+        "kind": "code",
+        "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+        "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+        "lines": [
+          214,
+          234
+        ],
+        "symbol": "direct verify-email typed-error-only map and timeout",
+        "quote": "const verifyEmail = Effect.fn('CommercePortalAuthRecoveryHttp.verifyEmail')(function* verifyEmailEffect(\n  token: string,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  yield* noStoreHeaders;\n  yield* consumeRecoveryBudget(verifyEmailRateLimit, request, token);\n  const recovery = yield* CommercePortalAuthRecoveryService;\n  return yield* recovery.verifyEmail({ token: Redacted.make(token) }).pipe(\n    Effect.timeoutOrElse({\n      duration: recoveryBridgeTimeout,\n      orElse: () =>\n        Effect.fail(\n          new CommercePortalAuthRecoveryUnavailable({\n            operation: VERIFY_EMAIL_OPERATION,\n            reason: 'Commerce portal email verification timed out',\n          }),\n        ),\n    }),\n    Effect.mapError(recoveryProblem),\n  );\n});",
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts#L214-L234"
+      }
+    ],
+    "expected_behavior": "Tento owner má SqlError ze settlement převést do declared CommercePortalAuthRecoveryUnavailable; nesouvisející defects nejsou očekávaná provider unavailability a mají být zachovány. API deklaruje retryable authentication_unavailable 503. Nejde o tvrzení o nutném úspěchu či rollbacku při neznámém COMMIT outcome.",
+    "scenario": {
+      "preconditions": "Portal-enabled composition má úplnou operator configuration a token vznikl z current account verification callbacku; token je ledger-bound ke stejné current user/email a nebyl spotřebován; rate budget, reconciliation a intent audit před consume uspějí.",
+      "input": "Běžný GET verify-email s tokenem z vydaného email linku.",
+      "steps": [
+        "Mounted recovery handler zavolá owner verifyEmail.",
+        "Owner detect/peek/intent proběhne; native consume transaction vybere a zamkne verification row, upraví emailVerified, smaže token a zapisuje success audit.",
+        "Nativní COMMIT SQL exchange (nebo ROLLBACK po failed body) skončí SqlError z connection/driver failure.",
+        "Native settlement Cause obsahuje DieReason; store mapError a service/HTTP mapError jej nepřevádí do owner typed channel."
+      ]
+    },
+    "observed_behavior": {
+      "classification": "ODVOZENO Z KÓDU + current native SQL authority; nikoli testem reprodukováno",
+      "behavior": "CommercePortalAuthRecoveryUnavailable se ze SqlError settlement nevytvoří. SQL defect opouští store a přímo service verifyEmail; endpoint mapError(recoveryProblem) s ním nepohne. Přesný final HTTP response závisí na externí BFF/HttpApiBuilder outer defect seam a není zde tvrzen.",
+      "normal_producer": "Real configured CommercePortalAuthDatabaseLive poskytuje makeWithDefaults executor nad PgClient, nikoli injected future port. Obyčejný current verification link nese ledger-backed token. Legitimate failure producer je skutečný native SQL COMMIT/ROLLBACK error; žádný mock nebo PoC nebyl použit."
+    },
+    "impact": "Při skutečném settlement outage není consumerovi dostupný promised typed owner unavailable. Retryable operational error se dostane do defect handling místo recovery failure contract; není zde doloženo konkrétní HTTP body/status, incident ani zda změna user/email/token již commitovala.",
+    "interstage_importance": "Další Storefront/browser recovery consumer a typed server integration staví na declared operational failure. Přímá current backend route existuje již nyní, takže deferred UI nemaskuje tento owner failure-channel rozpor.",
+    "severity": "střední",
+    "confidence": "high_static_channel_mismatch",
+    "existing_remediation_coverage": "C7 infrastructure residual was unadmitted suspicion; current canonical58 has no direct native verification SqlError mapping finding. Fresh #337/#340 bodies/comments and PR872/970 metadata inspected; all own start→end observed bodies/comments and selected PR fields unchanged. PR872/970 merges are ancestors of pinned main. No exact mapping patch found in this bounded source scope; no newer main code inspected.",
+    "counterevidence_checks_and_limits": {
+      "counterevidence": [
+        "Body query/audit failure je typed a úspěšný native rollback zachová původní body cause; to není tento settlement případ.",
+        "BetterAuth callback Promise rejection boundary má tryPromise mapping, ale public verify-email používá přímo owner store, ne tuto Promise cestu.",
+        "Portal-disabled composition poskytuje fail-closed unavailable služby a před consume nepokračuje; tento výsledek se týká současné opt-in configured composition.",
+        "RequestSchemaProblemLive konvertuje pouze request schema defect a jiný defect znovu die; nesvědčí o SqlError conversion.",
+        "Core Action/Read má vlastní mapping settlement, který není wrapperem tohoto přímého provider owner transaction."
+      ],
+      "limits": [
+        "Žádné testy nespouštěny; existing native-transaction test pouze staticky přečten a není důkaz reálného SQL outage.",
+        "Installed dependency source není v fresh checkout k dispozici; native behavior je opřeno o current repo-owned DATABASE authority a existing test source, nikoli o svévolný injected future mock.",
+        "Přesný @modern-js/bff-effect assembly outer response není runtime potvrzen; netvrdí se raw SQL leak/500 ani zůstatek zápisů po uncertain COMMIT.",
+        "No E2E/provider delivery acceptance."
+      ]
+    },
+    "whole_leaf_acceptance": false,
+    "runtime_acceptance": false,
+    "flow": [
+      "GET /api/portal-auth/verify-email",
+      "consumeEmailVerificationWithAudit",
+      "Native SqlError narrowing"
+    ],
+    "history": "#337/#340 ponechávají recovery provider mechanics v optional Commerce composition, ne v Core; frontend #869 je deferred. Aktuální DATABASE.md přidává výslovné narrow-only-SqlError pravidlo pro native settlement. Audit porovnává tento současný implementation guardrail a current pinned implementation; samotné Closed/GOLD se nepoužívá jako implementační důkaz.",
+    "conflicting_assertions": [
+      {
+        "norm": "Native SQL settlement failures use the defect channel; transaction owners narrow only SqlError to their declared failure and preserve all other defects.",
+        "source": {
+          "kind": "norm",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/docs/architecture/DATABASE.md",
+          "lines": [
+            39,
+            41
+          ],
+          "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L41",
+          "retrieved_at": "2026-10-14T15:36:35.064773+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/DATABASE.md"
+        }
+      },
+      {
+        "owner_contract": "A transaction failure surfaces as CommercePortalAuthRecoveryUnavailable straight through this call",
+        "source": {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+          "lines": [
+            421,
+            478
+          ],
+          "quote": "    const verifyEmail = Effect.fn('CommercePortalAuthRecovery.verifyEmail')(function* verifyEmailEffect(\n      input: CommercePortalAuthEmailVerificationTokenBoundary,\n    ): Effect.fn.Return<\n      CommercePortalAuthEmailVerificationCompleted | CommercePortalAuthRecoveryReconciliationRequired,\n      CommercePortalAuthRecoveryFailure\n    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthEmailVerificationTokenSchema, {\n        onExcessProperty: 'error',\n      })(input).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before the ledger token is consumed: a conflict is terminal, and access\n      // must never be restored once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: VERIFY_EMAIL_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // Consuming the token marks the address verified, so the intent row goes in first: an audit\n      // store that cannot answer refuses the verification rather than restoring access silently.\n      const binding = yield* store.peekEmailVerificationLedger({ token: request.token });\n      yield* recordIntent({\n        correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n        eventType: 'commerce.portal-auth.email-verification-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: VERIFY_EMAIL_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n      });\n      const now = yield* DateTime.nowAsDate;\n      // Retiring the ledger token and recording that the verification completed are one\n      // transaction: consuming the token is what flips `user.emailVerified`, so a refused audit\n      // write here must undo the flip along with it rather than leave a verified address behind an\n      // audit outage. A transaction failure surfaces as `CommercePortalAuthRecoveryUnavailable`\n      // straight through this call — unlike the reset, nothing external was already asked to act,\n      // so there is no completed side effect to reconcile and no reason to answer anything but\n      // unavailable.\n      const subject = yield* store.consumeEmailVerificationWithAudit({\n        audit: {\n          correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n          eventType: 'commerce.portal-auth.email-verification-consumed.v1',\n          occurredAt: now,\n          operation: VERIFY_EMAIL_OPERATION,\n          outcome: 'success',\n          providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n        },\n        now,\n        token: request.token,\n      });\n      if (Option.isNone(subject)) {\n        return yield* rejected(\n          VERIFY_EMAIL_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal email verification token is invalid, expired, or already consumed',\n        );\n      }\n      return { outcome: 'EMAIL_VERIFICATION_COMPLETED_SAME_SUBJECT' };\n    });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L421-L478",
+          "retrieved_at": "2026-10-14T15:36:35.058025+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts"
+        }
+      },
+      {
+        "implementation": ".pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));",
+        "source": {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+          "lines": [
+            336,
+            410
+          ],
+          "quote": "    const consumeEmailVerificationWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit',\n    )(function* consumeEmailVerificationWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly now: Date;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<Option.Option<string>, CommercePortalAuthRecoveryUnavailable> {\n      const digest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('verification-token-hash', cause)),\n      );\n      const identifier = emailVerificationIdentifier(digest);\n      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));\n    });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L336-L410",
+          "retrieved_at": "2026-10-14T15:36:35.057166+00:00",
+          "updated_at": null,
+          "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+        }
+      }
+    ],
+    "actual_behavior": {
+      "classification": "ODVOZENO Z KÓDU + current native SQL authority; nikoli testem reprodukováno",
+      "behavior": "CommercePortalAuthRecoveryUnavailable se ze SqlError settlement nevytvoří. SQL defect opouští store a přímo service verifyEmail; endpoint mapError(recoveryProblem) s ním nepohne. Přesný final HTTP response závisí na externí BFF/HttpApiBuilder outer defect seam a není zde tvrzen.",
+      "normal_producer": "Real configured CommercePortalAuthDatabaseLive poskytuje makeWithDefaults executor nad PgClient, nikoli injected future port. Obyčejný current verification link nese ledger-backed token. Legitimate failure producer je skutečný native SQL COMMIT/ROLLBACK error; žádný mock nebo PoC nebyl použit."
+    },
+    "remediation": "C7 infrastructure residual was unadmitted suspicion; current canonical58 has no direct native verification SqlError mapping finding. Fresh #337/#340 bodies/comments and PR872/970 metadata inspected; all own start→end observed bodies/comments and selected PR fields unchanged. PR872/970 merges are ancestors of pinned main. No exact mapping patch found in this bounded source scope; no newer main code inspected.",
+    "counterevidence": [
+      "Body query/audit failure je typed a úspěšný native rollback zachová původní body cause; to není tento settlement případ.",
+      "BetterAuth callback Promise rejection boundary má tryPromise mapping, ale public verify-email používá přímo owner store, ne tuto Promise cestu.",
+      "Portal-disabled composition poskytuje fail-closed unavailable služby a před consume nepokračuje; tento výsledek se týká současné opt-in configured composition.",
+      "RequestSchemaProblemLive konvertuje pouze request schema defect a jiný defect znovu die; nesvědčí o SqlError conversion.",
+      "Core Action/Read má vlastní mapping settlement, který není wrapperem tohoto přímého provider owner transaction."
+    ],
+    "limitations": [
+      "Žádné testy nespouštěny; existing native-transaction test pouze staticky přečten a není důkaz reálného SQL outage.",
+      "Přesný @modern-js/bff-effect assembly outer response není runtime potvrzen; netvrdí se raw SQL leak/500 ani zůstatek zápisů po uncertain COMMIT.",
+      "No E2E/provider delivery acceptance.",
+      "Fresh checkout nemá installed dependency tree. Přesné publikované effect/sql-pg/Drizzle tarballs byly pouze staženy a staticky přečteny; SHA512 odpovídá pinned pnpm-lock. Žádná instalace, import ani execution.",
+      "Volitelná Portal-enabled configuration musí být skutečně přítomná a všechny rate/reconciliation/intent gates musí uspět. Native přímá route existuje nyní; default disabled composition je předčasná legitimní unavailable cesta.",
+      "Není tvrzen konečný HTTP status/body, raw SQL leak, observovaný incident ani commit/rollback výsledek při ztrátě acknowledgement. Nesouvisející defects se nesmějí označovat za SQL unavailability."
+    ],
+    "verification_type": "ODVOZENO Z KÓDU + statická kontrola lockově shodných publikovaných driver sources. Žádná runtime reprodukce.",
+    "published_source_evidence": {
+      "integrity_artifact": "continuation-9/portal-settlement-independent9-evidence/integrity.json",
+      "sources": [
+        {
+          "artifact": "continuation-9/portal-settlement-independent9-evidence/published-source/drizzle/package/effect-postgres/session.js",
+          "lines": [
+            23,
+            29
+          ],
+          "meaning": "Drizzle native transaction delegates client.withTransaction"
+        },
+        {
+          "artifact": "continuation-9/portal-settlement-independent9-evidence/published-source/effect/package/src/unstable/sql/SqlClient.ts",
+          "lines": [
+            322,
+            343
+          ],
+          "meaning": "COMMIT/ROLLBACK SqlError Effect.orDie; typed mapError not defect mapping"
+        }
+      ],
+      "qualification": "Exact registry tarballs read-only SHA512 pinnedlockmatch; no installed tree/import/execution asserted."
+    },
+    "id": "ONT-AUD-0060",
+    "category": "current",
+    "status": "aktuální kvalifikovaný statický nález",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "audit_package": "continuation-9/portal-native-recovery-residual9.json",
+    "severity_rationale": "Ohraničená outage/recovery cesta s chybným failure channel; běžná success cesta není tvrzena jako vadná, persistence atomicity není popřena.",
+    "independent_verification": "continuation-9/portal-final-independent9.json"
+  },
+  "at": "2026-10-15T08:42:12.973248+00:00"
+}

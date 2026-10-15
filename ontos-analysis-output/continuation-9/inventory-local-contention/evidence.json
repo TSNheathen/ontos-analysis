@@ -1,0 +1,582 @@
+{
+  "action_factory": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/actions/create-inventory-reservation.action.ts",
+    "lines": [
+      130,
+      178
+    ],
+    "quote": "    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    payloadSchema: CreateInventoryReservationPayloadSchema,\n    policies: [],\n    resourcePermission: defineActionResourcePermission<CreateInventoryReservationPayload>((payload) => ({\n      permission: 'write',\n      resource: payload.reservationRef,\n    })),\n    resultSchema: CreateInventoryReservationResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreateInventoryReservation,\n  (transaction, scope) =>\n    InventoryReservationCommerceContextAuthorityPort.pipe(\n      Effect.map((commerceContexts) =>\n        makeInventoryReservationCreateService({\n          backendConfigurations: inventoryBackendConfigurationPersistenceForScope(transaction, scope),\n          candidates: reservationAllocationCandidateReaderForScope(transaction, scope),\n          commerceContexts,\n          effects: reservationCreateEffectPersistenceForScope(transaction, scope),\n          eligibility: reservationPositionEligibilityForScope(transaction, scope),\n          ledger: makeInventoryEffectLedgerService(\n            inventoryEffectLedgerPersistenceForScope(transaction, scope),\n            DateTime.now.pipe(Effect.map(DateTime.formatIso)),\n          ),\n          lockBindingScopes: (scopes) =>\n            lockBindingCorrectionScopes(transaction, scopes).pipe(\n              Effect.mapError(\n                (cause) =>\n                  new CatalogToStockBindingUnavailable({\n                    code: 'catalog_to_stock_binding_unavailable',\n                    reason: `Unable to serialize Catalog-to-Stock Binding resolution: ${String(cause)}`,\n                  }),\n              ),\n            ),\n          makeAllocationId: ({ effectId, positionId, purchaseDemandOccurrenceId }) =>\n            StockAllocationIdSchema.make(\n              createHash('sha256')\n                .update(`${effectId}\\u0000${purchaseDemandOccurrenceId}\\u0000${positionId}`)\n                .digest('hex'),\n            ),\n          makeMutationId: () => InventoryReservationCreateMutationIdSchema.make(randomUUID()),\n          resolver: makeCatalogToStockBindingResolver(\n            makeDrizzleCatalogToStockBindingPersistence(transaction),\n            catalogToStockBindingStockItemReader(makeDrizzleStockItemRepository(transaction)),\n          ),\n        }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/create-inventory-reservation.action.ts#L130-L178",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/actions/create-inventory-reservation.action.ts"
+  },
+  "action_producer": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/actions/create-inventory-reservation.action.ts",
+    "lines": [
+      61,
+      99
+    ],
+    "quote": "export const handleCreateInventoryReservation = Effect.fn('CreateInventoryReservationAction.handle')(function* handle(\n  payload: CreateInventoryReservationPayload,\n  context: ActionHandlerContext<typeof domainEvents, InventoryReservationCreateService>,\n) {\n  if (context.scope.legalEntityId === undefined) {\n    return yield* new InventoryReservationCreateRejected({\n      code: 'inventory_reservation_create_rejected',\n      effectId: payload.effectId,\n      reason: 'TENANT_SCOPE_MISMATCH',\n    });\n  }\n  const decision = yield* context.services.create(payload, {\n    actionInvocationId: context.actionInvocationId,\n    legalEntityId: context.scope.legalEntityId,\n    tenantId: context.scope.tenantId,\n    trustedStorefrontId: context.scope.trustedStorefrontId,\n  });\n  yield* context.recordDataAccess({\n    accessKind: 'read',\n    queryHash: `inventory-reservation-create:${payload.effectId}`,\n    resultCount: decision.dispatchRequested ? 0 : 1,\n    servingModuleKey: MODULE_KEY,\n    targetModuleKey: MODULE_KEY,\n    targetResourceId: payload.reservationRef.resourceId,\n    targetResourceType: payload.reservationRef.resourceType,\n  });\n  if (decision.dispatchRequested) {\n    const eventPayload = { request: decision.result.effect.request };\n    const event = yield* context.addDomainEvent({\n      eventType: REQUESTED_EVENT,\n      payloadJson: eventPayload,\n      producerModuleKey: MODULE_KEY,\n      subjectModuleKey: MODULE_KEY,\n      subjectResourceId: payload.reservationRef.resourceId,\n      subjectResourceType: payload.reservationRef.resourceType,\n    });\n    yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n  }\n  return decision.result;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/create-inventory-reservation.action.ts#L61-L99",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/actions/create-inventory-reservation.action.ts"
+  },
+  "firstCreate_retry": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      451,
+      509
+    ],
+    "quote": "    create: Effect.fn('InventoryReservationCreateService.create')(function* createReservation(payload, context) {\n      if (\n        payload.reservationRef.tenantId !== context.tenantId ||\n        context.trustedStorefrontId === undefined ||\n        payload.commerceContext.storefrontRef.appId !== context.trustedStorefrontId\n      ) {\n        return yield* rejected(payload.effectId, 'TENANT_SCOPE_MISMATCH');\n      }\n      const existing = yield* dependencies.effects.read(payload.effectId);\n      if (Option.isSome(existing)) {\n        if (!sameReservationCreateIntent(existing.value.request, payload, context)) {\n          return yield* rejected(payload.effectId, 'EFFECT_ID_CONFLICT');\n        }\n        yield* dependencies.ledger\n          .claim(\n            context.tenantId,\n            inventoryEffectLedgerId(payload.effectId),\n            reservationCreateLedgerIntent(existing.value),\n          )\n          .pipe(Effect.mapError((cause) => mapLedgerError(payload.effectId, cause)));\n        return { dispatchRequested: false, result: resultForEffect(existing.value) };\n      }\n      const commerceContext = yield* dependencies.commerceContexts.resolveCurrent({\n        customerConfigurationId: payload.customerConfigurationId,\n        effectId: payload.effectId,\n        legalEntityId: context.legalEntityId,\n        storefrontId: context.trustedStorefrontId,\n        tenantId: context.tenantId,\n      });\n      if (\n        commerceContext.tenantId !== context.tenantId ||\n        commerceContext.sellingLegalEntityRef.resourceId !== context.legalEntityId ||\n        commerceContext.storefrontRef.appId !== context.trustedStorefrontId ||\n        !sameCommerceContext(commerceContext, payload.commerceContext)\n      ) {\n        return yield* rejected(payload.effectId, 'COMMERCE_CONTEXT_NOT_ELIGIBLE');\n      }\n      const trustedPayload = { ...payload, commerceContext };\n      const attemptEffect = yield* dependencies.effects.findByAttempt(payload.attemptId);\n      if (Option.isSome(attemptEffect)) {\n        let reason: InventoryReservationCreateRejected['reason'] = 'ATTEMPT_HAS_UNRESOLVED_EFFECT';\n        if (Schema.is(EstablishedReservationCreateEffectSchema)(attemptEffect.value)) {\n          reason = 'ATTEMPT_ALREADY_BOUND';\n        } else if (Schema.is(ResolvedNoReservationCreateEffectSchema)(attemptEffect.value)) {\n          reason = 'ATTEMPT_ALREADY_RESOLVED';\n        }\n        return yield* rejected(payload.effectId, reason);\n      }\n      const authority = yield* dependencies.backendConfigurations.findCurrent(payload.customerConfigurationId).pipe(\n        Effect.mapError((cause: InventoryBackendConfigurationPersistenceUnavailable) =>\n          unavailable(payload.effectId, 'Selected Inventory Backend is unavailable', cause),\n        ),\n        Effect.flatMap(\n          Option.match({\n            onNone: () => Effect.fail(rejected(payload.effectId, 'AUTHORITY_NOT_SELECTED')),\n            onSome: Effect.succeed,\n          }),\n        ),\n        Effect.flatMap((selected) => requireSupportedAuthority(payload.effectId, selected)),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L451-L509",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "contention_retry": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      511,
+      590
+    ],
+    "quote": "      const bindingScopes = [\n        ...new Map(\n          payload.demands.map((demand) => [\n            `${context.tenantId}:${demand.exactSelectionMeaning.kind}:${demand.exactSelectionMeaning.id}`,\n            { exactSelectionMeaning: demand.exactSelectionMeaning, tenantId: context.tenantId },\n          ]),\n        ).values(),\n      ];\n      yield* dependencies\n        .lockBindingScopes(bindingScopes)\n        .pipe(\n          Effect.mapError((cause) =>\n            unavailable(payload.effectId, 'Catalog-to-Stock Binding evidence is unavailable', cause),\n          ),\n        );\n      const demands = yield* Effect.forEach(\n        payload.demands,\n        (demand) =>\n          dependencies.resolver.resolve(demand).pipe(\n            Effect.catchTag('CatalogToStockBindingRejected', failCatalogToStockBindingResolution),\n            Effect.mapError((cause) =>\n              Schema.is(CatalogToStockBindingUnavailable)(cause)\n                ? unavailable(payload.effectId, 'Catalog-to-Stock Binding evidence is unavailable', cause)\n                : cause,\n            ),\n          ),\n        { concurrency: 1 },\n      );\n      let replayAfterContention: ReservationCreateEffect | undefined;\n      const requirements = yield* planner.plan(payload.effectId, authority, demands, commerceContext, () =>\n        dependencies.effects.read(payload.effectId).pipe(\n          Effect.flatMap(\n            Option.match({\n              onNone: () => Effect.succeed(false),\n              onSome: (contendingEffect) => {\n                if (!sameReservationCreateIntent(contendingEffect.request, payload, context)) {\n                  return Effect.fail(rejected(payload.effectId, 'EFFECT_ID_CONFLICT'));\n                }\n                replayAfterContention = contendingEffect;\n                return Effect.succeed(true);\n              },\n            }),\n          ),\n        ),\n      );\n      if (replayAfterContention !== undefined) {\n        return { dispatchRequested: false, result: resultForEffect(replayAfterContention) };\n      }\n      const legalEntityId = yield* Schema.decodeEffect(LegalEntityIdSchema)(context.legalEntityId).pipe(\n        Effect.mapError((cause) => unavailable(payload.effectId, 'Legal Entity scope is invalid', cause)),\n      );\n      const sourceActionInvocationId = yield* Schema.decodeEffect(ActionInvocationIdSchema)(\n        context.actionInvocationId,\n      ).pipe(Effect.mapError((cause) => unavailable(payload.effectId, 'Action identity is invalid', cause)));\n      const request: InventoryReservationCreateRequest = {\n        authority,\n        commerceContext,\n        effectId: payload.effectId,\n        legalEntityId,\n        mutationId: dependencies.makeMutationId(),\n        requestedAt: DateTime.formatIso(yield* DateTime.now),\n        reservation: {\n          origin: { attemptId: payload.attemptId, kind: 'ORDER_COMMITMENT_ATTEMPT' },\n          ref: payload.reservationRef,\n          requirements,\n        },\n        sourceActionInvocationId,\n      };\n      yield* dependencies.ledger\n        .claim(\n          context.tenantId,\n          inventoryEffectLedgerId(request.effectId),\n          reservationCreateLedgerIntent({ _tag: 'REQUESTED', request }),\n        )\n        .pipe(Effect.mapError((cause) => mapLedgerError(request.effectId, cause)));\n      const stored = yield* dependencies.effects.createOrRead(request);\n      if (!sameReservationCreateIntent(stored.effect.request, trustedPayload, context)) {\n        return yield* rejected(payload.effectId, 'EFFECT_ID_CONFLICT');\n      }\n      return { dispatchRequested: stored.outcome === 'INSERTED', result: resultForEffect(stored.effect) };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L511-L590",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "exact_intent": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      190,
+      223
+    ],
+    "quote": "const canonicalPayloadSchema = Schema.fromJsonString(CreateInventoryReservationPayloadSchema);\nconst canonicalRequestSchema = Schema.fromJsonString(InventoryReservationCreateRequestSchema);\nconst canonicalPayload = (payload: CreateInventoryReservationPayload) =>\n  Result.getOrThrow(\n    Schema.encodeResult(canonicalPayloadSchema)({\n      ...payload,\n      demands: payload.demands.toSorted((left, right) =>\n        left.purchaseDemandOccurrenceId.localeCompare(right.purchaseDemandOccurrenceId),\n      ),\n    }),\n  );\n\nconst canonicalRequest = (request: InventoryReservationCreateRequest) =>\n  Result.getOrThrow(Schema.encodeResult(canonicalRequestSchema)(request));\n\nconst payloadFor = (request: InventoryReservationCreateRequest): CreateInventoryReservationPayload => ({\n  attemptId: request.reservation.origin.attemptId,\n  commerceContext: request.commerceContext,\n  customerConfigurationId: request.authority.customerConfigurationId,\n  demands: request.reservation.requirements.map(\n    ({ allocations: _allocations, bindingRef: _bindingRef, stockItem: _stockItem, ...demand }) => demand,\n  ),\n  effectId: request.effectId,\n  reservationRef: request.reservation.ref,\n});\n\nconst sameReservationCreateIntent = (\n  request: InventoryReservationCreateRequest,\n  payload: CreateInventoryReservationPayload,\n  context: { readonly legalEntityId: string; readonly tenantId: string },\n) =>\n  request.legalEntityId === context.legalEntityId &&\n  request.authority.tenantId === context.tenantId &&\n  canonicalPayload(payloadFor(request)) === canonicalPayload(payload);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L190-L223",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "create_conflicts": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts",
+    "lines": [
+      173,
+      232
+    ],
+    "quote": "  const createOrRead: ReservationCreateEffectPersistence['createOrRead'] = Effect.fn(\n    'ReservationCreateEffectPersistence.createOrRead',\n  )(function* createOrReadEffect(request) {\n    if (request.authority.tenantId !== scope.tenantId) {\n      return yield* rejected(request.effectId, 'TENANT_SCOPE_MISMATCH');\n    }\n    const [inserted] = yield* transaction\n      .insert(inventoryReservationCreateEffects)\n      .values(insertValues(request))\n      .onConflictDoNothing()\n      .returning()\n      .pipe(Effect.mapError((cause) => mapReservationCreateEffectWriteError(request.effectId, cause)));\n    if (inserted !== undefined) {\n      return { effect: yield* decodeRow(inserted), outcome: 'INSERTED' as const };\n    }\n    const existing = yield* read(request.effectId);\n    if (Option.isSome(existing)) {\n      return { effect: existing.value, outcome: 'EXISTING' as const };\n    }\n    const competing = yield* findByAttempt(request.reservation.origin.attemptId);\n    return yield* Option.match(competing, {\n      onNone: () => Effect.fail(unavailable(request.effectId)),\n      onSome: (record) =>\n        Effect.fail(\n          rejected(\n            request.effectId,\n            Schema.is(EstablishedReservationCreateEffectSchema)(record)\n              ? 'ATTEMPT_ALREADY_BOUND'\n              : 'ATTEMPT_HAS_UNRESOLVED_EFFECT',\n          ),\n        ),\n    });\n  });\n\n  const save: ReservationCreateEffectPersistence['save'] = Effect.fn('ReservationCreateEffectPersistence.save')(\n    function* saveEffect(expected, next) {\n      if (expected.request.effectId !== next.request.effectId || next.request.authority.tenantId !== scope.tenantId) {\n        return yield* rejected(expected.request.effectId, 'EFFECT_ID_CONFLICT');\n      }\n      const [updated] = yield* transaction\n        .update(inventoryReservationCreateEffects)\n        .set({ recordJson: next, state: next._tag, updatedAt: sql`now()` })\n        .where(\n          and(\n            eq(inventoryReservationCreateEffects.tenantId, scope.tenantId),\n            eq(inventoryReservationCreateEffects.effectId, expected.request.effectId),\n            eq(inventoryReservationCreateEffects.state, expected._tag),\n          ),\n        )\n        .returning()\n        .pipe(Effect.mapError((cause) => mapReservationCreateEffectWriteError(expected.request.effectId, cause)));\n      if (updated !== undefined) {\n        return yield* decodeRow(updated);\n      }\n      const current = yield* read(expected.request.effectId);\n      return yield* Effect.fromOption(current).pipe(\n        Effect.mapError((cause) => unavailable(expected.request.effectId, cause)),\n      );\n    },\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts#L173-L232",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts"
+  },
+  "unique_create": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql",
+    "lines": [
+      17,
+      25
+    ],
+    "quote": "\tCONSTRAINT \"inventory_reservation_create_effects_pkey\" PRIMARY KEY(\"tenant_id\",\"effect_id\"),\n\tCONSTRAINT \"inventory_reservation_create_effects_identity_ck\" CHECK (char_length(btrim(\"effect_id\")) between 1 and 300 and char_length(btrim(\"attempt_id\")) between 1 and 300 and char_length(btrim(\"customer_configuration_id\")) between 1 and 300 and char_length(btrim(\"backend_id\")) between 1 and 300),\n\tCONSTRAINT \"inventory_reservation_create_effects_state_ck\" CHECK (\"state\" in ('REQUESTED', 'ESTABLISHED', 'RECONCILIATION_REQUIRED', 'INDETERMINATE', 'RESOLVED_NO_RESERVATION'))\n);\n--> statement-breakpoint\nALTER TABLE \"inventory\".\"reservation_create_effects\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint\nCREATE UNIQUE INDEX \"inventory_reservation_create_effects_attempt_uk\" ON \"inventory\".\"reservation_create_effects\" (\"tenant_id\",\"attempt_id\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"inventory_reservation_create_effects_mutation_uk\" ON \"inventory\".\"reservation_create_effects\" (\"tenant_id\",\"mutation_id\");--> statement-breakpoint\nCREATE UNIQUE INDEX \"inventory_reservation_create_effects_reservation_uk\" ON \"inventory\".\"reservation_create_effects\" (\"tenant_id\",\"reservation_id\");--> statement-breakpoint",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql#L17-L25",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql"
+  },
+  "immutable_create": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql",
+    "lines": [
+      335,
+      377
+    ],
+    "quote": "  IF NEW.effect_id IS DISTINCT FROM OLD.effect_id\n    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id\n    OR NEW.legal_entity_id IS DISTINCT FROM OLD.legal_entity_id\n    OR NEW.mutation_id IS DISTINCT FROM OLD.mutation_id\n    OR NEW.attempt_id IS DISTINCT FROM OLD.attempt_id\n    OR NEW.reservation_id IS DISTINCT FROM OLD.reservation_id\n    OR NEW.customer_configuration_id IS DISTINCT FROM OLD.customer_configuration_id\n    OR NEW.backend_configuration_id IS DISTINCT FROM OLD.backend_configuration_id\n    OR NEW.backend_id IS DISTINCT FROM OLD.backend_id\n    OR NEW.request_json IS DISTINCT FROM OLD.request_json\n    OR NEW.requested_at IS DISTINCT FROM OLD.requested_at\n    OR NEW.source_action_invocation_id IS DISTINCT FROM OLD.source_action_invocation_id\n    OR (\n      OLD.state = 'REQUESTED'\n      AND NEW.state NOT IN (\n        'ESTABLISHED',\n        'RECONCILIATION_REQUIRED',\n        'INDETERMINATE',\n        'RESOLVED_NO_RESERVATION'\n      )\n    )\n    OR (\n      OLD.state IN ('RECONCILIATION_REQUIRED', 'INDETERMINATE')\n      AND NEW.state NOT IN (\n        'ESTABLISHED',\n        'RECONCILIATION_REQUIRED',\n        'INDETERMINATE',\n        'RESOLVED_NO_RESERVATION'\n      )\n    )\n    OR (\n      OLD.state = 'ESTABLISHED'\n      AND (\n        NEW.state IS DISTINCT FROM 'ESTABLISHED'\n        OR NEW.record_json IS DISTINCT FROM OLD.record_json\n      )\n    )\n    OR (\n      OLD.state = 'RESOLVED_NO_RESERVATION'\n      AND (\n        NEW.state IS DISTINCT FROM 'RESOLVED_NO_RESERVATION'\n        OR NEW.record_json IS DISTINCT FROM OLD.record_json\n      )",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql#L335-L377",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260924181709_inventory-reservation-create-effects/migration.sql"
+  },
+  "binding_order": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/binding-correction-serialization.ts",
+    "lines": [
+      24,
+      54
+    ],
+    "quote": "const lockKey = ({ exactSelectionMeaning, tenantId }: BindingCorrectionScope) =>\n  `commerce.inventory:binding-correction:${tenantId}:${exactSelectionMeaning.kind}:${exactSelectionMeaning.id}`;\n\nconst uniqueOrderedScopes = <Scope extends BindingCorrectionScope>(scopes: readonly Scope[]) =>\n  [...new Map(scopes.map((scope) => [lockKey(scope), scope])).entries()].toSorted(([left], [right]) =>\n    left.localeCompare(right),\n  );\n\n/** Serializes Current binding resolution and every child write, including when no child row exists yet. */\nexport const lockBindingCorrectionScopes = Effect.fn('BindingCorrectionSerialization.lockScopes')(function* lockScopes(\n  transaction: ScopedTransaction,\n  scopes: readonly BindingCorrectionScope[],\n) {\n  yield* Effect.forEach(\n    uniqueOrderedScopes(scopes),\n    ([, scope]) =>\n      transaction\n        .select({ bindingId: inventoryCatalogToStockBindings.bindingId })\n        .from(inventoryCatalogToStockBindings)\n        .where(\n          and(\n            eq(inventoryCatalogToStockBindings.tenantId, scope.tenantId),\n            eq(inventoryCatalogToStockBindings.exactSelectionKind, scope.exactSelectionMeaning.kind),\n            eq(inventoryCatalogToStockBindings.exactSelectionMeaningId, scope.exactSelectionMeaning.id),\n          ),\n        )\n        .for('update')\n        .pipe(Effect.asVoid),\n    { concurrency: 1 },\n  );\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/binding-correction-serialization.ts#L24-L54",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/binding-correction-serialization.ts"
+  },
+  "position_order": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/reservation-allocation-planner.ts",
+    "lines": [
+      158,
+      219
+    ],
+    "quote": "    const remainingByPosition = new Map<string, Decimal>();\n    const positionById = new Map<string, StockPosition>();\n    // Canonical lock acquisition prevents equivalent multi-Position Attempts from\n    // deadlocking without turning technical arrival order into customer priority.\n    const contentionDemands = demands\n      .toSorted((left, right) => {\n        const stockItemOrder = left.stockItem.stockItemRef.resourceId.localeCompare(\n          right.stockItem.stockItemRef.resourceId,\n        );\n        return stockItemOrder === 0\n          ? left.purchaseDemandOccurrenceId.localeCompare(right.purchaseDemandOccurrenceId)\n          : stockItemOrder;\n      })\n      .filter(\n        (demand, index, ordered) =>\n          index === 0 ||\n          ordered[index - 1]?.stockItem.stockItemRef.resourceId !== demand.stockItem.stockItemRef.resourceId,\n      );\n    yield* Effect.forEach(\n      contentionDemands,\n      Effect.fn('ReservationAllocationPlanner.lockContentionScope')(function* lockContentionScope(demand) {\n        const candidates = yield* dependencies.candidates.lockCurrentForItem(effectId, authority, demand);\n        const eligible = yield* Effect.forEach(\n          candidates.filter(({ position }) => isCandidateInExactAuthorityScope(position, authority, demand)),\n          (candidate) =>\n            dependencies.eligibility\n              .isEligible(effectId, authority, candidate.position, context)\n              .pipe(Effect.map((isEligible) => (isEligible ? [candidate] : []))),\n          { concurrency: 1 },\n        );\n        const eligibleCandidates = eligible.flat();\n        for (const { position, reservedAmount } of eligibleCandidates) {\n          if (!Schema.is(CurrentOnHandEvidenceSchema)(position.onHand)) {\n            continue;\n          }\n          const positionId = position.ref.resourceId;\n          const available = subtract(decimal(position.onHand.quantity.amount), decimal(reservedAmount));\n          remainingByPosition.set(positionId, positive(available) ? available : { coefficient: 0n, scale: 0 });\n          positionById.set(positionId, position);\n        }\n      }),\n      { concurrency: 1 },\n    );\n    if (yield* afterContentionLocked()) {\n      return [];\n    }\n    return yield* Effect.reduce(\n      demands,\n      (): InventoryObligationRequirement[] => [],\n      Effect.fn('ReservationAllocationPlanner.planDemandOccurrence')(\n        function* planDemandOccurrence(requirements, demand) {\n          const ordered = [...positionById.values()]\n            .filter((position) => sameRef(position.scope.stockItemRef, demand.stockItem.stockItemRef))\n            .toSorted((left, right) => left.ref.resourceId.localeCompare(right.ref.resourceId));\n          const { needed, planned } = takeExactAmounts(ordered, decimal(demand.quantity), remainingByPosition);\n          if (positive(needed)) {\n            return yield* new InventoryReservationCreateRejected({\n              code: 'inventory_reservation_create_rejected',\n              effectId,\n              reason: 'INSUFFICIENT_CONSTRAINED_STOCK',\n            });\n          }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/reservation-allocation-planner.ts#L158-L219",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/reservation-allocation-planner.ts"
+  },
+  "native_position_locks": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+    "lines": [
+      188,
+      218
+    ],
+    "quote": "      function* lockCurrentForItem(effectId, authority, demand) {\n        if (authority.tenantId !== scope.tenantId || demand.stockItem.stockItemRef.tenantId !== scope.tenantId) {\n          return yield* unavailable(effectId, 'Reservation candidate scope does not match trusted Tenant');\n        }\n        const rows = yield* transaction\n          .select({ stockPositionId: inventoryStockPositions.stockPositionId })\n          .from(inventoryStockPositions)\n          .where(\n            and(\n              eq(inventoryStockPositions.tenantId, scope.tenantId),\n              eq(inventoryStockPositions.customerConfigurationId, authority.customerConfigurationId),\n              eq(inventoryStockPositions.ownerConfigurationId, authority.configurationId),\n              eq(inventoryStockPositions.stockItemId, demand.stockItem.stockItemRef.resourceId),\n              eq(inventoryStockPositions.lifecycleState, 'CURRENT'),\n            ),\n          )\n          .orderBy(inventoryStockPositions.stockPositionId)\n          .for('update')\n          .pipe(Effect.mapError((cause) => unavailable(effectId, 'Stock Position candidates are unavailable', cause)));\n        // oxlint-disable-next-line effect-native/no-sequential-independent-yields -- Candidate rows must be locked before unresolved-effect availability is snapshotted; expires: 2027-03-31.\n        const unresolved = yield* listUnresolvedReservationCreateEffects(transaction, scope).pipe(\n          Effect.mapError((cause) =>\n            unavailable(effectId, 'Unresolved Reservation constraints are unavailable', cause),\n          ),\n        );\n        return yield* Effect.forEach(\n          rows,\n          ({ stockPositionId }) =>\n            buildCandidate({ effectId, positions, scope, stockPositionId, transaction, unresolved }),\n          { concurrency: 1 },\n        );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts#L188-L218",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts"
+  },
+  "local_debt_states": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+    "lines": [
+      67,
+      79
+    ],
+    "quote": "const activeAllocations = (record: ReservationCreateEffect): readonly ReservationCreateAllocation[] =>\n  Match.value(record).pipe(\n    Match.tag('RECONCILIATION_REQUIRED', ({ constrainedAllocations }) => constrainedAllocations),\n    Match.tag('INDETERMINATE', ({ possibleConstrainedAllocations }) => possibleConstrainedAllocations),\n    Match.tag('REQUESTED', ({ request }) =>\n      request.reservation.requirements.flatMap(({ allocations }) =>\n        allocations.map(({ positionRef, ...allocation }) => ({ ...allocation, stockPositionRef: positionRef })),\n      ),\n    ),\n    Match.tag('ESTABLISHED', () => []),\n    Match.tag('RESOLVED_NO_RESERVATION', () => []),\n    Match.exhaustive,\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts#L67-L79",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts"
+  },
+  "local_deduction": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+    "lines": [
+      136,
+      177
+    ],
+    "quote": "      transaction\n        .select({ amount: inventoryObligationAllocations.allocatedAmount })\n        .from(inventoryObligationAllocations)\n        .innerJoin(\n          inventoryObligations,\n          and(\n            eq(inventoryObligations.tenantId, inventoryObligationAllocations.tenantId),\n            eq(inventoryObligations.obligationId, inventoryObligationAllocations.obligationId),\n          ),\n        )\n        .leftJoin(\n          inventoryReservationReleaseEffects,\n          and(\n            eq(inventoryReservationReleaseEffects.tenantId, inventoryObligationAllocations.tenantId),\n            eq(inventoryReservationReleaseEffects.reservationId, inventoryObligationAllocations.obligationId),\n          ),\n        )\n        .where(\n          and(\n            eq(inventoryObligationAllocations.tenantId, scope.tenantId),\n            eq(inventoryObligationAllocations.stockPositionId, stockPositionId),\n            eq(inventoryObligations.lifecycleMeaning, 'PROVISIONAL_RESERVATION'),\n            or(\n              isNull(inventoryReservationReleaseEffects.releaseEffectRecordId),\n              ne(inventoryReservationReleaseEffects.currentState, 'RELEASED'),\n            ),\n          ),\n        )\n        .pipe(\n          Effect.mapError((cause) =>\n            unavailable(effectId, 'Current successful Reservation Allocations are unavailable', cause),\n          ),\n        ),\n    ],\n    { concurrency: 2 },\n  );\n  const obligationReserved = sumAmounts(obligationRows.map(({ amount: value }) => value));\n  const unresolvedReserved = sumAmounts(unresolvedAmountsForPosition(unresolved, stockPositionId));\n  return {\n    position: current,\n    reservedAmount: amount(add(obligationReserved, unresolvedReserved)),\n  };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts#L136-L177",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts"
+  },
+  "normal_observation": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      335,
+      394
+    ],
+    "quote": "const applyObservation = Effect.fn('InventoryReservationCreateExecution.applyObservation')(function* applyObservation(\n  effects: ReservationCreateEffectPersistence,\n  current: ReservationCreateEffect,\n  observation: ReservationCreateBackendObservation,\n): Effect.fn.Return<CreateInventoryReservationResult, CreateInventoryReservationError> {\n  const { request } = current;\n  const observedNow = DateTime.formatIso(yield* DateTime.now);\n  if (observation.effectId !== request.effectId) {\n    return yield* rejected(request.effectId, 'INVALID_BACKEND_OBSERVATION');\n  }\n  const expected = plannedAllocations(request);\n  const terminal = yield* Match.value(observation).pipe(\n    Match.tag('ESTABLISHED', ({ allocations, establishedAt, ownerEvidenceRef }) => {\n      if (!exactAllocations(expected, allocations)) {\n        return Effect.fail(rejected(request.effectId, 'INVALID_BACKEND_OBSERVATION'));\n      }\n      return establishInventoryReservation({\n        authority: request.authority,\n        establishedAt,\n        origin: request.reservation.origin,\n        ref: request.reservation.ref,\n        requirements: request.reservation.requirements,\n      }).pipe(\n        Effect.mapError((cause) => Object.assign(rejected(request.effectId, 'INVALID_BACKEND_OBSERVATION'), { cause })),\n        Effect.map((reservation) => ({ _tag: 'ESTABLISHED' as const, ownerEvidenceRef, request, reservation })),\n      );\n    }),\n    Match.tag('REJECTED', ({ effectAbsenceProven, reason }) =>\n      Effect.succeed({\n        _tag: 'RESOLVED_NO_RESERVATION' as const,\n        effectAbsenceProven,\n        observedAt: observedNow,\n        reason,\n        request,\n      }),\n    ),\n    Match.tag('PARTIAL', ({ constrainedAllocations, observedAt, ownerEvidenceRef }) =>\n      partialAllocationsBelongToPlan(expected, constrainedAllocations)\n        ? Effect.succeed({\n            _tag: 'RECONCILIATION_REQUIRED' as const,\n            constrainedAllocations,\n            observedAt,\n            ownerEvidenceRef,\n            request,\n          })\n        : Effect.fail(rejected(request.effectId, 'INVALID_BACKEND_OBSERVATION')),\n    ),\n    Match.tag('INDETERMINATE', ({ observedAt, reason }) =>\n      Effect.succeed({\n        _tag: 'INDETERMINATE' as const,\n        observedAt,\n        possibleConstrainedAllocations: expected,\n        reason,\n        request,\n      }),\n    ),\n    Match.exhaustive,\n  );\n  const saved = yield* effects.save(current, terminal);\n  return resultForEffect(saved);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L335-L394",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "worker_exact_replay": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      402,
+      442
+    ],
+    "quote": "  execute: Effect.fn('InventoryReservationCreateExecution.execute')(function* execute(scope, request) {\n    if (request.authority.tenantId !== scope.tenantId || request.legalEntityId !== scope.legalEntityId) {\n      return yield* rejected(request.effectId, 'TENANT_SCOPE_MISMATCH');\n    }\n    const current = yield* dependencies.effects.read(request.effectId).pipe(\n      Effect.flatMap(\n        Option.match({\n          onNone: () => Effect.fail(unavailable(request.effectId, 'Durable Reservation create intent was not found')),\n          onSome: Effect.succeed,\n        }),\n      ),\n    );\n    if (canonicalRequest(current.request) !== canonicalRequest(request)) {\n      return yield* rejected(request.effectId, 'EFFECT_ID_CONFLICT');\n    }\n    const ledgerRecord = yield* dependencies.ledger\n      .recover(\n        request.authority.tenantId,\n        inventoryEffectLedgerId(request.effectId),\n        reservationCreateLedgerIntent(current),\n      )\n      .pipe(Effect.mapError((cause) => mapLedgerError(request.effectId, cause)));\n    if (\n      Schema.is(EstablishedReservationCreateEffectSchema)(current) ||\n      Schema.is(ResolvedNoReservationCreateEffectSchema)(current)\n    ) {\n      yield* synchronizeInventoryEffectLedger(\n        dependencies.ledger,\n        ledgerRecord.record,\n        reservationCreateLedgerResolution(current),\n      ).pipe(Effect.mapError((cause) => mapLedgerError(request.effectId, cause)));\n      return yield* Effect.void;\n    }\n    const observation = yield* dependencies.backend.create(current.request);\n    const result = yield* applyObservation(dependencies.effects, current, observation);\n    yield* synchronizeInventoryEffectLedger(\n      dependencies.ledger,\n      ledgerRecord.record,\n      reservationCreateLedgerResolution(result.effect),\n    ).pipe(Effect.mapError((cause) => mapLedgerError(request.effectId, cause)));\n    return yield* Effect.void;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L402-L442",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "worker_routine": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts",
+    "lines": [
+      256,
+      276
+    ],
+    "quote": "/** Worker adapter over the Core-verified, lifetime-bound owner scope. */\nexport const reservationCreateEffectPersistenceForWorkerScope = (\n  scope: OutboxWorkerLegalEntityScope,\n): ReservationCreateEffectPersistence => ({\n  createOrRead: (request) => Effect.fail(unavailable(request.effectId)),\n  findByAttempt: () => Effect.fail(unavailable(unknownEffectId)),\n  read: (effectId) =>\n    scope.routineInvoker.invoke(readReservationCreateEffectForWorkerRoutine, [effectId]).pipe(\n      Effect.mapError((cause) => unavailable(effectId, cause)),\n      Effect.map(([row]) => (row === undefined ? Option.none() : Option.some(row.record))),\n    ),\n  save: (expected, terminal) =>\n    scope.routineInvoker\n      .invoke(finalizeReservationCreateEffectForWorkerRoutine, [expected.request.effectId, terminal])\n      .pipe(\n        Effect.mapError((cause) => mapReservationCreateEffectWriteError(expected.request.effectId, cause)),\n        Effect.flatMap(([row]) =>\n          row === undefined ? Effect.fail(unavailable(expected.request.effectId)) : Effect.succeed(row.record),\n        ),\n      ),\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts#L256-L276",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/reservation-create-effect-repository.ts"
+  },
+  "sql_request_lock": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql",
+    "lines": [
+      27,
+      83
+    ],
+    "quote": "  SELECT effect.*\n  INTO current_effect\n  FROM \"inventory\".\"reservation_create_effects\" AS effect\n  WHERE effect.tenant_id = p_tenant_id\n    AND effect.legal_entity_id = p_legal_entity_id\n    AND effect.effect_id = p_effect_id\n  FOR UPDATE;\n\n  IF NOT FOUND THEN\n    RETURN;\n  END IF;\n\n  terminal_tag := p_terminal ->> '_tag';\n  IF pg_catalog.jsonb_typeof(p_terminal) IS DISTINCT FROM 'object'\n    OR terminal_tag IS NULL\n    OR terminal_tag NOT IN (\n      'ESTABLISHED',\n      'RECONCILIATION_REQUIRED',\n      'INDETERMINATE',\n      'RESOLVED_NO_RESERVATION'\n    )\n    OR p_terminal -> 'request' IS DISTINCT FROM current_effect.request_json\n    OR p_terminal #>> '{request,effectId}' IS DISTINCT FROM current_effect.effect_id\n    OR p_terminal #>> '{request,legalEntityId}' IS DISTINCT FROM current_effect.legal_entity_id::text\n    OR p_terminal #>> '{request,mutationId}' IS DISTINCT FROM current_effect.mutation_id::text\n    OR p_terminal #>> '{request,sourceActionInvocationId}'\n      IS DISTINCT FROM current_effect.source_action_invocation_id::text\n    OR p_terminal #>> '{request,authority,tenantId}' IS DISTINCT FROM current_effect.tenant_id::text\n    OR p_terminal #>> '{request,authority,configurationId}'\n      IS DISTINCT FROM current_effect.backend_configuration_id::text\n    OR p_terminal #>> '{request,reservation,ref,resourceId}' IS DISTINCT FROM current_effect.reservation_id::text\n    OR p_terminal #>> '{request,reservation,origin,attemptId}' IS DISTINCT FROM current_effect.attempt_id\n  THEN\n    RAISE EXCEPTION USING\n      ERRCODE = '23514',\n      CONSTRAINT = 'inventory_reservation_create_effects_terminal_payload_ck',\n      MESSAGE = 'Inventory Reservation create-effect terminal payload must exactly match its durable request';\n  END IF;\n\n  IF terminal_tag = 'ESTABLISHED' THEN\n    IF (SELECT pg_catalog.count(*) FROM pg_catalog.jsonb_object_keys(p_terminal)) <> 4\n      OR coalesce(pg_catalog.length(pg_catalog.btrim(p_terminal ->> 'ownerEvidenceRef')), 0) NOT BETWEEN 1 AND 300\n      OR pg_catalog.jsonb_typeof(p_terminal -> 'reservation') IS DISTINCT FROM 'object'\n      OR (SELECT pg_catalog.count(*) FROM pg_catalog.jsonb_object_keys(p_terminal -> 'reservation')) <> 6\n      OR p_terminal #> '{reservation,authority}' IS DISTINCT FROM current_effect.request_json -> 'authority'\n      OR p_terminal #> '{reservation,origin}' IS DISTINCT FROM current_effect.request_json #> '{reservation,origin}'\n      OR p_terminal #> '{reservation,ref}' IS DISTINCT FROM current_effect.request_json #> '{reservation,ref}'\n      OR p_terminal #> '{reservation,requirements}'\n        IS DISTINCT FROM current_effect.request_json #> '{reservation,requirements}'\n      OR p_terminal #>> '{reservation,lifecycleMeaning}' IS DISTINCT FROM 'PROVISIONAL_RESERVATION'\n      OR (p_terminal #>> '{reservation,establishedAt}')::timestamptz IS NULL\n    THEN\n      RAISE EXCEPTION USING\n        ERRCODE = '23514',\n        CONSTRAINT = 'inventory_reservation_create_effects_terminal_payload_ck',\n        MESSAGE = 'Established Inventory Reservation must exactly preserve the durable request and allocation plan';\n    END IF;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql#L27-L83",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql"
+  },
+  "sql_terminal_lock": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql",
+    "lines": [
+      191,
+      230
+    ],
+    "quote": "  IF current_effect.state IN ('ESTABLISHED', 'RESOLVED_NO_RESERVATION') THEN\n    IF current_effect.record_json IS DISTINCT FROM p_terminal THEN\n      RAISE EXCEPTION USING\n        ERRCODE = '23514',\n        CONSTRAINT = 'inventory_reservation_create_effects_transition_ck',\n        MESSAGE = 'Terminal Inventory Reservation create-effect evidence cannot be replaced';\n    END IF;\n    RETURN QUERY SELECT current_effect.record_json;\n    RETURN;\n  END IF;\n\n  IF terminal_tag = 'ESTABLISHED' THEN\n    FOR requirement IN\n      SELECT planned.entry\n      FROM pg_catalog.jsonb_array_elements(\n        current_effect.request_json #> '{reservation,requirements}'\n      ) AS planned(entry)\n      ORDER BY\n        planned.entry #>> '{exactSelectionMeaning,kind}',\n        planned.entry #>> '{exactSelectionMeaning,id}'\n    LOOP\n      SELECT binding.*\n      INTO current_binding\n      FROM \"inventory\".\"catalog_to_stock_bindings\" AS binding\n      WHERE binding.tenant_id = p_tenant_id\n        AND binding.exact_selection_kind = requirement #>> '{exactSelectionMeaning,kind}'\n        AND binding.exact_selection_meaning_id = requirement #>> '{exactSelectionMeaning,id}'\n      FOR UPDATE;\n\n      IF NOT FOUND\n        OR current_binding.binding_id::text IS DISTINCT FROM requirement #>> '{bindingRef,resourceId}'\n        OR current_binding.stock_item_id::text\n          IS DISTINCT FROM requirement #>> '{stockItem,stockItemRef,resourceId}'\n      THEN\n        RAISE EXCEPTION USING\n          ERRCODE = '23514',\n          CONSTRAINT = 'inventory_reservation_create_effects_stale_binding_ck',\n          MESSAGE = 'Inventory Reservation cannot establish against a corrected Catalog-to-Stock Binding';\n      END IF;\n    END LOOP;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql#L191-L230",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql"
+  },
+  "sql_exact_count": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql",
+    "lines": [
+      435,
+      468
+    ],
+    "quote": "    SELECT pg_catalog.count(*)::integer\n    INTO stored_count\n    FROM \"inventory\".\"obligation_requirements\" AS stored_requirement\n    WHERE stored_requirement.tenant_id = p_tenant_id\n      AND stored_requirement.obligation_id = current_effect.reservation_id;\n    IF stored_count IS DISTINCT FROM pg_catalog.jsonb_array_length(p_terminal #> '{reservation,requirements}') THEN\n      RAISE EXCEPTION USING\n        ERRCODE = '23514',\n        CONSTRAINT = 'inventory_reservation_create_effects_obligation_conflict_ck',\n        MESSAGE = 'Inventory Reservation requirement set must exactly match terminal evidence';\n    END IF;\n\n    SELECT pg_catalog.count(*)::integer\n    INTO stored_count\n    FROM \"inventory\".\"obligation_allocations\" AS stored_allocation\n    WHERE stored_allocation.tenant_id = p_tenant_id\n      AND stored_allocation.obligation_id = current_effect.reservation_id;\n    IF stored_count IS DISTINCT FROM expected_allocation_count THEN\n      RAISE EXCEPTION USING\n        ERRCODE = '23514',\n        CONSTRAINT = 'inventory_reservation_create_effects_obligation_conflict_ck',\n        MESSAGE = 'Inventory Reservation allocation set must exactly match terminal evidence';\n    END IF;\n  END IF;\n\n  UPDATE \"inventory\".\"reservation_create_effects\" AS effect\n  SET state = terminal_tag,\n    record_json = p_terminal,\n    updated_at = pg_catalog.clock_timestamp()\n  WHERE effect.tenant_id = p_tenant_id\n    AND effect.legal_entity_id = p_legal_entity_id\n    AND effect.effect_id = p_effect_id;\n\n  RETURN QUERY SELECT p_terminal;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql#L435-L468",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260925094231_replace-reservation-create-effect-finalizer/migration.sql"
+  },
+  "ledger_claim_native": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/drizzle/20260925014556_inventory-commitment-protections/migration.sql",
+    "lines": [
+      274,
+      318
+    ],
+    "quote": "  INSERT INTO \"inventory\".\"effect_ledger\" (\n    tenant_id, effect_id, effect_kind, current_state, current_revision, legal_entity_id,\n    customer_configuration_id, reservation_id, attempt_id, authority_configuration_id,\n    authority_backend_kind, authority_backend_id, intent_json, intent_canonical, resolution_json,\n    snapshot, requested_at, updated_at\n  ) VALUES (\n    p_tenant_id, v_effect_id, v_effect_kind, 'REQUESTED', 1, p_legal_entity_id,\n    v_customer_configuration_id, v_reservation_id, v_attempt_id, v_authority_configuration_id,\n    v_authority_backend_kind, v_authority_backend_id, v_intent, p_intent_canonical, NULL,\n    p_initial_snapshot, (p_initial_snapshot ->> 'requestedAt')::timestamptz,\n    (p_initial_snapshot ->> 'updatedAt')::timestamptz\n  )\n  ON CONFLICT DO NOTHING\n  RETURNING * INTO v_existing;\n\n  IF FOUND THEN\n    INSERT INTO \"inventory\".\"effect_ledger_history\" (\n      tenant_id, effect_id, revision, state, snapshot, transitioned_at\n    ) VALUES (\n      v_existing.tenant_id, v_existing.effect_id, v_existing.current_revision,\n      v_existing.current_state, v_existing.snapshot, v_existing.updated_at\n    );\n    RETURN QUERY SELECT v_existing.snapshot, true;\n    RETURN;\n  END IF;\n\n  SELECT stored.* INTO v_existing\n  FROM \"inventory\".\"effect_ledger\" AS stored\n  WHERE stored.tenant_id = p_tenant_id\n    AND stored.legal_entity_id = p_legal_entity_id\n    AND (\n      stored.effect_id = v_effect_id\n      OR (\n        v_effect_kind = 'ESTABLISH_COMMITMENT_PROTECTION'\n        AND stored.effect_kind = 'ESTABLISH_COMMITMENT_PROTECTION'\n        AND stored.reservation_id = v_reservation_id\n        AND stored.attempt_id = v_attempt_id\n      )\n    )\n  ORDER BY (stored.effect_id = v_effect_id) DESC\n  LIMIT 1\n  FOR UPDATE;\n  IF NOT FOUND THEN RETURN; END IF;\n  RETURN QUERY SELECT v_existing.snapshot, false;\nEND;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/drizzle/20260925014556_inventory-commitment-protections/migration.sql#L274-L318",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/drizzle/20260925014556_inventory-commitment-protections/migration.sql"
+  },
+  "ledger_business_intent": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+    "lines": [
+      185,
+      194
+    ],
+    "quote": "export const reservationCreateLedgerIntent = (effect: ReservationCreateEffect): InventoryEffectLedgerIntent => ({\n  _tag: 'RESERVATION_CREATE',\n  request: {\n    authority: effect.request.authority,\n    commerceContext: effect.request.commerceContext,\n    effectId: effect.request.effectId,\n    legalEntityId: effect.request.legalEntityId,\n    reservation: effect.request.reservation,\n  },\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts#L185-L194",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts"
+  },
+  "ledger_exact_revision": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+    "lines": [
+      328,
+      417
+    ],
+    "quote": "  const verifyExact = (\n    tenantId: string,\n    intent: InventoryEffectLedgerIntent,\n    record: InventoryEffectLedgerRecord,\n  ): EffectType.Effect<InventoryEffectLedgerRecord, InventoryEffectLedgerConflict | InventoryEffectLedgerRejected> => {\n    if (record.tenantId !== tenantId) {\n      return Effect.fail(rejected(record.effectId, 'TENANT_SCOPE_MISMATCH'));\n    }\n    return sameInventoryEffectIntent(record.intent, intent)\n      ? Effect.succeed(record)\n      : Effect.fail(conflict(record, intent));\n  };\n\n  const claim: InventoryEffectLedgerService['claim'] = Effect.fn('InventoryEffectLedger.claim')(\n    function* claimEffect(tenantId, effectId, intent) {\n      const timestamp = yield* now;\n      const canonicalIntent = canonicalInventoryEffectIntentValue(intent);\n      const candidate: InventoryEffectLedgerRecord = {\n        currentState: 'REQUESTED',\n        effectId,\n        intent: canonicalIntent,\n        requestedAt: timestamp,\n        resolution: null,\n        revision: 1,\n        tenantId,\n        updatedAt: timestamp,\n      };\n      const stored = yield* persistence.createOrRead(candidate);\n      const record = yield* verifyExact(tenantId, intent, stored.record);\n      return { outcome: stored.outcome === 'INSERTED' ? ('CLAIMED' as const) : ('EXACT_REPLAY' as const), record };\n    },\n  );\n\n  const recover: InventoryEffectLedgerService['recover'] = Effect.fn('InventoryEffectLedger.recover')(\n    function* recoverEffect(tenantId, effectId, intent) {\n      const existing = yield* persistence.read(effectId);\n      const record = yield* Option.match(existing, {\n        onNone: () => Effect.fail(unavailable(effectId, 'Original Inventory effect was not found')),\n        onSome: (current) => verifyExact(tenantId, intent, current),\n      });\n      return { outcome: 'EXACT_REPLAY' as const, record };\n    },\n  );\n\n  const transition: InventoryEffectLedgerService['transition'] = Effect.fn('InventoryEffectLedger.transition')(\n    function* transitionEffect(expected, requested) {\n      const currentOption = yield* persistence.read(expected.effectId);\n      const current = yield* Effect.fromOption(currentOption).pipe(\n        Effect.mapError((cause) =>\n          unavailable(expected.effectId, 'Inventory effect ledger entry was not found', cause),\n        ),\n      );\n      if (current.revision !== expected.revision) {\n        return yield* rejected(expected.effectId, 'REVISION_CONFLICT');\n      }\n      if (!sameInventoryEffectIntent(current.intent, expected.intent)) {\n        return yield* conflict(current, expected.intent);\n      }\n      if (isTerminal(current.currentState)) {\n        return yield* rejected(expected.effectId, 'TERMINAL_EFFECT_IMMUTABLE');\n      }\n      if (!validTransition(current.currentState, requested.currentState)) {\n        return yield* rejected(expected.effectId, 'INVALID_TRANSITION');\n      }\n      if (isTerminal(requested.currentState) && requested.resolution === null) {\n        return yield* rejected(expected.effectId, 'INVALID_RESOLUTION');\n      }\n      if (\n        requested.resolution !== null &&\n        (inventoryEffectLedgerStateForResolution(requested.resolution) !== requested.currentState ||\n          !resolutionMatchesIntent(current.intent, requested.resolution))\n      ) {\n        return yield* rejected(expected.effectId, 'INVALID_RESOLUTION');\n      }\n      const next: InventoryEffectLedgerRecord = {\n        ...current,\n        currentState: requested.currentState,\n        resolution: requested.resolution,\n        revision: current.revision + 1,\n        updatedAt: yield* now,\n      };\n      const saved = yield* persistence.save(current, next);\n      return yield* Option.match(saved, {\n        onNone: () => Effect.fail(rejected(expected.effectId, 'REVISION_CONFLICT')),\n        onSome: (record) =>\n          record.revision === next.revision\n            ? Effect.succeed(record)\n            : Effect.fail(rejected(expected.effectId, 'REVISION_CONFLICT')),\n      });\n    },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts#L328-L417",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts"
+  },
+  "ledger_expected_state": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts",
+    "lines": [
+      217,
+      249
+    ],
+    "quote": "  const save: InventoryEffectLedgerPersistence['save'] = Effect.fn('InventoryEffectLedgerPersistence.save')(\n    function* saveEffect(expected, next) {\n      if (\n        expected.tenantId !== scope.tenantId ||\n        next.tenantId !== scope.tenantId ||\n        expected.effectId !== next.effectId ||\n        next.revision !== expected.revision + 1\n      ) {\n        return Option.none<InventoryEffectLedgerRecord>();\n      }\n      const [updated] = yield* transaction\n        .update(inventoryEffectLedger)\n        .set(valuesFor(next))\n        .where(\n          and(\n            eq(inventoryEffectLedger.tenantId, scope.tenantId),\n            eq(inventoryEffectLedger.effectId, expected.effectId),\n            eq(inventoryEffectLedger.currentRevision, expected.revision),\n            eq(inventoryEffectLedger.currentState, expected.currentState),\n          ),\n        )\n        .returning()\n        .pipe(\n          Effect.mapError((cause) =>\n            unavailable(expected.effectId, 'Inventory effect transition is unavailable', cause),\n          ),\n        );\n      if (updated === undefined) {\n        return Option.none<InventoryEffectLedgerRecord>();\n      }\n      const persisted = yield* decodeRow(updated);\n      yield* appendHistory(persisted);\n      return Option.some(persisted);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts#L217-L249",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts"
+  },
+  "native_factory": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1864,
+      1899
+    ],
+    "quote": "          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });\n\n          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1864-L1899",
+    "artifact": "continuation-9/inventory-local-contention/code/app/packages/core-runtime/src/actions/runtime.ts"
+  },
+  "native_transaction": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1982,
+      2055
+    ],
+    "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(\n                Cause.fromReasons(\n                  transactionExit.cause.reasons.map((reason) => {\n                    if (Cause.isInterruptReason(reason)) {\n                      return reason;\n                    }\n                    const failure = Cause.isFailReason(reason) ? reason.error : reason.defect;\n                    if (!isSqlError(failure)) {\n                      return reason;\n                    }\n                    return Cause.makeFailReason(\n                      bodyCompleted && isCommitAcknowledgementFailure(failure)\n                        ? new ActionCommitIndeterminate({\n                            code: 'action_commit_indeterminate',\n                            invocationId: invocation.actionInvocationId,\n                            reason: 'The database did not confirm whether the Action commit completed',\n                          })\n                        : transactionFailure(),\n                    );\n                  }),\n                ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2055",
+    "artifact": "continuation-9/inventory-local-contention/code/app/packages/core-runtime/src/actions/runtime.ts"
+  },
+  "native_driver": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/db/client.ts",
+    "lines": [
+      1,
+      55
+    ],
+    "quote": "import { PgClient } from '@effect/sql-pg';\nimport { makeWithDefaults } from 'drizzle-orm/effect-postgres';\nimport type { Scope } from 'effect';\nimport { Context, Effect, Layer, Redacted } from 'effect';\nimport { Reactivity } from 'effect/unstable/reactivity';\n\nimport type { DatabaseConfigValue } from './config.ts';\nimport { DatabaseConfig } from './config.ts';\nimport { DatabaseConnectionError } from './connection-error.ts';\nimport type { DatabasePoolDeadlines } from './pool-configuration.ts';\nimport { configureDatabasePool } from './pool-configuration.ts';\nimport { coreRelations } from './schema.ts';\nimport type { CoreDatabaseExecutor } from './types.ts';\n\nexport { DatabaseConnectionError } from './connection-error.ts';\nexport type { DatabasePoolDeadlines } from './pool-configuration.ts';\n\nexport class CoreDatabase extends Context.Service<\n  CoreDatabase,\n  {\n    readonly executor: CoreDatabaseExecutor;\n  }\n>()('@app/core-runtime/db/client/CoreDatabase') {}\n\nexport const makeCoreDatabase = Effect.fn('Client.makeCoreDatabase')(function* makeDatabase(\n  configuration: DatabaseConfigValue & {\n    readonly maxConnections?: number;\n    readonly poolDeadlines?: Partial<DatabasePoolDeadlines>;\n  },\n): Effect.fn.Return<(typeof CoreDatabase)['Service'], DatabaseConnectionError, Scope.Scope> {\n  const poolConfiguration = yield* configureDatabasePool(\n    Redacted.make(configuration.connectionString),\n    configuration.poolDeadlines,\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});\n\nexport const CoreDatabaseLive = Layer.effect(\n  CoreDatabase,\n  Effect.gen(function* makeCoreDatabaseService() {\n    const configuration = yield* DatabaseConfig;\n    return yield* makeCoreDatabase(configuration);\n  }),\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L1-L55",
+    "artifact": "continuation-9/inventory-local-contention/code/app/packages/core-runtime/src/db/client.ts"
+  },
+  "backend_mask": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+    "lines": [
+      52,
+      79
+    ],
+    "quote": "/** Provider adapters must use request.effectId as their immutable backend idempotency identity. */\nexport interface InventoryReservationCreateBackend {\n  readonly create: (\n    request: InventoryReservationCreateRequest,\n  ) => EffectType.Effect<ReservationCreateBackendObservation>;\n}\n\n/** Fail-closed worker default until the selected Inventory Backend adapter is installed. */\nconst unavailableBackend: InventoryReservationCreateBackend = {\n  create: (request) =>\n    DateTime.now.pipe(\n      Effect.map((observedAt) => ({\n        _tag: 'INDETERMINATE' as const,\n        effectId: request.effectId,\n        observedAt: DateTime.formatIso(observedAt),\n        reason: 'AUTHORITY_UNAVAILABLE' as const,\n      })),\n    ),\n};\n\nexport const InventoryReservationCreateBackendPort = Context.Reference<InventoryReservationCreateBackend>(\n  '@app/inventory/services/inventory-reservation-create.service/InventoryReservationCreateBackendPort',\n  { defaultValue: () => unavailableBackend },\n);\n\nexport const InventoryReservationCreateBackendUnavailableLive = Layer.succeed(\n  InventoryReservationCreateBackendPort,\n  unavailableBackend,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L52-L79",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+  },
+  "host_mask": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/worker-host/layer.ts",
+    "lines": [
+      82,
+      112
+    ],
+    "quote": "const inventoryReservationCreateExecutionLive = Layer.effect(\n  InventoryReservationCreateExecution,\n  Effect.gen(function* makeInventoryReservationCreateExecutionLive() {\n    const backend = yield* InventoryReservationCreateBackendPort;\n    return {\n      execute: (scope, request) => {\n        if (!isLegalEntityWorkerScope(scope)) {\n          return Effect.fail(\n            new InventoryReservationCreateUnavailable({\n              code: 'inventory_reservation_create_unavailable',\n              effectId: request.effectId,\n              reason: 'Reservation create execution requires a verified Legal Entity worker scope',\n              retryable: true,\n            }),\n          );\n        }\n        return makeInventoryReservationCreateExecutionService({\n          backend,\n          effects: reservationCreateEffectPersistenceForWorkerScope(scope),\n          ledger: makeInventoryEffectLedgerService(\n            inventoryEffectLedgerPersistenceForWorkerScope(scope),\n            DateTime.now.pipe(Effect.map(DateTime.formatIso)),\n          ),\n        }).execute(scope, request);\n      },\n    };\n  }),\n).pipe(\n  // oxlint-disable-next-line effect-native/no-layer-provide-in-library -- The owner worker host binds its fail-closed backend adapter; deployment adapters replace this layer composition; expires: 2027-03-31.\n  Layer.provide(InventoryReservationCreateBackendUnavailableLive),\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/worker-host/layer.ts#L82-L112",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/worker-host/layer.ts"
+  },
+  "commerce_mask": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts",
+    "lines": [
+      19,
+      35
+    ],
+    "quote": "export const InventoryReservationCommerceContextAuthorityPort =\n  Context.Reference<InventoryReservationCommerceContextAuthority>(\n    '@app/inventory/services/inventory-reservation-commerce-context/InventoryReservationCommerceContextAuthorityPort',\n    {\n      defaultValue: () => ({\n        resolveCurrent: ({ effectId }) =>\n          Effect.fail(\n            new InventoryReservationCreateUnavailable({\n              code: 'inventory_reservation_create_unavailable',\n              effectId,\n              reason: 'Trusted Current Commerce Purchasing Context is unavailable',\n              retryable: true,\n            }),\n          ),\n      }),\n    },\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts#L19-L35",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts"
+  },
+  "expiry_owner_helper": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/shared/domain/reservation-confirmation.ts",
+    "lines": [
+      427,
+      472
+    ],
+    "quote": "    const evaluatedAt = yield* Schema.decodeEffect(confirmationInstant)(input.evaluatedAt).pipe(\n      Effect.mapError((cause) => Object.assign(rejected('INVALID_HEALTH_TRANSITION', confirmation.ref), { cause })),\n    );\n    const evaluatedAtMillis = instantMillis(evaluatedAt);\n    const issuedAtMillis = instantMillis(confirmation.issuedAt);\n    const expiresAtMillis = instantMillis(confirmation.expiresAt);\n\n    if (input.protection !== undefined) {\n      const { evidence, kind } = input.protection;\n      if (!protectionMatchesConfirmation(confirmation, evidence)) {\n        return yield* rejected('PROOF_SCOPE_MISMATCH', confirmation.ref);\n      }\n      const establishedAtMillis = instantMillis(evidence.evidence.validFrom);\n      if (establishedAtMillis > evaluatedAtMillis) {\n        return yield* rejected('PROTECTION_ESTABLISHMENT_AFTER_EVALUATION', confirmation.ref);\n      }\n      const establishedInTime = establishedAtMillis >= issuedAtMillis && establishedAtMillis < expiresAtMillis;\n      const establishedDuringValidInterval = confirmationWasValidAt(confirmation, healthHistory, establishedAtMillis);\n      if (establishedInTime && !establishedDuringValidInterval) {\n        return yield* rejected('PROTECTION_ESTABLISHMENT_OUTSIDE_VALID_INTERVAL', confirmation.ref);\n      }\n      const prospectiveAllowed =\n        kind === 'PROSPECTIVE_ESTABLISHMENT' &&\n        confirmation.health.state === 'VALID' &&\n        evaluatedAtMillis < expiresAtMillis &&\n        establishedDuringValidInterval;\n      if (establishedInTime && (kind === 'ORIGINAL_EFFECT_RECOVERY' || prospectiveAllowed)) {\n        return {\n          confirmation,\n          fence: 'PRESERVED' as const,\n          outcome: 'PROTECTION_ESTABLISHED_IN_TIME' as const,\n          protectionEvidence: evidence,\n        };\n      }\n    }\n\n    if (\n      confirmation.health.state === 'EXPIRED' ||\n      confirmation.health.state === 'REVOKED' ||\n      evaluatedAtMillis >= expiresAtMillis\n    ) {\n      return {\n        confirmation,\n        outcome: 'TERMINAL_READINESS_LOSS' as const,\n        replacement: 'BLOCKED_UNTIL_PREDECESSOR_RESOLVED' as const,\n      };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/reservation-confirmation.ts#L427-L472",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/shared/domain/reservation-confirmation.ts"
+  },
+  "distinct_replacement": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts",
+    "lines": [
+      169,
+      192
+    ],
+    "quote": "const requireDistinctReplacementIdentity = (\n  predecessor: ReservationCreateEffect,\n  replacement: InventoryReplacementAttempt,\n) => {\n  const { request } = predecessor;\n  if (request.reservation.origin.attemptId === replacement.attemptId) {\n    return reject('ATTEMPT_IDENTITY_REUSED');\n  }\n  if (sameRef(request.reservation.ref, replacement.reservationRef)) {\n    return reject('RESERVATION_IDENTITY_REUSED');\n  }\n  if (request.effectId === replacement.createEffectId) {\n    return reject('CREATE_EFFECT_IDENTITY_REUSED');\n  }\n  if (\n    request.reservation.ref.tenantId !== replacement.reservationRef.tenantId ||\n    request.authority.tenantId !== replacement.authority.tenantId\n  ) {\n    return reject('TENANT_SCOPE_MISMATCH');\n  }\n  if (!sameAuthority(request.authority, replacement.authority)) {\n    return reject('BACKEND_SWITCH_REQUIRES_CUTOVER');\n  }\n  return Effect.void;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts#L169-L192",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts"
+  },
+  "replacement_helper": {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts",
+    "lines": [
+      221,
+      283
+    ],
+    "quote": "export const evaluateInventoryAttemptReplacement = Effect.fn('InventoryAttemptReplacement.evaluate')(\n  function* evaluateInventoryAttemptReplacement(\n    input: InventoryAttemptReplacementEvaluation,\n  ): Effect.fn.Return<InventoryAttemptReplacementDecision, InventoryAttemptReplacementRejected> {\n    const { predecessorCreateEffect: predecessor, replacement } = input;\n    yield* requireDistinctReplacementIdentity(predecessor, input.replacement);\n    const { request } = predecessor;\n    const { attemptId } = request.reservation.origin;\n\n    if (Schema.is(ReservationReleaseCommittedTruthSchema)(input.orderTruth)) {\n      return blocked(attemptId, input.evaluatedAt, 'PREDECESSOR_COMMITTED');\n    }\n    if (Schema.is(ReservationReleaseNotCommittedOpenTruthSchema)(input.orderTruth)) {\n      return blocked(attemptId, input.evaluatedAt, 'PREDECESSOR_NOT_CLOSED');\n    }\n    if (Schema.is(ReservationReleaseOrderIndeterminateTruthSchema)(input.orderTruth)) {\n      return blocked(attemptId, input.evaluatedAt, 'PREDECESSOR_TRUTH_INDETERMINATE');\n    }\n    const closureProof = input.orderTruth;\n\n    let predecessorResolution: (typeof InventoryAttemptReplacementLineageSchema.Type)['predecessorResolution'];\n    if (Schema.is(ResolvedNoReservationCreateEffectSchema)(predecessor)) {\n      predecessorResolution = {\n        _tag: 'NO_RESERVATION_PROVEN',\n        effectAbsenceProven: predecessor.effectAbsenceProven,\n        observedAt: predecessor.observedAt,\n      };\n    } else if (Schema.is(EstablishedReservationCreateEffectSchema)(predecessor)) {\n      const release = input.predecessorReleaseEffect;\n      if (release === undefined || !Schema.is(ReleasedReservationEffectSchema)(release)) {\n        return blocked(attemptId, input.evaluatedAt, 'PREDECESSOR_RESERVATION_UNRESOLVED');\n      }\n      if (!releaseMatchesPredecessor(predecessor, release, closureProof)) {\n        return yield* reject('PREDECESSOR_RESOLUTION_SCOPE_MISMATCH');\n      }\n      predecessorResolution = {\n        _tag: 'RESERVATION_RELEASED',\n        ownerEvidenceRef: release.ownerEvidenceRef,\n        releasedAt: release.releasedAt,\n        releaseEffectId: release.request.effectId,\n      };\n    } else {\n      return blocked(attemptId, input.evaluatedAt, 'PREDECESSOR_CREATE_EFFECT_UNRESOLVED');\n    }\n\n    return {\n      _tag: 'ELIGIBLE',\n      lineage: {\n        closureProof,\n        establishedAt: input.evaluatedAt,\n        predecessor: {\n          attemptId,\n          authority: request.authority,\n          createEffectId: request.effectId,\n          reservationRef: request.reservation.ref,\n        },\n        predecessorResolution,\n        replacement,\n        replacementCause: input.replacementCause,\n      },\n      replacementAllowed: true,\n    };\n  },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts#L221-L283",
+    "artifact": "continuation-9/inventory-local-contention/code/app/verticals/inventory/shared/domain/inventory-attempt-replacement-lineage.ts"
+  },
+  "authority_backend": {
+    "kind": "normative_document",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/adr/0026-single-inventory-backend-and-reservation.md",
+    "lines": [
+      19,
+      38
+    ],
+    "quote": "\n## Reservation cardinality and proof identity\n\nOne exact Order Commitment Attempt has exactly one normal-runtime Inventory Reservation.\n\nThat Reservation may contain 1..N Stock Allocations across supported Stock Positions/Locations, but every Allocation is enforced through the same selected Inventory Backend / Reservation Authority. One Stock Requirement may still be split across several Stock Positions as long as Stock Item and Unit remain unchanged.\n\nThe Reservation is successful only when it covers every required Stock Requirement in the exact requested Quantity + Unit. A failed or indeterminate create may leave real backend effects that require recovery, but it does not create a second or partial-valid Reservation.\n\nOne successful Reservation/Attempt has one Reservation Confirmation identity and one Commitment Protection identity. Launch Inventory Confirmation is bounded and is not renewed, extended, reissued, or replaced by a successor Confirmation after pre-Protection expiry or definitive revocation.\n\nImmediately before Order commitment, the selected Reservation Authority must authoritatively establish the Attempt-bound Commitment Protection while the Confirmation is valid. Actual establishment time/evidence is decisive: recovery may later prove that the original Protection effect was established in time, but expiry cannot be used to establish a new Protection.\n\nProven Order commit continues the same underlying Reservation stock-obligation identity as one corresponding `COMMITTED_OBLIGATION`; it does not create a second parallel obligation. Proven non-commit plus definitive Attempt closure permits safe whole-Reservation release.\n\n## External-backend rule\n\nIf a customer keeps its own External Business System, OntOS talks to that system directly through the supported owner contract/API. The OntOS-provided WMS is neither an intermediary nor an automatic fallback.\n\nIf the selected external backend cannot provide the Reservation guarantee required by the standard Launch purchase contract, that Customer Configuration cannot report successful guaranteed Reservation through another implicit backend or local synthetic hold.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0026-single-inventory-backend-and-reservation.md#L19-L38",
+    "artifact": "continuation-9/inventory-local-contention/code/docs/adr/0026-single-inventory-backend-and-reservation.md"
+  },
+  "norm_rollback": {
+    "kind": "normative_document",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/docs/architecture/ACTIONS.md",
+    "lines": [
+      49,
+      71
+    ],
+    "quote": "Handle each possible outcome as follows:\n\n### Definite rejection or failure\n\nThe Action handler returns a typed domain rejection, a collector invariant fails, required persistence fails, an unexpected handler defect is sanitized, or the transaction definitely rolls back.\n\n- **Business transaction:** Roll back the entire transaction.\n- **Required persistence:** Persist no business write, result Audit Event, Data Access Event, Domain Event, Outbox Message, terminal failure evidence, or `completed_at` value from the rolled-back attempt.\n- **Invocation state:** Intentionally leave the independently persisted invocation open. Open-invocation finalization, permanent failure evidence, retention, and support workflow are deferred.\n- **Response:** Return a declared typed Effect error and expose no read or handler result to the caller.\n\nPermission and Policy denials are the deliberate pre-execution exceptions to this general rollback rule. Because no business transaction or handler has started, Core opens a separate transaction and locks and rechecks the invocation. A permission denial writes one terminal `action.rejected` Audit Event with `outcome = denied`, `outcome_stage = authz`, and `outcome_code = spicedb_permission_denied`. A Policy denial writes a denied `action.policy_checked` Audit Event plus terminal `action.rejected` Audit Event at the `policy` stage. Both paths mark the invocation `rejected` with `completed_at`, serialize concurrent attempts, and retain only small redacted identity metadata. If either evidence transaction fails, all rejection writes roll back, the invocation remains open, and Core returns a typed persistence failure rather than claiming a durable rejection.\n\n### Indeterminate\n\nThe database did not acknowledge whether the business transaction committed.\n\n- **Business transaction:** Do not assume that it committed or rolled back.\n- **Required persistence:** Return a typed indeterminate outcome while the database is unavailable. Once lookup is possible, `succeeded` proves commit; an unlocked open invocation with the same request hash permits retry.\n\n### Successful\n\n- **Business transaction:** Atomically commit one allowed `action.policy_checked` Audit Event per evaluated Policy, the handler's business writes, successful result Audit Event, successful Data Access Events, Domain Events, Domain Event-linked Outbox Messages, and the invocation `succeeded` update with `completed_at`. An Action with `policies: []` retains the previous success evidence shape.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md#L49-L71",
+    "artifact": "continuation-9/inventory-local-contention/code/app/docs/architecture/ACTIONS.md"
+  },
+  "norm_native_driver": {
+    "kind": "normative_document",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/docs/architecture/DATABASE.md",
+    "lines": [
+      39,
+      41
+    ],
+    "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L41",
+    "artifact": "continuation-9/inventory-local-contention/code/app/docs/architecture/DATABASE.md"
+  },
+  "norm_attempt": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/838",
+    "issue": 838,
+    "updated_at": "2026-10-02T14:38:41Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-838-body-start.md",
+    "lines": [
+      18,
+      18
+    ],
+    "quote": "- Jeden Attempt má exactly one normal-runtime Inventory Reservation."
+  },
+  "norm_origin": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/838",
+    "issue": 838,
+    "updated_at": "2026-10-02T14:38:41Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-838-body-start.md",
+    "lines": [
+      17,
+      17
+    ],
+    "quote": "- Normal runtime provisional Reservation je bound na exact Tenant + exact Order Commitment Attempt + selected Inventory Backend / exactly one actual Reservation Authority."
+  },
+  "norm_replacement": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/838",
+    "issue": 838,
+    "updated_at": "2026-10-02T14:38:41Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-838-body-start.md",
+    "lines": [
+      26,
+      26
+    ],
+    "quote": "- Unresolved predecessor blokuje unsafe replacement."
+  },
+  "norm_contention": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/844",
+    "issue": 844,
+    "updated_at": "2026-10-02T14:38:45Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-844-body-start.md",
+    "lines": [
+      12,
+      12
+    ],
+    "quote": "- Contention scope je exact Stock Position a všechny exact Allocations potřebné pro Reservation."
+  },
+  "norm_winner": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/844",
+    "issue": 844,
+    "updated_at": "2026-10-02T14:38:45Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-844-body-start.md",
+    "lines": [
+      15,
+      15
+    ],
+    "quote": "- Pokud constrained stock stačí jen na jednu ze dvou Reservations, backend nesmí vydat mutually incompatible guarantees."
+  },
+  "norm_priority": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/844",
+    "issue": 844,
+    "updated_at": "2026-10-02T14:38:45Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-844-body-start.md",
+    "lines": [
+      18,
+      18
+    ],
+    "quote": "- Technické row/worker/message order není canonical customer priority."
+  },
+  "norm_expiry": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/841",
+    "issue": 841,
+    "updated_at": "2026-10-02T14:38:42Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-841-body-start.md",
+    "lines": [
+      16,
+      16
+    ],
+    "quote": "- Trusted-time interval je [valid_from, expires_at); end boundary je exclusive. V čase T = expires_at je Confirmation EXPIRED."
+  },
+  "norm_nonrenewal": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/841",
+    "issue": 841,
+    "updated_at": "2026-10-02T14:38:42Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-841-body-start.md",
+    "lines": [
+      23,
+      23
+    ],
+    "quote": "Launch nemá Renew Reservation, prodloužení expiry, successor Confirmation po expiry/revocation, refresh vracející starému Attemptu readiness ani novou Reservation pod týmž Attemptem jako náhradu expired proofu."
+  },
+  "norm_abandonment": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/841",
+    "issue": 841,
+    "updated_at": "2026-10-02T14:38:42Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-841-body-start.md",
+    "lines": [
+      45,
+      45
+    ],
+    "quote": "Zmizení customera/callera Reservation neuvolňuje. Nepokračující Attempt bez Protection musí eventualně dospět k authoritative NOT COMMITTED + CLOSED před safe Release; bez důkazu zůstává Reconciliation debt."
+  },
+  "norm_park": {
+    "kind": "issue_norm",
+    "url": "https://github.com/TechsioCZ/ontos/issues/877",
+    "issue": 877,
+    "updated_at": "2026-10-05T14:12:33Z",
+    "retrieval_window": [
+      "2026-10-14T15:18:43.514500+00:00",
+      "2026-10-14T15:21:18.769469+00:00"
+    ],
+    "artifact": "continuation-9/inventory-local-contention/issue-877-body-start.md",
+    "lines": [
+      8,
+      8
+    ],
+    "quote": "**PARK — do not implement or expand this scope during Inventory step 11.**"
+  }
+}

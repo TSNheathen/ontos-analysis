@@ -1,0 +1,1873 @@
+{
+  "package": "inventory-stock-sharing",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T12:01:24.858838+00:00",
+  "findings": [],
+  "coverage": [
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Stable Stock Item + Stock Location → Stock Position addressing; no inferred Location Permission inheritance",
+      "issue_branches": [
+        794,
+        798,
+        818,
+        819,
+        820,
+        856
+      ],
+      "status": "prověřeno",
+      "provider": "Inventory-owned Item/Location identities and tenant-scoped persistence",
+      "consumer": "Position durable ResourceRef in sharing/read/physical action targets",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Item/Location/Position descriptors use distinct Resource types. Current Item+Location tuple is uniqueness only, not Position ID. Tenant-only RLS is deliberate shared model, not proof seller ownership.",
+          "Position table has same-Tenant Item/Location/backend FKs. No code or normative text inspected promises automatic inheritance of Location permission into Position; therefore not reported as missing."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "Private owner-local register/create/read methods are not public independent authorization gateways. No claim of deployed provisioned permission grants."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/shared/resources/stock-item.ts",
+        "app/verticals/inventory/shared/resources/stock-location.ts",
+        "app/verticals/inventory/shared/resources/stock-position.ts",
+        "app/verticals/inventory/src/persistence/stock-item-table.ts",
+        "app/verticals/inventory/src/persistence/stock-location-table.ts",
+        "app/verticals/inventory/src/persistence/stock-position-table.ts",
+        "app/verticals/inventory/src/services/stock-position-service.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/persistence/stock-position-table.ts",
+          "symbol": "Current uniqueness and exact parent identities",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            94,
+            114
+          ],
+          "quote": "  (table) => [\n    uniqueIndex('inventory_stock_positions_scope_id_uk').on(table.tenantId, table.stockPositionId),\n    uniqueIndex('inventory_stock_positions_current_scope_uk')\n      .on(table.tenantId, table.customerConfigurationId, table.stockItemId, table.stockLocationId)\n      .where(sql`${table.lifecycleState} = 'CURRENT'`),\n    foreignKey({\n      columns: [table.tenantId, table.stockItemId],\n      foreignColumns: [inventoryStockItems.tenantId, inventoryStockItems.stockItemId],\n      name: 'inventory_stock_positions_item_fk',\n    }).onDelete('restrict'),\n    foreignKey({\n      columns: [table.tenantId, table.stockLocationId],\n      foreignColumns: [inventoryStockLocations.tenantId, inventoryStockLocations.stockLocationId],\n      name: 'inventory_stock_positions_location_fk',\n    }).onDelete('restrict'),\n    foreignKey({\n      columns: [table.tenantId, table.ownerConfigurationId],\n      foreignColumns: [inventoryBackendConfigurations.tenantId, inventoryBackendConfigurations.configurationId],\n      name: 'inventory_stock_positions_backend_configuration_fk',\n    }).onDelete('restrict'),\n    index('inventory_stock_positions_item_idx').on(table.tenantId, table.stockItemId),",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-position-table.ts#L94-L114",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-position-table.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/stock-position-service.ts",
+          "symbol": "selected owner and exact Position read",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            114,
+            138
+          ],
+          "quote": "  const assertSelectedOwner = (position: StockPosition) =>\n    backendConfigurationReader.findCurrent(position.scope.customerConfigurationId).pipe(\n      Effect.flatMap(\n        Option.match({\n          onNone: () => Effect.fail(ownerMismatch(position)),\n          onSome: (configuration) =>\n            isSelectedOwner(position, configuration) ? Effect.void : Effect.fail(ownerMismatch(position)),\n        }),\n      ),\n    );\n\n  const readPosition = Effect.fn('StockPositionService.readPosition')(function* readCurrentOwnerPosition(\n    ref: StockPositionRef,\n  ) {\n    const position = yield* persistence.read(ref).pipe(\n      Effect.flatMap(\n        Option.match({\n          onNone: () => Effect.fail(notFound(ref)),\n          onSome: Effect.succeed,\n        }),\n      ),\n    );\n    yield* assertSelectedOwner(position);\n    return position;\n  });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-position-service.ts#L114-L138",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-position-service.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Stock Sharing subject → positive Current relation union matching",
+      "issue_branches": [
+        794,
+        798,
+        821,
+        851
+      ],
+      "status": "prověřeno",
+      "provider": "Four-dimensional subject required seller+Channel optional Market/Storefront",
+      "consumer": "commerceScopeMatchesRelation / makeStockSharingEligibilityEvaluator",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Seller and Channel exact; every optional constraint conjunctive. No DENY/specificity engine. Tenant and Customer Configuration gate separate from relation matching.",
+          "One Current broad relation continues to match beside narrower relations; ending one relation does not synthesize global denial."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "Currentness proof and effective-time checks are separately partial below; matching alone is not Reservation authorization."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts",
+        "app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+        "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts",
+          "symbol": "positive union matching",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            264,
+            274
+          ],
+          "quote": "/** Positive-union applicability: omitted optional dimensions are wildcards, never DENY rules. */\nexport const commerceScopeMatchesRelation = (\n  subject: StockSharingEligibilitySubject,\n  context: TrustedCurrentCommercePurchasingContext,\n): boolean =>\n  subject.channel === context.channel &&\n  sameResourceRef(subject.sellingLegalEntityRef, context.sellingLegalEntityRef) &&\n  (subject.commerceMarketRef === undefined || sameResourceRef(subject.commerceMarketRef, context.commerceMarketRef)) &&\n  (subject.storefrontRef === undefined ||\n    (subject.storefrontRef.appId === context.storefrontRef.appId &&\n      subject.storefrontRef.tenantId === context.storefrontRef.tenantId));",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts#L264-L274",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+          "symbol": "evaluator",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            75,
+            107
+          ],
+          "quote": "export const makeStockSharingEligibilityEvaluator = (persistence: StockSharingEligibilityPersistence) => ({\n  evaluate: Effect.fn('StockSharingEligibilityService.evaluate')(function* evaluateEligibility(\n    input: EvaluateStockSharingEligibilityInput,\n  ) {\n    if (Schema.is(UnverifiableCommercePurchasingContextSchema)(input.context)) {\n      return yield* rejected('COMMERCE_CONTEXT_UNVERIFIABLE');\n    }\n    const { context, scope } = input;\n    if (\n      context.tenantId !== scope.positionRef.tenantId ||\n      context.customerConfigurationId !== scope.customerConfigurationId\n    ) {\n      return yield* rejected('POSITION_SCOPE_MISMATCH');\n    }\n    const relations = yield* persistence.listCurrent(scope);\n    const applicable = relations.filter(\n      (relation) => relation.lifecycle === 'CURRENT' && commerceScopeMatchesRelation(relation.subject, context),\n    );\n    if (applicable.length === 0) {\n      return yield* rejected('NO_APPLICABLE_CURRENT_RELATION');\n    }\n    return {\n      applicableRelationRefs: applicable.map(({ ref }) => ref),\n      contextEvidenceRef: context.evidenceRef,\n      outcome: 'ELIGIBLE' as const,\n      positionRef: scope.positionRef,\n      rule: 'POSITIVE_CURRENT_RELATION_UNION' as const,\n    };\n  }),\n});\n\nexport const makeStockSharingEligibilityService = (dependencies: {\n  readonly commerceValidator: StockSharingCommerceScopeValidator;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts#L75-L107",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Public Establish/Change/End sharing lifecycle → persisted exact scope + audit/history",
+      "issue_branches": [
+        794,
+        821,
+        851,
+        856,
+        857
+      ],
+      "status": "prověřeno",
+      "provider": "Core Action registered payload, required legal entity and exact Position permission targets",
+      "consumer": "Action service → owner-local lifecycle → transactional current row + revision history",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Change/end compare loaded relation Position to permission-target payload Position. Existing and new seller are checked against trusted legalEntityId. Tenant and immutable identity are guarded by schema/persistence.",
+          "Current row write and appendHistory use same scoped transaction; failed handler or evidence is not a committed partial lifecycle. No contradiction claimed from a write that would roll back.",
+          "Commerce validator defaults unavailable; Establish/Change are not evidence of live Commerce integration. End keeps original relation lineage without new Commerce validation."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "Runtime owner authorization overlay currently fails closed before handler in default BFF; missing future configured provider is not a defect. No live mutation or PostgreSQL run."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/src/actions/establish-stock-sharing-eligibility.action.ts",
+        "app/verticals/inventory/src/actions/change-stock-sharing-eligibility.action.ts",
+        "app/verticals/inventory/src/actions/end-stock-sharing-eligibility.action.ts",
+        "app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts",
+        "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+        "app/verticals/inventory/src/persistence/stock-sharing-eligibility-table.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts",
+          "symbol": "exact affected seller and Position gates",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            142,
+            185
+          ],
+          "quote": "    ) {\n      const current = yield* requireExistingRelation(persistence, payload.relationRef);\n      if (!samePosition(current.scope.positionRef, payload.positionRef)) {\n        return yield* lifecycleRejected('POSITION_SCOPE_MISMATCH');\n      }\n      yield* requireTrustedSeller(current, trustedLegalEntityId);\n      yield* requireTrustedSeller(payload, trustedLegalEntityId);\n      return yield* lifecycle.change(payload);\n    }),\n    end: Effect.fn('StockSharingEligibilityActionService.end')(function* end(\n      payload: EndStockSharingEligibilityPayload,\n      trustedLegalEntityId: string,\n    ) {\n      const current = yield* requireExistingRelation(persistence, payload.relationRef);\n      if (!samePosition(current.scope.positionRef, payload.positionRef)) {\n        return yield* lifecycleRejected('POSITION_SCOPE_MISMATCH');\n      }\n      yield* requireTrustedSeller(current, trustedLegalEntityId);\n      return yield* lifecycle.end(payload);\n    }),\n    establish: Effect.fn('StockSharingEligibilityActionService.establish')(function* establish(\n      payload: EstablishStockSharingEligibilityPayload,\n      trustedLegalEntityId: string,\n    ) {\n      yield* requireTrustedSeller(payload, trustedLegalEntityId);\n      return yield* lifecycle.establish(payload);\n    }),\n  });\n};\n\nexport const stockSharingEligibilityActionServiceForScope = Effect.fn('StockSharingEligibilityActionService.forScope')(\n  function* forScope(\n    transaction: ScopedTransaction,\n    operationScope: OperationalScope,\n    makeEligibilityId: () => string,\n  ) {\n    const validator = yield* Effect.serviceOption(StockSharingCommerceScopeValidatorService);\n    return makeStockSharingEligibilityActionService({\n      commerceValidator: Option.getOrElse(validator, () => unavailableStockSharingCommerceScopeValidator),\n      makeEligibilityId,\n      persistence: stockSharingEligibilityPersistenceForScope(transaction, operationScope),\n    });\n  },\n);",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts#L142-L185",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+          "symbol": "optimistic revision + append history",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            301,
+            324
+          ],
+          "quote": "  const saveRevision: StockSharingEligibilityPersistence['saveRevision'] = Effect.fn(\n    'StockSharingEligibilityPersistence.saveRevision',\n  )(function* saveEligibilityRevision({ current, next }) {\n    yield* requireTenant(current.ref.tenantId, current.ref);\n    const [row] = yield* transaction\n      .update(inventoryStockSharingEligibilities)\n      .set(valuesFor(next))\n      .where(\n        and(\n          eq(inventoryStockSharingEligibilities.tenantId, operationScope.tenantId),\n          eq(inventoryStockSharingEligibilities.eligibilityId, current.ref.resourceId),\n          eq(inventoryStockSharingEligibilities.currentRevision, current.revision),\n        ),\n      )\n      .returning()\n      .pipe(Effect.mapError(mapStockSharingEligibilityWriteError));\n    if (row === undefined) {\n      return yield* reject('REVISION_CONFLICT', current.ref);\n    }\n    const persisted = yield* decodeRow(row);\n    const transitionAt = persisted.effectivePeriod.to ?? persisted.effectivePeriod.from;\n    yield* appendHistory(persisted, transitionAt);\n    return persisted;\n  });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts#L301-L324",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Public Stock Sharing Resolution → trusted Current Commerce proof",
+      "issue_branches": [
+        794,
+        821,
+        851,
+        856
+      ],
+      "status": "částečně prověřeno",
+      "provider": "HTTP request commerceContextEvidence literal CURRENT_OWNER_VERIFIED",
+      "consumer": "governed read scope/Position authorization → evaluator ELIGIBLE response",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Read verifies payload tenant and selected seller; evaluator verifies Customer Configuration and applicable relation. It does not itself acquire Commerce proof or inspect observedAt.",
+          "Core authorization overlay receives scope+targets, not commerceContextEvidence. Thus auth permission is not evidence that Market/Channel/Storefront proof is Current.",
+          "Default Inventory api/index composes no OwnerAuthorizationOverlay; Core fallback returns unavailable for inventory_resource business target before service/handler. Native public flow therefore does not presently yield alleged false ELIGIBLE. Existing direct-handler test is a double, not proof of deployed exploit."
+        ],
+        "closure_category": "masked-default-unavailable; unresolved-proof-producer"
+      },
+      "limits": [
+        "Suspect retained unresolved only. No native configured producer proven capable of supplying a stale or forged trusted Commerce envelope through an allowed current owner overlay. No Reservation bypass claimed."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/shared/apis/stock-sharing-eligibility-resolution.ts",
+        "app/verticals/inventory/api/stock-sharing-eligibility-resolution-read-server.ts",
+        "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+        "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution-client.ts",
+        "app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+        "app/verticals/inventory/api/index.ts",
+        "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+          "symbol": "Read guards and direct evaluator",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            84,
+            103
+          ],
+          "quote": "  (\n    input: StockSharingEligibilityResolutionRequest,\n    context: ReadHandlerContext<StockSharingEligibilityResolutionService>,\n  ) => {\n    if (\n      input.scope.positionRef.tenantId !== context.scope.tenantId ||\n      (Schema.is(TrustedCurrentCommercePurchasingContextSchema)(input.commerceContextEvidence) &&\n        input.commerceContextEvidence.sellingLegalEntityRef.resourceId !== context.scope.legalEntityId)\n    ) {\n      return Effect.fail(scopeMismatch());\n    }\n    return context.services\n      .evaluate({ context: input.commerceContextEvidence, scope: input.scope })\n      .pipe(Effect.map((decision) => ({ evidence: { resultCount: 1 }, result: { decision } })));\n  },\n  (transaction, scope) =>\n    Effect.succeed(\n      makeStockSharingEligibilityEvaluator(stockSharingEligibilityPersistenceForScope(transaction, scope)),\n    ),\n  stockSharingEligibilityResolutionPermissionTarget,",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts#L84-L103",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts"
+        },
+        {
+          "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+          "symbol": "owner fallback fail-closed",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            77,
+            117
+          ],
+          "quote": "\n/** The explicit default keeps deployments without owner state fail-safe for owner-neutral targets. */\nexport const allowOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: () => Effect.succeed('allowed' as const),\n});\n\n/**\n * The production-safe fallback for deployments that do not install an owner adapter.\n *\n * Core can authorize tenant, module, Legal Entity, and Resource targets on its own. Business\n * targets are different: their canonical state belongs to the owning MicroVertical, so silently\n * treating an omitted owner adapter as an allow would turn a partial deployment into an\n * authorization bypass. Keep this fallback deliberately small and target-based; owner-neutral\n * operations remain available while every owner-governed target fails closed as unavailable.\n *\n * A TAX Selling Legal Entity target names no owner-held record: it is a Core Legal Entity, so Core\n * decides it alone, but only while it is the exact Legal Entity of the trusted scope.\n */\nconst isCoreDecidedBusinessTarget = (\n  target: Extract<OwnerAuthorizationTarget, { readonly kind: 'business_permission' }>,\n  scope: OperationalScope,\n): boolean =>\n  target.target.kind === 'tax_selling_legal_entity' &&\n  target.target.tenantId === scope.tenantId &&\n  target.target.legalEntityId === scope.legalEntityId;\n\nexport const failClosedOwnerAuthorizationDecision = (input: OwnerAuthorizationInput): OwnerAuthorizationDecision =>\n  input.targets.some(\n    (target) =>\n      target.kind === 'assortment_permission' ||\n      (target.kind === 'business_permission' && !isCoreDecidedBusinessTarget(target, input.scope)),\n  )\n    ? 'unavailable'\n    : 'allowed';\n\nexport const failClosedOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: (_transaction: ScopedTransactionExecutor, input: OwnerAuthorizationInput) =>\n    Effect.succeed(failClosedOwnerAuthorizationDecision(input)),\n});\n\nexport const OwnerAuthorizationOverlayAllowLive = Layer.succeed(",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts#L77-L117",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts"
+        },
+        {
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "overlay before service/handler",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1399,
+            1429
+          ],
+          "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1429",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/reads/runtime.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Sharing Current/effective interval → new Reservation allocation planner",
+      "issue_branches": [
+        794,
+        821,
+        839,
+        844,
+        851
+      ],
+      "status": "částečně prověřeno",
+      "provider": "Current sharing persisted rows and server-resolved Current commerce context",
+      "consumer": "reservationPositionEligibilityForScope → single exact Position allocation constraint",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Planner locks exact current Item/backend Positions, evaluates sharing on same Position, preserves Item+Unit and one shared remainingByPosition pool across demand occurrences.",
+          "Candidate repository listCurrent filters Tenant/config/backend/Position/lifecycle. Simple evaluator and Reservation eligibility do not compare effectiveFrom to trusted operation time.",
+          "Alternate Position-set path does compare effectiveFrom/effectiveTo to statement time and reports next applicability boundary; this is contraevidence to treating all sharing consumers identically."
+        ],
+        "closure_category": "masked-default-unavailable; unresolved-temporal-producer"
+      },
+      "limits": [
+        "Potential early-positive relation needs supported future-dated relation producer plus configured Commerce validator and allowed owner overlay; native defaults unavailable. Not promoted into finding or generalized to existing Reservation mutation. Cross-process lock behavior not tested."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+        "app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts",
+        "app/verticals/inventory/src/services/reservation-allocation-planner.ts",
+        "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+          "symbol": "Current relation eligibility",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            244,
+            251
+          ],
+          "quote": "          Effect.map((relations) =>\n            relations.some(\n              (relation) => relation.lifecycle === 'CURRENT' && commerceScopeMatchesRelation(relation.subject, context),\n            ),\n          ),\n        ),\n  };\n};",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts#L244-L251",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+          "symbol": "native Commerce owner proof before allocation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            453,
+            486
+          ],
+          "quote": "        payload.reservationRef.tenantId !== context.tenantId ||\n        context.trustedStorefrontId === undefined ||\n        payload.commerceContext.storefrontRef.appId !== context.trustedStorefrontId\n      ) {\n        return yield* rejected(payload.effectId, 'TENANT_SCOPE_MISMATCH');\n      }\n      const existing = yield* dependencies.effects.read(payload.effectId);\n      if (Option.isSome(existing)) {\n        if (!sameReservationCreateIntent(existing.value.request, payload, context)) {\n          return yield* rejected(payload.effectId, 'EFFECT_ID_CONFLICT');\n        }\n        yield* dependencies.ledger\n          .claim(\n            context.tenantId,\n            inventoryEffectLedgerId(payload.effectId),\n            reservationCreateLedgerIntent(existing.value),\n          )\n          .pipe(Effect.mapError((cause) => mapLedgerError(payload.effectId, cause)));\n        return { dispatchRequested: false, result: resultForEffect(existing.value) };\n      }\n      const commerceContext = yield* dependencies.commerceContexts.resolveCurrent({\n        customerConfigurationId: payload.customerConfigurationId,\n        effectId: payload.effectId,\n        legalEntityId: context.legalEntityId,\n        storefrontId: context.trustedStorefrontId,\n        tenantId: context.tenantId,\n      });\n      if (\n        commerceContext.tenantId !== context.tenantId ||\n        commerceContext.sellingLegalEntityRef.resourceId !== context.legalEntityId ||\n        commerceContext.storefrontRef.appId !== context.trustedStorefrontId ||\n        !sameCommerceContext(commerceContext, payload.commerceContext)\n      ) {\n        return yield* rejected(payload.effectId, 'COMMERCE_CONTEXT_NOT_ELIGIBLE');",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L453-L486",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+          "symbol": "alternate time-qualified consumer",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            126,
+            152
+          ],
+          "quote": "    const observedAt = DateTime.makeUnsafe(statementTime);\n    const requested = input.scope;\n    if (!ownerScopeProven(requested, observation, scope)) {\n      return unproven('OWNER_SCOPE_UNVERIFIABLE');\n    }\n    const commerce =\n      input.mode === 'EXACT_COMMERCE_SCOPE' ? input.commerceVerificationRequest?.purchasingContext : undefined;\n    const now = DateTime.toEpochMillis(observedAt);\n    const sharing = relevantSharingRows(observation, requested, scope, commerce);\n    const applicable = sharing.filter(\n      (row) =>\n        row.lifecycleState === 'CURRENT' &&\n        row.effectiveFrom.getTime() <= now &&\n        (row.effectiveTo === null || row.effectiveTo.getTime() > now),\n    );\n    const positions = observation.positions.filter(\n      (row) =>\n        row.lifecycleState === 'CURRENT' &&\n        row.stockItemId === requested.stockItemRef.resourceId &&\n        row.stockUnitResourceId === requested.unitRef.resourceId &&\n        row.customerConfigurationId === requested.customerConfigurationId &&\n        row.ownerConfigurationId === requested.ownerConfigurationRef.resourceId &&\n        observation.locations.some(\n          (location) => location.stockLocationId === row.stockLocationId && location.lifecycleState === 'ACTIVE',\n        ) &&\n        (commerce === undefined || applicable.some((relation) => relation.stockPositionId === row.stockPositionId)),\n    );",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts#L126-L152",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Potential/exact relevant Position set → per-Position authorization and Current evidence",
+      "issue_branches": [
+        794,
+        820,
+        821,
+        856,
+        1038
+      ],
+      "status": "prověřeno",
+      "provider": "single owner SQL statement snapshot Item/backend/bindings/Locations/Positions/sharing/history",
+      "consumer": "CurrentRelevantStockPositionSet service → public governed read completeness",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Explicit exact-mode verifier checks server request equality, principal, seller, Channel and owner validity interval. Missing verifier returns UNPROVEN.",
+          "Potentially relevant broader mode does not assert sharing eligibility. Returned COMPLETE refs pass per-Position authorization. Both active Location lifecycle and exact Position Item/Unit/backend are considered.",
+          "History/material snapshot fingerprint plus new observation revalidates membership; old proof alone does not prove Current numeric stock."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "Already inspected membership contract in earlier package is retained as contraevidence, not duplicate finding. This bounded read does not prove reservation backend guarantee or live adapter."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+        "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+        "app/verticals/inventory/src/api/current-relevant-stock-position-set.read.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+          "symbol": "current owner verifier and authorizePositions",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            224,
+            278
+          ],
+          "quote": "  read: Effect.fn('CurrentRelevantStockPositionSetService.read')(function* read(\n    input: RelevantStockPositionSetRequest,\n  ) {\n    const { scope } = dependencies;\n    if (input.mode === 'POTENTIALLY_RELEVANT_POSITIONS') {\n      const observation = yield* dependencies.observe(input.scope);\n      const result = yield* evaluateRelevantStockPositionSet(input, observation, scope);\n      if (result.outcome === 'COMPLETE') {\n        yield* dependencies.authorizePositions(result.positionRefs);\n      }\n      return result;\n    }\n    const request = input.commerceVerificationRequest;\n    if (\n      request === undefined ||\n      request.tenantId !== scope.tenantId ||\n      request.purchasingContext.sellingLegalEntityId !== scope.legalEntityId ||\n      request.actor.kind !== 'AUTHENTICATED_CUSTOMER' ||\n      request.actor.principalId !== scope.principalId ||\n      !['B2C', 'B2B'].includes(request.purchasingContext.channelId)\n    ) {\n      return unproven('COMMERCE_CONTEXT_UNVERIFIABLE');\n    }\n    const verifier = yield* Effect.serviceOption(PositionSetCommerceVerifier);\n    if (Option.isNone(verifier)) {\n      return unproven('COMMERCE_CONTEXT_UNVERIFIABLE');\n    }\n    const observedAt = yield* DateTime.now;\n    const ownerRequest = { ...request, operationTime: DateTime.formatIso(observedAt) };\n    const response = yield* verifier.value.verify(ownerRequest, scope);\n    if (\n      !Schema.is(PricingPurchaseContextVerificationResponseSchema)(response) ||\n      response.outcome !== 'PURCHASE_CONTEXT_VERIFIED' ||\n      !Schema.toEquivalence(PricingPurchaseContextVerificationRequestSchema)(response.request, ownerRequest)\n    ) {\n      return unproven('COMMERCE_CONTEXT_UNVERIFIABLE');\n    }\n    const observation = yield* dependencies.observe(input.scope);\n    const observationTime = observation.observedAt;\n    if (\n      observationTime === undefined ||\n      observationTime.getTime() <\n        DateTime.toEpochMillis(DateTime.makeUnsafe(response.evidence.currentness.validFrom)) ||\n      (response.evidence.currentness.validTo !== null &&\n        observationTime.getTime() >= DateTime.toEpochMillis(DateTime.makeUnsafe(response.evidence.currentness.validTo)))\n    ) {\n      return unproven('COMMERCE_CONTEXT_UNVERIFIABLE');\n    }\n    const result = yield* evaluateRelevantStockPositionSet(input, observation, scope);\n    if (result.outcome === 'COMPLETE') {\n      yield* dependencies.authorizePositions(result.positionRefs);\n    }\n    return result;\n  }),\n});",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts#L224-L278",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+          "symbol": "single owner snapshot scope",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            110,
+            145
+          ],
+          "quote": "/** One typed SQL statement sees one PostgreSQL snapshot, including previously unknown\n * candidate Positions. No consumer-known ID list or per-row lock defines the set. Revalidation\n * reruns the same exact predicate. Ordered history aggregates prevent remove/recreate from\n * reviving proof without joining one-to-many relations into a cross product.\n */\nexport const observeRelevantStockPositionSet = (\n  transaction: ScopedTransaction,\n  operationScope: OperationalScope,\n  requested: RelevantStockPositionSetScope,\n) => {\n  const positionPredicate = and(\n    eq(inventoryStockPositions.tenantId, inventoryStockItems.tenantId),\n    eq(inventoryStockPositions.stockItemId, inventoryStockItems.stockItemId),\n    eq(inventoryStockPositions.customerConfigurationId, requested.customerConfigurationId),\n  );\n  const sharingPredicate = and(\n    eq(inventoryStockSharingEligibilities.tenantId, inventoryStockItems.tenantId),\n    exists(\n      transaction\n        .select({ id: inventoryStockPositions.stockPositionId })\n        .from(inventoryStockPositions)\n        .where(\n          and(\n            positionPredicate,\n            eq(inventoryStockPositions.stockPositionId, inventoryStockSharingEligibilities.stockPositionId),\n          ),\n        ),\n    ),\n  );\n  return transaction\n    .select({\n      backendConfigurations: aggregateSnapshotRows(\n        transaction,\n        inventoryBackendConfigurations,\n        inventoryBackendConfigurations.configurationId,\n        and(",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts#L110-L145",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Native Create/Release/physical/Protection ledger intent → public Inventory Effect Outcome",
+      "issue_branches": [
+        794,
+        845,
+        851,
+        852,
+        856
+      ],
+      "status": "prověřeno",
+      "provider": "server-generated durable ledger intent from owner Create or physical effect (Protection replay remains ONT-AUD-0015)",
+      "consumer": "inventory-effect-outcome.read → scoped persistence + ledger.recover exact intent → typed outcome",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Permission target is intent resource; handler checks trusted Tenant+seller before read. Ledger recover re-verifies canonical exact intent, so passing permission for a different resource does not release original data.",
+          "Persistence read filters Tenant+effect; createOrRead checks stable legalEntity scope. REQUESTED/INDETERMINATE remain unresolved/recover-original-effect; terminal resolution is returned without implying current stock guarantee.",
+          "The public read calls recover read-only; it does not claim or insert missing ledger. Existing Protection metadata replay and later-health recovery findings stay deduplicated, not new candidates."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "Default missing owner overlay masks native read. Terminal historical establishment is not Current proof. Exact external issuer/coverage details preserved in intent, not independently requalified here. No tests executed."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/src/api/inventory-effect-outcome.read.ts",
+        "app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts",
+        "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+        "app/verticals/inventory/shared/domain/inventory-effect-ledger.ts",
+        "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+        "app/verticals/inventory/src/services/physical-stock-effects.service.ts",
+        "app/verticals/inventory/tests/unit/inventory-public-effect-reads.test.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/api/inventory-effect-outcome.read.ts",
+          "symbol": "trusted scope and exact ledger read",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            117,
+            147
+          ],
+          "quote": "const inventoryEffectOutcomeHandler = (\n  input: InventoryEffectOutcomeRequest,\n  context: ReadHandlerContext<InventoryEffectOutcomeServices>,\n): Effect.Effect<\n  ReadHandlerResult<InventoryEffectOutcomeResponse>,\n  ReadHandlerNotFound | InventoryEffectOutcomeDomainError\n> => {\n  const resource = intentResource(input);\n  if (resource.tenantId !== context.scope.tenantId || intentLegalEntityId(input) !== context.scope.legalEntityId) {\n    return Effect.fail(notFound());\n  }\n  return context.services.persistence.read(input.effectId).pipe(\n    Effect.flatMap(\n      Option.match({\n        onNone: () =>\n          Effect.succeed({\n            _tag: 'UNRESOLVED' as const,\n            currentState: 'REQUESTED' as const,\n            effectId: input.effectId,\n            intent: input.intent,\n            nextStep: 'RECOVER_ORIGINAL_EFFECT' as const,\n          }),\n        onSome: () =>\n          context.services.ledger\n            .recover(context.scope.tenantId, input.effectId, input.intent)\n            .pipe(Effect.flatMap(({ record }) => outcomeForRecord(record))),\n      }),\n    ),\n    Effect.map((result) => ({ evidence: { resultCount: 1 }, result })),\n  );\n};",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/inventory-effect-outcome.read.ts#L117-L147",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/inventory-effect-outcome.read.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+          "symbol": "recover exact original intent",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            360,
+            379
+          ],
+          "quote": "\n  const recover: InventoryEffectLedgerService['recover'] = Effect.fn('InventoryEffectLedger.recover')(\n    function* recoverEffect(tenantId, effectId, intent) {\n      const existing = yield* persistence.read(effectId);\n      const record = yield* Option.match(existing, {\n        onNone: () => Effect.fail(unavailable(effectId, 'Original Inventory effect was not found')),\n        onSome: (current) => verifyExact(tenantId, intent, current),\n      });\n      return { outcome: 'EXACT_REPLAY' as const, record };\n    },\n  );\n\n  const transition: InventoryEffectLedgerService['transition'] = Effect.fn('InventoryEffectLedger.transition')(\n    function* transitionEffect(expected, requested) {\n      const currentOption = yield* persistence.read(expected.effectId);\n      const current = yield* Effect.fromOption(currentOption).pipe(\n        Effect.mapError((cause) =>\n          unavailable(expected.effectId, 'Inventory effect ledger entry was not found', cause),\n        ),\n      );",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts#L360-L379",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Inventory Stock Sharing / permissions overlays",
+      "contract": "Public historical Sharing/Effect evidence → exact owner audit permission and retained history",
+      "issue_branches": [
+        794,
+        851,
+        852,
+        856,
+        857
+      ],
+      "status": "prověřeno",
+      "provider": "revision history and terminal/original ledger record",
+      "consumer": "inventory-reconciliation-evidence.read → sharing history or EFFECT_OUTCOME",
+      "verification": {
+        "method": "ODVOZENO Z KÓDU; statická oboustranná kontrola",
+        "checked": [
+          "Audit read permission inventory.audit.read is distinct from inventory.resource.read. EFFECT_OUTCOME verifies stored Tenant+seller+owner ResourceRef; no guessed composite identity.",
+          "Sharing history is permission-targeted by relation ResourceRef and same-Tenant query; history snapshots are not Current proof and later change/end does not rewrite Reservation requirements/allocations.",
+          "No automatic Location→Item→Position authorization inheritance inferred; protection history and release mechanics are excluded as existing findings 0013/15/42."
+        ],
+        "closure_category": "bounded-static-no-new-finding"
+      },
+      "limits": [
+        "No fully configured Inventory owner overlay audited or assumed. Sharing-history seller-wide visibility depends on explicit exact relation audit permission, not mere tenant membership. No conclusion that product launch authorization is complete."
+      ],
+      "examined_files": [
+        "app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts",
+        "app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+        "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts"
+      ],
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts",
+          "symbol": "exact owner audit permission and read scope",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            59,
+            124
+          ],
+          "quote": "      permission: 'inventory.audit.read',\n      target: {\n        kind: 'inventory_resource',\n        resource: ownerRef,\n        tenantId: ownerRef.tenantId === scope.tenantId ? scope.tenantId : '',\n      },\n    },\n    kind: 'business_permission',\n  };\n};\n\nconst inventoryReconciliationEvidenceEntrypoint = defineTenantModuleEntrypoint({\n  access: 'read',\n  authorization: { kind: 'context_permission', permission: 'inventory.audit.read' },\n  entrypointKey: 'commerce.inventory.api.inventory-reconciliation-evidence',\n  moduleKey: MODULE_KEY,\n  role: 'api',\n});\n\nexport const inventoryReconciliationEvidenceRead = defineRead(\n  {\n    accessKind: 'detail',\n    domainErrorSchema: InventoryReconciliationEvidenceErrorSchema,\n    entrypoint: inventoryReconciliationEvidenceEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.inventory.api.inventory-reconciliation-evidence.evidence.v1',\n    },\n    inputSchema: InventoryReconciliationEvidenceRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'business_permission',\n    policies: [],\n    readKey: 'commerce.inventory.api.inventory-reconciliation-evidence',\n    resultSchema: InventoryReconciliationEvidenceResponseSchema,\n    schemaVersion: '1',\n  },\n  (\n    input: InventoryReconciliationEvidenceRequest,\n    context: ReadHandlerContext<InventoryReconciliationEvidenceService>,\n  ) => {\n    if (ownerRefFor(input.query).tenantId !== context.scope.tenantId || context.scope.legalEntityId === undefined) {\n      return Effect.fail(notFound());\n    }\n    return context.services\n      .read(input.query, { legalEntityId: context.scope.legalEntityId, tenantId: context.scope.tenantId })\n      .pipe(\n        Effect.flatMap(\n          Option.match({\n            onNone: () => Effect.fail(notFound()),\n            onSome: (result) => Effect.succeed({ evidence: { resultCount: 1 }, result }),\n          }),\n        ),\n      );\n  },\n  (transaction, scope) =>\n    Effect.succeed(\n      makeInventoryReconciliationEvidenceService({\n        bindings: makeDrizzleCatalogToStockBindingPersistence(transaction),\n        confirmations: reservationConfirmationPersistenceForScope(transaction, scope),\n        conflicts: inventorySourceConflictPersistenceForScope(transaction, scope),\n        correlations: externalStockCorrelationPersistenceForScope(transaction, scope),\n        effects: inventoryEffectLedgerPersistenceForScope(transaction, scope),\n        obligations: inventoryObligationPersistenceForScope(transaction, scope),\n        protections: commitmentProtectionPersistenceForScope(transaction, scope),\n        sharing: stockSharingEligibilityPersistenceForScope(transaction, scope),",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts#L59-L124",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+          "symbol": "effect owner/seller filtering",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            556,
+            575
+          ],
+          "quote": "        Match.tag('EFFECT_OUTCOME', (request) =>\n          dependencies.effects.read(request.effectId).pipe(\n            Effect.mapError(unavailable),\n            Effect.map(\n              Option.filter(\n                (record) =>\n                  record.tenantId === scope.tenantId &&\n                  effectLegalEntityId(record) === scope.legalEntityId &&\n                  exactResource(effectOwner(record), request.ownerRef),\n              ),\n            ),\n            Effect.map(\n              Option.map((record) => ({\n                _tag: 'EFFECT_OUTCOME' as const,\n                ownerRef: request.ownerRef,\n                record,\n              })),\n            ),\n          ),\n        ),",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts#L556-L575",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "contract": "Public sharing resolution trust/currentness",
+      "question": "Dnešní helper přijme request CURRENT_OWNER_VERIFIED bez vlastního owner proof check. Jaký konkrétní supported producer a owner authorization overlay tuto response uvolní za dnešních gates?",
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+          "symbol": "Read guards and direct evaluator",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            84,
+            103
+          ],
+          "quote": "  (\n    input: StockSharingEligibilityResolutionRequest,\n    context: ReadHandlerContext<StockSharingEligibilityResolutionService>,\n  ) => {\n    if (\n      input.scope.positionRef.tenantId !== context.scope.tenantId ||\n      (Schema.is(TrustedCurrentCommercePurchasingContextSchema)(input.commerceContextEvidence) &&\n        input.commerceContextEvidence.sellingLegalEntityRef.resourceId !== context.scope.legalEntityId)\n    ) {\n      return Effect.fail(scopeMismatch());\n    }\n    return context.services\n      .evaluate({ context: input.commerceContextEvidence, scope: input.scope })\n      .pipe(Effect.map((decision) => ({ evidence: { resultCount: 1 }, result: { decision } })));\n  },\n  (transaction, scope) =>\n    Effect.succeed(\n      makeStockSharingEligibilityEvaluator(stockSharingEligibilityPersistenceForScope(transaction, scope)),\n    ),\n  stockSharingEligibilityResolutionPermissionTarget,",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts#L84-L103",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts"
+        },
+        {
+          "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+          "symbol": "owner fallback fail-closed",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            77,
+            117
+          ],
+          "quote": "\n/** The explicit default keeps deployments without owner state fail-safe for owner-neutral targets. */\nexport const allowOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: () => Effect.succeed('allowed' as const),\n});\n\n/**\n * The production-safe fallback for deployments that do not install an owner adapter.\n *\n * Core can authorize tenant, module, Legal Entity, and Resource targets on its own. Business\n * targets are different: their canonical state belongs to the owning MicroVertical, so silently\n * treating an omitted owner adapter as an allow would turn a partial deployment into an\n * authorization bypass. Keep this fallback deliberately small and target-based; owner-neutral\n * operations remain available while every owner-governed target fails closed as unavailable.\n *\n * A TAX Selling Legal Entity target names no owner-held record: it is a Core Legal Entity, so Core\n * decides it alone, but only while it is the exact Legal Entity of the trusted scope.\n */\nconst isCoreDecidedBusinessTarget = (\n  target: Extract<OwnerAuthorizationTarget, { readonly kind: 'business_permission' }>,\n  scope: OperationalScope,\n): boolean =>\n  target.target.kind === 'tax_selling_legal_entity' &&\n  target.target.tenantId === scope.tenantId &&\n  target.target.legalEntityId === scope.legalEntityId;\n\nexport const failClosedOwnerAuthorizationDecision = (input: OwnerAuthorizationInput): OwnerAuthorizationDecision =>\n  input.targets.some(\n    (target) =>\n      target.kind === 'assortment_permission' ||\n      (target.kind === 'business_permission' && !isCoreDecidedBusinessTarget(target, input.scope)),\n  )\n    ? 'unavailable'\n    : 'allowed';\n\nexport const failClosedOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: (_transaction: ScopedTransactionExecutor, input: OwnerAuthorizationInput) =>\n    Effect.succeed(failClosedOwnerAuthorizationDecision(input)),\n});\n\nexport const OwnerAuthorizationOverlayAllowLive = Layer.succeed(",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts#L77-L117",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts"
+        },
+        {
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "overlay before service/handler",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1399,
+            1429
+          ],
+          "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1429",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/reads/runtime.ts"
+        }
+      ],
+      "normative_quote": {
+        "url": "https://github.com/TechsioCZ/ontos/issues/821#issuecomment-5676048990",
+        "quote": "Inventory porovnává trusted Current Commerce Purchasing Context s Current vztahy pro exact Position. ... neověřitelná evidence nevytváří pozitivní eligibility."
+      },
+      "classification": "nedoložené podezření; masked default unavailable, nikoli current runtime nález",
+      "limits": "Existing helper test supplies allow overlay and literal evidence fixture. No cross-domain producer or live invocation executed."
+    },
+    {
+      "contract": "Future effectiveFrom relation",
+      "question": "Simple evaluator/Reservation eligibility neověřuje čas relation, zatímco Position-set jej ověřuje. Povinnost real supported producer vložit future-dated Current relation a poté current new Reservation není v tomto balíku prokázána.",
+      "evidence_refs": [
+        {
+          "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+          "symbol": "Current relation eligibility",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            244,
+            251
+          ],
+          "quote": "          Effect.map((relations) =>\n            relations.some(\n              (relation) => relation.lifecycle === 'CURRENT' && commerceScopeMatchesRelation(relation.subject, context),\n            ),\n          ),\n        ),\n  };\n};",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts#L244-L251",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+          "symbol": "native Commerce owner proof before allocation",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            453,
+            486
+          ],
+          "quote": "        payload.reservationRef.tenantId !== context.tenantId ||\n        context.trustedStorefrontId === undefined ||\n        payload.commerceContext.storefrontRef.appId !== context.trustedStorefrontId\n      ) {\n        return yield* rejected(payload.effectId, 'TENANT_SCOPE_MISMATCH');\n      }\n      const existing = yield* dependencies.effects.read(payload.effectId);\n      if (Option.isSome(existing)) {\n        if (!sameReservationCreateIntent(existing.value.request, payload, context)) {\n          return yield* rejected(payload.effectId, 'EFFECT_ID_CONFLICT');\n        }\n        yield* dependencies.ledger\n          .claim(\n            context.tenantId,\n            inventoryEffectLedgerId(payload.effectId),\n            reservationCreateLedgerIntent(existing.value),\n          )\n          .pipe(Effect.mapError((cause) => mapLedgerError(payload.effectId, cause)));\n        return { dispatchRequested: false, result: resultForEffect(existing.value) };\n      }\n      const commerceContext = yield* dependencies.commerceContexts.resolveCurrent({\n        customerConfigurationId: payload.customerConfigurationId,\n        effectId: payload.effectId,\n        legalEntityId: context.legalEntityId,\n        storefrontId: context.trustedStorefrontId,\n        tenantId: context.tenantId,\n      });\n      if (\n        commerceContext.tenantId !== context.tenantId ||\n        commerceContext.sellingLegalEntityRef.resourceId !== context.legalEntityId ||\n        commerceContext.storefrontRef.appId !== context.trustedStorefrontId ||\n        !sameCommerceContext(commerceContext, payload.commerceContext)\n      ) {\n        return yield* rejected(payload.effectId, 'COMMERCE_CONTEXT_NOT_ELIGIBLE');",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts#L453-L486",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reservation-create.service.ts"
+        },
+        {
+          "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+          "symbol": "alternate time-qualified consumer",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            126,
+            152
+          ],
+          "quote": "    const observedAt = DateTime.makeUnsafe(statementTime);\n    const requested = input.scope;\n    if (!ownerScopeProven(requested, observation, scope)) {\n      return unproven('OWNER_SCOPE_UNVERIFIABLE');\n    }\n    const commerce =\n      input.mode === 'EXACT_COMMERCE_SCOPE' ? input.commerceVerificationRequest?.purchasingContext : undefined;\n    const now = DateTime.toEpochMillis(observedAt);\n    const sharing = relevantSharingRows(observation, requested, scope, commerce);\n    const applicable = sharing.filter(\n      (row) =>\n        row.lifecycleState === 'CURRENT' &&\n        row.effectiveFrom.getTime() <= now &&\n        (row.effectiveTo === null || row.effectiveTo.getTime() > now),\n    );\n    const positions = observation.positions.filter(\n      (row) =>\n        row.lifecycleState === 'CURRENT' &&\n        row.stockItemId === requested.stockItemRef.resourceId &&\n        row.stockUnitResourceId === requested.unitRef.resourceId &&\n        row.customerConfigurationId === requested.customerConfigurationId &&\n        row.ownerConfigurationId === requested.ownerConfigurationRef.resourceId &&\n        observation.locations.some(\n          (location) => location.stockLocationId === row.stockLocationId && location.lifecycleState === 'ACTIVE',\n        ) &&\n        (commerce === undefined || applicable.some((relation) => relation.stockPositionId === row.stockPositionId)),\n    );",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts#L126-L152",
+          "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts"
+        }
+      ],
+      "normative_quote": {
+        "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md#L27-L29",
+        "quote": "Current — Valid from authoritative facts, Permissions, Business Policies, and Effective Periods at the trusted operation time."
+      },
+      "classification": "neuzavřená temporal producer/currentness hranice; default Commerce validation unavailable",
+      "limits": "No test/PoC/new fixture. End and Change reject non-increasing transition time. No direct database writes used to fabricate future row."
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md",
+      "path": "AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/AGENTS.md",
+      "sha256": "7e4bd459b7328458b70641080f4303c445fe7bd74e86f05c40c4d7dae640d2be"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md",
+      "path": "app/AGENTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/AGENTS.md",
+      "sha256": "5e0f41adc5780b70fb2f3ec5446090a79efc10bbd6171b375a5962d5e247c3f1"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md",
+      "path": "app/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/README.md",
+      "sha256": "2f5a4dae2f88945ace37f295bb395cfcc7e9298e0298f043da204a25e7013e67"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md",
+      "path": "docs/README.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/README.md",
+      "sha256": "783192b0740904175ba4e2f0b6cd8d7ae62c2ae83e92ce9e3c470dfeda31910f"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0026-single-inventory-backend-and-reservation.md",
+      "path": "docs/adr/0026-single-inventory-backend-and-reservation.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/adr/0026-single-inventory-backend-and-reservation.md",
+      "sha256": "2f653eb27ae6ca3f1e100078b9cb0fc9e5faa7f27c9a83be67a6c769358c5d90"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0024-inventory-demand-before-stock-allocation.md",
+      "path": "docs/adr/0024-inventory-demand-before-stock-allocation.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/adr/0024-inventory-demand-before-stock-allocation.md",
+      "sha256": "eadbda0088f7d0e2cafeb9a3f6be82d44f61a053d07f23ffa47e8931144442da"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+      "path": "docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/adr/0023-inventory-reservation-authority-and-commitment-fence.md",
+      "sha256": "d323029c6c817e2d34ba4224ca85482dbb1039c525a6a1dc079e1954a16db83e"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "path": "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "sha256": "2d7edce21f9c89806850b435df4604b5ad36a4a24fa618b6b311524824600643"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md",
+      "path": "app/docs/architecture/ACTIONS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/docs/architecture/ACTIONS.md",
+      "sha256": "46d560f96e78b4cd7b2bc1d095fdc668ce7f37c0468674bf63cb61293785b2c5"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md",
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/docs/architecture/DATA_ACCESS.md",
+      "sha256": "05bdb0c8e99bc1b8be644b6cfb680eeb93edbed116f80e0822d3cd829315f547"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/commerce/CONTEXT.md",
+      "path": "docs/contexts/commerce/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/contexts/commerce/CONTEXT.md",
+      "sha256": "e6585ce942f47b38f0c1ca47f7bf99a0d458d035489ce08d9fddbaff5cb8b153"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/contexts/ontos/CONTEXT.md",
+      "sha256": "e32cbb90c7af40cd008bf355c14a1a58175298b39cd286d2847555ed302b20d9"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/adr/0019-explicit-action-authorization.md",
+      "sha256": "bf91b13544f70ec9007001c849a6a93ee98ba85628c8e98039665c096e38ed63"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/inventory/CONTEXT.md",
+      "path": "docs/contexts/inventory/CONTEXT.md",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/docs/contexts/inventory/CONTEXT.md",
+      "sha256": "5e169574a33968533855387ba41879cfa692ec5919608cd39c0fc8a0cd5b21d8"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+      "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+      "sha256": "d411f31c31fce564eead530368899313d05112c3ed017f07f3bbe6e4f3590222"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts",
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/packages/core-runtime/src/reads/runtime.ts",
+      "sha256": "57125f04c35005e90c9b1defd0fb3be22ff9e703c2e4c18f1444869b98a99873"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts",
+      "path": "app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/domain/stock-sharing-eligibility.ts",
+      "sha256": "9d2b3a5009a22cb2b109950d9cfe3fefd4d25da4e82f8cf6e35459d487fc7450"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+      "path": "app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-sharing-eligibility-service.ts",
+      "sha256": "d95e7dbcdfb84ff397808f8b7f24c715a77cf5daf74a9c86fab55073749ac381"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts",
+      "path": "app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-sharing-eligibility-action.service.ts",
+      "sha256": "992ffcd409058bc1a0e5f49915f0f3a050890109d082829fdf3d140630097626"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+      "sha256": "3a8b741aeb4df02de6bc1a73a549ed5f1b9baf6a7489ab645124e37aece41b8c"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/establish-stock-sharing-eligibility.action.ts",
+      "path": "app/verticals/inventory/src/actions/establish-stock-sharing-eligibility.action.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/actions/establish-stock-sharing-eligibility.action.ts",
+      "sha256": "aa2b93017b435f28391f87249c3863d049e80d9ea27426963ea4d8e325f4750c"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/change-stock-sharing-eligibility.action.ts",
+      "path": "app/verticals/inventory/src/actions/change-stock-sharing-eligibility.action.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/actions/change-stock-sharing-eligibility.action.ts",
+      "sha256": "1d5ed19f2f76838eeff90982cbf116494e1a8d3ffe360dd5950bac2c8ba26196"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/actions/end-stock-sharing-eligibility.action.ts",
+      "path": "app/verticals/inventory/src/actions/end-stock-sharing-eligibility.action.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/actions/end-stock-sharing-eligibility.action.ts",
+      "sha256": "d806e05d9055cb0bcdaf4e4fed33518784881dda486a407251026608cf357af0"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+      "path": "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+      "sha256": "929884a86b239289527fd4ffb899dda4389506fa13f1fd745b04662af58f71c1"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/inventory-effect-outcome.read.ts",
+      "path": "app/verticals/inventory/src/api/inventory-effect-outcome.read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/inventory-effect-outcome.read.ts",
+      "sha256": "00a029761bc7f3b4cfbb5b4985c7e9efa15a00b69a65ec82507434c461409ef3"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts",
+      "path": "app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/inventory-reconciliation-evidence.read.ts",
+      "sha256": "4ea479a2dafa763c509eb814a5a0400380ba7eb737f487b67efae3b5293e9b53"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/inventory-effect-ledger-repository.ts",
+      "sha256": "e1c72fc60dfce7b2d57022537dd6a9751d74e221c8f793cd70da814eb5bc2b7f"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+      "path": "app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-effect-ledger.service.ts",
+      "sha256": "050d07578e0b0aa7c0550275721db87e9bb32bfc5f04f7b6686cb4275ef0da17"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/inventory-effect-ledger.ts",
+      "path": "app/verticals/inventory/shared/domain/inventory-effect-ledger.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/domain/inventory-effect-ledger.ts",
+      "sha256": "8a1662ab5e67eed4c4e7a431e5415c48a140380a97142cac8accb3618bab83e8"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+      "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+      "sha256": "a6e229c0a0de137d7b0b7aa1e21d18a70e1b60eb029454a222c175633c8207cd"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/current-relevant-stock-position-set-repository.ts",
+      "sha256": "82a3f14c10471250ac16fa25a42e92445a12f31856aa5a5e7a27fd3abda9810e"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-location-service.ts",
+      "path": "app/verticals/inventory/src/services/stock-location-service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-location-service.ts",
+      "sha256": "4089adc7920dbf515f3b5d58536147199b04b11f183a65e4dc68fc6d80e63de6"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-item-service.ts",
+      "path": "app/verticals/inventory/src/services/stock-item-service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-item-service.ts",
+      "sha256": "5e3b45875f5978695266b39a91f9a292dc34042954b903a13e753a52f45245d4"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/stock-position-service.ts",
+      "path": "app/verticals/inventory/src/services/stock-position-service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/stock-position-service.ts",
+      "sha256": "521b21529d9b61ba43d0a51442942f3fd495d79397db5a601facef22537dd2c3"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-sharing-eligibility-table.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-sharing-eligibility-table.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-sharing-eligibility-table.ts",
+      "sha256": "2a49cce64d6a5149cd17c8674e82b0f13f03c30a2d2d6b6b05e4b0a28e2eb48c"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/apis/stock-sharing-eligibility-resolution.ts",
+      "path": "app/verticals/inventory/shared/apis/stock-sharing-eligibility-resolution.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/apis/stock-sharing-eligibility-resolution.ts",
+      "sha256": "d7337c13792959742e6cd9b2db05a49952814118ab8a9d528286b546d352cdf7"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/api/stock-sharing-eligibility-resolution-read-server.ts",
+      "path": "app/verticals/inventory/api/stock-sharing-eligibility-resolution-read-server.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/api/stock-sharing-eligibility-resolution-read-server.ts",
+      "sha256": "81e24fd767486e8c2a70d46f97ad06e9a343fa48288120dd8e1c65039549772a"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution-client.ts",
+      "path": "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution-client.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution-client.ts",
+      "sha256": "bf19925e6f979c5277b4e03cb8ff631282f3a5c00a68c3585ef5e51b449d9c90"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts",
+      "path": "app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reservation-commerce-context.ts",
+      "sha256": "e3edf45405748fd3e7f23ae9c040ed75ca37b844e05cf1664fbb5abca9e91208"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/reservation-allocation-planner.ts",
+      "path": "app/verticals/inventory/src/services/reservation-allocation-planner.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/reservation-allocation-planner.ts",
+      "sha256": "d70873fcb187d147f62b884edf83c8783e12f6438eb0e76cecbec7588e9c29bb"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/reservation-allocation-candidate-repository.ts",
+      "sha256": "efe8f30539223036ccdeaa4330a80154089b36402d15b831e6193388f676470f"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+      "path": "app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+      "sha256": "cef1fcb6f45fa843f1c4076f9336a804e818cf86c4ce838cc77041e8cd0daa2a"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/domain/stock-location.ts",
+      "path": "app/verticals/inventory/shared/domain/stock-location.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/domain/stock-location.ts",
+      "sha256": "735586b0b6232ff4e400218cc81173e167f742f8f97f5bf24b1fb648d64dd175"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/resources/stock-location.ts",
+      "path": "app/verticals/inventory/shared/resources/stock-location.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/resources/stock-location.ts",
+      "sha256": "8c14f25bd4cc68749e418ba24dc4d44e60b92ca1770014ba5e7025a167dbcb16"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/resources/stock-item.ts",
+      "path": "app/verticals/inventory/shared/resources/stock-item.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/resources/stock-item.ts",
+      "sha256": "c4b5800882ab64b1d1a0c6fbbf5fe0149c51b3767e6416b289ccfb3a0ca79010"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/resources/stock-position.ts",
+      "path": "app/verticals/inventory/shared/resources/stock-position.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/resources/stock-position.ts",
+      "sha256": "0dc0bf71d6f259a9cf8f3ac093d52f8cb0ba399a8adf8ed0171b9aa66551b7ed"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-location-table.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-location-table.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-location-table.ts",
+      "sha256": "b7867aa12b42c88a70f434269125cbd9266d5b2fdcea92c24cfbea43522e8ab9"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-position-table.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-position-table.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-position-table.ts",
+      "sha256": "f2e3200eccdb4445690608eb02415fd3f650f8f818a566c68f35d716549f64c0"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-item-table.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-item-table.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-item-table.ts",
+      "sha256": "28038e41192ddc01e56e2b9e9aa898a20b01cfd204b43b6e1ebb5a394852fb73"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-location-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-location-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-location-repository.ts",
+      "sha256": "981c9ce98853b7e28419151ce0343a1cb7efbfa9b2baed8dbd051deb2da5e76f"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-position-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-position-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-position-repository.ts",
+      "sha256": "850e75f0557a407e1d087e712c1941a90e1837fd6999272b923a5e661cb5927d"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-item-repository.ts",
+      "path": "app/verticals/inventory/src/persistence/stock-item-repository.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/persistence/stock-item-repository.ts",
+      "sha256": "a3a8cd35161919ae6f5e92f28d7c2e67d706eb08552334c36db3ed4dbeb35445"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+      "path": "app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/inventory-reservation-create.service.ts",
+      "sha256": "d19c0594041a69ae891e2237273dee4e1c45b6e41384f449429fec92adf09f8b"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/physical-stock-effects.service.ts",
+      "path": "app/verticals/inventory/src/services/physical-stock-effects.service.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/services/physical-stock-effects.service.ts",
+      "sha256": "da91fe5bb8a488b807a6f770b9b68d0c87169ecda4592e881261e590faa40084"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/api/index.ts",
+      "path": "app/verticals/inventory/api/index.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/api/index.ts",
+      "sha256": "5989c10a544780330e776aa4b46bf4ace9d98e07c0d83c336f95d51c89b0d7a2"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/tests/unit/inventory-permissions.test.ts",
+      "path": "app/verticals/inventory/tests/unit/inventory-permissions.test.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/tests/unit/inventory-permissions.test.ts",
+      "sha256": "f1f261cfe74748c4b3b7d02a8635aae1accd62058ad24ddd93a1f67210747aed"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/tests/unit/inventory-action-business-permissions.test.ts",
+      "path": "app/verticals/inventory/tests/unit/inventory-action-business-permissions.test.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/tests/unit/inventory-action-business-permissions.test.ts",
+      "sha256": "110998d35e128a2f589407b678758a0459e885755ce126b979040dabc8aff9a3"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/tests/unit/inventory-public-effect-reads.test.ts",
+      "path": "app/verticals/inventory/tests/unit/inventory-public-effect-reads.test.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/tests/unit/inventory-public-effect-reads.test.ts",
+      "sha256": "bba548de1da40cf34a2ec2b429de60500bd63bf5a5aae4236f2768e7f8b2a1ca"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/tests/unit/stock-sharing-eligibility-resolution-api.test.ts",
+      "path": "app/verticals/inventory/tests/unit/stock-sharing-eligibility-resolution-api.test.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/tests/unit/stock-sharing-eligibility-resolution-api.test.ts",
+      "sha256": "be53e6049046dd8ead0681a882bd1e908deac705625e0f3c59e17abcdae78ec8"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/permissions/inventory-resource-read.ts",
+      "path": "app/verticals/inventory/shared/permissions/inventory-resource-read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/permissions/inventory-resource-read.ts",
+      "sha256": "0cacdd2a4eedbab12dd81e088b7e7872f8d054aeae945f223345728d05633923"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/shared/permissions/inventory-stock-sharing-eligibility-manage.ts",
+      "path": "app/verticals/inventory/shared/permissions/inventory-stock-sharing-eligibility-manage.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/shared/permissions/inventory-stock-sharing-eligibility-manage.ts",
+      "sha256": "d6b8554bc3440775c2b497f819ff14f9fea3a90fa434774727848c2be5787208"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/current-relevant-stock-position-set.read.ts",
+      "path": "app/verticals/inventory/src/api/current-relevant-stock-position-set.read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/current-relevant-stock-position-set.read.ts",
+      "sha256": "ae3ae3e1b08d79e59a75438d9901873da48f48bcfd2ee34c4dffea36cfaa451a"
+    },
+    {
+      "kind": "pinned-code-or-authority",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/current-stock-evidence-for-availability.read.ts",
+      "path": "app/verticals/inventory/src/api/current-stock-evidence-for-availability.read.ts",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/code-and-authority/app/verticals/inventory/src/api/current-stock-evidence-for-availability.read.ts",
+      "sha256": "1d3a6f41356217c487652d3ced9359aa0f51abcb2b4ae33197b4e81551f14d45"
+    },
+    {
+      "kind": "issue",
+      "number": 794,
+      "url": "https://github.com/TechsioCZ/ontos/issues/794",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:49Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 798,
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 812,
+      "url": "https://github.com/TechsioCZ/ontos/issues/812",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 818,
+      "url": "https://github.com/TechsioCZ/ontos/issues/818",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:38Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 819,
+      "url": "https://github.com/TechsioCZ/ontos/issues/819",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 820,
+      "url": "https://github.com/TechsioCZ/ontos/issues/820",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 821,
+      "url": "https://github.com/TechsioCZ/ontos/issues/821",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 851,
+      "url": "https://github.com/TechsioCZ/ontos/issues/851",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:45Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 852,
+      "url": "https://github.com/TechsioCZ/ontos/issues/852",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:45Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 856,
+      "url": "https://github.com/TechsioCZ/ontos/issues/856",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:41Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 875,
+      "url": "https://github.com/TechsioCZ/ontos/issues/875",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-07T08:44:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "open",
+      "state_reason": "reopened",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "issue",
+      "number": 882,
+      "url": "https://github.com/TechsioCZ/ontos/issues/882",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:47Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-bodies-snapshot.json",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ]
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/852#issuecomment-5677412254",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T15:55:22Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-852-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/856",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:41Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-856-end.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/821",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-821-end.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/856#issuecomment-5676351225",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T12:18:04Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-856-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427333489",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427506840",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427507865",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427508891",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427513485",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427515612",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#pullrequestreview-5427521149",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-reviews.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/818#issuecomment-5676069136",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T12:11:05Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-818-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/821#issuecomment-5676048990",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T12:17:43Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-821-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/811",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:48Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-852-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-819-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798#issuecomment-5677782156",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T12:13:29Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/851#issuecomment-5677397902",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T12:12:00Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-851-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/806",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T16:07:58Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-875-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/875#issuecomment-5996210012",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-05T14:11:13Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-875-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-08T09:54:47Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-pr.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/813",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T16:08:04Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/812",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/804",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:44Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/808",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:47Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/801",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:47Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/796",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:46Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/806",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T16:07:58Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/811",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:48Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/810",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:50Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/862",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:41Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-882-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-821-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/811",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:48Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-851-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/812#issuecomment-5677884437",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-20T08:47:38Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/851",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:45Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-851-end.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#issuecomment-6014642319",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-06T12:00:43Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/1144#issuecomment-6014648819",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-06T12:17:18Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-1144-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/889",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-30T14:21:50Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-889-pr.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/794",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:49Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-818-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/856",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:41Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/858",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/859",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/857",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/794#issuecomment-5678231349",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-21T15:55:14Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/794#issuecomment-5678232297",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-18T07:57:58Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/794#issuecomment-5678233702",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-15T09:56:26Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/889#issuecomment-5832571642",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-25T12:44:27Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-889-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/pull/889#issuecomment-5832574305",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-30T13:09:37Z",
+      "snapshot": "inventory-stock-sharing-evidence/pr-889-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/812",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:43Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-856-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": null,
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": null,
+      "snapshot": "inventory-stock-sharing-evidence/issue-794-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/820#issuecomment-5676040578",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-18T14:02:28Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-820-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/819#issuecomment-5676029704",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-09-18T14:02:20Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-819-comments.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/818",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:38Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/821",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/819",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/820",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:40Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-798-children.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/794",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:49Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-812-parent.json"
+    },
+    {
+      "kind": "github-raw",
+      "url": "https://github.com/TechsioCZ/ontos/issues/798",
+      "retrieved_at": "2026-10-14T11:52:18.896463+00:00",
+      "updated_at": "2026-10-02T14:38:42Z",
+      "snapshot": "inventory-stock-sharing-evidence/issue-820-parent.json"
+    },
+    {
+      "number": 889,
+      "html_url": "https://github.com/TechsioCZ/ontos/pull/889",
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-09-30T14:21:50Z",
+      "updated_at": "2026-09-30T14:21:50Z",
+      "merge_commit_sha": "9b5e95a789d53434d6b4cebff8a40813a003dbea",
+      "kind": "pr-metadata",
+      "retrieved_at": "2026-10-14T12:01:24.858391+00:00",
+      "base_sha": "42d9606f9556053f96c8c694660ded1811b6d149",
+      "head_sha": "30c1725e6c4be6e101bd9235dd6824c1b9e50522",
+      "merge_commit_ancestor_of_main": true
+    },
+    {
+      "number": 1144,
+      "html_url": "https://github.com/TechsioCZ/ontos/pull/1144",
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-10-08T09:54:47Z",
+      "updated_at": "2026-10-08T09:54:47Z",
+      "merge_commit_sha": "69bad2da67c1bd078efea4b9229d5f6d3f1681ff",
+      "kind": "pr-metadata",
+      "retrieved_at": "2026-10-14T12:01:24.858632+00:00",
+      "base_sha": "035e1ea04e305b20be82c8402e2c55be62ee4abd",
+      "head_sha": "07245a6002d1b745afb1fab5776c1dc865c272e8",
+      "merge_commit_ancestor_of_main": true
+    }
+  ],
+  "tests": [
+    {
+      "status": "NOT_RUN",
+      "reason": "Read-only static scope; no live DB, cross-process concurrency, provider or service calls. Existing tests read as code evidence only.",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "examined_existing_tests": [
+        "app/verticals/inventory/tests/unit/inventory-permissions.test.ts",
+        "app/verticals/inventory/tests/unit/inventory-action-business-permissions.test.ts",
+        "app/verticals/inventory/tests/unit/inventory-public-effect-reads.test.ts",
+        "app/verticals/inventory/tests/unit/stock-sharing-eligibility-resolution-api.test.ts"
+      ]
+    }
+  ],
+  "limits": [
+    "Pouze statická kontrola pinned main; žádný test spuštěn, žádná DB/provider/live service/deployment.",
+    "Žádné .env čtení, změny product/GitHub, dependencies nebo instrukcí. Zápisy jen continuation-7 audit evidence.",
+    "Autorita dle scoped docs/contexts/Accepted ADRs; ADR26 superseduje ADR25 cardinality/backend; #821 variant3 subject změna nepřebíjí #856 Permission nezávislost.",
+    "Closed/specification/execution labels nepovažovány za correctness; #875 NOW zapsáno, konkrétní externí backend/provider absence sama není defect.",
+    "Dedup canonical 0013 whole Release, 0015 Protection request metadata replay, 0033 source Assertion retry, 0042 terminal Protection recovery; žádný worker ID přidělen.",
+    "6 bounded-static no-new-finding rows + 2 partially reviewed unresolved rows; neznamená kompletní stock permissions ani launch approval."
+  ],
+  "constants_changed": [],
+  "closure_category": "bounded-static-complete-with-two-unresolved-producer-boundaries",
+  "source_consistency_end_check": [
+    {
+      "issue": 821,
+      "updated_at_start": "2026-10-02T14:38:40Z",
+      "updated_at_end": "2026-10-02T14:38:40Z",
+      "changed": false
+    },
+    {
+      "issue": 851,
+      "updated_at_start": "2026-10-02T14:38:45Z",
+      "updated_at_end": "2026-10-02T14:38:45Z",
+      "changed": false
+    },
+    {
+      "issue": 856,
+      "updated_at_start": "2026-10-02T14:38:41Z",
+      "updated_at_end": "2026-10-02T14:38:41Z",
+      "changed": false
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      328,
+      380
+    ],
+    "quote": "    Match.exhaustive,\n  );\n\nconst publicLookup = (lookup: ExactPriceOwnerLookupResult): ExactPriceLookupResult =>\n  Schema.is(ExactPriceConflictDiagnosticSchema)(lookup) ? redactExactPriceConflictDiagnostic(lookup) : lookup;\n\nconst sameLookup = Schema.toEquivalence(ExactPriceLookupResultSchema);\nconst MaterialExactPriceLookupSchema = Schema.Union([ExactPriceLookupAbsentSchema, ExactPriceLookupFoundSchema]);\nconst isMaterialPriceLookup = Schema.is(MaterialExactPriceLookupSchema);\nconst isAbsentPriceLookup = Schema.is(ExactPriceLookupAbsentSchema);\nconst isFoundPriceLookup = Schema.is(ExactPriceLookupFoundSchema);\n\nconst priceCandidateSetAuthorities = (\n  resolution: ExactPriceResolution,\n  persistence: Pick<ExactPriceCandidateSetPersistence, 'readExactCandidateSet'>,\n): Effect.Effect<readonly PricingExactPriceOwnerReadReceipt[], CurrentPricingDecisionOwnerReadFailure> =>\n  Effect.forEach(\n    priceLookups(resolution),\n    (lookup) => {\n      if (\n        Schema.is(ExactPriceLookupInvalidSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnavailableSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnverifiableSchema)(lookup)\n      ) {\n        return Effect.succeed<Option.Option<PricingExactPriceOwnerReadReceipt>>(Option.none());\n      }\n      return persistence\n        .readExactCandidateSet({ effectiveAt: lookup.request.effectiveAt, exactKey: lookup.request.exactKey })\n        .pipe(\n          Effect.mapError(unavailable(EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unavailable')),\n          Effect.flatMap((outcome) => {\n            if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n              return Effect.fail(\n                failure('UNVERIFIABLE', EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unverifiable'),\n              );\n            }\n            const reread = publicLookup(ownerLookupFromCandidateSet(lookup.request, outcome));\n            return sameLookup(reread, lookup)\n              ? Effect.succeedSome({\n                  authority: outcome.authority,\n                  factProofs: 'factProofs' in outcome ? outcome.factProofs : [],\n                })\n              : Effect.fail(\n                  failure(\n                    'UNVERIFIABLE',\n                    EXACT_PRICE_OWNER_REF,\n                    'Exact Price resolution does not match its transaction-scoped candidate-set authority',\n                  ),\n                );\n          }),\n        );\n    },\n    { concurrency: 2 },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L328-L380"
+  },
+  {
+    "path": "app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      405,
+      430
+    ],
+    "quote": "  v_owner_revision := 'pricing-exact-current-v1:' || pg_catalog.encode(\n    public.digest(\n      pg_catalog.convert_to(pg_catalog.jsonb_build_object(\n        'effectiveAt', v_effective_at,\n        'exactKey', v_key,\n        'matchingRootCount', v_matching_root_count,\n        'exactSchedules', v_exact_schedule_state,\n        'currentTruths', v_current_state,\n        'supportId', v_support_id,\n        'supportRevisionId', v_support_revision_id,\n        'supportScheduleRevision', v_support_schedule_revision,\n        'supportedCurrencies', v_supported_currencies\n      )::text, 'UTF8'),\n      'sha256'\n    ),\n    'hex'\n  );\n  v_evidence := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'effectiveAt', v_request ->> 'effectiveAt',\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE pg_catalog.to_char(\n      v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ) END,\n    'observedAt', pg_catalog.to_char(\n      v_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ),\n    'ownerRevision', v_owner_revision",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql#L405-L430"
+  },
+  {
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      729,
+      740
+    ],
+    "quote": "  v_observed_at := pg_catalog.to_char(v_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n  v_authority := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'kind', 'PERSISTENT',\n    'generation', v_head.generation,\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE\n      pg_catalog.to_char(v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,\n    'observedAt', v_observed_at,\n    'ownerRootRef', v_root.price_candidate_set_root_id::text,\n    'ownerRevision', v_head.price_candidate_set_revision_id::text,\n    'predicateRef', 'commerce.pricing.exact-price-candidates:' || v_root.price_candidate_set_root_id::text,\n    'verificationRef', 'commerce.pricing.exact-price-candidate-set-proof:' ||\n      v_root.price_candidate_set_root_id::text || ':' || v_head.price_candidate_set_revision_id::text || ':' || v_head.generation::text",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql#L729-L740"
+  },
+  {
+    "path": "app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      202,
+      206
+    ],
+    "quote": "  v_claimant_count := pg_catalog.jsonb_array_length(v_claimants);\n  IF v_distinct_claimant_count < 2 THEN\n    RETURN QUERY SELECT v_v1_result;\n    RETURN;\n  END IF;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql#L202-L206"
+  }
+]

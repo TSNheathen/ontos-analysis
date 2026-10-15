@@ -1,0 +1,866 @@
+{
+  "package": "pricing-bulk-independent",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T12:05:29.931103+00:00",
+  "verdict": "CONFIRMED_STATIC_CONDITIONAL_RUNTIME",
+  "findings": [
+    {
+      "title": "Native Product bulk reconciliation označí změněný per-target intent za APPLIED podle neúplné shody výsledku",
+      "summary": "Při reuse původního per-target intentId pod novou outer bulk Action se čte starý owner receipt. REVISE_PRICE porovnává pouze PriceRef, target a amount/currency; RETIRE_CURRENT přijímá libovolný starší REVISED/UNCHANGED stejného targetu. Jiný interval/intent může dostat APPLIED pro původní Revision, aniž projde SQL canonical-request conflict guardem.",
+      "type": "Implementace proti canonical idempotency/recovery kontraktu; native provider–consumer nesoulad",
+      "domains": [
+        "Pricing administration",
+        "Core Action"
+      ],
+      "issues": [
+        738,
+        749,
+        750,
+        797,
+        802,
+        805,
+        807
+      ],
+      "flow": {
+        "provider": "Public ManageProductPricesBulkPayload → native SCHEDULE_REVISION → Pricing exact result receipt",
+        "consumer": "Nová public bulk Action se stejným per-target intentId → lookupResult → priceResultMatchesOperation → OWNER_RECONCILIATION success",
+        "execution": "Již implementovaný Pricing owner, nikoli absence PARK source transport/staff/Order integrace."
+      },
+      "history": {
+        "authority": "docs/README scoped authority; #802 canonical same-key hash/expected-basis, #797/#805/#807 fixed snapshot and individual idempotent write. ADR0003 and ACTIONS govern actual outer transaction. GOLD comments are synchronized same contract, not overriding authority.",
+        "supersession": "Fresh bodies/comments of #738/#749/#750/#797/#802/#805/#807 contain no exception accepting changed interval/intent under original target intentId. #807 leaves external route893/staff897/cutover903–905 PARK; target Pricing-owned recovery is delivered code. #802 explicitly calls its spec target contract, not proof of implementation.",
+        "delivery": "PR1072 merged 2026-10-02T14:46:19Z, merge SHA a6741ac119c28ec5b174711b92b233eed29a37e1 ancestor of pinned SHA (git merge-base exit0). Its recovery claims and focused test counts are historical PR assertions, not this audit test execution.",
+        "state": [
+          {
+            "issue": 738,
+            "state": "closed",
+            "state_reason": "completed",
+            "labels": [
+              "specified",
+              "status:tracking"
+            ],
+            "updated_at": "2026-10-02T14:46:21Z"
+          },
+          {
+            "issue": 749,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:tracking"
+            ],
+            "updated_at": "2026-09-26T13:21:53Z"
+          },
+          {
+            "issue": 750,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:tracking"
+            ],
+            "updated_at": "2026-09-26T13:21:55Z"
+          },
+          {
+            "issue": 797,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:done"
+            ],
+            "updated_at": "2026-10-02T16:25:41Z"
+          },
+          {
+            "issue": 802,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:done"
+            ],
+            "updated_at": "2026-10-02T16:26:00Z"
+          },
+          {
+            "issue": 805,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:done"
+            ],
+            "updated_at": "2026-10-02T16:26:14Z"
+          },
+          {
+            "issue": 807,
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              "specified",
+              "status:done"
+            ],
+            "updated_at": "2026-10-02T16:26:22Z"
+          }
+        ],
+        "end_source_recheck": "All seven decisive bodies unchanged vs root start snapshot; freshly fetched comments contain no other decision."
+      },
+      "conflicting_assertions": [
+        "Stejný idempotency key s jiným business request hashem je conflict. Retry zachová target, payload a expected basis. Jiná částka, identity dimension, supported set, effectiveFrom nebo cílený interval je skutečný nový intent. Price, Price Revision, support root/revision, Action Invocation a correlation jsou různé pojmy; shodná numeric value není stejný intent.",
+        "Native wrapper compares canonical request_payload on execution, including business intent/effectivity, but reconcile path has no request payload.",
+        "priceResultMatchesOperation REVISE only requires result REVISED/UNCHANGED, same PriceRef and Catalog target; RETIRE_CURRENT immediately returns true; other intents compare amount/currency only.",
+        "executeFixedTarget returns RESOLVED without calling executeAuthorizedExactPriceAction, so native SQL request conflict branch is not reached."
+      ],
+      "evidence": [
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "symbol": "executeFixedTarget reconciliation short-circuit",
+          "lines": [
+            168,
+            199
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L168-L199",
+          "quote": "const executeFixedTarget = Effect.fn('ProductPriceBulkService.executeFixedTarget')(function* executeFixedTarget<\n  Operation,\n>(\n  port: ProductPriceBulkCommandPort<Operation>,\n  input: ExecuteProductPriceBulkInput<Operation>,\n  intentsByTarget: ReadonlyMap<string, ProductPriceBulkTargetIntent<Operation>>,\n  target: PriceProductTargetSnapshot['targets'][number],\n) {\n  const intent = intentsByTarget.get(target.targetId);\n  if (intent === undefined) {\n    return yield* reject('BULK_TARGET_SET_MISMATCH', 'A validated fixed target intent is missing');\n  }\n  const command: ProductPriceBulkCommand<Operation> = { ...intent, trusted: input.trusted };\n  const reconciliation = yield* port.reconcileAuthorizedExactPriceAction(command).pipe(\n    Effect.match({\n      onFailure: (error) => ({ available: false as const, error }),\n      onSuccess: (result) => ({ available: true as const, result }),\n    }),\n  );\n  if (!reconciliation.available) {\n    return indeterminateFor(command, reconciliation.error);\n  }\n  if (reconciliation.result.status === 'RESOLVED') {\n    return outcomeFor(command, reconciliation.result.outcome, 'OWNER_RECONCILIATION');\n  }\n  return yield* port.executeAuthorizedExactPriceAction(command).pipe(\n    Effect.match({\n      onFailure: (error) => indeterminateFor(command, error),\n      onSuccess: (outcome) => outcomeFor(command, outcome, 'OWNER_COMMAND'),\n    }),\n  );\n});",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "symbol": "priceResultMatchesOperation incomplete canonical comparison",
+          "lines": [
+            256,
+            291
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L256-L291",
+          "quote": "const priceResultMatchesOperation = (\n  operation: ManageProductPriceOperation,\n  target: PriceProductTargetOutcomeIdentity['target'],\n  result: Extract<PriceActionResultLookupOutcome, { readonly outcome: 'PRICE_ACTION_RESULT_FOUND' }>['result'],\n): boolean => {\n  if (operation.kind === 'DEFINE_PRICE') {\n    return (\n      (result.outcome === 'CREATED' || result.outcome === 'REUSED') &&\n      priceCatalogTargetsEqual(result.definition.identityKey.catalogSelection, target) &&\n      samePriceRef(result.definition.priceRef, operation.payload.priceRef) &&\n      samePriceIdentity(result.definition.identityKey, operation.payload.identityKey) &&\n      result.definition.revision.effectiveFrom === operation.payload.effectiveFrom &&\n      result.definition.revision.monetaryAmount.currencyCode === operation.payload.monetaryAmount.currencyCode &&\n      priceDecimalValuesEqual(result.definition.revision.monetaryAmount.amount, operation.payload.monetaryAmount.amount)\n    );\n  }\n  if (result.outcome !== 'REVISED' && result.outcome !== 'UNCHANGED') {\n    return false;\n  }\n  if (\n    !priceCatalogTargetsEqual(result.revision.definition.identityKey.catalogSelection, target) ||\n    !samePriceRef(result.revision.definition.priceRef, operation.payload.priceRef)\n  ) {\n    return false;\n  }\n  if (operation.payload.intent === 'RETIRE_CURRENT') {\n    return true;\n  }\n  return (\n    result.revision.definition.revision.monetaryAmount.currencyCode === operation.payload.monetaryAmount.currencyCode &&\n    priceDecimalValuesEqual(\n      result.revision.definition.revision.monetaryAmount.amount,\n      operation.payload.monetaryAmount.amount,\n    )\n  );\n};",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "symbol": "ownerOutcomeFromPriceResult and reconcilePriceTarget",
+          "lines": [
+            293,
+            333
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L293-L333",
+          "quote": "const ownerOutcomeFromPriceResult = (\n  command: ProductPriceBulkCommand<ManageProductPriceOperation>,\n  result: Extract<PriceActionResultLookupOutcome, { readonly outcome: 'PRICE_ACTION_RESULT_FOUND' }>['result'],\n): ProductPriceBulkOwnerOutcome => {\n  if (!priceResultMatchesOperation(command.operation, command.identity.target, result)) {\n    return { outcome: 'CONFLICT', reasonCode: 'IDEMPOTENCY_CONFLICT' };\n  }\n  if (result.outcome === 'CREATED' || result.outcome === 'REUSED') {\n    return {\n      canonical: canonicalPrice(result.definition),\n      outcome: result.outcome === 'CREATED' ? 'APPLIED' : 'UNCHANGED',\n    };\n  }\n  if (result.outcome === 'REVISED' || result.outcome === 'UNCHANGED') {\n    return {\n      canonical: canonicalPrice(result.revision.definition),\n      outcome: result.outcome === 'REVISED' ? 'APPLIED' : 'UNCHANGED',\n    };\n  }\n  if (result.outcome === 'CONFLICT') {\n    return { outcome: 'CONFLICT', reasonCode: result.reason };\n  }\n  if (result.outcome === 'ACKNOWLEDGEMENT_REQUIRED') {\n    return { outcome: 'REJECTED', reasonCode: 'PRICE_SCHEDULE_ACKNOWLEDGEMENT_REQUIRED' };\n  }\n  return { outcome: 'REJECTED', reasonCode: 'PRICE_SCHEDULE_ABSENT' };\n};\n\nconst reconcilePriceTarget = (\n  persistence: TransactionScopedPricePersistence,\n  command: ProductPriceBulkCommand<ManageProductPriceOperation>,\n  actionInvocationId: string,\n) =>\n  persistence.lookupResult({ actionInvocationId }).pipe(\n    Effect.map((lookup) =>\n      lookup.outcome === 'PRICE_ACTION_RESULT_FOUND'\n        ? ({ outcome: ownerOutcomeFromPriceResult(command, lookup.result), status: 'RESOLVED' as const } as const)\n        : ({ status: 'RETRY_ALLOWED' as const } as const),\n    ),\n    Effect.mapError((cause) => pricePortFailure('PriceOwnerResultLookupUnavailable', cause)),\n  );",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "symbol": "native factory uses deterministic target ID + owner-local persistence",
+          "lines": [
+            468,
+            539
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L468-L539",
+          "quote": "export const makeProductPriceBulkCommandPort = (\n  options: ProductPriceBulkCommandOptions,\n): ProductPriceBulkCommandPort<ManageProductPriceOperation> =>\n  productPriceBulkCommandExecution({\n    executeAuthorizedExactPriceAction: (command) => {\n      const actionInvocationId = productPriceBulkActionInvocationIdFor(\n        command.trusted.principalContext.tenantId,\n        command.intentId,\n      );\n      const { operation } = command;\n      return operation.kind === 'DEFINE_PRICE'\n        ? executePriceDefinition(command, operation, actionInvocationId, options)\n        : executePriceRevision(command, operation, actionInvocationId, options);\n    },\n    reconcileAuthorizedExactPriceAction: (command) =>\n      reconcilePriceTarget(\n        options.persistence,\n        command,\n        productPriceBulkActionInvocationIdFor(command.trusted.principalContext.tenantId, command.intentId),\n      ),\n  });\n\nexport const productPriceBulkServiceForScope: ActionServiceFactory<\n  ProductPriceBulkService<ManageProductPriceOperation>,\n  ExternalPriceInputBoundaryFactory\n> = Effect.fn('ProductPriceBulkService.productPriceBulkServiceForScope')(\n  function* makeProductPriceBulkServices(transaction, scope, compositionRevision) {\n    const { legalEntityId } = scope;\n    if (legalEntityId === undefined) {\n      return yield* new OperationContextUnavailable({\n        code: 'operation_context_unavailable',\n        reason: 'Product Price bulk management requires a trusted Selling Legal Entity',\n      });\n    }\n    const externalPriceInputBoundaryFactory = yield* ExternalPriceInputBoundaryFactory;\n    const { authority, catalog, commercialContext, currencySupport, persistence } = yield* Effect.all(\n      {\n        authority: externalPriceSourceAuthorityForScope(transaction, scope),\n        catalog: catalogSelectionAssessmentPortFromEnvironment({\n          compositionRevision,\n          legalEntityId,\n          requestCorrelation: scope.correlationId,\n        }),\n        commercialContext: commercialContextAssessmentPortFromEnvironment({\n          compositionRevision,\n          legalEntityId,\n          requestCorrelation: scope.correlationId,\n        }),\n        currencySupport: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n        persistence: pricePersistenceForScope(transaction, scope),\n      },\n      { concurrency: 5 },\n    );\n    const externalPriceInputBoundary = externalPriceInputBoundaryFactory.make(authority);\n    const options: ProductPriceBulkCommandOptions = {\n      defineServices: {\n        assessCatalogSelection: catalog.assess,\n        assessCommercialContext: commercialContext.assess,\n        assessExternalPriceInput: externalPriceInputBoundary.assess,\n        define: persistence.define,\n        loadCurrencySupport: currencySupport.loadCurrent,\n      },\n      persistence,\n      reviseServices: {\n        assessExternalPriceInput: externalPriceInputBoundary.assess,\n        readSchedule: persistence.readSchedule,\n        revise: persistence.revise,\n      },\n    };\n    return ProductPriceBulk.of(makeProductPriceBulkService(makeProductPriceBulkCommandPort(options)));\n  },\n);",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk-command.port.ts",
+          "symbol": "productPriceBulkActionInvocationIdFor",
+          "lines": [
+            47,
+            54
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk-command.port.ts#L47-L54",
+          "quote": "\n/** Stable owner-local Action identity used to reconcile one target across later bulk retries. */\nexport const productPriceBulkActionInvocationIdFor = (tenantId: string, intentId: string): string => {\n  const digest = createHash('sha256')\n    .update(`commerce.pricing:product-price-bulk:${tenantId}:${intentId}`)\n    .digest('hex');\n  const variant = ['8', '9', 'a', 'b'][Number.parseInt(digest[16] ?? '0', 16) % 4] ?? '8';\n  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-${variant}${digest.slice(17, 20)}-${digest.slice(20, 32)}`;",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk-command.port.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/price-persistence.service.ts",
+          "symbol": "lookupResult transmits no canonical request",
+          "lines": [
+            469,
+            480
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/price-persistence.service.ts#L469-L480",
+          "quote": "    lookupResult: (query) =>\n      transaction\n        .invoke(lookupPriceActionResultRoutine, [\n          { actingPrincipalId: scope.principalId, actionInvocationId: query.actionInvocationId },\n        ])\n        .pipe(\n          Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n          Effect.flatMap((rows) => decodePayload(PriceActionResultLookupOutcomeSchema, rows)),\n          Effect.filterOrFail(\n            (outcome) => outcome.actionInvocationId === query.actionInvocationId,\n            () => unavailable('Pricing Price result lookup did not bind the original Action invocation'),\n          ),",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/price-persistence.service.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+          "symbol": "native execute wrapper correctly compares canonical request",
+          "lines": [
+            141,
+            170
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L141-L170",
+          "quote": "  -- Correlation and trusted clock identify this transport attempt. An\n  -- acknowledgement is owner-issued evidence submitted on a later attempt for\n  -- the same business command. None are part of the immutable command claim;\n  -- effectiveFrom/effectiveTo carry business effectivity.\n  v_canonical_input := p_input - 'requestCorrelationId' - 'trustedOperationAt' - 'acknowledgement';\n\n  -- Serialize every Price/Fee Action using the same invocation, across intents.\n  PERFORM pg_catalog.pg_advisory_xact_lock(\n    pg_catalog.hashtextextended(p_tenant_id::text || ':pricing-action-result:' || v_invocation_id::text, 0)\n  );\n  SELECT receipt.* INTO v_receipt\n    FROM pricing.price_fee_action_result_receipts AS receipt\n   WHERE receipt.tenant_id = p_tenant_id\n     AND receipt.legal_entity_id = p_legal_entity_id\n     AND receipt.action_invocation_id = v_invocation_id;\n  IF FOUND THEN\n    IF v_receipt.action_kind = p_action_kind AND v_receipt.request_payload = v_canonical_input THEN\n      RETURN QUERY SELECT v_receipt.result_payload;\n    ELSIF p_action_kind IN ('DEFINE_PRICE', 'REVISE_PRICE') THEN\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'outcome', 'CONFLICT', 'reason', 'IDEMPOTENCY_CONFLICT');\n    ELSE\n      IF jsonb_typeof(p_input -> 'identityKey') <> 'object' THEN\n        RAISE EXCEPTION 'Pricing Commercial Fee identity is invalid' USING ERRCODE = '22023';\n      END IF;\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'identityKey', p_input -> 'identityKey',\n        'outcome', 'COMMERCIAL_FEE_CONFLICT', 'reason', 'IDENTITY_MISMATCH');\n    END IF;\n    RETURN;",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+          "symbol": "native successful receipt and per-command rollback",
+          "lines": [
+            288,
+            318
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L288-L318",
+          "quote": "    IF (p_action_kind = 'DEFINE_PRICE' AND v_result ->> 'outcome' IN ('CREATED', 'REUSED'))\n      OR (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED'))\n      OR (p_action_kind = 'DEFINE_COMMERCIAL_FEE'\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_CREATED', 'COMMERCIAL_FEE_REUSED'))\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_REVISED', 'COMMERCIAL_FEE_UNCHANGED'))\n    THEN\n      INSERT INTO pricing.price_fee_action_result_receipts (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, request_payload, result_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input, v_result\n      );\n    ELSIF (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' = 'ACKNOWLEDGEMENT_REQUIRED')\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' = 'COMMERCIAL_FEE_ACKNOWLEDGEMENT_REQUIRED')\n    THEN\n      -- Keep the invocation claim and the owner-issued acknowledgement ledger.\n      -- A later attempt may add that exact acknowledgement while retaining the\n      -- same canonical business command and invocation.\n      NULL;\n    ELSE\n      -- Roll the pre-mutation claim back for a rejected/no-result command while\n      -- preserving its typed result in the local variable for the caller.\n      RAISE EXCEPTION 'Pricing Action did not commit' USING ERRCODE = 'P7603';\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7603' THEN\n    NULL;\n  END;\n  RETURN QUERY SELECT v_result;",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+          "symbol": "lookup filters Tenant/SLE/Principal/invocation, returns result only",
+          "lines": [
+            396,
+            454
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L396-L454",
+          "quote": "CREATE FUNCTION pricing.lookup_price_action_result_v1(\n  p_tenant_id uuid, p_legal_entity_id uuid, p_input jsonb\n)\nRETURNS TABLE(payload jsonb) LANGUAGE plpgsql STABLE SECURITY DEFINER\nSET search_path = pg_catalog, pg_temp AS $function$\nDECLARE\n  v_invocation_id uuid;\n  v_principal_id uuid;\n  v_receipt record;\nBEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(pg_catalog.current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(pg_catalog.current_setting('ontos.legal_entity_id', true), '')::uuid\n  THEN\n    RAISE EXCEPTION 'Pricing Price result scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  BEGIN\n    v_invocation_id := (p_input ->> 'actionInvocationId')::uuid;\n    v_principal_id := (p_input ->> 'actingPrincipalId')::uuid;\n  EXCEPTION WHEN invalid_text_representation THEN\n    RAISE EXCEPTION 'Pricing Price result lookup input is invalid' USING ERRCODE = '22023';\n  END;\n  IF jsonb_typeof(p_input) <> 'object' OR v_invocation_id IS NULL OR v_principal_id IS NULL THEN\n    RAISE EXCEPTION 'Pricing Price result lookup input is invalid' USING ERRCODE = '22023';\n  END IF;\n  SELECT receipt.* INTO v_receipt FROM pricing.price_fee_action_result_receipts AS receipt\n   WHERE receipt.tenant_id = p_tenant_id AND receipt.legal_entity_id = p_legal_entity_id\n     AND receipt.action_invocation_id = v_invocation_id\n     AND receipt.acting_principal_id = v_principal_id;\n  IF FOUND THEN\n    IF v_receipt.action_kind IN ('DEFINE_PRICE', 'REVISE_PRICE') THEN\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'actionInvocationId', v_invocation_id::text,\n        'outcome', 'PRICE_ACTION_RESULT_FOUND', 'result', v_receipt.result_payload);\n    ELSE\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'actionInvocationId', v_invocation_id::text, 'outcome', 'PRICE_ACTION_RESULT_ABSENT');\n    END IF;\n    RETURN;\n  END IF;\n  IF EXISTS (\n    SELECT 1 FROM pricing.price_invocation_receipts AS receipt\n     WHERE receipt.tenant_id = p_tenant_id AND receipt.legal_entity_id = p_legal_entity_id\n       AND receipt.action_invocation_id = v_invocation_id\n       AND receipt.acting_principal_id = v_principal_id\n    UNION ALL\n    SELECT 1 FROM pricing.price_schedule_revisions AS revision\n     WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n       AND revision.action_invocation_id = v_invocation_id\n       AND revision.acting_principal_id = v_principal_id\n    UNION ALL\n    SELECT 1 FROM pricing.price_revisions AS revision\n     WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n       AND revision.action_invocation_id = v_invocation_id\n       AND revision.acting_principal_id = v_principal_id\n  ) THEN\n    RAISE EXCEPTION 'Pricing Price result predates exact receipt authority' USING ERRCODE = 'P7602';\n  END IF;\n  RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n    'actionInvocationId', v_invocation_id::text, 'outcome', 'PRICE_ACTION_RESULT_ABSENT');",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/shared/actions/revise-price.ts",
+          "symbol": "public schema supports SCHEDULE_REVISION and RETIRE_CURRENT",
+          "lines": [
+            21,
+            51
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/shared/actions/revise-price.ts#L21-L51",
+          "quote": "export const RevisePricePayloadSchema = Schema.Union([\n  Schema.Struct({\n    ...target,\n    acknowledgement: Schema.optionalKey(PriceScheduleAcknowledgementSchema),\n    expectedCurrent: ExpectedPriceCurrentSchema,\n    intent: Schema.Literal('VALUE_ONLY_CURRENT'),\n    monetaryAmount: monetaryAmountSchema,\n    sourceAssertion: PriceSourceAssertionInputSchema,\n  }),\n  Schema.Struct({\n    ...target,\n    effectivePeriod: PriceEffectivePeriodSchema,\n    expectedScheduleRevision: PriceScheduleRevisionSchema,\n    intent: Schema.Literal('SCHEDULE_REVISION'),\n    monetaryAmount: monetaryAmountSchema,\n    sourceAssertion: PriceSourceAssertionInputSchema,\n  }),\n  Schema.Struct({\n    ...target,\n    expectedScheduleRevision: PriceScheduleRevisionSchema,\n    intent: Schema.Literal('CORRECT_REVISION'),\n    monetaryAmount: monetaryAmountSchema,\n    sourceAssertion: PriceSourceAssertionInputSchema,\n    targetRevisionId: PriceRevisionIdSchema,\n  }),\n  Schema.Struct({\n    ...target,\n    acknowledgement: Schema.optionalKey(PriceScheduleAcknowledgementSchema),\n    expectedCurrent: ExpectedPriceCurrentSchema,\n    intent: Schema.Literal('RETIRE_CURRENT'),\n  }),",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/shared/actions/revise-price.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+          "symbol": "normal native SCHEDULE_REVISION business effectivity producer",
+          "lines": [
+            1130,
+            1181
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L1130-L1181",
+          "quote": "  IF v_intent = 'SCHEDULE_REVISION' THEN\n    BEGIN\n      v_new_from := (p_input #>> '{effectivePeriod,effectiveFrom}')::timestamptz;\n      v_requested_to := (p_input #>> '{effectivePeriod,effectiveTo}')::timestamptz;\n    EXCEPTION WHEN invalid_text_representation OR datetime_field_overflow THEN\n      RAISE EXCEPTION 'Pricing Price revision input is invalid' USING ERRCODE = '22023';\n    END;\n    IF v_new_from <= v_trusted_at OR (v_requested_to IS NOT NULL AND v_requested_to <= v_new_from) THEN\n      RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'BOUNDARY_CROSSED');\n      RETURN;\n    END IF;\n    SELECT count(*)::integer,\n           min(entry.price_revision_id::text)::uuid,\n           min(entry.effective_from), min(entry.effective_to)\n      INTO v_target_count, v_target_revision_id, v_target_from, v_target_to\n      FROM pricing.price_schedule_entries AS entry\n     WHERE entry.tenant_id = p_tenant_id AND entry.legal_entity_id = p_legal_entity_id\n       AND entry.price_id = v_price_id AND entry.price_schedule_revision_id = v_head_id\n       AND entry.effective_from < v_new_from\n       AND (entry.effective_to IS NULL OR v_new_from < entry.effective_to);\n    IF v_target_count > 1 THEN\n      RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'OVERLAPPING_SCHEDULE');\n      RETURN;\n    END IF;\n    IF v_target_count = 1 THEN\n      IF v_requested_to IS DISTINCT FROM v_target_to THEN\n        RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'OVERLAPPING_SCHEDULE');\n        RETURN;\n      END IF;\n      v_new_to := v_target_to;\n      v_previous_revision_id := v_target_revision_id;\n    ELSE\n      v_new_to := v_requested_to;\n      SELECT entry.price_revision_id INTO v_previous_revision_id\n        FROM pricing.price_schedule_entries AS entry\n       WHERE entry.tenant_id = p_tenant_id AND entry.legal_entity_id = p_legal_entity_id\n         AND entry.price_id = v_price_id AND entry.price_schedule_revision_id = v_head_id\n         AND entry.effective_from < v_new_from\n       ORDER BY entry.effective_from DESC LIMIT 1;\n    END IF;\n    SELECT count(*)::integer INTO v_overlap_count\n      FROM pricing.price_schedule_entries AS entry\n     WHERE entry.tenant_id = p_tenant_id AND entry.legal_entity_id = p_legal_entity_id\n       AND entry.price_id = v_price_id AND entry.price_schedule_revision_id = v_head_id\n       AND (v_target_count = 0 OR entry.price_revision_id <> v_target_revision_id)\n       AND pg_catalog.tstzrange(entry.effective_from, entry.effective_to, '[)')\n           && pg_catalog.tstzrange(v_new_from, v_new_to, '[)');\n    IF v_overlap_count > 0 OR v_previous_revision_id IS NULL THEN\n      RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'OVERLAPPING_SCHEDULE');\n      RETURN;\n    END IF;\n    v_transition := 'SCHEDULED';",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts",
+          "symbol": "native consumer records per-target success summary",
+          "lines": [
+            89,
+            104
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts#L89-L104",
+          "quote": "  const result = yield* context.services.execute({\n    snapshot: payload.snapshot,\n    targetIntents: payload.targetIntents,\n    trusted,\n  });\n  yield* context.recordAuditEvidence({\n    applied: countOutcome(result, 'APPLIED'),\n    conflicts: countOutcome(result, 'CONFLICT'),\n    indeterminate: countOutcome(result, 'INDETERMINATE'),\n    rejected: countOutcome(result, 'REJECTED'),\n    snapshotId: result.snapshotId,\n    targetCount: result.outcomes.length,\n    unchanged: countOutcome(result, 'UNCHANGED'),\n  });\n  return result;\n});",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "Core commits result evidence and outer transaction",
+          "lines": [
+            1982,
+            2023
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+          "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+          "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/802",
+          "updated_at": "2026-10-02T16:26:00Z",
+          "retrieved_at": "2026-10-14T11:53:33.141401+00:00",
+          "section": "Same intent versus nový intent",
+          "lines": [
+            22,
+            22
+          ],
+          "quote": "Stejný idempotency key s jiným business request hashem je conflict. Retry zachová target, payload a expected basis. Jiná částka, identity dimension, supported set, effectiveFrom nebo cílený interval je skutečný nový intent. Price, Price Revision, support root/revision, Action Invocation a correlation jsou různé pojmy; shodná numeric value není stejný intent.",
+          "snapshot": "pricing-bulk-recovery-evidence/issue-802-body-start.json"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/802",
+          "updated_at": "2026-10-02T16:26:00Z",
+          "retrieved_at": "2026-10-14T11:53:33.141401+00:00",
+          "section": "Product bulk",
+          "lines": [
+            64,
+            64
+          ],
+          "quote": "#797 koordinuje fixovaný explicitní Variant snapshot a **per-target outcomes + retry/reconciliation**, ne whole-Product all-or-nothing. Každý canonical write je atomický, autorizovaný, idempotentní a má vlastní expected state, schedule acknowledgement tam, kde je vyžadováno, a correlation.",
+          "snapshot": "pricing-bulk-recovery-evidence/issue-802-body-start.json"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/797",
+          "updated_at": "2026-10-02T16:25:41Z",
+          "retrieved_at": "2026-10-14T11:53:33.141401+00:00",
+          "section": "Product bulk",
+          "lines": [
+            66,
+            66
+          ],
+          "quote": "Product-level zadání pro Variant-based facts je explicitní snapshot konkrétních owner-resolved targets, **per-Variant outcomes/retry/reconciliation**, ne whole-Product all-or-nothing nebo runtime inheritance future Variants. Jednotlivý write je atomický/autorizovaný/idempotentní.",
+          "snapshot": "pricing-bulk-recovery-evidence/issue-797-body-start.json"
+        },
+        {
+          "kind": "issue_body",
+          "url": "https://github.com/TechsioCZ/ontos/issues/807",
+          "updated_at": "2026-10-02T16:26:22Z",
+          "retrieved_at": "2026-10-14T11:53:33.141401+00:00",
+          "section": "Source mapping, bulk a ownership",
+          "lines": [
+            46,
+            46
+          ],
+          "quote": "Product umbrella je explicitní bulk snapshot konkrétních Variant targets, s atomickými jednotlivými writes a **per-target outcomes/retry/reconciliation**, ne whole-Product all-or-nothing. Successful items se neopakují, unknown se nejprve lookupuje a known conflict potřebuje nové explicitní posouzení. Retry nepřibere future Variants. Whole-purchase contractual fact se nerozmnožuje na jednotlivé Variant facts; jeho allocation není nový Discount.",
+          "snapshot": "pricing-bulk-recovery-evidence/issue-807-body-start.json"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql",
+          "lines": [
+            120,
+            155
+          ],
+          "symbol": "Latest installed source lineage permits normal same-Price SUPERSESSION",
+          "quote": "\n  -- The first revision of a replacement exact Price is canonically INITIAL, while its source\n  -- fact may still correct or supersede a source fact attached to the previous Price identity.\n  IF (v_canonical.transition_kind = 'CORRECTION' AND v_trusted_lineage ->> 'kind' <> 'CORRECTION')\n    OR (v_canonical.transition_kind NOT IN ('INITIAL', 'CORRECTION')\n        AND v_trusted_lineage ->> 'kind' <> 'SUPERSESSION')\n  THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');\n  END IF;\n  IF v_trusted_lineage ->> 'kind' = 'CORRECTION' AND NOT EXISTS (\n    SELECT 1 FROM pricing.price_source_assertions AS predecessor\n     WHERE predecessor.tenant_id = p_tenant_id AND predecessor.legal_entity_id = p_legal_entity_id\n       AND predecessor.source_assertion_id = (v_trusted_lineage ->> 'correctedSourceAssertionId')::uuid\n       AND (\n         v_canonical.transition_kind = 'INITIAL'\n         OR (\n           predecessor.price_id = p_price_id\n           AND predecessor.price_revision_id = v_canonical.corrected_revision_id\n         )\n       )\n  ) THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');\n  END IF;\n  IF v_trusted_lineage ->> 'kind' = 'SUPERSESSION' AND NOT EXISTS (\n    SELECT 1 FROM pricing.price_source_assertions AS predecessor\n     WHERE predecessor.tenant_id = p_tenant_id AND predecessor.legal_entity_id = p_legal_entity_id\n       AND predecessor.source_assertion_id = (v_trusted_lineage ->> 'supersededSourceAssertionId')::uuid\n       AND (\n         v_canonical.transition_kind = 'INITIAL'\n         OR (\n           predecessor.price_id = p_price_id\n           AND predecessor.price_revision_id = v_canonical.previous_revision_id\n         )\n       )\n  ) THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql#L120-L155",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql",
+          "lines": [
+            247,
+            278
+          ],
+          "symbol": "Native authority accepted exact grant and scoped runtime write authority",
+          "quote": "    FROM pricing.external_price_source_authority_grants AS authority\n   WHERE authority.tenant_id = p_tenant_id\n     AND authority.legal_entity_id = p_legal_entity_id\n     AND authority.source_authority_ref = v_source_authority_ref\n     AND authority.source_authority_version = v_source_authority_version\n     AND authority.mapping_contract_ref = v_mapping_contract_ref\n     AND authority.mapping_contract_version = v_mapping_contract_version\n     AND authority.exact_identity_key = v_identity\n     AND authority.effective_from <= v_effective_at\n     AND (authority.effective_to IS NULL OR v_effective_at < authority.effective_to)\n     AND authority.verified_at <= v_trusted_operation_at;\n\n  IF v_match_count = 1 THEN\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      'grant', v_grants -> 0,\n      'outcome', 'AUTHORITY_GRANTED'\n    );\n  ELSE\n    -- Absence and ambiguity are held for owner resolution; neither is fabricated rejection.\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      'outcome', 'AUTHORITY_UNRESOLVED',\n      'reason', 'AUTHORITY'\n    );\n  END IF;\nEND\n$function$;\n\nREVOKE ALL ON FUNCTION pricing.store_external_price_source_authority_grant_v1(uuid, uuid, jsonb) FROM PUBLIC;\nREVOKE ALL ON FUNCTION pricing.assess_external_price_source_authority_v1(uuid, uuid, jsonb) FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION pricing.store_external_price_source_authority_grant_v1(uuid, uuid, jsonb) TO ontos_runtime;\nGRANT EXECUTE ON FUNCTION pricing.assess_external_price_source_authority_v1(uuid, uuid, jsonb) TO ontos_runtime;\nGRANT SELECT, INSERT ON TABLE pricing.external_price_source_authority_grants TO ontos_runtime;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql#L247-L278",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/actions/revise-price.action.ts",
+          "lines": [
+            259,
+            292
+          ],
+          "symbol": "Accepted admission yields real persistence write",
+          "quote": "  if (payload.intent === 'RETIRE_CURRENT') {\n    persisted = { outcome: yield* services.revise({ ...payload, ...trustedCommand }) };\n  } else {\n    if (payload.monetaryAmount.currencyCode !== 'CZK') {\n      return yield* new RevisePriceSourceHeld({\n        outcome: 'PRICE_SOURCE_ASSERTION_UNRESOLVED_HELD',\n        reason: 'CURRENCY_NOT_SUPPORTED_FOR_TENANT',\n        sourceAssertionId: payload.sourceAssertion.sourceAssertionId,\n      });\n    }\n    const sourceTarget = yield* resolveRevisionSourceTarget(payload, trusted.trustedOperationAt, services.readSchedule);\n    const readiness = yield* services.assessExternalPriceInput({\n      actingPrincipalId: trusted.actingPrincipalId,\n      effectiveFrom: sourceTarget.effectiveFrom,\n      identityKey: sourceTarget.identityKey,\n      monetaryAmount: payload.monetaryAmount,\n      sourceAssertion: payload.sourceAssertion,\n      tenantId: trusted.tenantId,\n      trustedOperationAt: trusted.trustedOperationAt,\n    });\n    if (readiness.outcome === 'PRICE_SOURCE_ASSERTION_KNOWN_INVALID') {\n      return yield* new RevisePriceSourceInvalid(readiness);\n    }\n    if (readiness.outcome === 'PRICE_SOURCE_ASSERTION_UNRESOLVED_HELD') {\n      return yield* new RevisePriceSourceHeld(readiness);\n    }\n    if (readiness.outcome === 'PRICE_SOURCE_ASSERTION_DEPENDENCY_UNAVAILABLE') {\n      return yield* new RevisePriceSourceDependencyUnavailable(readiness);\n    }\n    const { sourceAssertion: _sourceAssertion, ...command } = payload;\n    persisted = {\n      expectedEvidence: readiness.evidence,\n      outcome: yield* services.revise({ ...command, ...trustedCommand, sourceEvidence: readiness.evidence }),\n    };",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/revise-price.action.ts#L259-L292",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/actions/revise-price.action.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+          "lines": [
+            394,
+            434
+          ],
+          "symbol": "Source wrapper success or provenance rollback",
+          "quote": "CREATE FUNCTION pricing.revise_price_v2(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n) RETURNS TABLE(payload jsonb)\nLANGUAGE plpgsql\nVOLATILE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nAS $function$\nDECLARE\n  v_binding jsonb;\n  v_failure jsonb;\n  v_price_id uuid;\n  v_price_revision_id uuid;\n  v_result jsonb;\nBEGIN\n  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.revise_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED') THEN\n      v_price_id := (v_result #>> '{revision,definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{revision,definition,revision,revisionId}')::uuid;\n      v_binding := CASE WHEN p_input ->> 'intent' = 'RETIRE_CURRENT'\n        THEN pricing.bind_price_retirement_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        )\n        ELSE pricing.bind_price_source_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        ) END;\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;\nEND;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql#L394-L434",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql",
+          "lines": [
+            129,
+            143
+          ],
+          "symbol": "Latest revision v3 enters terminal wrapper",
+          "quote": "CREATE OR REPLACE FUNCTION pricing.revise_price_v3(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n)\nRETURNS TABLE(payload jsonb)\nLANGUAGE sql\nVOLATILE\nSECURITY DEFINER\nSET search_path = pg_catalog, pg_temp\nAS $function$\n  SELECT result.payload\n    FROM pricing.execute_price_action_with_terminal_result_v1(\n      p_tenant_id, p_legal_entity_id, p_input, 'REVISE_PRICE'\n    ) AS result;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql#L129-L143",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "lines": [
+            1466,
+            1507
+          ],
+          "symbol": "Outer Action new key resolves independently",
+          "quote": "      const requestHash = yield* Effect.try({\n        catch: (cause) =>\n          attachFailureCause(\n            new ActionPayloadValidationError({\n              code: 'action_payload_invalid',\n              reason: 'The decoded Action payload cannot be normalized safely',\n            }),\n            cause,\n          ),\n        try: () =>\n          computeActionRequestHash({\n            actionKey: input.registration.descriptor.actionKey,\n            normalizedPayload,\n            owningModuleKey: input.registration.descriptor.owningModuleKey,\n            principal,\n            schemaVersion: input.registration.descriptor.schemaVersion,\n            target: actionTarget,\n          }),\n      });\n      const invocation = yield* repository\n        .createOrResolveInvocation(database.executor, {\n          actionKey: input.registration.descriptor.actionKey,\n          idempotencyKey: transport.idempotencyKey,\n          principal,\n          requestHash,\n          transport: governedTransport,\n        })\n        .pipe(\n          Effect.tapError((error) =>\n            logInvocationPersistenceFailure(error, {\n              actionKey: input.registration.descriptor.actionKey,\n              correlationId: transport.correlationId,\n            }),\n          ),\n        );\n      notifyStage('invocation_prepared');\n      yield* verifyInvocation(\n        invocation,\n        requestHash,\n        repository.loadRecordedRejection(database.executor, invocation.actionInvocationId),\n      );\n      return { invocation, requestHash };",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1466-L1507",
+          "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "lines": [
+            1982,
+            2023
+          ],
+          "symbol": "Outer successful result and transaction commit",
+          "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+          "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts",
+          "lines": [
+            14,
+            85
+          ],
+          "symbol": "Caller intentId and payload validation",
+          "quote": "const stableIntentReference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300), Schema.isTrimmed());\n\nexport const ProductPriceBulkIntentIdSchema = stableIntentReference.pipe(\n  Schema.brand('ProductPriceBulkIntentId'),\n  Schema.decodeTo(Schema.String),\n);\nexport const ProductPriceBulkTargetCorrelationRefSchema = stableIntentReference.pipe(\n  Schema.brand('ProductPriceBulkTargetCorrelationRef'),\n  Schema.decodeTo(Schema.String),\n);\n\nexport const ManageProductPriceOperationSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DEFINE_PRICE'), payload: DefinePricePayloadSchema }),\n  Schema.Struct({ kind: Schema.Literal('REVISE_PRICE'), payload: RevisePricePayloadSchema }),\n]);\nexport type ManageProductPriceOperation = typeof ManageProductPriceOperationSchema.Type;\n\nexport const ManageProductPricesBulkTargetIntentSchema = Schema.Struct({\n  identity: PriceProductTargetOutcomeIdentitySchema,\n  intentId: ProductPriceBulkIntentIdSchema,\n  operation: ManageProductPriceOperationSchema,\n  targetCorrelationRef: ProductPriceBulkTargetCorrelationRefSchema,\n}).check(\n  Schema.makeFilter(({ identity, operation }) =>\n    operation.kind !== 'DEFINE_PRICE' ||\n    priceCatalogTargetsEqual(identity.target, operation.payload.identityKey.catalogSelection)\n      ? undefined\n      : 'Define Price bulk intent must bind the exact fixed snapshot target',\n  ),\n);\nexport type ManageProductPricesBulkTargetIntent = typeof ManageProductPricesBulkTargetIntentSchema.Type;\n\nconst targetIntentsSchema = Schema.Array(ManageProductPricesBulkTargetIntentSchema).check(\n  Schema.isMinLength(1),\n  Schema.makeFilter((intents) =>\n    new Set(intents.map(({ identity }) => identity.targetId)).size === intents.length\n      ? undefined\n      : 'Product Price bulk target IDs must be unique',\n  ),\n  Schema.makeFilter((intents) =>\n    new Set(intents.map(({ intentId }) => intentId)).size === intents.length\n      ? undefined\n      : 'Product Price bulk intent IDs must be unique',\n  ),\n  Schema.makeFilter((intents) =>\n    new Set(intents.map(({ targetCorrelationRef }) => targetCorrelationRef)).size === intents.length\n      ? undefined\n      : 'Product Price bulk correlations must be unique per target',\n  ),\n);\n\nexport const ManageProductPricesBulkPayloadSchema = Schema.Struct({\n  snapshot: PriceProductTargetSnapshotSchema,\n  targetIntents: targetIntentsSchema,\n}).check(\n  Schema.makeFilter(({ snapshot, targetIntents }) => {\n    if (snapshot.targets.length !== targetIntents.length) {\n      return 'Product Price bulk intents must cover the fixed snapshot exactly';\n    }\n    const intentsByTarget = new Map(targetIntents.map((intent) => [intent.identity.targetId, intent]));\n    const mismatched = snapshot.targets.some(({ target, targetId }) => {\n      const intent = intentsByTarget.get(targetId);\n      return (\n        intent === undefined ||\n        intent.identity.snapshotId !== snapshot.snapshotId ||\n        !priceCatalogTargetsEqual(intent.identity.target, target)\n      );\n    });\n    return mismatched ? 'Every Product Price bulk intent must bind its exact fixed snapshot entry' : undefined;\n  }),\n);\nexport type ManageProductPricesBulkPayload = typeof ManageProductPricesBulkPayloadSchema.Type;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts#L14-L85",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "lines": [
+            117,
+            147
+          ],
+          "symbol": "validateInput checks snapshot/unique IDs not prior payload",
+          "quote": "const validateInput = <Operation>({\n  snapshot,\n  targetIntents,\n  trusted,\n}: ExecuteProductPriceBulkInput<Operation>): ProductPriceBulkRejected | undefined => {\n  if (!Schema.is(PriceProductTargetSnapshotSchema)(snapshot)) {\n    return reject('BULK_SNAPSHOT_INVALID', 'Product Price bulk requires one valid Catalog-owner snapshot');\n  }\n  if (snapshot.productRef.tenantId !== trusted.principalContext.tenantId) {\n    return reject('BULK_SCOPE_MISMATCH', 'Product snapshot must belong to the trusted Tenant');\n  }\n  if (\n    targetIntents.length !== snapshot.targets.length ||\n    new Set(targetIntents.map(({ identity }) => identity.targetId)).size !== snapshot.targets.length\n  ) {\n    return reject('BULK_TARGET_SET_MISMATCH', 'Bulk intents must cover every fixed snapshot target exactly once');\n  }\n  if (\n    new Set(targetIntents.map(({ intentId }) => intentId)).size !== targetIntents.length ||\n    new Set(targetIntents.map(({ targetCorrelationRef }) => targetCorrelationRef)).size !== targetIntents.length\n  ) {\n    return reject('BULK_TARGET_SET_MISMATCH', 'Every target requires a distinct intent and correlation');\n  }\n  const intentsByTarget = new Map(targetIntents.map((intent) => [intent.identity.targetId, intent]));\n  const mismatched = snapshot.targets.some((target) => {\n    const intent = intentsByTarget.get(target.targetId);\n    return intent === undefined || !identityMatchesEntry(intent.identity, snapshot, target);\n  });\n  return mismatched\n    ? reject('BULK_TARGET_IDENTITY_MISMATCH', 'Every intent must bind its exact target in the original snapshot')\n    : undefined;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L117-L147",
+          "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+        }
+      ],
+      "expected_behavior": "Stejný target intent s jiným canonical payloadem je conflict; recovery success musí dokazovat původní intent. Jiný interval nebo RETIRE_CURRENT není prokázaný replay starého SCHEDULE_REVISION. Spec nestanoví implicitní nový intent od stejné částky.",
+      "scenario": {
+        "preconditions": "Valid Catalog-owner fixed snapshot; stejní trusted Tenant/SLE/Principal; Core module/authorization/composition gates allow; Price P and valid CZK source authority exist. No .env/provider/DB state presumed observed. Per-target intentId I je caller-supplied supported stable reference.",
+        "normal_producer": "Public native bulk schema permits REVISE_PRICE SCHEDULE_REVISION. Price P has open current interval. Legitimate future schedule at F1 with effectiveTo=null and amount90, fresh expectedScheduleRevision and accepted sourceAssertion passes revise_price_v1(F1>trusted now, original open end retained), then source provenance binding and exact receipt wrapper persist REVISED receipt for deterministic Tenant+I in the outer committed transaction. No forged receipt or test double needed. SourceAssertion uses SUPERSESSION semantics: same-Price predecessor source assertion is bound to v_canonical.previous_revision_id by latest 20261001180435 lineage routine; native grant writer/store+assess provides positive authority, not manual result receipt seeding.",
+        "steps": [
+          "A: původní public bulk Action s outer idempotency key K1 a target intentId I úspěšně commituje SCHEDULE_REVISION F1; canonical revision R1 retained.",
+          "B: caller odešle schema-valid payload stejného snapshot/target/I pod novým outer key K2, ale změní effectivePeriod.effectiveFrom na F2 (F2 != F1) při stejné amount90/CZK. Source assertion/expected state mohou zůstat původní nebo být aktualizované: lookup větev je nezkoumá.",
+          "Outer Core canonical hash je nový pod K2, tudíž neporušuje outer same-key guard. Native target ID zůstává Tenant+I.",
+          "Native lookup najde předchozí receipt téhož Principal a SLE. Matching vidí REVISED+stejný Price/target/amount a vrátí true.",
+          "Bulk vrátí APPLIED, resolvedBy=OWNER_RECONCILIATION a R1 pro B. F2 není aplikováno; SQL canonical payload guard není vykonán.",
+          "Silnější varianta: B je RETIRE_CURRENT se schema-valid expectedCurrent stejného Price. Matcher pro RETIRE vrátí true i pro předchozí SCHEDULE result; žádná retirement se neprovede, outcome je APPLIED."
+        ]
+      },
+      "observed_or_predicted": {
+        "classification": "ODVOZENO Z KÓDU: receipt identity, native match and short-circuit. PODMÍNĚNÁ PREDIKCE: committed two public Actions in allowed owner environment. Žádný test/PoC/DB nebyl spuštěn.",
+        "stored_vs_returned": "A committed R1 a request_payload se nemění. B pouze vrací a audituje APPLIED pro starý R1. Core může commitnout B success/audit marker; nejde o odvození false commit z provisional writes v aborted transaction."
+      },
+      "impact": "Changed schedule/retirement request může být public owner výsledkem a aggregate audit APPLIED označen jako provedený, přestože zůstala stará schedule. No duplicate write asserted; retained successful history remains intact. Caller může mylně považovat changed intent za přijatý či retired.",
+      "between_stages": "Delivered backend recovery contract is used by future staff/import consumers; absence těchto PARK consumers není vada. Handoff APPLIED/canonical refs nemůže rozlišit původní successful intent od jiného business payloadu, proti #802.",
+      "severity": {
+        "level": "medium",
+        "reason": "Fail-success výsledku/auditu pro jiný administrativní intent; bounded same Tenant/SLE/Principal with deliberate or accidental target intentId reuse. Neprokazuje unauthorized write, duplicate Price nebo produkční incident."
+      },
+      "confidence": {
+        "level": "high for static mechanism; medium-high conditional runtime scenario",
+        "reason": "All producer/consumer code and native receipt persistence examined. Need allowed deployed gates and existing native DB to reproduce actual response; none exercised."
+      },
+      "existing_remediation": "PR1072 already claims recovery and exact result lookup, but pinned native branch still incomplete. No separate remediation found in complete root issues and comments, all normalized PR bodies filtered for Pricing, inspected related PR1072 detail/comments/reviews and target file git history. Existing unit mismatched-target test covers target substitution, not changed intent/effectivity.",
+      "counterevidence_checks_limits": {
+        "contraevidence": [
+          "Core outer same-key different-payload conflict works: scenario explicitly uses fresh outer key K2 while preserving original per-target I; original same outer key K1 would reject before service.",
+          "Native SQL execute wrapper correctly stores and compares canonical request payload. It would conflict if invoked; RESOLVED short-circuit bypasses it.",
+          "Lookup validates Tenant/SLE/Principal/invocation; samePriceRef/target/amount checks reject mismatched target or amount. No cross-Tenant or cross-Principal leak claimed.",
+          "Unchanged exact payload retry is valid and deliberately skips known success. Defect is changed business intent reported under original per-target identity.",
+          "Initial DEFINE requires configured Catalog/Market gateway issuer; unavailable defaults may prevent predecessor receipt. Scenario conditional on configured accepted normal owner route; no missing provider defect. REVISE native source authority/schedule gates likewise must allow A. B short-circuit skips these actual assessment checks but not outer Core auth/module/composition.",
+          "All success/typed rejection results committing together do not alone violate partial semantics. Native wrapper P7603 rolls back its inner owner command while returning rejection and outer A success may survive."
+        ],
+        "native_transaction": "Outer transaction rollback is not bypassed by Effect.match. Uncaught native SQL failure leaves transaction unusable and later required Core flush fails, causing outer rollback (or typed indeterminate if commit cannot be proven). Earlier provisional APPLIED cannot be equated to persisted returned partial result. Candidate B lookup is normal successful SQL, so this contraevidence does not mask it.",
+        "tests": "Only static inspection of existing product-price-bulk*.test.ts; they inject ports/persistence. No runtime test execution or new test.",
+        "dedup": "Canonical50 + coverage381 + bounded continuation1–6 JSON searched: no existing receipt/canonical-payload bulk candidate. continuation7 pricing-administration unresolved shared transaction is distinct and not promoted.",
+        "limits": "No product/GitHub modifications. No live deployment, credentials, provider calls, DB, setup, test, PoC or future design. Full product acceptance not asserted."
+      },
+      "independent_verdict": {
+        "verdict": "CONFIRMED_STATIC_CONDITIONAL_RUNTIME",
+        "reviewed_at": "2026-10-14T12:04:41.101098+00:00",
+        "independent_checks": [
+          "Reviewed source before reading primary candidate",
+          "No authoritative immutable-intent exception found; #802 explicitly requires same key/different payload conflict and changed effectiveFrom is new intent",
+          "Native positive precursor, latest SQL lineage override, exact receipt and transaction commit inspected",
+          "Original exact replay works; changed amount/Price target reject; changed interval/intent false success confirmed statically",
+          "Native SQL canonical payload guard exists but not reached on RESOLVED lookup",
+          "Native P7601/P7603 inner rollback defeats separate premature transaction-poison finding; no new finding for shared transaction alone"
+        ],
+        "qualifications": [
+          "No current deployment state observed",
+          "No tests or database execution",
+          "K2 outer key is new audited transition; target intentId I is unchanged. Exact same outer key would reject earlier."
+        ]
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Pricing/Core",
+      "contract": "Product bulk per-target request identity → receipt → reconciliation outcome",
+      "issue_branches": [
+        738,
+        749,
+        797,
+        802,
+        807
+      ],
+      "status": "prověřeno",
+      "provider": "manageProductPricesBulkAction → native makeProductPriceBulkCommandPort → revise_price_v3 exact receipt",
+      "consumer": "executeFixedTarget → reconcilePriceTarget → priceResultMatchesOperation → APPLIED audit/result",
+      "verification": "Statická nezávislá kontrola obou konců + source authority/supersession + precursor/commit/retry; CONFIRMED_STATIC_CONDITIONAL_RUNTIME",
+      "limits": [
+        "Žádný test/DB execution",
+        "Prior legitimate receipt and allowed native owner gates required",
+        "PARK external routes/staff/consumer/deployment activation are not audited implementation defects"
+      ],
+      "examined_files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "app/README.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/verticals/pricing/api/index.ts",
+        "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+        "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+        "app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql",
+        "app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts",
+        "app/verticals/pricing/shared/actions/revise-price.ts",
+        "app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts",
+        "app/verticals/pricing/src/actions/revise-price.action.ts",
+        "app/verticals/pricing/src/services/price-persistence.service.ts",
+        "app/verticals/pricing/src/services/product-price-bulk-command.port.ts",
+        "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+        "app/verticals/pricing/tests/integration/external-price-source-authority-postgres.test.ts",
+        "app/verticals/pricing/tests/integration/price-definition-postgres.test.ts",
+        "app/verticals/pricing/tests/unit/product-price-bulk-management-acceptance.test.ts",
+        "app/verticals/pricing/vertical.registration.ts",
+        "docs/README.md",
+        "docs/adr/0003-action-driven-core-evented-side-effects.md",
+        "docs/adr/0016-independently-deployable-microverticals.md",
+        "docs/contexts/commerce/CONTEXT.md",
+        "docs/contexts/ontos/CONTEXT.md"
+      ]
+    },
+    {
+      "domain": "Pricing",
+      "contract": "Normal native SCHEDULE_REVISION producer, provenance acceptance and inner rollback",
+      "issue_branches": [
+        755,
+        756,
+        797,
+        802,
+        805,
+        807
+      ],
+      "status": "prověřeno",
+      "provider": "SCHEDULE_REVISION public schema → accepted source authority → native price schedule + SUPERSESSION provenance",
+      "consumer": "price_fee_action_result_receipts → actor/SLE/tenant-bound result lookup",
+      "verification": "Statická kontrola actual SQL chain and latest installed overrides; positive predecessor requires no forged result or manually seeded result receipt",
+      "limits": [
+        "Existence of configured grants/actual Price state is a precondition, not observed production fact",
+        "Existing SQL integration tests only read, not run"
+      ],
+      "examined_files": [
+        "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+        "app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+        "app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql",
+        "app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql",
+        "app/verticals/pricing/src/actions/revise-price.action.ts",
+        "app/verticals/pricing/src/persistence/external-price-source-authority-persistence.ts",
+        "app/verticals/pricing/tests/integration/external-price-source-authority-postgres.test.ts"
+      ]
+    },
+    {
+      "domain": "Core/Pricing",
+      "contract": "Outer Action request hash/new key and actual business transaction commit/rollback",
+      "issue_branches": [
+        478,
+        738,
+        797,
+        802
+      ],
+      "status": "prověřeno",
+      "provider": "Core runtime canonical payload hash + owner-scoped Action tx",
+      "consumer": "Pricing bulk service receives same Core scoped tx; result/evidence flush",
+      "verification": "Statická kontrola outer K1 replay conflict contraevidence, K2 new invocation path, P7601/P7603 inner rollback and actual success flush. Shared tx alone rejected as independent candidate.",
+      "limits": [
+        "No test execution; no simulated PostgreSQL failure",
+        "General per-target independent authorization broader scope not re-audited here"
+      ],
+      "examined_files": [
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/docs/architecture/ACTIONS.md",
+        "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+        "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+        "app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts",
+        "app/verticals/pricing/src/services/product-price-bulk.service.ts"
+      ]
+    }
+  ],
+  "unresolved": [],
+  "source_records": [
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/802",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-10-02T16:26:00Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-802-start-normalized.json",
+      "end_snapshot": "pricing-bulk-independent-sources/issue-802-end.json",
+      "end_body_unchanged": true,
+      "retrieval_note": "Start uses parent fresh normalized all-issue snapshot; own comments/end body fetched read-only gh api."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/802#issuecomment-5677154663",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-09-26T09:35:46Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-802-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/797",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-10-02T16:25:41Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-797-start-normalized.json",
+      "end_snapshot": "pricing-bulk-independent-sources/issue-797-end.json",
+      "end_body_unchanged": true,
+      "retrieval_note": "Start uses parent fresh normalized all-issue snapshot; own comments/end body fetched read-only gh api."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/797#issuecomment-5677141182",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-09-26T09:35:21Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-797-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/749",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-09-26T13:21:53Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-749-start-normalized.json",
+      "end_snapshot": "pricing-bulk-independent-sources/issue-749-end.json",
+      "end_body_unchanged": true,
+      "retrieval_note": "Start uses parent fresh normalized all-issue snapshot; own comments/end body fetched read-only gh api."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/749#issuecomment-5677848217",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-09-26T09:29:23Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-749-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/807",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-10-02T16:26:22Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-807-start-normalized.json",
+      "end_snapshot": "pricing-bulk-independent-sources/issue-807-end.json",
+      "end_body_unchanged": true,
+      "retrieval_note": "Start uses parent fresh normalized all-issue snapshot; own comments/end body fetched read-only gh api."
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/807#issuecomment-5677645354",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-09-26T12:16:29Z",
+      "snapshot": "pricing-bulk-independent-sources/issue-807-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/1072",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "updated_at": "2026-10-02T14:46:20Z",
+      "state": "closed",
+      "merged_at": "2026-10-02T14:46:19Z",
+      "base_sha": "af9f652ab6cc6099c558a031f559356d026b5461",
+      "head_sha": "941e0002e844f454b405faaed144fabc1063c826",
+      "merge_sha": "a6741ac119c28ec5b174711b92b233eed29a37e1",
+      "merge_is_ancestor_of_pinned": true,
+      "snapshot": "pricing-bulk-independent-sources/pr-1072-metadata.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L168-L199",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L256-L291",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L293-L333",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L468-L539",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk-command.port.ts#L47-L54",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk-command.port.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/price-persistence.service.ts#L469-L480",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/price-persistence.service.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L141-L170",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L288-L318",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L396-L454",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/shared/actions/revise-price.ts#L21-L51",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/shared/actions/revise-price.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L1130-L1181",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts#L89-L104",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql#L120-L155",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql#L247-L278",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001164414_external-price-source-authority-runtime-v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/revise-price.action.ts#L259-L292",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/actions/revise-price.action.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql#L394-L434",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql#L129-L143",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1466-L1507",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts#L14-L85",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/shared/actions/manage-product-prices-bulk.ts"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/product-price-bulk.service.ts#L117-L147",
+      "retrieved_at": "2026-10-14T11:59:29.112273+00:00",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "updated_at": null,
+      "snapshot": "pricing-bulk-independent-sources/code/app/verticals/pricing/src/services/product-price-bulk.service.ts"
+    }
+  ],
+  "tests": [
+    {
+      "status": "NOT_RUN",
+      "reason": "Parent scope explicitly prohibits tests/PoC/DB; only existing test source inspected; historical PR green claims not audit execution."
+    }
+  ],
+  "limits": [
+    "Read-only pinned main; product/GitHub unchanged",
+    "No .env, live provider/DB/deployment, dependency install, tests or PoC",
+    "Source authority/grants and configured Catalog/Market precursor required; unavailable defaults mask normal initial Define, not proof of current deployment defect",
+    "New main after PR1210 merge was not read; report remains pinned SHA",
+    "Dedup against 55 canonical findings and continuation1–6; prior productPriceBulkActionInvocationIdFor/priceResultMatchesOperation mechanism not found"
+  ],
+  "constants_changed": []
+}

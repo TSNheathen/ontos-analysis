@@ -1,0 +1,207 @@
+[
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      1086,
+      1122
+    ],
+    "quote": "    return Effect.forEach(\n      composition.lines,\n      (composedLine, index) => {\n        const decisionLine = request.decision.lines[index];\n        const materialRevisionRefs = zeroFloorMaterialRevisionRefs(composedLine);\n        if (decisionLine?.occurrenceId !== composedLine.occurrenceId || materialRevisionRefs === undefined) {\n          return Effect.fail(\n            failure(\n              'UNVERIFIABLE',\n              EXACT_PRICE_OWNER_REF,\n              'ZERO_FLOOR input lost an ordered stable line or exact Price Revision',\n            ),\n          );\n        }\n        const query = {\n          audienceRefs: zeroFloorAudienceRefs(request, composedLine),\n          catalogSelection: composedLine.line.catalog.selection,\n          commercialScope: request.decision.commercialScope,\n          currencyCode: request.decision.currencyCode,\n          effectiveAt: request.decision.operationTime,\n          exactPredicateRef: `pricing-zero-floor:${request.decision.tenantId}:${composition.candidateRef}:${composedLine.occurrenceId}`,\n          materialRevisionRefs,\n          pricingBasis: decisionLine.pricingBasis,\n          tenantId: request.decision.tenantId,\n        };\n        return persistence.readCurrentSet({ query }).pipe(\n          Effect.mapError(unavailable('pricing-zero-floor:current-set', 'ZERO_FLOOR authority is unavailable')),\n          Effect.map(({ authority, authorizationSet, factProofs }) => ({\n            authority,\n            authorizationSet,\n            factProofs,\n            occurrenceId: composedLine.occurrenceId,\n          })),\n        );\n      },\n      { concurrency: 16 },\n    );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L1086-L1122",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "69fc0944383281da7ac285058cf8348b27ab6f72c43153c15ac0c853be81010a"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      806,
+      820
+    ],
+    "quote": "    const opened = yield* effectEither(dependencies.attemptSource.loadFresh(request, trustedScope, ordinal));\n    if (opened.failed) {\n      const [ownerRef, ...remainingOwnerRefs] = opened.failure.ownerRefs;\n      if (ownerRef === undefined) {\n        return yield* Effect.die('Owner-read failure omitted its required owner reference');\n      }\n      const requiredOwnerRefs: CurrentPricingDecisionRequiredOwnerRefs = [ownerRef, ...remainingOwnerRefs];\n      const attempt = yield* unavailableAttempt(request, ordinal, requiredOwnerRefs);\n      return wholeForFailure(request, attempt, requiredOwnerRefs, opened.failure);\n    }\n    const { attempt: draftAttempt, exactPriceLines, requiredOwnerRefs } = opened.success;\n    // This owner-read draft is finalized only after every internal and external read has returned.\n    let attempt = draftAttempt;\n    const closeFailure = (failure: CurrentPricingDecisionOwnerReadFailure) =>\n      Effect.succeed(wholeForFailure(request, attempt, requiredOwnerRefs, failure));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L806-L820",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "79a398cad8f0c39bc9bfb9dddbae8479235493cd1c711574c63d7fa586b171ab"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      1094,
+      1110
+    ],
+    "quote": "    const rawComposition = yield* composePricingRawLines(lineComposition.success);\n    if (rawComposition.outcome !== 'RAW_COMPOSITION_READY') {\n      return yield* closeFailure(malformed(requiredOwnerRefs, rawComposition.failure.reason));\n    }\n    const floorSet = yield* dependencies.floorReader.loadCurrent(request, attempt, rawComposition).pipe(effectEither);\n    if (floorSet.failed) {\n      return yield* closeFailure(floorSet.failure);\n    }\n    const preRound = yield* evaluatePricingLineValues({\n      authorizationSets: floorSet.success.map(({ authorizationSet, occurrenceId }) => ({\n        authorizationSet,\n        occurrenceId,\n      })),\n      composition: rawComposition,\n    });\n    if (!('outcome' in preRound) || preRound.outcome !== 'PRE_ROUND_LINE_VALUES_READY') {\n      return yield* closeFailure(malformed(requiredOwnerRefs, 'Raw/pre-round line evaluation refused publication'));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts#L1094-L1110",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "79a398cad8f0c39bc9bfb9dddbae8479235493cd1c711574c63d7fa586b171ab"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/zero-floor-authorization-persistence.service.ts",
+    "lines": [
+      470,
+      474
+    ],
+    "quote": "    readCurrentSet: (query) =>\n      transaction.invoke(readCurrentZeroFloorAuthorizationSetRoutine, [query]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(ReadCurrentZeroFloorAuthorizationSetPersistenceOutcomeSchema, rows)),\n      ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/zero-floor-authorization-persistence.service.ts#L470-L474",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "03c4b8ea58977773a0e0f4115a818be037b82cde3b2ba52e25827b8e2ecbc5be"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql",
+    "lines": [
+      187,
+      200
+    ],
+    "quote": "  IF v_query IS NULL OR v_at IS NULL\n    OR v_query ->> 'tenantId' IS DISTINCT FROM p_tenant_id::text\n    OR v_query #>> '{commercialScope,sellingLegalEntityId}' IS DISTINCT FROM p_legal_entity_id::text\n    OR v_at > v_now\n  THEN RAISE EXCEPTION 'ZERO_FLOOR Current-set predicate is invalid' USING ERRCODE = '22023'; END IF;\n  v_predicate_ref := pricing.zero_floor_predicate_ref_v1(v_query);\n  IF v_query ->> 'exactPredicateRef' IS DISTINCT FROM v_predicate_ref THEN\n    RAISE EXCEPTION 'ZERO_FLOOR exact predicate reference mismatch' USING ERRCODE = '22023';\n  END IF;\n  SELECT * INTO v_head FROM pricing.zero_floor_set_heads\n   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id;\n  IF NOT FOUND THEN\n    RAISE EXCEPTION 'ZERO_FLOOR set authority is not initialized' USING ERRCODE = 'P0002';\n  END IF;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110008_pricing_zero_floor_runtime_v1/migration.sql#L187-L200",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "03f17704f2ed6b43398e0172c98e0e968b99b3847adff72c3d115ca8819496e2"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+    "lines": [
+      219,
+      228
+    ],
+    "quote": "  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n  THEN RAISE EXCEPTION 'Zero Floor proof scope mismatch' USING ERRCODE = '42501'; END IF;\n  SELECT prior.payload INTO v_payload\n    FROM pricing.read_current_zero_floor_authorization_set_unreceipted_v1(\n      p_tenant_id, p_legal_entity_id, p_input) AS prior;\n  IF v_payload ->> 'outcome' <> 'ZERO_FLOOR_AUTHORIZATION_SET_CURRENT' THEN\n    RETURN QUERY SELECT v_payload;\n    RETURN;\n  END IF;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql#L219-L228",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "1a53102c1cc8280cf5089e67e0d49ffe750e30d13af5ab5c4f25c59347704800"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110007_pricing_discount_zero_floor_runtime_v1/migration.sql",
+    "lines": [
+      105,
+      113
+    ],
+    "quote": "CREATE FUNCTION pricing.zero_floor_predicate_ref_v1(p_query jsonb)\nRETURNS text LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE\nSET search_path = pg_catalog, pg_temp AS $function$\nBEGIN\n  RETURN 'pricing-zero-floor-current-set:v1:' || pricing.management_fingerprint_v1(\n    p_query - 'effectiveAt' - 'exactPredicateRef'\n  );\nEND;\n$function$;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110007_pricing_discount_zero_floor_runtime_v1/migration.sql#L105-L113",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "adebf88074b150d4d6401163608e7dcb672f9f6cda9d583c875283d745496429"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "lines": [
+      1399,
+      1443
+    ],
+    "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),\n            ).pipe(\n              Effect.mapError((failure) =>\n                sanitizeReadHandlerFailure(getReadDomainErrorSchema(input.registration), failure),\n              ),\n            );\n            stage('handler_executed');",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1443",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "57125f04c35005e90c9b1defd0fb3be22ff9e703c2e4c18f1444869b98a99873"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "lines": [
+      1465,
+      1507
+    ],
+    "quote": "            const evidence = yield* validateReadEvidenceMetadata(\n              input.registration.descriptor.evidencePolicy.captureMode,\n              handlerResult.evidence,\n            );\n            yield* persistReadEvidence(\n              transaction,\n              withOptionalProperty(\n                withOptionalProperty(\n                  withOptionalProperty(\n                    {\n                      accessKind: input.registration.descriptor.accessKind,\n                      captureMode: input.registration.descriptor.evidencePolicy.captureMode,\n                      outcome: 'allowed',\n                      outcomeCode: 'read_allowed',\n                      outcomeStage: 'evidence',\n                      policyKey: input.registration.descriptor.evidencePolicy.policyKey,\n                    },\n                    queryHash !== undefined,\n                    'queryHash',\n                    queryHash,\n                    {\n                      readKey: input.registration.descriptor.readKey,\n                      resultCount: evidence.resultCount,\n                    },\n                  ),\n                  evidence.resultFingerprintHash !== undefined,\n                  'resultFingerprintHash',\n                  evidence.resultFingerprintHash,\n                  {},\n                ),\n                evidence.resultFingerprintSchema !== undefined,\n                'resultFingerprintSchema',\n                evidence.resultFingerprintSchema,\n                {\n                  scope,\n                  servingModuleKey: input.registration.descriptor.owningModuleKey,\n                  ...permissionTargetMetadata,\n                },\n              ),\n            );\n            stage('evidence_persisted');\n            return result;\n          }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1465-L1507",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "57125f04c35005e90c9b1defd0fb3be22ff9e703c2e4c18f1444869b98a99873"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "lines": [
+      1516,
+      1536
+    ],
+    "quote": "          Effect.mapError((transactionFailure) =>\n            Schema.is(SqlError)(transactionFailure)\n              ? preserveFailureCause(\n                  new ReadHandlerExecutionError({\n                    code: 'read_handler_execution_failed',\n                    reason: 'The governed read transaction failed',\n                  }),\n                  transactionFailure,\n                )\n              : transactionFailure,\n          ),\n        );\n      const transactionExit = yield* Effect.exit(transactionResult);\n      if (Exit.isSuccess(transactionExit)) {\n        return transactionExit.value;\n      }\n      const { cause } = transactionExit;\n      if (\n        !cause.reasons.some((reason) => Cause.isFailReason(reason) && Schema.is(ReadPermissionDenied)(reason.error))\n      ) {\n        return yield* Effect.failCause(cause);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1516-L1536",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "57125f04c35005e90c9b1defd0fb3be22ff9e703c2e4c18f1444869b98a99873"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/repository.ts",
+    "lines": [
+      44,
+      80
+    ],
+    "quote": "export const persistReadEvidence = (\n  executor: CoreDbExecutor,\n  input: PersistReadEvidenceInput,\n): Effect.Effect<void, ReadEvidencePersistenceError> =>\n  executor\n    .insert(dataAccessEvents)\n    .values({\n      accessKind: accessKind(input.accessKind),\n      authBindingId: input.scope.authBindingId,\n      authContextRef: input.scope.authContextRef,\n      authMethod: input.scope.authMethod,\n      evidenceCaptureMode: input.captureMode,\n      evidencePolicyKey: input.policyKey,\n      impersonatedByPrincipalId: input.scope.impersonatedByPrincipalId,\n      legalEntityId: input.scope.legalEntityId,\n      outcome: input.outcome,\n      outcomeCode: input.outcomeCode,\n      outcomeStage: input.outcomeStage,\n      principalId: input.scope.principalId,\n      queryHash: input.queryHash,\n      resultCount: input.resultCount,\n      resultFingerprintHash: input.resultFingerprintHash,\n      resultFingerprintSchema: input.resultFingerprintSchema,\n      servingModuleKey: input.servingModuleKey,\n      targetModuleKey: input.targetModuleKey,\n      targetResourceId: input.targetResourceId,\n      targetResourceType: input.targetResourceType,\n      tenantId: input.scope.tenantId,\n    })\n    .pipe(\n      Effect.mapError(readEvidencePersistenceFailure),\n      Effect.timeoutOrElse({\n        duration: READ_EVIDENCE_PERSISTENCE_TIMEOUT,\n        orElse: () => Effect.fail(readEvidencePersistenceFailure('Read evidence persistence timed out')),\n      }),\n      Effect.asVoid,\n    );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/repository.ts#L44-L80",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "419f9181bf4e0cd1a502e5f089fe5337a46b97b772104e71065d2a7f6eefd94b"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/db/scoped-transaction.ts",
+    "lines": [
+      63,
+      79
+    ],
+    "quote": "  transaction: OperationalScopeRawTransaction,\n): OperationalScopeTransactionService => ({\n  delete: transaction.delete.bind(transaction),\n  insert: transaction.insert.bind(transaction),\n  install: (scope) =>\n    transaction\n      .execute(\n        sql`select set_config('ontos.tenant_id', ${scope.tenantId}, true), set_config('ontos.legal_entity_id', ${scope.legalEntityId ?? ''}, true)`,\n        'objects',\n      )\n      .pipe(Effect.mapError(operationContextUnavailable), Effect.asVoid),\n  scopedRoutineInvoker: (scope) =>\n    scopedRoutineInvokerFromTransaction(\n      (statement) => transaction.execute<ScopedRoutineRawRow>(statement, 'objects'),\n      scope,\n    ),\n  select: transaction.select.bind(transaction),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-transaction.ts#L63-L79",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "36a79c27d8dd2af2c83c7cdb02d0916c83ee816c2d22f4812544925749bd1b03"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/db/scoped-routine.ts",
+    "lines": [
+      404,
+      425
+    ],
+    "quote": "      Effect.flatMap((statement) =>\n        execute(statement).pipe(\n          Effect.mapError((failure) =>\n            invocationError(\n              routine,\n              'scoped_routine_invocation_failed',\n              'The scoped database routine could not be executed',\n              failure,\n            ),\n          ),\n        ),\n      ),\n      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.toType(routine.resultSchema)))),\n      Effect.mapError((failure) =>\n        Schema.is(ScopedRoutineInvocationError)(failure)\n          ? failure\n          : invocationError(\n              routine,\n              'scoped_routine_result_invalid',\n              'The scoped database routine returned an invalid result',\n            ),\n      ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-routine.ts#L404-L425",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00",
+    "source_file_sha256": "5a5f69a13c73756ebddb3ac1edb9c7e29889a47d8d3193b55797b5b67491b2a5"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+    "lines": [
+      171,
+      187
+    ],
+    "quote": "export const handleCurrentPricingDecision = Effect.fn('CurrentPricingDecisionRead.handle')(\n  function* handleCurrentPricingDecisionProgram(\n    input: CurrentPricingDecisionRequest,\n    context: ReadHandlerContext<CurrentPricingDecisionReadServices>,\n  ) {\n    const result = yield* resolveCurrentPricingDecision(\n      input,\n      context.services.trustedScope,\n      context.services.verifySubjectAuthority,\n      context.services.evaluate,\n    );\n    return {\n      evidence: { resultCount: 1 },\n      result,\n    };\n  },\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/current-pricing-decision.read.ts#L171-L187",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/api/auth/gateway-assertion-redemption.ts",
+    "lines": [
+      1,
+      6
+    ],
+    "quote": "// @generated by OntOS Codesmith MicroVertical Action Boundary v1\n// @ontos-action-boundary-owner pricing\nexport {\n  GatewayAssertionRedemptionDatabaseLive,\n  GatewayAssertionRedemptionLive,\n} from '../../src/auth/gateway-assertion-redemption-runtime.ts';",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/api/auth/gateway-assertion-redemption.ts#L1-L6",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00"
+  },
+  {
+    "kind": "code",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/auth/gateway-assertion-redemption-runtime.ts",
+    "lines": [
+      130,
+      156
+    ],
+    "quote": "    const reactivity = yield* Reactivity.make;\n    const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n      Effect.provideService(Reactivity.Reactivity, reactivity),\n      Effect.mapError(unavailableError),\n    );\n    return {\n      executor: yield* makeWithDefaults({ relations: pricingGatewayAssertionRedemptionRelations }).pipe(\n        Effect.provideService(PgClient.PgClient, client),\n      ),\n    };\n  },\n);\n\nexport const GatewayAssertionRedemptionDatabaseLive = Layer.effect(\n  PricingGatewayAssertionRedemptionDatabase,\n  Effect.gen(function* makeGatewayAssertionRedemptionDatabaseService() {\n    const configuration = yield* DatabaseConfig;\n    return yield* makeGatewayAssertionRedemptionDatabase(configuration);\n  }),\n);\n\nexport const GatewayAssertionRedemptionLive = Layer.effect(\n  GatewayAssertionRedemptionService,\n  PricingGatewayAssertionRedemptionDatabase.pipe(\n    Effect.map(({ executor }) => makeGatewayAssertionRedemption(executor)),\n  ),\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/auth/gateway-assertion-redemption-runtime.ts#L130-L156",
+    "retrieved_at": "2026-10-14T11:54:26.373424+00:00"
+  }
+]

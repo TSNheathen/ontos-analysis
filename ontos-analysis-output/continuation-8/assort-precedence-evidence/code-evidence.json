@@ -1,0 +1,587 @@
+[
+  {
+    "key": "ord-input",
+    "role": "complete typed scope before outcome",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      653,
+      695
+    ],
+    "quote": "/** Resolve a complete, already owner-assembled Current Candidate set without any technical tie-break. */\nexport const resolveAssortmentOrdinary = (input: AssortmentOrdinaryResolutionInput): AssortmentOrdinaryResolution => {\n  if (!Schema.is(AssortmentOrdinaryResolutionInputSchema)(input)) {\n    return indeterminate('INVALID_ORDINARY_INPUT');\n  }\n  if (input.completeness.evidence.state !== 'COMPLETE' || !completenessIsForInput(input)) {\n    return indeterminate('CANDIDATE_SET_INCOMPLETE');\n  }\n  if (!purposeTargetMatches(input.decisionPurpose, input.target)) {\n    return indeterminate('PURPOSE_TARGET_MISMATCH');\n  }\n  if (input.tenantId !== input.trustedContext.tenantId || !hasOneTenant(input.tenantId, allInputReferences(input))) {\n    return indeterminate('CROSS_TENANT_INPUT');\n  }\n\n  const possibleCandidates = input.candidates.filter(\n    (candidate) =>\n      candidate.decisionPurpose === input.decisionPurpose &&\n      scopeApplies(candidate.commercialScope, input.trustedContext) &&\n      audienceCanBeApplicable(candidate.audience, input),\n  );\n  const groupCandidateExists = possibleCandidates.some(\n    (candidate) => candidate.audience.kind === 'COMMERCE_CUSTOMER_GROUP',\n  );\n  if (\n    groupCandidateExists &&\n    !groupMembershipsAreComplete(\n      input.memberships,\n      input.subject,\n      input.trustedContext.operationTime,\n      input.trustedContext.sellingLegalEntityRef.resourceId,\n    )\n  ) {\n    return indeterminate('MEMBERSHIP_SET_INCOMPLETE');\n  }\n\n  const categoryCandidateExists = possibleCandidates.some((candidate) => candidate.selector.kind === 'CATEGORY');\n  if (\n    categoryCandidateExists &&\n    !categoryEvidenceIsComplete(input.categoryClassification, input.target, input.tenantId)\n  ) {\n    return indeterminate('CATEGORY_SET_INCOMPLETE');\n  }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L653-L695",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-max",
+    "role": "all participating maxima/effect conflict; no first winner",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      696,
+      740
+    ],
+    "quote": "  const participatingCandidates = possibleCandidates.filter(\n    (candidate) =>\n      audienceMatches(candidate.audience, input, input.memberships) &&\n      catalogSelectorMatches(candidate.selector, input.target, input.categoryClassification),\n  );\n  const evidence = makeEvidence(input, { candidates: participatingCandidates, maximalCandidates: [] });\n  if (participatingCandidates.length === 0) {\n    return {\n      evidence,\n      failure: new AssortmentMissingConfigurationError({\n        code: 'MISSING_CONFIGURATION',\n        safeReasonCode: 'MISSING_CONFIGURATION',\n      }),\n      kind: 'MISSING_CONFIGURATION',\n    };\n  }\n  if (participatingCandidates.some((candidate) => !candidateFactsCurrent(candidate, input.factCurrentness))) {\n    return indeterminate('FACT_CURRENTNESS_UNCERTAIN');\n  }\n\n  const maximalCandidates = participatingCandidates.filter(\n    (candidate) =>\n      !participatingCandidates.some(\n        (other) => other !== candidate && dominates(other, candidate, input.categoryClassification),\n      ),\n  );\n  const finalEvidence = makeEvidence(input, { candidates: participatingCandidates, maximalCandidates });\n  const effects = new Set(maximalCandidates.map((candidate) => candidate.effect));\n  if (effects.size > 1) {\n    return {\n      evidence: finalEvidence,\n      failure: new AssortmentConfigurationConflictError({\n        code: 'CONFIGURATION_CONFLICT',\n        conflictKind: 'ORDINARY',\n        safeReasonCode: 'CONFIGURATION_CONFLICT',\n      }),\n      kind: 'CONFIGURATION_CONFLICT',\n    };\n  }\n  const [effect] = effects;\n  return {\n    evidence: finalEvidence,\n    kind: 'RESOLVED',\n    outcome: effect === 'ALLOW' ? 'ELIGIBLE' : 'INELIGIBLE',\n  };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L696-L740",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-axes",
+    "role": "Catalog, Scope partial order then audience; incomparability stops lower axes",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      489,
+      563
+    ],
+    "quote": "const compareCatalog = (\n  left: AssortmentCandidate,\n  right: AssortmentCandidate,\n  classification: AssortmentCategoryClassification | undefined,\n): AxisComparison => {\n  const leftKind = left.selector.kind;\n  const rightKind = right.selector.kind;\n  if (leftKind !== rightKind) {\n    return catalogRank(leftKind) < catalogRank(rightKind) ? 'LESS' : 'GREATER';\n  }\n  if (leftKind !== 'CATEGORY' || rightKind !== 'CATEGORY') {\n    return 'EQUAL';\n  }\n  if (refEquals(left.selector.categoryRef, right.selector.categoryRef)) {\n    return 'EQUAL';\n  }\n  if (classification === undefined) {\n    return 'INCOMPARABLE';\n  }\n  if (categoryIsDescendant(left.selector.categoryRef, right.selector.categoryRef, classification)) {\n    return 'GREATER';\n  }\n  if (categoryIsDescendant(right.selector.categoryRef, left.selector.categoryRef, classification)) {\n    return 'LESS';\n  }\n  return 'INCOMPARABLE';\n};\n\nconst compareScope = (left: AssortmentCandidate, right: AssortmentCandidate): AxisComparison => {\n  if (scopesEqual(left.commercialScope, right.commercialScope)) {\n    return 'EQUAL';\n  }\n  if (scopeIsStrictlyNarrower(left.commercialScope, right.commercialScope)) {\n    return 'GREATER';\n  }\n  if (scopeIsStrictlyNarrower(right.commercialScope, left.commercialScope)) {\n    return 'LESS';\n  }\n  return 'INCOMPARABLE';\n};\n\nconst audienceRank = (audience: AssortmentCandidate['audience']['kind']): number => {\n  if (audience === 'SHARED') {\n    return 0;\n  }\n  if (audience === 'COMMERCE_CUSTOMER_GROUP') {\n    return 1;\n  }\n  return 2;\n};\n\nconst compareAudience = (left: AssortmentCandidate, right: AssortmentCandidate): AxisComparison => {\n  const leftRank = audienceRank(left.audience.kind);\n  const rightRank = audienceRank(right.audience.kind);\n  if (leftRank === rightRank) {\n    return 'EQUAL';\n  }\n  return leftRank < rightRank ? 'LESS' : 'GREATER';\n};\n\nconst dominates = (\n  left: AssortmentCandidate,\n  right: AssortmentCandidate,\n  classification: AssortmentCategoryClassification | undefined,\n): boolean => {\n  const catalogComparison = compareCatalog(left, right, classification);\n  if (catalogComparison !== 'EQUAL') {\n    return catalogComparison === 'GREATER';\n  }\n  const scopeComparison = compareScope(left, right);\n  if (scopeComparison !== 'EQUAL') {\n    return scopeComparison === 'GREATER';\n  }\n  return compareAudience(left, right) === 'GREATER';\n};",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L489-L563",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-rank",
+    "role": "Catalog rank and descendant ancestry",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      463,
+      487
+    ],
+    "quote": "const catalogRank = (kind: AssortmentCandidate['selector']['kind']): number => {\n  if (kind === 'ALL') {\n    return 0;\n  }\n  if (kind === 'CATEGORY') {\n    return 1;\n  }\n  if (kind === 'PRODUCT') {\n    return 2;\n  }\n  if (kind === 'VARIANT') {\n    return 3;\n  }\n  return 4;\n};\n\nconst categoryIsDescendant = (\n  descendant: ResourceRefLike,\n  ancestor: ResourceRefLike,\n  classification: AssortmentCategoryClassification,\n): boolean =>\n  classification.ancestries.some(\n    (ancestry) =>\n      refEquals(ancestry.categoryRef, descendant) && ancestry.ancestors.some((item) => refEquals(item, ancestor)),\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L463-L487",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-scope",
+    "role": "scope matching and strict narrowing",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      271,
+      299
+    ],
+    "quote": "    : right.commerceMarketRef !== undefined && refEquals(left.commerceMarketRef, right.commerceMarketRef)) &&\n  (left.storefrontRef === undefined\n    ? right.storefrontRef === undefined\n    : right.storefrontRef !== undefined && refEquals(left.storefrontRef, right.storefrontRef));\n\nconst scopeApplies = (scope: AssortmentCommercialScope, context: AssortmentTrustedCommerceContext): boolean =>\n  refEquals(scope.channelRef, context.channelRef) &&\n  refEquals(scope.sellingLegalEntityRef, context.sellingLegalEntityRef) &&\n  (scope.commerceMarketRef === undefined ||\n    (context.commerceMarketRef !== undefined && refEquals(scope.commerceMarketRef, context.commerceMarketRef))) &&\n  (scope.storefrontRef === undefined ||\n    (context.storefrontRef !== undefined && refEquals(scope.storefrontRef, context.storefrontRef)));\n\nconst scopeIsStrictlyNarrower = (narrower: AssortmentCommercialScope, broader: AssortmentCommercialScope): boolean => {\n  if (\n    !refEquals(narrower.channelRef, broader.channelRef) ||\n    !refEquals(narrower.sellingLegalEntityRef, broader.sellingLegalEntityRef)\n  ) {\n    return false;\n  }\n  const compatible =\n    (broader.commerceMarketRef === undefined ||\n      (narrower.commerceMarketRef !== undefined && refEquals(narrower.commerceMarketRef, broader.commerceMarketRef))) &&\n    (broader.storefrontRef === undefined ||\n      (narrower.storefrontRef !== undefined && refEquals(narrower.storefrontRef, broader.storefrontRef)));\n  const addsMarket = broader.commerceMarketRef === undefined && narrower.commerceMarketRef !== undefined;\n  const addsStorefront = broader.storefrontRef === undefined && narrower.storefrontRef !== undefined;\n  return compatible && (addsMarket || addsStorefront);\n};",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L271-L299",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-group",
+    "role": "owner proof token, exact Retail/asOf then all memberships applicability",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      336,
+      431
+    ],
+    "quote": "  memberships: AssortmentCustomerGroupMembershipSet,\n  sellingLegalEntityId: string,\n): boolean => {\n  if (memberships.completeness.predicate === MembershipCompletenessPredicate) {\n    return memberships.completeness.scope === MembershipCompletenessScope;\n  }\n  if (memberships.completeness.predicate !== AssortmentCommerceMembershipPredicate) {\n    return false;\n  }\n  const token = Schema.decodeOption(AssortmentCommerceMembershipScopeTokenJsonSchema, {\n    onExcessProperty: 'error',\n  })(memberships.completeness.scope);\n  return (\n    Option.isSome(token) &&\n    token.value.legalEntityId === sellingLegalEntityId &&\n    token.value.proof.itemCount === memberships.items.length &&\n    memberships.items.every((membership) => membership.state === 'VALID') &&\n    new Set(memberships.items.map((membership) => membership.membershipRef.resourceId)).size ===\n      memberships.items.length &&\n    refEquals(memberships.completeness.proof.evidenceRef, memberships.profileRef)\n  );\n};\n\nconst groupMembershipsAreComplete = (\n  memberships: AssortmentCustomerGroupMembershipSet | undefined,\n  subject: AssortmentDecisionSubject,\n  operationTime: DateTime.Utc,\n  sellingLegalEntityId: string,\n): boolean => {\n  if (\n    memberships === undefined ||\n    subject.kind !== 'IDENTIFIED' ||\n    subject.subject.kind !== 'RETAIL_CUSTOMER_PROFILE'\n  ) {\n    return false;\n  }\n  return (\n    memberships.completeness.state === 'COMPLETE' &&\n    membershipCompletenessMatches(memberships, sellingLegalEntityId) &&\n    memberships.completeness.proof.ownerModuleId === memberships.profileRef.moduleId &&\n    refEquals(memberships.profileRef, subject.subject.profileRef) &&\n    DateTime.toEpochMillis(memberships.asOf) === DateTime.toEpochMillis(operationTime)\n  );\n};\n\nconst audienceMatches = (\n  audience: AssortmentCandidate['audience'],\n  input: AssortmentOrdinaryResolutionInput,\n  memberships: AssortmentCustomerGroupMembershipSet | undefined,\n): boolean => {\n  if (audience.kind === 'SHARED') {\n    return true;\n  }\n  if (input.subject.kind !== 'IDENTIFIED') {\n    return false;\n  }\n  if (audience.kind === 'SUBJECT') {\n    return refEquals(subjectRef(audience.subject), subjectRef(input.subject.subject));\n  }\n  if (\n    !groupMembershipsAreComplete(\n      memberships,\n      input.subject,\n      input.trustedContext.operationTime,\n      input.trustedContext.sellingLegalEntityRef.resourceId,\n    )\n  ) {\n    return false;\n  }\n  if (memberships === undefined) {\n    return false;\n  }\n  return memberships.items.some(\n    (membership) =>\n      membership.state === 'VALID' &&\n      membership.groupRef.resourceId === audience.groupRef.resourceId &&\n      membership.groupRef.resourceType === audience.groupRef.resourceType &&\n      membership.effectiveFrom <= input.trustedContext.operationTime &&\n      (membership.effectiveTo === null || input.trustedContext.operationTime < membership.effectiveTo),\n  );\n};\n\nconst audienceCanBeApplicable = (\n  audience: AssortmentCandidate['audience'],\n  input: AssortmentOrdinaryResolutionInput,\n): boolean => {\n  if (audience.kind === 'SHARED') {\n    return true;\n  }\n  if (input.subject.kind !== 'IDENTIFIED') {\n    return false;\n  }\n  if (audience.kind === 'SUBJECT') {\n    return refEquals(subjectRef(audience.subject), subjectRef(input.subject.subject));\n  }\n  return input.subject.subject.kind === 'RETAIL_CUSTOMER_PROFILE';",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L336-L431",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "ord-category",
+    "role": "candidate facts and complete category proof requirement",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      439,
+      460
+    ],
+    "quote": "const candidateFactsCurrent = (\n  candidate: AssortmentCandidate,\n  factCurrentness: readonly AssortmentFactCurrentnessEvidence[],\n): boolean =>\n  currentnessCovers(factCurrentness, candidate.bindingRef) &&\n  currentnessCovers(factCurrentness, candidate.ruleRevision.sourceRef);\n\nconst categoryEvidenceIsComplete = (\n  classification: AssortmentCategoryClassification | undefined,\n  target: OrdinaryTarget,\n  tenantId: string,\n): boolean =>\n  classification !== undefined &&\n  classification.completeness.state === 'COMPLETE' &&\n  classification.completeness.predicate === CategoryCompletenessPredicate &&\n  classification.completeness.scope === CategoryCompletenessScope &&\n  classification.completeness.proof.ownerModuleId === classification.productRef.moduleId &&\n  refEquals(classification.productRef, targetProductRef(target)) &&\n  classification.productRef.tenantId === tenantId &&\n  classification.currentness.every((evidence) => evidence.state === 'CURRENT');\n\nconst AxisComparisonSchema = Schema.Literals(['LESS', 'EQUAL', 'GREATER', 'INCOMPARABLE']);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L439-L460",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "schema-effect",
+    "role": "effects purpose selector compatibility",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/decision-contracts.ts",
+    "lines": [
+      208,
+      226
+    ],
+    "quote": "export const AssortmentDecisionPurposeSchema = Schema.Literals(['VISIBILITY', 'PURCHASE']);\nexport type AssortmentDecisionPurpose = typeof AssortmentDecisionPurposeSchema.Type;\nexport const AssortmentEffectSchema = Schema.Literals(['ALLOW', 'DENY']);\n\nconst selectorKindOf = (selector: AssortmentCatalogSelector): AssortmentCatalogSelectorKind => selector.kind;\n\n/** Immutable Rule Revision meaning. Commercial Scope and lifecycle belong to a Binding. */\nexport const AssortmentRuleRevisionSchema = Schema.Struct({\n  decisionPurpose: AssortmentDecisionPurposeSchema,\n  effect: AssortmentEffectSchema,\n  revision: AssortmentRuleRevisionReferenceSchema,\n  selector: AssortmentCatalogSelectorSchema,\n}).check(\n  Schema.makeFilter((revision) => {\n    const kind = selectorKindOf(revision.selector);\n    return revision.decisionPurpose === 'VISIBILITY' && (kind === 'VARIANT' || kind === 'PACKAGE_OPTION')\n      ? 'VARIANT and PACKAGE_OPTION selectors are invalid for VISIBILITY'\n      : undefined;\n  }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/decision-contracts.ts#L208-L226",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/decision-contracts.ts"
+  },
+  {
+    "key": "schema-candidate",
+    "role": "exact typed Binding + immutable Revision and compatibility",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/decision-contracts.ts",
+    "lines": [
+      442,
+      466
+    ],
+    "quote": "const BindingAudienceSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('SHARED') }),\n  Schema.Struct({ groupRef: CustomerGroupRefSchema, kind: Schema.Literal('COMMERCE_CUSTOMER_GROUP') }),\n  Schema.Struct({ kind: Schema.Literal('SUBJECT'), subject: AssortmentPurchasingSubjectSchema }),\n]);\n\n/** One ordinary resolver participant: Binding + exact immutable Rule Revision. */\nexport const AssortmentCandidateSchema = Schema.Struct({\n  audience: BindingAudienceSchema,\n  bindingRef: ApplicabilityBindingRefSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  decisionPurpose: AssortmentDecisionPurposeSchema,\n  effect: AssortmentEffectSchema,\n  ruleRevision: AssortmentRuleRevisionReferenceSchema,\n  selector: AssortmentCatalogSelectorSchema,\n  stableRuleRef: Schema.optionalKey(StableRuleRefSchema),\n}).check(\n  Schema.makeFilter((candidate) => {\n    const kind = selectorKindOf(candidate.selector);\n    return candidate.decisionPurpose === 'VISIBILITY' && (kind === 'VARIANT' || kind === 'PACKAGE_OPTION')\n      ? 'VISIBILITY Candidates reject VARIANT and PACKAGE_OPTION selectors'\n      : undefined;\n  }),\n);\nexport type AssortmentCandidate = typeof AssortmentCandidateSchema.Type;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/decision-contracts.ts#L442-L466",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/decision-contracts.ts"
+  },
+  {
+    "key": "reader-query",
+    "role": "normal effective query exact Revision join; sorted all rows, not winning row",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      587,
+      678
+    ],
+    "quote": "const queryOrdinaryCandidateRows = (\n  transaction: ScopedTransactionExecutor,\n  query: AssortmentOrdinaryCandidateQueryV1,\n) => {\n  const operationAt = DateTime.toDateUtc(query.operationTime);\n  const context = query.trustedContext;\n  const marketMatches =\n    context.commerceMarketRef === undefined\n      ? isNull(applicabilityBindings.marketResourceId)\n      : or(\n          isNull(applicabilityBindings.marketResourceId),\n          eq(applicabilityBindings.marketResourceId, context.commerceMarketRef.resourceId),\n        );\n  const storefrontMatches =\n    context.storefrontRef === undefined\n      ? isNull(applicabilityBindings.storefrontResourceId)\n      : or(\n          isNull(applicabilityBindings.storefrontResourceId),\n          eq(applicabilityBindings.storefrontResourceId, context.storefrontRef.resourceId),\n        );\n  const audienceMatches = audienceMatchesFor(query);\n  return transaction\n    .select({\n      bindingEnd: applicabilityBindingEndFacts.effectiveAt,\n      bindingId: applicabilityBindings.applicabilityBindingId,\n      bindingKind: applicabilityBindings.bindingKind,\n      channelResourceId: applicabilityBindings.channelResourceId,\n      customerGroupResourceId: applicabilityBindings.customerGroupResourceId,\n      effectiveFrom: applicabilityBindings.effectiveFrom,\n      legalEntityId: applicabilityBindings.legalEntityId,\n      marketResourceId: applicabilityBindings.marketResourceId,\n      revisionEffect: ruleRevisions.effect,\n      revisionId: ruleRevisions.ruleRevisionId,\n      revisionNumber: ruleRevisions.revisionNumber,\n      revisionPurpose: ruleRevisions.purpose,\n      selectorKind: ruleRevisions.selectorKind,\n      selectorOwnerModuleId: ruleRevisions.selectorTargetOwnerModuleId,\n      selectorResourceId: ruleRevisions.selectorTargetResourceId,\n      selectorResourceType: ruleRevisions.selectorTargetResourceType,\n      semanticFingerprint: ruleRevisions.semanticFingerprint,\n      stableRuleId: stableRules.stableRuleId,\n      stableRuleRetiredAt: ruleRetirementFacts.effectiveAt,\n      storefrontResourceId: applicabilityBindings.storefrontResourceId,\n      subjectKind: applicabilityBindings.subjectKind,\n      subjectResourceId: applicabilityBindings.subjectResourceId,\n      tenantId: applicabilityBindings.tenantId,\n    })\n    .from(applicabilityBindings)\n    .innerJoin(\n      ruleRevisions,\n      and(\n        eq(ruleRevisions.tenantId, applicabilityBindings.tenantId),\n        eq(ruleRevisions.ruleRevisionId, applicabilityBindings.ruleRevisionId),\n        eq(ruleRevisions.purpose, query.decisionPurpose),\n      ),\n    )\n    .innerJoin(\n      stableRules,\n      and(eq(stableRules.tenantId, ruleRevisions.tenantId), eq(stableRules.stableRuleId, ruleRevisions.stableRuleId)),\n    )\n    .leftJoin(\n      applicabilityBindingEndFacts,\n      and(\n        eq(applicabilityBindingEndFacts.tenantId, applicabilityBindings.tenantId),\n        eq(applicabilityBindingEndFacts.legalEntityId, applicabilityBindings.legalEntityId),\n        eq(applicabilityBindingEndFacts.applicabilityBindingId, applicabilityBindings.applicabilityBindingId),\n      ),\n    )\n    .leftJoin(\n      ruleRetirementFacts,\n      and(\n        eq(ruleRetirementFacts.tenantId, stableRules.tenantId),\n        eq(ruleRetirementFacts.stableRuleId, stableRules.stableRuleId),\n      ),\n    )\n    .where(\n      and(\n        eq(applicabilityBindings.tenantId, query.tenantId),\n        eq(applicabilityBindings.legalEntityId, query.legalEntityId),\n        eq(applicabilityBindings.channelResourceId, context.channelRef.resourceId),\n        marketMatches,\n        storefrontMatches,\n        audienceMatches,\n        lte(applicabilityBindings.effectiveFrom, operationAt),\n        or(isNull(applicabilityBindingEndFacts.effectiveAt), gt(applicabilityBindingEndFacts.effectiveAt, operationAt)),\n      ),\n    )\n    .orderBy(\n      asc(stableRules.stableRuleId),\n      asc(ruleRevisions.revisionNumber),\n      asc(applicabilityBindings.applicabilityBindingId),\n    );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L587-L678",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-audience",
+    "role": "safely broader complete Retail Group producer and explicit Counterparty distinction",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      120,
+      175
+    ],
+    "quote": "const audienceMatchesFor = (query: AssortmentOrdinaryCandidateQueryV1) => {\n  const matchingSubject = query.subject.kind === 'IDENTIFIED' ? query.subject.subject : undefined;\n  if (matchingSubject?.kind === 'RETAIL_CUSTOMER_PROFILE') {\n    return or(\n      eq(applicabilityBindings.bindingKind, 'SHARED'),\n      and(\n        eq(applicabilityBindings.bindingKind, 'SUBJECT'),\n        eq(applicabilityBindings.subjectKind, 'RETAIL_CUSTOMER_PROFILE'),\n        eq(applicabilityBindings.subjectResourceId, matchingSubject.profileRef.resourceId),\n      ),\n      eq(applicabilityBindings.bindingKind, 'COMMERCE_CUSTOMER_GROUP'),\n    );\n  }\n  if (matchingSubject?.kind === 'COUNTERPARTY') {\n    return or(\n      eq(applicabilityBindings.bindingKind, 'SHARED'),\n      and(\n        eq(applicabilityBindings.bindingKind, 'SUBJECT'),\n        eq(applicabilityBindings.subjectKind, 'COUNTERPARTY'),\n        eq(applicabilityBindings.subjectResourceId, matchingSubject.counterpartyRef.resourceId),\n      ),\n    );\n  }\n  return eq(applicabilityBindings.bindingKind, 'SHARED');\n};\n\nconst audienceFromBinding = (\n  query: AssortmentOrdinaryCandidateQueryV1,\n  bindingKind: string,\n  customerGroupResourceId: string | null,\n  subjectKind: string | null,\n  subjectResourceId: string | null,\n) => {\n  if (bindingKind === 'SHARED') {\n    return { kind: 'SHARED' as const };\n  }\n  if (bindingKind === 'COMMERCE_CUSTOMER_GROUP' && customerGroupResourceId !== null) {\n    return {\n      groupRef: ownerRef(\n        'commerce.customer-context',\n        customerGroupResourceId,\n        'commerce.customer-context.customer-group',\n        query.tenantId,\n      ),\n      kind: 'COMMERCE_CUSTOMER_GROUP' as const,\n    };\n  }\n  if (\n    bindingKind === 'SUBJECT' &&\n    subjectKind !== null &&\n    subjectResourceId !== null &&\n    query.subject.kind === 'IDENTIFIED'\n  ) {\n    return { kind: 'SUBJECT' as const, subject: query.subject.subject };\n  }\n  return null;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L120-L175",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-material",
+    "role": "malformed explicit selector/audience decode fails whole query",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      683,
+      729
+    ],
+    "quote": "const materializeOrdinaryCandidate = Effect.fn('AssortmentDecisionSetReader.materializeOrdinaryCandidate')(\n  function* materializeOrdinaryCandidate(query: AssortmentOrdinaryCandidateQueryV1, row: OrdinaryCandidateRow) {\n    const selectorKind = yield* decode(AssortmentCatalogSelectorKindSchema, row.selectorKind);\n    const selectorTarget =\n      row.selectorOwnerModuleId === null || row.selectorResourceId === null || row.selectorResourceType === null\n        ? null\n        : {\n            moduleId: row.selectorOwnerModuleId,\n            resourceId: row.selectorResourceId,\n            resourceType: row.selectorResourceType,\n            tenantId: query.tenantId,\n          };\n    const selector = yield* selectorFromStored(selectorKind, selectorTarget);\n    const audience = audienceFromBinding(\n      query,\n      row.bindingKind,\n      row.customerGroupResourceId,\n      row.subjectKind,\n      row.subjectResourceId,\n    );\n    if (audience === null) {\n      return yield* unavailable();\n    }\n    const context = query.trustedContext;\n    if (\n      (row.marketResourceId !== null && context.commerceMarketRef?.resourceId !== row.marketResourceId) ||\n      (row.storefrontResourceId !== null && context.storefrontRef?.resourceId !== row.storefrontResourceId)\n    ) {\n      return yield* unavailable();\n    }\n    const bindingRef = ownerRef(assortmentOwnerModule, row.bindingId, resourceTypes.binding, query.tenantId);\n    const revisionRef = ownerRef(assortmentOwnerModule, row.revisionId, resourceTypes.ruleRevision, query.tenantId);\n    const stableRuleRef = ownerRef(assortmentOwnerModule, row.stableRuleId, resourceTypes.stableRule, query.tenantId);\n    const candidate = yield* decode(AssortmentCandidateSchema, {\n      audience,\n      bindingRef,\n      commercialScope: yield* commercialScopeForStored(context, row.marketResourceId, row.storefrontResourceId),\n      decisionPurpose: row.revisionPurpose,\n      effect: row.revisionEffect,\n      ruleRevision: {\n        ownerModuleId: assortmentOwnerModule,\n        revision: String(row.revisionNumber),\n        sourceRef: revisionRef,\n      },\n      selector,\n      stableRuleRef,\n    });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L683-L729",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-complete",
+    "role": "complete v1 candidate producer proof, no semantic ranking or row limit",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      749,
+      801
+    ],
+    "quote": "const readOrdinaryCandidates = Effect.fn('AssortmentDecisionSetReader.readOrdinaryCandidates')(\n  function* readOrdinaryCandidates(transaction: ScopedTransactionExecutor, query: AssortmentOrdinaryCandidateQueryV1) {\n    const { fenceToken, rows } = yield* readDecisionSetFenceToken(transaction).pipe(\n      Effect.flatMap((lockedGeneration) =>\n        queryOrdinaryCandidateRows(transaction, query).pipe(\n          Effect.map((selectedRows) => ({ fenceToken: lockedGeneration, rows: selectedRows })),\n          Effect.mapError(unavailable),\n        ),\n      ),\n      Effect.mapError(unavailable),\n    );\n    const materialized = yield* Effect.forEach(rows, (row) => materializeOrdinaryCandidate(query, row), {\n      concurrency: 1,\n    });\n    const candidates = materialized.map(({ candidate }) => candidate);\n    const factCurrentnessRefs = materialized.flatMap(({ factRefs: candidateFactRefs }) => candidateFactRefs);\n    const materialRows = materialized.map(({ materialRow }) => materialRow);\n    const proofRef = yield* proofRefFor(fenceToken, query, materialRows);\n    const completeness = yield* decode(AssortmentSetCompletenessEvidenceSchema, {\n      predicate: 'all effective Candidate-producing Assortment Bindings and Rule Revisions for this exact decision',\n      proof: { evidenceRef: proofRef, ownerModuleId: assortmentOwnerModule },\n      scope: 'commerce.assortment.ordinary-candidates.v1',\n      state: 'COMPLETE',\n    });\n    const factCurrentness = yield* Effect.forEach(\n      factCurrentnessRefs,\n      (factRef) =>\n        decode(AssortmentFactCurrentnessEvidenceSchema, {\n          factRef,\n          proof: { evidenceRef: proofRef, ownerModuleId: assortmentOwnerModule },\n          state: 'CURRENT',\n        }),\n      { concurrency: 1 },\n    );\n    return yield* decode(Schema.toType(AssortmentCompleteDecisionSetV1Schema), {\n      candidates,\n      completeness: {\n        evidence: completeness,\n        scope: {\n          commercialScope: commercialScope(query.trustedContext),\n          decisionPurpose: query.decisionPurpose,\n          kind: 'ORDINARY_CANDIDATES',\n          operationTime: query.operationTime,\n          subject: query.subject,\n          target: query.target,\n          tenantId: query.tenantId,\n        },\n      },\n      factCurrentness,\n      kind: 'COMPLETE_ORDINARY_CANDIDATE_SET',\n      query,\n      version: 1,\n    });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L749-L801",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-decode",
+    "role": "typed decode failure not skip",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      66,
+      78
+    ],
+    "quote": "const unavailable = (cause?: unknown): Failure => {\n  const failure = new AssortmentPolicyPersistenceUnavailable({\n    code: 'assortment_policy_persistence_unavailable',\n    reason: 'Assortment decision-set proof is temporarily unavailable',\n  });\n  if (cause !== undefined) {\n    Object.defineProperty(failure, 'cause', { configurable: true, value: cause });\n  }\n  return failure;\n};\n\nconst decode = <A, I, Input>(schema: Schema.Codec<A, I>, input: Input): Effect.Effect<A, Failure> =>\n  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError(unavailable));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L66-L78",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-selector",
+    "role": "missing target not implicit ALL",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      252,
+      277
+    ],
+    "quote": "const selectorForKind = (\n  kind: AssortmentCatalogSelectorKind,\n  ref: Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }> | null,\n) =>\n  Match.value(kind).pipe(\n    Match.when('CATEGORY', () => (ref === null ? null : { categoryRef: ref, kind: 'CATEGORY' as const })),\n    Match.when('PACKAGE_OPTION', () =>\n      ref === null ? null : { kind: 'PACKAGE_OPTION' as const, packageOptionRef: ref },\n    ),\n    Match.when('PRODUCT', () => (ref === null ? null : { kind: 'PRODUCT' as const, productRef: ref })),\n    Match.when('VARIANT', () => (ref === null ? null : { kind: 'VARIANT' as const, variantRef: ref })),\n    Match.when('ALL', () => ({ kind: 'ALL' as const })),\n    Match.exhaustive,\n  );\n\nconst selectorFromStored = (\n  kind: AssortmentCatalogSelectorKind,\n  target: Readonly<{ moduleId: string; resourceId: string; resourceType: string; tenantId: string }> | null,\n) => {\n  if (kind === 'ALL') {\n    return decode(AssortmentCatalogSelectorSchema, selectorForKind(kind, null));\n  }\n  if (target === null) {\n    return Effect.fail(unavailable());\n  }\n  return decode(AssortmentCatalogSelectorSchema, selectorForKind(kind, target));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L252-L277",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "reader-boundary",
+    "role": "complete hash/count/purpose/EMPTY aggregate check",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      493,
+      525
+    ],
+    "quote": "  const buildBoundaryMaterial = Effect.fn('AssortmentDecisionSetReader.buildBoundaryMaterial')(\n    function* buildBoundaryMaterial(value: Accumulator) {\n      const contentHash = assortmentMeaningFingerprint({ entries: value.entries });\n      const setKind = value.entries.length === 0 ? 'EMPTY' : 'ENTRIES';\n      if (\n        value.collectionCompleteness !== 'COMPLETE' ||\n        value.collectionPurpose !== query.decisionPurpose ||\n        value.collectionMemberCount !== value.entries.length ||\n        value.collectionContentHash !== contentHash ||\n        value.setKind !== setKind\n      ) {\n        return yield* unavailable();\n      }\n      const boundaryInput = {\n        admissionSet: value.entries,\n        boundaryRef: ownerRef(assortmentOwnerModule, value.boundaryId, resourceTypes.boundary, query.tenantId),\n        commercialScope: yield* commercialScopeForStored(\n          query.trustedContext,\n          value.marketResourceId,\n          value.storefrontResourceId,\n        ),\n        decisionPurpose: query.decisionPurpose,\n        effectiveFrom: instant(value.effectiveFrom),\n        subject:\n          query.subject.kind === 'RETAIL_CUSTOMER_PROFILE'\n            ? query.subject\n            : { counterpartyRef: query.subject.counterpartyRef, kind: 'COUNTERPARTY' },\n      };\n      if (value.effectiveTo !== null) {\n        Object.assign(boundaryInput, { effectiveTo: instant(value.effectiveTo) });\n      }\n      const boundary = yield* decode(AssortmentClosedBoundarySchema, boundaryInput);\n",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L493-L525",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "binding-fk",
+    "role": "native FK, mandatory scope and audience checks",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/database/schema.ts",
+    "lines": [
+      175,
+      214
+    ],
+    "quote": "export const applicabilityBindings = assortmentSchema.table.withRLS(\n  'assortment_applicability_bindings',\n  {\n    applicabilityBindingId: uuid('applicability_binding_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    ruleRevisionId: uuid('rule_revision_id').notNull(),\n    bindingKind: text('binding_kind').notNull(),\n    customerGroupResourceId: text('customer_group_resource_id'),\n    subjectKind: text('subject_kind'),\n    subjectResourceId: text('subject_resource_id'),\n    channelResourceId: text('channel_resource_id').notNull(),\n    marketResourceId: text('market_resource_id'),\n    storefrontResourceId: text('storefront_resource_id'),\n    effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('assortment_bindings_scope_id_uk', table, table.applicabilityBindingId),\n    unique('assortment_bindings_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),\n    foreignKey({\n      columns: [table.tenantId, table.ruleRevisionId],\n      foreignColumns: [ruleRevisions.tenantId, ruleRevisions.ruleRevisionId],\n      name: 'assortment_bindings_rule_revision_fk',\n    }).onDelete('restrict'),\n    index('assortment_bindings_current_idx').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.bindingKind,\n      table.channelResourceId,\n      table.marketResourceId,\n      table.storefrontResourceId,\n      table.effectiveFrom,\n    ),\n    check('assortment_bindings_kind_ck', sql`${table.bindingKind} in ('SHARED', 'COMMERCE_CUSTOMER_GROUP', 'SUBJECT')`),\n    check(\n      'assortment_bindings_audience_ck',\n      sql`(${table.bindingKind} = 'SHARED' and ${table.customerGroupResourceId} is null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'COMMERCE_CUSTOMER_GROUP' and ${table.customerGroupResourceId} is not null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'SUBJECT' and ${table.customerGroupResourceId} is null and ${table.subjectKind} in ('RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY') and ${table.subjectResourceId} is not null)`,\n    ),\n    trimmed('assortment_bindings_channel_ck', table.channelResourceId),\n    ...scopedPolicies('assortment_bindings_scope', table),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/database/schema.ts#L175-L214",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/database/schema.ts"
+  },
+  {
+    "key": "native-constraints",
+    "role": "native purpose/selector/effect CHECK",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql",
+    "lines": [
+      206,
+      210
+    ],
+    "quote": "\tCONSTRAINT \"assortment_rule_revisions_purpose_ck\" CHECK (\"purpose\" in ('VISIBILITY', 'PURCHASE')),\n\tCONSTRAINT \"assortment_rule_revisions_effect_ck\" CHECK (\"effect\" in ('ALLOW', 'DENY')),\n\tCONSTRAINT \"assortment_rule_revisions_selector_ck\" CHECK (\"selector_kind\" in ('ALL', 'CATEGORY', 'PRODUCT', 'VARIANT', 'PACKAGE_OPTION') and ((\"selector_kind\" = 'ALL' and \"selector_target_resource_id\" is null and \"selector_target_resource_type\" is null) or (\"selector_kind\" <> 'ALL' and \"selector_target_resource_id\" is not null and \"selector_target_resource_type\" is not null))),\n\tCONSTRAINT \"assortment_rule_revisions_purpose_selector_ck\" CHECK (\"purpose\" = 'PURCHASE' or \"selector_kind\" in ('ALL', 'CATEGORY', 'PRODUCT')),\n\tCONSTRAINT \"assortment_rule_revisions_fingerprint_ck\" CHECK (\"semantic_fingerprint\" ~ '^[0-9a-f]{64}$'),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql#L206-L210",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql"
+  },
+  {
+    "key": "native-fk",
+    "role": "native FK restrict rules/revisions prevent dangling producer",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql",
+    "lines": [
+      240,
+      245
+    ],
+    "quote": "ALTER TABLE \"assortment\".\"assortment_applicability_binding_end_facts\" ADD CONSTRAINT \"assortment_binding_end_facts_binding_fk\" FOREIGN KEY (\"tenant_id\",\"legal_entity_id\",\"applicability_binding_id\") REFERENCES \"assortment\".\"assortment_applicability_bindings\"(\"tenant_id\",\"legal_entity_id\",\"applicability_binding_id\") ON DELETE RESTRICT;--> statement-breakpoint\nALTER TABLE \"assortment\".\"assortment_applicability_bindings\" ADD CONSTRAINT \"assortment_bindings_rule_revision_fk\" FOREIGN KEY (\"tenant_id\",\"rule_revision_id\") REFERENCES \"assortment\".\"assortment_rule_revisions\"(\"tenant_id\",\"rule_revision_id\") ON DELETE RESTRICT;--> statement-breakpoint\nALTER TABLE \"assortment\".\"assortment_closed_boundary_end_facts\" ADD CONSTRAINT \"assortment_boundary_end_facts_boundary_fk\" FOREIGN KEY (\"tenant_id\",\"legal_entity_id\",\"closed_boundary_id\") REFERENCES \"assortment\".\"assortment_closed_boundaries\"(\"tenant_id\",\"legal_entity_id\",\"closed_boundary_id\") ON DELETE RESTRICT;--> statement-breakpoint\nALTER TABLE \"assortment\".\"assortment_collection_revisions\" ADD CONSTRAINT \"assortment_collection_revisions_boundary_fk\" FOREIGN KEY (\"tenant_id\",\"legal_entity_id\",\"aggregate_id\") REFERENCES \"assortment\".\"assortment_closed_boundaries\"(\"tenant_id\",\"legal_entity_id\",\"closed_boundary_id\") ON DELETE RESTRICT;--> statement-breakpoint\nALTER TABLE \"assortment\".\"assortment_rule_retirement_facts\" ADD CONSTRAINT \"assortment_rule_retirement_facts_rule_fk\" FOREIGN KEY (\"tenant_id\",\"stable_rule_id\") REFERENCES \"assortment\".\"assortment_stable_rules\"(\"tenant_id\",\"stable_rule_id\") ON DELETE RESTRICT;--> statement-breakpoint\nALTER TABLE \"assortment\".\"assortment_rule_revisions\" ADD CONSTRAINT \"assortment_rule_revisions_stable_rule_fk\" FOREIGN KEY (\"tenant_id\",\"stable_rule_id\") REFERENCES \"assortment\".\"assortment_stable_rules\"(\"tenant_id\",\"stable_rule_id\") ON DELETE RESTRICT;--> statement-breakpoint",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql#L240-L245",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/drizzle/20260922142551_grey_otto_octavius/migration.sql"
+  },
+  {
+    "key": "native-immutable",
+    "role": "actual native append-only triggers prevent mutated broken configurations",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql",
+    "lines": [
+      15,
+      33
+    ],
+    "quote": "CREATE FUNCTION \"assortment\".\"reject_immutable_mutation\"()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE EXCEPTION 'assortment policy facts are append-only' USING ERRCODE = '55000';\nEND;\n$$;\n--> statement-breakpoint\nCREATE TRIGGER \"assortment_stable_rules_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_stable_rules\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_retirement_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_retirement_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_bindings_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_bindings\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_binding_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_binding_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_closed_boundaries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundaries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_boundary_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundary_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_admission_sets_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_sets\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_admission_entries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_set_entries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_collection_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_collection_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql#L15-L33",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql"
+  },
+  {
+    "key": "binding-producer",
+    "role": "normal producer existence and retired lineage admission guard",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      943,
+      985
+    ],
+    "quote": "    const revision = yield* query(\n      transaction\n        .select({ ruleRevisionId: ruleRevisions.ruleRevisionId, stableRuleId: ruleRevisions.stableRuleId })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.ruleRevisionId, input.ruleRevisionRef.sourceRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (revision[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    const stable = yield* query(\n      transaction\n        .select({ stableRuleId: stableRules.stableRuleId })\n        .from(stableRules)\n        .where(and(eq(stableRules.tenantId, input.tenantId), eq(stableRules.stableRuleId, revision[0].stableRuleId)))\n        .for('update')\n        .limit(1),\n    );\n    if (stable[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    const retirement = yield* query(\n      transaction\n        .select({ stableRuleId: ruleRetirementFacts.stableRuleId })\n        .from(ruleRetirementFacts)\n        .where(\n          and(\n            eq(ruleRetirementFacts.tenantId, input.tenantId),\n            eq(ruleRetirementFacts.stableRuleId, revision[0].stableRuleId),\n          ),\n        )\n        .limit(1),\n    );\n    if (retirement[0] !== undefined) {\n      return { conflict: 'LIFECYCLE' as const, kind: 'conflict' as const };\n    }\n    const audience = audienceColumns(input.audience);\n    const rows = yield* mutation(",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L943-L985",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/policy-administration.service.ts"
+  },
+  {
+    "key": "ccc-sql",
+    "role": "native full Group set profile active then all half-open memberships and active Group periods",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+    "lines": [
+      1088,
+      1163
+    ],
+    "quote": "CREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"read_effective_customer_group_memberships\"(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_customer_profile_id uuid,\n  p_profile_kind text,\n  p_effective_at timestamptz\n)\nRETURNS TABLE (outcome text, group_json jsonb, items_json jsonb, next_cursor text)\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = pg_catalog, commerce_customer_context\nAS $$\nDECLARE\n  v_profile_exists boolean;\n  v_profile_lifecycle text;\nBEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n  THEN\n    RAISE EXCEPTION 'Commerce Customer Context routine scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  IF p_profile_kind NOT IN ('RETAIL', 'COUNTERPARTY') OR p_effective_at IS NULL THEN\n    RAISE EXCEPTION 'Invalid effective Customer Group Membership query' USING ERRCODE = '22023';\n  END IF;\n\n  SELECT EXISTS (\n    SELECT 1\n    FROM commerce_customer_context.customer_profiles AS profile\n    WHERE profile.tenant_id = p_tenant_id\n      AND profile.legal_entity_id = p_legal_entity_id\n      AND profile.customer_profile_id = p_customer_profile_id\n      AND profile.profile_kind = p_profile_kind\n  ) INTO v_profile_exists;\n  IF NOT v_profile_exists THEN\n    RETURN QUERY SELECT 'PROFILE_NOT_FOUND'::text, NULL::jsonb, '[]'::jsonb, NULL::text;\n    RETURN;\n  END IF;\n\n  SELECT history.to_lifecycle INTO v_profile_lifecycle\n  FROM commerce_customer_context.customer_profile_lifecycle_history AS history\n  WHERE history.tenant_id = p_tenant_id\n    AND history.legal_entity_id = p_legal_entity_id\n    AND history.customer_profile_id = p_customer_profile_id\n    AND history.recorded_at <= p_effective_at\n  ORDER BY history.recorded_at DESC, history.revision DESC\n  LIMIT 1;\n  IF v_profile_lifecycle IS DISTINCT FROM 'ACTIVE' THEN\n    RETURN QUERY SELECT 'PRESENT'::text, NULL::jsonb, '[]'::jsonb, NULL::text;\n    RETURN;\n  END IF;\n\n  RETURN QUERY\n  SELECT 'PRESENT'::text, NULL::jsonb,\n    coalesce(jsonb_agg(\n      commerce_customer_context.customer_group_membership_document(\n        p_tenant_id, p_legal_entity_id, membership.customer_group_membership_id\n      ) ORDER BY membership.customer_group_membership_id::text\n    ), '[]'::jsonb),\n    NULL::text\n  FROM commerce_customer_context.customer_group_memberships AS membership\n  WHERE membership.tenant_id = p_tenant_id\n    AND membership.legal_entity_id = p_legal_entity_id\n    AND membership.customer_profile_id = p_customer_profile_id\n    AND membership.lifecycle <> 'CANCELLED'\n    AND membership.effective_from <= p_effective_at\n    AND (membership.effective_to IS NULL OR p_effective_at < membership.effective_to)\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.customer_group_lifecycle_periods AS period\n      WHERE period.tenant_id = p_tenant_id\n        AND period.legal_entity_id = p_legal_entity_id\n        AND period.customer_group_id = membership.customer_group_id\n        AND period.active_from <= p_effective_at\n        AND (period.archived_at IS NULL OR p_effective_at < period.archived_at)\n    );\nEND;\n$$;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L1088-L1163",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+  },
+  {
+    "key": "ccc-persistence",
+    "role": "native routine call rejects partial cursor",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/group-persistence.ts",
+    "lines": [
+      579,
+      603
+    ],
+    "quote": "  effectiveMemberships: (query) => {\n    if (!scopeMatches(scope, query) || query.profile.profileRef.tenantId !== scope.tenantId) {\n      return Effect.fail(unavailable('The effective Customer Group Membership scope is inconsistent'));\n    }\n    return transaction\n      .invoke(effectiveMembershipsRoutine, [\n        query.profile.profileRef.resourceId,\n        query.profile.profileKind,\n        query.effectiveAt,\n      ])\n      .pipe(\n        Effect.mapError(unavailable),\n        Effect.flatMap((rows) => requireRow(rows, effectiveMembershipsRoutine.routineKey)),\n        Effect.flatMap((row) => {\n          if (Option.isSome(row.next_cursor)) {\n            return Effect.fail(unavailable('The effective Customer Group Membership routine returned a partial set'));\n          }\n          if (row.outcome === 'PROFILE_NOT_FOUND') {\n            return Effect.succeed(Option.none<EffectiveCustomerGroupMembershipsResult>());\n          }\n          return decodeMemberships(row.items_json).pipe(\n            Effect.map((items) => Option.some({ effectiveAt: query.effectiveAt, items, profile: query.profile })),\n          );\n        }),\n      );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/group-persistence.ts#L579-L603",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/commerce-customer-context/src/persistence/group-persistence.ts"
+  },
+  {
+    "key": "ccc-proof",
+    "role": "whole set SHA256/itemcount publication",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts",
+    "lines": [
+      54,
+      118
+    ],
+    "quote": "export const effectiveCustomerGroupMembershipSetSha256 = (\n  input: MembershipSetFields,\n): Effect.Effect<string, ReadHandlerUnavailable> =>\n  Schema.encodeEffect(Schema.fromJsonString(MembershipSetDigestPayloadSchema))({\n    ...input,\n    predicateRef: EFFECTIVE_MEMBERSHIP_PREDICATE,\n  }).pipe(\n    Effect.mapError(customerGroupReadUnavailable),\n    Effect.map((payload) => createHash('sha256').update(payload).digest('hex')),\n  );\n\nexport const computeEffectiveCustomerGroupMembershipSetProof = (\n  input: MembershipSetFields,\n): Effect.Effect<EffectiveMembershipSetProof, ReadHandlerUnavailable> =>\n  effectiveCustomerGroupMembershipSetSha256(input).pipe(\n    Effect.map((membershipSetSha256) => ({\n      complete: true as const,\n      digestAlgorithm: 'SHA-256' as const,\n      itemCount: input.memberships.length,\n      membershipSetSha256,\n    })),\n  );\n\nexport const effectiveCustomerGroupMembershipSetMatchesProof = (\n  input: MembershipSetFields,\n  proof: Readonly<{ readonly itemCount: number; readonly membershipSetSha256: string }>,\n): Effect.Effect<boolean, ReadHandlerUnavailable> =>\n  effectiveCustomerGroupMembershipSetSha256(input).pipe(\n    Effect.map(\n      (membershipSetSha256) =>\n        input.memberships.length === proof.itemCount && membershipSetSha256 === proof.membershipSetSha256,\n    ),\n  );\n\nconst handleEffectiveCustomerGroupMembershipSetV1 = Effect.fn('EffectiveCustomerGroupMembershipSetV1Read.handle')(\n  function* handle(\n    input: EffectiveCustomerGroupMembershipSetV1Request,\n    context: ReadHandlerContext<CustomerGroupReadServices>,\n  ) {\n    yield* requireCustomerGroupTenant(context.scope.tenantId, input.profile.profileRef);\n    const legalEntityId = yield* requireCustomerGroupReadLegalEntityId(context.scope.legalEntityId);\n    const outcome = yield* context.services\n      .effectiveMemberships({\n        effectiveAt: input.asOf,\n        legalEntityId,\n        profile: input.profile,\n        tenantId: context.scope.tenantId,\n      })\n      .pipe(Effect.mapError(customerGroupReadUnavailable));\n    const result = yield* unwrapCustomerGroupLookup(outcome);\n    const response = {\n      asOf: result.effectiveAt,\n      legalEntityId,\n      memberships: result.items,\n      predicateRef: EFFECTIVE_MEMBERSHIP_PREDICATE,\n      profile: result.profile,\n    };\n    const proof = yield* computeEffectiveCustomerGroupMembershipSetProof(response);\n    return {\n      evidence: { resultCount: result.items.length },\n      result: {\n        ...response,\n        proof,\n      },\n    };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts#L54-L118",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts"
+  },
+  {
+    "key": "ccc-verify",
+    "role": "re-read complete native set and compare digest/count CURRENT or STALE",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/api/verify-effective-customer-group-membership-set-v1.read.ts",
+    "lines": [
+      38,
+      73
+    ],
+    "quote": "  yield* requireCustomerGroupTenant(context.scope.tenantId, input.profile.profileRef);\n  const legalEntityId = yield* requireCustomerGroupReadLegalEntityId(context.scope.legalEntityId);\n  const outcome = yield* context.services\n    .effectiveMemberships({\n      effectiveAt: input.asOf,\n      legalEntityId,\n      profile: input.profile,\n      tenantId: context.scope.tenantId,\n    })\n    .pipe(Effect.mapError(customerGroupReadUnavailable));\n  const result = yield* unwrapCustomerGroupLookup(outcome);\n  const observedProof = yield* computeEffectiveCustomerGroupMembershipSetProof({\n    asOf: result.effectiveAt,\n    legalEntityId,\n    memberships: result.items,\n    profile: result.profile,\n  });\n  const observedCount = observedProof.itemCount;\n  const response = {\n    asOf: result.effectiveAt,\n    itemCount: observedCount,\n    legalEntityId,\n    membershipSetSha256: observedProof.membershipSetSha256,\n    predicateRef: 'commerce.customer-context.customer-group-memberships.effective.v1' as const,\n    profile: result.profile,\n    status:\n      observedProof.itemCount === input.proofItemCount &&\n      observedProof.membershipSetSha256 === input.membershipSetSha256\n        ? ('CURRENT' as const)\n        : ('STALE' as const),\n  };\n  return {\n    evidence: { resultCount: observedCount },\n    result: response,\n  };\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/verify-effective-customer-group-membership-set-v1.read.ts#L38-L73",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/commerce-customer-context/src/api/verify-effective-customer-group-membership-set-v1.read.ts"
+  },
+  {
+    "key": "group-adapter",
+    "role": "native typed adapter bound profile/seller/time cardinality and effectiveness",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts",
+    "lines": [
+      77,
+      160
+    ],
+    "quote": "    return { profileKind: 'COUNTERPARTY', profileRef };\n  }\n  return null;\n};\nconst instantMillis = (instant: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(instant));\nconst rowsAreEffective = (response: EffectiveCustomerGroupMembershipSetV1Response) => {\n  const at = instantMillis(response.asOf);\n  const identities = new Set(response.memberships.map((row) => row.membershipRef.resourceId));\n  return (\n    identities.size === response.memberships.length &&\n    response.proof.itemCount === response.memberships.length &&\n    response.memberships.every(\n      (row) =>\n        row.state === 'VALID' &&\n        row.profile.profileKind === response.profile.profileKind &&\n        sameReference(row.profile.profileRef, response.profile.profileRef) &&\n        row.groupRef.tenantId === response.profile.profileRef.tenantId &&\n        row.membershipRef.tenantId === response.profile.profileRef.tenantId &&\n        instantMillis(row.effectiveFrom) <= at &&\n        (row.effectiveTo === null || at < instantMillis(row.effectiveTo)),\n    )\n  );\n};\n\n/** Executors must supply authenticated owner-audience transport for this trusted operation scope. */\nexport const adaptCommerceCustomerGroupMemberships = <ObserveFailure, VerifyFailure>(\n  options: CommerceCustomerGroupMembershipAdapterOptions<ObserveFailure, VerifyFailure>,\n): Pick<AssortmentOwnerEvidencePort, 'resolveCustomerGroupMemberships' | 'verifySetCompleteness'> => {\n  const correlationIsValid =\n    options.requestCorrelation.trim().length > 0 && options.requestCorrelation === options.requestCorrelation.trim();\n  const resolveCustomerGroupMemberships: AssortmentOwnerEvidencePort['resolveCustomerGroupMemberships'] = Effect.fn(\n    'CommerceMembershipAdapter.resolveCustomerGroupMemberships',\n  )(\n    function* observeMemberships(\n      request: Parameters<AssortmentOwnerEvidencePort['resolveCustomerGroupMemberships']>[0],\n    ) {\n      const encoded = yield* Schema.encodeUnknownEffect(AssortmentCustomerGroupMembershipRequestSchema)(request);\n      if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId) {\n        return yield* dependencyFailure();\n      }\n      const input = yield* Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1RequestSchema)({\n        asOf: encoded.asOf,\n        profile: ownerProfile(encoded.profileRef),\n      });\n      const response = yield* options\n        .observe(input, options.requestCorrelation)\n        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1ResponseSchema)));\n      if (\n        response.legalEntityId !== options.trustedLegalEntityId ||\n        response.asOf !== input.asOf ||\n        response.profile.profileKind !== input.profile.profileKind ||\n        !sameReference(response.profile.profileRef, input.profile.profileRef) ||\n        !rowsAreEffective(response)\n      ) {\n        return yield* dependencyFailure();\n      }\n      const scope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)({\n        legalEntityId: response.legalEntityId,\n        proof: response.proof,\n        version: 1,\n      });\n      return yield* Schema.decodeEffect(AssortmentCustomerGroupMembershipSetSchema)({\n        asOf: response.asOf,\n        completeness: {\n          predicate: response.predicateRef,\n          proof: { evidenceRef: response.profile.profileRef, ownerModuleId },\n          scope,\n          state: 'COMPLETE',\n        },\n        items: response.memberships.map((row) => ({\n          effectiveFrom: row.effectiveFrom,\n          effectiveTo: row.effectiveTo,\n          groupRef: row.groupRef,\n          membershipRef: row.membershipRef,\n          profileRef: row.profile.profileRef,\n          revision: String(row.revision),\n          state: row.state,\n        })),\n        profileRef: response.profile.profileRef,\n      });\n    },\n    Effect.mapError((cause) =>\n      Object.defineProperty(dependencyFailure(), 'cause', { configurable: true, value: cause }),\n    ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts#L77-L160",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts"
+  },
+  {
+    "key": "group-adapter-verify",
+    "role": "token/owner verifier proof replay STALE remains STALE",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts",
+    "lines": [
+      162,
+      207
+    ],
+    "quote": "  const verifySetCompleteness: AssortmentOwnerEvidencePort['verifySetCompleteness'] = Effect.fn(\n    'CommerceMembershipAdapter.verifySetCompleteness',\n  )(\n    function* verifyMemberships(request: Parameters<AssortmentOwnerEvidencePort['verifySetCompleteness']>[0]) {\n      const encoded = yield* Schema.encodeUnknownEffect(AssortmentSetCompletenessRequestSchema)(request);\n      if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId || encoded.predicate !== predicate) {\n        return yield* dependencyFailure();\n      }\n      const token = yield* Schema.decodeEffect(ScopeTokenJsonSchema, { onExcessProperty: 'error' })(encoded.scope);\n      const canonicalScope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)(token);\n      if (token.legalEntityId !== options.trustedLegalEntityId || canonicalScope !== encoded.scope) {\n        return yield* dependencyFailure();\n      }\n      const input = yield* Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1RequestSchema)({\n        asOf: encoded.asOf,\n        membershipSetSha256: token.proof.membershipSetSha256,\n        profile: ownerProfile(encoded.scopeRef),\n        proofItemCount: token.proof.itemCount,\n      });\n      const response = yield* options\n        .verify(input, options.requestCorrelation)\n        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1ResponseSchema)));\n      if (\n        response.legalEntityId !== options.trustedLegalEntityId ||\n        response.asOf !== input.asOf ||\n        response.profile.profileKind !== input.profile.profileKind ||\n        !sameReference(response.profile.profileRef, input.profile.profileRef) ||\n        (response.status === 'CURRENT' &&\n          (response.itemCount !== input.proofItemCount || response.membershipSetSha256 !== input.membershipSetSha256))\n      ) {\n        return yield* dependencyFailure();\n      }\n      return yield* Schema.decodeEffect(AssortmentSetCompletenessResultSchema)({\n        evidence: {\n          predicate: response.predicateRef,\n          proof: { evidenceRef: response.profile.profileRef, ownerModuleId },\n          scope: encoded.scope,\n          state: response.status === 'CURRENT' ? 'COMPLETE' : 'STALE',\n        },\n      });\n    },\n    Effect.mapError((cause) =>\n      Object.defineProperty(dependencyFailure(), 'cause', { configurable: true, value: cause }),\n    ),\n  );\n  return { resolveCustomerGroupMemberships, verifySetCompleteness };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts#L162-L207",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts"
+  },
+  {
+    "key": "final-proof",
+    "role": "compare fact + set complete witness",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/final-revalidation.ts",
+    "lines": [
+      125,
+      148
+    ],
+    "quote": "const factEvidenceEquals = (\n  request: AssortmentFactCurrentnessRequest,\n  expected: AssortmentFactCurrentnessEvidence,\n  actual: AssortmentFactCurrentnessResult,\n): boolean =>\n  DateTime.toEpochMillis(actual.observedAt) === DateTime.toEpochMillis(request.observedAt) &&\n  actual.evidence.state === 'CURRENT' &&\n  expected.state === 'CURRENT' &&\n  refEquals(actual.evidence.factRef, request.factRef) &&\n  refEquals(expected.factRef, request.factRef) &&\n  proofEquals(actual.evidence.proof, expected.proof);\n\nconst setEvidenceEquals = (\n  request: AssortmentSetCompletenessRequest,\n  expected: AssortmentSetCompletenessEvidence,\n  actual: AssortmentSetCompletenessResult,\n): boolean =>\n  expected.state === 'COMPLETE' &&\n  actual.evidence.state === 'COMPLETE' &&\n  expected.predicate === request.predicate &&\n  expected.scope === request.scope &&\n  actual.evidence.predicate === request.predicate &&\n  actual.evidence.scope === request.scope &&\n  proofEquals(actual.evidence.proof, expected.proof);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/final-revalidation.ts#L125-L148",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/final-revalidation.ts"
+  },
+  {
+    "key": "final-set",
+    "role": "no omitted supplied set witness; owner verify",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/final-revalidation.ts",
+    "lines": [
+      200,
+      232
+    ],
+    "quote": "  if (evidence.setCompleteness.length !== attempt.setRequests.length) {\n    return changed();\n  }\n  const setVerifications = yield* Effect.forEach(\n    attempt.setRequests,\n    (request, index) => {\n      const previousMatches = attempt.setRequests\n        .slice(0, index)\n        .filter((previous) => previous.predicate === request.predicate && previous.scope === request.scope).length;\n      const expected = evidence.setCompleteness.filter(\n        (item) => item.predicate === request.predicate && item.scope === request.scope,\n      )[previousMatches];\n      if (expected === undefined) {\n        return Effect.succeed<Verification>(changed());\n      }\n      return Effect.result(ownerEvidence.verifySetCompleteness(request)).pipe(\n        Effect.map((result) => {\n          if (Result.isFailure(result)) {\n            return { failure: result.failure, kind: 'DEPENDENCY_FAILURE' as const };\n          }\n          return setEvidenceEquals(request, expected, result.success) ? stable() : changed();\n        }),\n      );\n    },\n    { concurrency: 1 },\n  );\n  const setDependency = setVerifications.find((verification) => verification.kind === 'DEPENDENCY_FAILURE');\n  if (setDependency?.kind === 'DEPENDENCY_FAILURE') {\n    return setDependency;\n  }\n  if (setVerifications.some((verification) => verification.kind === 'CHANGED')) {\n    return changed();\n  }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/final-revalidation.ts#L200-L232",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/final-revalidation.ts"
+  },
+  {
+    "key": "final-retry",
+    "role": "changed attempt rebuild, bounded exhausted outcome",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/final-revalidation.ts",
+    "lines": [
+      275,
+      303
+    ],
+    "quote": "  function* revalidateAssortmentAttempt(options: AssortmentFinalRevalidationOptions) {\n    const maxAttempts = yield* Schema.decodeEffect(PositiveAttemptsSchema)(options.maxAttempts);\n    const runAttempt: (attemptNumber: number) => Effect.Effect<AssortmentFinalRevalidationResult> = Effect.fn(\n      'FinalRevalidation.runAttempt',\n    )(function* executeAttempt(attemptNumber: number) {\n      const built = yield* Effect.result(options.buildAttempt(attemptNumber));\n      if (Result.isFailure(built)) {\n        if (!Schema.is(AssortmentDependencyFailureError)(built.failure)) {\n          return exhaustedResult(attemptNumber, maxAttempts);\n        }\n        return dependencyResult(attemptNumber, built.failure);\n      }\n      if (!Schema.is(AssortmentRevalidationAttemptSchema)(built.success)) {\n        return exhaustedResult(attemptNumber, maxAttempts);\n      }\n      const verification = yield* verifyAttempt(built.success, options.ownerEvidence);\n      if (verification.kind === 'DEPENDENCY_FAILURE') {\n        return dependencyResult(attemptNumber, verification.failure);\n      }\n      if (verification.kind === 'STABLE') {\n        return { attempts: attemptNumber, decision: built.success.decision, kind: 'PUBLISHED' };\n      }\n      if (attemptNumber === maxAttempts) {\n        return exhaustedResult(attemptNumber, maxAttempts);\n      }\n      return yield* runAttempt(attemptNumber + 1);\n    });\n    return yield* runAttempt(1);\n  },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/final-revalidation.ts#L275-L303",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/final-revalidation.ts"
+  },
+  {
+    "key": "boundary-pre",
+    "role": "separate no/unique/conflicting Boundary admission helper not ordinary candidate",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/boundary-resolution.ts",
+    "lines": [
+      334,
+      394
+    ],
+    "quote": "export const resolveAssortmentBoundary = (input: AssortmentBoundaryResolutionInput): AssortmentBoundaryResolution => {\n  if (!Schema.is(AssortmentBoundaryResolutionInputSchema)(input)) {\n    return indeterminate('INVALID_BOUNDARY_INPUT');\n  }\n  if (input.completeness.evidence.state !== 'COMPLETE' || !boundaryCompletenessIsForInput(input)) {\n    return indeterminate('BOUNDARY_SET_INCOMPLETE');\n  }\n  if (input.subject.kind !== 'RETAIL_CUSTOMER_PROFILE' && input.subject.kind !== 'COUNTERPARTY') {\n    return indeterminate('SUBJECT_NOT_IDENTIFIED');\n  }\n  if (\n    (input.decisionPurpose === 'VISIBILITY' && input.target.kind !== 'PRODUCT') ||\n    (input.decisionPurpose === 'PURCHASE' && input.target.kind !== 'CATALOG_SELECTION')\n  ) {\n    return indeterminate('PURPOSE_TARGET_MISMATCH');\n  }\n  if (input.tenantId !== input.trustedContext.tenantId || !hasOneTenant(input.tenantId, inputRefs(input))) {\n    return indeterminate('CROSS_TENANT_INPUT');\n  }\n\n  const applicable = input.boundaries.filter(\n    (boundary) =>\n      boundary.decisionPurpose === input.decisionPurpose &&\n      boundary.boundaryRef.tenantId === input.tenantId &&\n      boundaryIsEffective(boundary, input.trustedContext.operationTime) &&\n      boundarySubjectMatches(boundary, input.subject) &&\n      scopeRefMatches(boundary, input.trustedContext),\n  );\n  if (applicable.length === 0) {\n    return {\n      completeness: input.completeness.evidence,\n      kind: 'NO_APPLICABLE_BOUNDARY',\n    };\n  }\n\n  const maximal = applicable.filter(\n    (candidate) => !applicable.some((other) => other !== candidate && scopeIsStrictlyNarrower(other, candidate)),\n  );\n  if (maximal.length !== 1) {\n    return {\n      boundaries: maximal,\n      completeness: input.completeness.evidence,\n      kind: 'BOUNDARY_CONFIGURATION_CONFLICT',\n    };\n  }\n\n  const [boundary] = maximal;\n  if (boundary === undefined) {\n    return indeterminate('INVALID_BOUNDARY_INPUT');\n  }\n  if (hasCategoryAdmission(boundary) && !categoryEvidenceIsForInput(input)) {\n    return indeterminate('CATEGORY_SET_INCOMPLETE');\n  }\n  return {\n    admitted: boundary.admissionSet.some((selector) =>\n      admissionEntryMatches(selector, input.target, input.categoryClassification),\n    ),\n    boundary,\n    completeness: input.completeness.evidence,\n    kind: 'UNIQUE_MAXIMAL_BOUNDARY',\n  };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/boundary-resolution.ts#L334-L394",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/boundary-resolution.ts"
+  },
+  {
+    "key": "public-response",
+    "role": "known exclusion versus indeterminate reason mapping",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ports/decision-evaluation.ts",
+    "lines": [
+      377,
+      402
+    ],
+    "quote": "  decision: AssortmentGovernedDecision,\n  explicitReason?: AssortmentSafeReasonCode,\n): AssortmentPublicDecisionResponse => {\n  if (decision.outcome === 'ELIGIBLE') {\n    return { outcome: 'ELIGIBLE', retryable: false };\n  }\n  if (decision.outcome === 'INELIGIBLE') {\n    let safeReasonCode: 'BOUNDARY_EXCLUDED' | 'RULE_DENIED' = 'RULE_DENIED';\n    if (explicitReason === 'BOUNDARY_EXCLUDED' || explicitReason === 'RULE_DENIED') {\n      safeReasonCode = explicitReason;\n    } else if (\n      decision.evidence.boundaryPath?.kind === 'UNIQUE_MAXIMAL_BOUNDARY' &&\n      !decision.evidence.boundaryPath.admitted\n    ) {\n      safeReasonCode = 'BOUNDARY_EXCLUDED';\n    }\n    return { outcome: 'INELIGIBLE', retryable: false, safeReasonCode };\n  }\n  if (explicitReason === 'CURRENTNESS_UNCERTAIN') {\n    return { outcome: 'INDETERMINATE', retryable: true, safeReasonCode: explicitReason };\n  }\n  const { safeReasonCode } = decision.failure;\n  if (safeReasonCode === 'DEPENDENCY_UNAVAILABLE') {\n    return { outcome: 'INDETERMINATE', retryable: true, safeReasonCode };\n  }\n  return { outcome: 'INDETERMINATE', retryable: false, safeReasonCode };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ports/decision-evaluation.ts#L377-L402",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ports/decision-evaluation.ts"
+  },
+  {
+    "key": "public-source",
+    "role": "default typed Dependency unavailable, no positive decision",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ports/decision-evaluation.ts",
+    "lines": [
+      417,
+      436
+    ],
+    "quote": "export const makeUnavailableAssortmentDecisionSource = (): AssortmentDecisionSourcePort => ({\n  resolvePurchase: () =>\n    Effect.fail(\n      new AssortmentDependencyFailureError({\n        code: 'DEPENDENCY_FAILURE',\n        ownerModuleId: assortmentOwnerModuleId,\n        retryable: true,\n        safeReasonCode: 'DEPENDENCY_UNAVAILABLE',\n      }),\n    ),\n  resolveVisibility: () =>\n    Effect.fail(\n      new AssortmentDependencyFailureError({\n        code: 'DEPENDENCY_FAILURE',\n        ownerModuleId: assortmentOwnerModuleId,\n        retryable: true,\n        safeReasonCode: 'DEPENDENCY_UNAVAILABLE',\n      }),\n    ),\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ports/decision-evaluation.ts#L417-L436",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ports/decision-evaluation.ts"
+  },
+  {
+    "key": "public-factory",
+    "role": "actual public service factory selects unavailable source",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": [
+      279,
+      283
+    ],
+    "quote": "export const assortmentDecisionEvaluationForScope = (transaction: ScopedTransactionExecutor, scope: OperationalScope) =>\n  makeAssortmentDecisionEvaluation({\n    evidenceStore: assortmentDecisionEvidenceRepositoryForScope(transaction, scope),\n    source: makeUnavailableAssortmentDecisionSource(),\n  });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L279-L283",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-evidence.repository.ts"
+  },
+  {
+    "key": "public-visibility",
+    "role": "registered consumer delegates trusted evaluation factory",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/api/visibility.read.ts",
+    "lines": [
+      25,
+      60
+    ],
+    "quote": "const readVisibility = (\n  input: VisibilityRequest,\n  context: ReadHandlerContext<VisibilityServices>,\n): Effect.Effect<ReadHandlerResult<VisibilityResponse>, ReadHandlerUnavailable | ReadInputValidationError> =>\n  context.services.evaluation.evaluateVisibility(input, context.scope).pipe(\n    Effect.map((result) => ({ evidence: { resultCount: 1 }, result })),\n    // Effect.catchTag is typed error recovery, not Promise callback control flow.\n    Effect.catchTag('AssortmentDecisionRequestInvalidError', (error) =>\n      Effect.fail(new ReadInputValidationError({ code: READ_INPUT_INVALID, reason: error.reason })),\n    ),\n    Effect.withSpan('VisibilityRead.readVisibility'),\n  );\n\nexport const visibilityRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: visibilityEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.assortment.api.visibility.evidence.v1',\n    },\n    inputSchema: VisibilityRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'module',\n    policies: [],\n    readKey: 'commerce.assortment.api.visibility',\n    resultSchema: VisibilityResponseSchema,\n    schemaVersion: '1',\n  },\n  readVisibility,\n  (transaction, scope) =>\n    Effect.succeed({\n      evaluation: assortmentDecisionEvaluationForScope(transaction, scope),\n    }),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/api/visibility.read.ts#L25-L60",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/api/visibility.read.ts"
+  },
+  {
+    "key": "confirmation-consumer",
+    "role": "actual resolver consumer validates authoritative positive plus selected maximal candidate",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts",
+    "lines": [
+      257,
+      274
+    ],
+    "quote": "  const evaluated = yield* evaluation.evaluate(payload, scope, now);\n  if (!evaluationCarriesRequiredEvidence(evaluated)) {\n    return yield* invalid(INCOMPLETE_EVIDENCE_REASON);\n  }\n  const constructedEvidence = yield* constructAssortmentSuccessfulAttemptEvidence(evaluated.attemptEvidence).pipe(\n    Effect.mapError((cause) => invalid(INCOMPLETE_EVIDENCE_REASON, cause)),\n  );\n  const ordinaryResolution = resolveAssortmentOrdinary(evaluated.ordinaryInput);\n  const decisionEvidence = constructedEvidence.decision.evidence;\n  if (!exactEvaluationMatchesScope(evaluated, constructedEvidence, payload, scope, now)) {\n    return yield* invalid('Current positive purchase evidence does not match the exact Confirmation scope');\n  }\n  if (!ordinaryEvidenceIsAuthoritative(ordinaryResolution, decisionEvidence)) {\n    return yield* invalid(INCOMPLETE_EVIDENCE_REASON);\n  }\n  if (!selectedCandidateIsMaximal(ordinaryResolution, evaluated, payload)) {\n    return yield* invalid('The caller-selected Candidate is not the final maximal ALLOW Candidate');\n  }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts#L257-L274",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts"
+  },
+  {
+    "key": "confirmation-factory",
+    "role": "native factory unavailable evaluation masks positive ordinary resolver paths",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts",
+    "lines": [
+      303,
+      311
+    ],
+    "quote": "export const assortmentCommitmentConfirmationServiceForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n) =>\n  makeAssortmentCommitmentConfirmationService(\n    scope,\n    unavailableEvaluation,\n    assortmentCommitmentConfirmationRepositoryForScope(transaction, scope),\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts#L303-L311",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/assortment-commitment-confirmation.service.ts"
+  },
+  {
+    "key": "test-source",
+    "role": "READ ONLY existing cases row order/same effect/complete membership input; NOT RUN",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/tests/unit/ordinary-resolution.test.ts",
+    "lines": [
+      389,
+      443
+    ],
+    "quote": "it('preserves same-effect maxima, conflicts opposing maxima, and ignores row order', () => {\n  const categoryA = categoryRef('category-a');\n  const categoryB = categoryRef('category-b');\n  const allowA = candidate({\n    effect: 'ALLOW',\n    selector: { categoryRef: categoryA, kind: 'CATEGORY' },\n  });\n  const allowB = candidate({\n    bindingRef: ref('commerce.assortment', 'commerce.assortment.applicability-binding', 'binding-b'),\n    effect: 'ALLOW',\n    ruleRevision: {\n      ownerModuleId: 'commerce.assortment',\n      revision: 'r-b',\n      sourceRef: ref('commerce.assortment', 'commerce.assortment.rule-revision', 'revision-b'),\n    },\n    selector: { categoryRef: categoryB, kind: 'CATEGORY' },\n  });\n  const classification = categoryClassification([categoryA, categoryB]);\n  const first = resolveAssortmentOrdinary(input([allowA, allowB], { categoryClassification: classification }));\n  const second = resolveAssortmentOrdinary(input([allowB, allowA], { categoryClassification: classification }));\n  expect(first).toMatchObject({ kind: 'RESOLVED', outcome: 'ELIGIBLE' });\n  expect(second).toMatchObject({ kind: 'RESOLVED', outcome: 'ELIGIBLE' });\n  if (first.kind === 'RESOLVED' && second.kind === 'RESOLVED') {\n    expect(first.evidence.maximalCandidates).toHaveLength(2);\n    expect(second.evidence.maximalCandidates).toHaveLength(2);\n  }\n\n  const denyB = { ...allowB, effect: 'DENY' as const };\n  expect(resolveAssortmentOrdinary(input([allowA, denyB], { categoryClassification: classification }))).toMatchObject({\n    kind: 'CONFIGURATION_CONFLICT',\n  });\n});\n\nit('requires complete membership and category evidence only for material candidates', () => {\n  const groupCandidate = candidate({\n    audience: { groupRef: groupRef('group-1'), kind: 'COMMERCE_CUSTOMER_GROUP' },\n    bindingRef: ref('commerce.assortment', 'commerce.assortment.applicability-binding', 'binding-group'),\n  });\n  expect(resolveAssortmentOrdinary(input([groupCandidate]))).toEqual({\n    kind: 'INDETERMINATE',\n    reason: 'MEMBERSHIP_SET_INCOMPLETE',\n  });\n  expect(resolveAssortmentOrdinary(input([groupCandidate], { memberships: memberships(['group-1']) }))).toMatchObject({\n    kind: 'RESOLVED',\n    outcome: 'ELIGIBLE',\n  });\n\n  const categoryCandidate = candidate({ selector: { categoryRef: categoryRef('category-1'), kind: 'CATEGORY' } });\n  expect(resolveAssortmentOrdinary(input([categoryCandidate]))).toEqual({\n    kind: 'INDETERMINATE',\n    reason: 'CATEGORY_SET_INCOMPLETE',\n  });\n  expect(\n    resolveAssortmentOrdinary(input([categoryCandidate], { categoryClassification: categoryClassification([]) })),\n  ).toMatchObject({ kind: 'MISSING_CONFIGURATION' });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/tests/unit/ordinary-resolution.test.ts#L389-L443",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/tests/unit/ordinary-resolution.test.ts"
+  },
+  {
+    "key": "set-proof-sort",
+    "role": "technical sort canonicalizes proof set identity only, not ordinary winner",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-proof.ts",
+    "lines": [
+      51,
+      73
+    ],
+    "quote": "/**\n * Bind an exact owner query, its complete JSON rows, and the locked tenant fence into one\n * resource identity. Rows are sorted as a set so SQL row order cannot alter proof identity.\n */\nexport const decisionSetProofResourceId = Effect.fn('DecisionSetProof.decisionSetProofResourceId')(\n  function* decisionSetProofResourceId(input: {\n    readonly fenceToken: DecisionSetProofPayload['fenceToken'];\n    readonly query: Schema.Json;\n    readonly rows: readonly Schema.Json[];\n  }) {\n    const encodedRows = yield* Effect.forEach(\n      input.rows,\n      (row) => encodeCanonical(row).pipe(Effect.map((encoded) => ({ encoded, row }))),\n      { concurrency: 1 },\n    );\n    const orderedRows = encodedRows\n      .toSorted((left, right) => left.encoded.localeCompare(right.encoded, 'en'))\n      .map(({ row }) => row);\n    const payload: DecisionSetProofPayload = { fenceToken: input.fenceToken, query: input.query, rows: orderedRows };\n    const encodedPayload = yield* encodeCanonical(payload);\n    const digest = createHash('sha256').update(encodedPayload, 'utf-8').digest('hex');\n    return `v1-${digest}`;\n  },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-proof.ts#L51-L73",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-proof.ts"
+  },
+  {
+    "key": "reader-replay",
+    "role": "fresh replay query checks proof equality",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      816,
+      837
+    ],
+    "quote": "export const verifyAssortmentDecisionSetV1 = Effect.fn('AssortmentDecisionSetReader.verifyV1')(function* verifyV1(\n  transaction: ScopedTransactionExecutor,\n  input: typeof AssortmentVerifyDecisionSetV1RequestSchema.Type,\n) {\n  const request = yield* decode(Schema.toType(AssortmentVerifyDecisionSetV1RequestSchema), input);\n  const [expectedProof, current] = yield* Effect.all(\n    [\n      decode(DecisionSetProofRefSchema, request.expectedProofRef),\n      readAssortmentDecisionSetV1(transaction, request.query),\n    ],\n    { concurrency: 1 },\n  );\n  const currentProof = current.completeness.evidence.proof.evidenceRef;\n  const state =\n    expectedProof.moduleId === currentProof.moduleId &&\n    expectedProof.resourceId === currentProof.resourceId &&\n    expectedProof.resourceType === currentProof.resourceType &&\n    expectedProof.tenantId === currentProof.tenantId\n      ? 'CURRENT'\n      : 'STALE';\n  return yield* decode(AssortmentVerifyDecisionSetV1ResultSchema, { state, version: 1 });\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L816-L837",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/src/services/decision-set-reader.ts"
+  },
+  {
+    "key": "ord-predicate",
+    "role": "legacy resolver predicates differ from native v1 reader; declared adapter gap",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": [
+      36,
+      43
+    ],
+    "quote": "const InstantSchema = Schema.DateTimeUtcFromString;\nconst OrdinaryCompletenessPredicate =\n  'all current Candidate-producing bindings and immutable revisions for this exact decision';\nconst OrdinaryCompletenessScope = 'commerce.assortment.ordinary-candidates';\nconst CategoryCompletenessPredicate = 'all current Catalog classifications and ancestry for the exact product';\nconst CategoryCompletenessScope = 'catalog.category-classification';\nconst MembershipCompletenessPredicate = 'all current customer-group memberships';\nconst MembershipCompletenessScope = 'customer-context.memberships';",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L36-L43",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/app/verticals/assortment/shared/domain/ordinary-resolution.ts"
+  },
+  {
+    "key": "context-159",
+    "role": "scoped canonical product semantics owner; issue not override",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/assortment/CONTEXT.md",
+    "lines": [
+      159,
+      161
+    ],
+    "quote": "**Assortment Resolution**:\nDeterministic ordinary resolution applied after authoritative proof of no Boundary or successful admission by the applicable unique maximal Boundary. It resolves the complete material Assortment Candidate set for one exact target/Assortment Purchase Constituent by Catalog specificity, then Binding Commercial Scope specificity, then Binding subject specificity, followed by maximal-effect conflict handling. Incomparability on a higher axis stops lower-axis precedence. Set/component composition happens only after independent constituent outcomes exist; Candidate sets are never merged across constituents.\n_Avoid_: First match wins, returned candidates assumed complete, last write wins, ID/timestamp/order tie-breaks, moving subject specificity ahead of Catalog to simulate closure, component Candidate traversal.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L159-L161",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/docs/contexts/assortment/CONTEXT.md"
+  },
+  {
+    "key": "context-93",
+    "role": "scoped canonical product semantics owner; issue not override",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/assortment/CONTEXT.md",
+    "lines": [
+      93,
+      95
+    ],
+    "quote": "**Assortment Commercial Scope Specificity**:\nA partial order in which `SLE+Channel` is broader, Market-only and Storefront-only are each narrower but mutually incomparable, and Market+Storefront is narrower than both. The same partial order is used to determine the unique maximal applicable Closed Assortment Boundary. Higher-axis incomparability is never resolved by technical ordering.\n_Avoid_: `Market > Storefront`, `Storefront > Market`, one linear scope rank, union/intersection of incomparable Boundary Admission Sets.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L93-L95",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/docs/contexts/assortment/CONTEXT.md"
+  },
+  {
+    "key": "context-171",
+    "role": "scoped canonical product semantics owner; issue not override",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/assortment/CONTEXT.md",
+    "lines": [
+      171,
+      173
+    ],
+    "quote": "**Assortment Configuration Conflict**:\nA Current ordinary configuration state whose complete material maximal Candidate set cannot produce one unambiguous effect, including opposing `ALLOW` and `DENY` among unordered maximal candidates. The Assortment Decision Outcome is `INDETERMINATE`. It is distinct from Closed Assortment Boundary Configuration Conflict.\n_Avoid_: Conflict inferred from an incomplete Candidate set, technical tie-break, automatic DENY winner, automatic ALLOW winner.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L171-L173",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/docs/contexts/assortment/CONTEXT.md"
+  },
+  {
+    "key": "context-179",
+    "role": "scoped canonical product semantics owner; issue not override",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/assortment/CONTEXT.md",
+    "lines": [
+      179,
+      181
+    ],
+    "quote": "**Broken Explicit Assortment Configuration**:\nAn explicit Binding, pinned Rule Revision, or material Closed Assortment Boundary aggregate/lifecycle state that is dangling, incompatible, invalid, torn, unusable, or unverifiable and could affect the decision. A partial/unproven Admission Set is not a smaller valid Boundary. Broken state is uncertainty, not absence or known exclusion.\n_Avoid_: Ignore broken candidate or Boundary, treat broken as no rule/no Boundary, DENY for safety from unverifiable closure.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L179-L181",
+    "snapshot": "continuation-8/assort-precedence-evidence/code/docs/contexts/assortment/CONTEXT.md"
+  }
+]

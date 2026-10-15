@@ -1,0 +1,844 @@
+{
+  "package": "C9 primary exact11 not whole unread claims",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T15:41:36.342408+00:00",
+  "records": [
+    {
+      "package": "party-provenance-history",
+      "primary_artifact": "continuation-9/party-provenance-history.json",
+      "json_pointer": "/residual_assessments/1",
+      "original_assessment": {
+        "issue": 203,
+        "named_residual": "versioned identifier type/formal normalization metadata",
+        "status": "unexamined_with_exact_nextstep",
+        "closure_status": "static_trace_complete_author_mapping_unresolved",
+        "evidence": [
+          {
+            "kind": "issue",
+            "issue": 202,
+            "url": "https://github.com/TechsioCZ/ontos/issues/202",
+            "section": "Implementation fix",
+            "quote": "normalization + formal validation version;",
+            "updated_at": "2026-10-01T08:12:58Z",
+            "retrieved_at": "2026-10-14T15:18:09.799152+00:00",
+            "snapshot": "continuation-9/party-provenance-history-evidence/issue-202-start.json"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/shared/domain/identifier-contracts.ts",
+            "lines": [
+              24,
+              56
+            ],
+            "symbol": "input",
+            "quote": "export const OfficialIdentifierInputSchema = Schema.Struct({\n  identifierType: OfficialIdentifierTypeSchema,\n  namespace: Schema.optionalKey(Schema.Never),\n  value: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)),\n  verification: IdentifierVerificationSchema,\n}).check(\n  Schema.makeFilter((input) => {\n    const value = input.value.trim().toUpperCase();\n    if (input.identifierType === 'ICO') {\n      return /^[0-9]{1,8}$/u.test(value) && isValidCzechIco(value.padStart(8, '0'))\n        ? undefined\n        : 'invalid ICO format or checksum';\n    }\n    return /^CZ[0-9]{8,10}$/u.test(value) ? undefined : 'invalid CZ_DIC format';\n  }),\n);\nexport type OfficialIdentifierInput = typeof OfficialIdentifierInputSchema.Type;\n\nexport interface NormalizedOfficialIdentifier extends Omit<OfficialIdentifierInput, 'value' | 'namespace'> {\n  readonly namespace: 'CZ:DIC' | 'CZ:ICO';\n  readonly normalizedValue: string;\n}\n\nexport const normalizeOfficialIdentifier = (input: OfficialIdentifierInput): NormalizedOfficialIdentifier => {\n  const normalizedValue =\n    input.identifierType === 'ICO' ? input.value.trim().padStart(8, '0') : input.value.trim().toUpperCase();\n  return {\n    identifierType: input.identifierType,\n    namespace: input.identifierType === 'ICO' ? 'CZ:ICO' : 'CZ:DIC',\n    normalizedValue,\n    verification: input.verification,\n  };\n};",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/shared/domain/identifier-contracts.ts#L24-L56",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__shared__domain__identifier-contracts.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/docs/architecture/PARTY_REGISTRY.md",
+            "lines": [
+              266,
+              285
+            ],
+            "symbol": "Official Identifier declarations",
+            "quote": "## Official Identifiers\n\nInitial Identifier Types are `ICO` and `CZ_DIC`.\n\nEach Identifier Type declares:\n\n- canonical key and human label;\n- issuer/namespace and jurisdiction;\n- normalization and formal validation;\n- allowed Party Types;\n- multiplicity and effective-time rules;\n- whether a qualifying assertion may hold an exclusive claim;\n- verification/provenance required for that claim;\n- matching rules permitted to consume it.\n\nDo not persist `OTHER`, generic `VAT_ID`, connector IDs, or Source Record References as Official Identifiers.\n\n`CZ_DIC` is the Czech tax identifier. Current VAT registration, payer status, reverse-charge eligibility, and tax treatment remain outside Party Registry.\n\n## Contact Points",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/PARTY_REGISTRY.md#L266-L285",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__docs__architecture__PARTY_REGISTRY.md.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/db/schema.ts",
+            "lines": [
+              270,
+              293
+            ],
+            "symbol": "table",
+            "quote": "export const partyOfficialIdentifiers = enableGovernedRls(\n  partySchema.table(\n    'party_official_identifiers',\n    {\n      officialIdentifierId: uuid('official_identifier_id').defaultRandom().primaryKey(),\n      tenantId: uuid('tenant_id').notNull(),\n      partyId: uuid('party_id').notNull(),\n      identifierTypeKey: text('identifier_type_key').notNull(),\n      namespace: text('namespace').notNull(),\n      jurisdiction: text('jurisdiction').default('CZ').notNull(),\n      normalizedValue: text('normalized_value').notNull(),\n      ...activePeriodColumns(),\n      provenanceSource: text('provenance_source').notNull(),\n      provenanceMethod: text('provenance_method').notNull(),\n      externalEvidence: jsonb('external_evidence').$type<EncodedAresAppliedEvidence>(),\n      verificationState: text('verification_state').default('UNVERIFIED').notNull(),\n      verifiedByPrincipalId: uuid('verified_by_principal_id'),\n      verifiedAt: timestamp('verified_at', { withTimezone: true }),\n      acceptedByActionInvocationId: uuid('accepted_by_action_invocation_id').notNull(),\n      acceptedByPrincipalId: uuid('accepted_by_principal_id').notNull(),\n      policyVersion: text('policy_version').notNull(),\n      supersedesOfficialIdentifierId: uuid('supersedes_official_identifier_id'),\n      retractsOfficialIdentifierId: uuid('retracts_official_identifier_id'),\n    },",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/db/schema.ts#L270-L293",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__db__schema.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+            "lines": [
+              207,
+              262
+            ],
+            "symbol": "store",
+            "quote": ")(function* addIdentifier(\n  transaction: Pick<PartyTransaction, 'insert' | 'select'>,\n  tenantId: string,\n  partyId: string,\n  identifier: NormalizedOfficialIdentifier,\n  input: MatchingIdentifierAcceptanceInput,\n) {\n  const existing = yield* findCurrentMatchingIdentifier(transaction, tenantId, partyId, identifier, false);\n  if (existing !== undefined) {\n    return existing;\n  }\n  const now = yield* DateTime.nowAsDate;\n  const externalEvidence =\n    input.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(input.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [record] = yield* transaction\n    .insert(partyOfficialIdentifiers)\n    .values({\n      acceptedByActionInvocationId: input.actionInvocationId,\n      acceptedByPrincipalId: input.principalId,\n      externalEvidence,\n      identifierTypeKey: identifier.identifierType,\n      namespace: identifier.namespace,\n      normalizedValue: identifier.normalizedValue,\n      partyId,\n      policyVersion: 'party-official-identifier.v1',\n      provenanceMethod: input.provenanceMethod,\n      provenanceSource: input.provenanceSource,\n      tenantId,\n      validFrom: instantAsDate(input.validFrom),\n      verificationState: identifier.verification,\n      verifiedAt: identifier.verification === 'VERIFIED' ? now : null,\n      verifiedByPrincipalId: identifier.verification === 'VERIFIED' ? input.principalId : null,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (record === undefined) {\n    return yield* unavailable();\n  }\n  if (qualifiesForExclusiveClaim(identifier, input.partyType, input.matchRuleVersion)) {\n    yield* transaction\n      .insert(partyIdentifierClaims)\n      .values({\n        identifierTypeKey: identifier.identifierType,\n        namespace: identifier.namespace,\n        normalizedValue: identifier.normalizedValue,\n        officialIdentifierId: record.officialIdentifierId,\n        partyId,\n        tenantId,\n      })\n      .pipe(Effect.mapError(unavailable));\n  }\n  return record;",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L207-L262",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+            "lines": [
+              37,
+              39
+            ],
+            "symbol": "match rule version distinct from normalization",
+            "quote": "\nconst instantAsDate = (instant: string | DateTime.Utc): Date => DateTime.toDateUtc(DateTime.makeUnsafe(instant));\n",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L37-L39",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              565,
+              580
+            ],
+            "symbol": "match decision stores match version",
+            "quote": "    actionInvocationId: input.actionInvocationId,\n    candidateFingerprint: input.candidateFingerprint,\n    committedCreateOutcome: null,\n    evidenceEvaluation: evaluatePartySubjectEvidence(input.candidate),\n    evidenceExplanation: explainCandidateEvidence(input.tenantId, input.candidate, input.outcome, input.claims),\n    matchRuleVersion: MATCH_RULE_VERSION,\n    operation: input.operation,\n    outcome: input.outcome,\n    tenantId: input.tenantId,\n  };\n  if (input.operation === 'CREATE' || input.operation === 'REVIEW_CREATE') {\n    values.committedCreateOutcome = input.outcome === 'MATCHED' ? 'MATCHED_EXISTING' : input.outcome;\n  }\n  if (input.candidateCaseId !== undefined) {\n    values.candidateCaseId = input.candidateCaseId;\n  }",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L565-L580",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts",
+            "lines": [
+              545,
+              594
+            ],
+            "symbol": "fullhistory",
+            "quote": "const identifierDto = (row: typeof partyOfficialIdentifiers.$inferSelect): OfficialIdentifierAssertion => ({\n  externalEvidence: row.externalEvidence,\n  // SAFETY: the database CHECK permits only supported identifier types.\n  identifierType: row.identifierTypeKey as 'ICO' | 'CZ_DIC',\n  namespace: row.namespace,\n  normalizedValue: row.normalizedValue,\n  officialIdentifierRef: makePartyOfficialIdentifierRef(row.tenantId, row.officialIdentifierId),\n  partyRef: makePartyRef(row.tenantId, row.partyId),\n  recordedAt: row.recordedAt.toISOString(),\n  // SAFETY: the database CHECK constrains assertion state to this contract.\n  state: row.state as OfficialIdentifierAssertion['state'],\n  validFrom: row.validFrom.toISOString(),\n  validTo: row.validTo?.toISOString() ?? null,\n  // SAFETY: the database CHECK constrains verification to this contract.\n  verification: row.verificationState as OfficialIdentifierAssertion['verification'],\n});\nexport const findOfficialIdentifierRecord = (\n  transaction: Pick<PartyTransaction, 'select'>,\n  tenantId: string,\n  identifierId: string,\n) =>\n  transaction\n    .select()\n    .from(partyOfficialIdentifiers)\n    .where(\n      and(\n        eq(partyOfficialIdentifiers.tenantId, tenantId),\n        eq(partyOfficialIdentifiers.officialIdentifierId, identifierId),\n      ),\n    )\n    .limit(1)\n    .pipe(\n      Effect.mapError(unavailable),\n      Effect.map(([row]) =>\n        row === undefined ? ({ _tag: 'not_found' } as const) : ({ _tag: 'found', value: identifierDto(row) } as const),\n      ),\n    );\nexport const listOfficialIdentifierHistory = (\n  transaction: Pick<PartyTransaction, 'select'>,\n  tenantId: string,\n  partyId: string,\n) =>\n  transaction\n    .select()\n    .from(partyOfficialIdentifiers)\n    .where(and(eq(partyOfficialIdentifiers.tenantId, tenantId), eq(partyOfficialIdentifiers.partyId, partyId)))\n    .pipe(\n      Effect.mapError(unavailable),\n      Effect.map((rows) => rows.map(identifierDto)),\n    );",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-official-identifier-persistence.service.ts#L545-L594",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-official-identifier-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              434,
+              451
+            ],
+            "symbol": "snapshot",
+            "quote": "const snapshotCandidate = (candidate: PartyCandidate): PartyCandidateSnapshot => ({\n  evidenceArtifactRefs: candidate.evidenceRefs,\n  names: candidate.displayName === undefined ? [] : [candidate.displayName],\n  officialIdentifiers: candidate.officialIdentifiers.map((identifier) => {\n    const normalized = normalizeOfficialIdentifier(identifier);\n    return {\n      identifierTypeKey: normalized.identifierType,\n      namespace: normalized.namespace,\n      normalizedValue: normalized.normalizedValue,\n      verificationState: normalized.verification,\n    };\n  }),\n  partyType: candidate.partyType,\n  policyVersion: MATCH_RULE_VERSION,\n  provenance: candidate.provenance,\n  subjectEvidence: candidate.subjectEvidence ?? [],\n  validFrom: encodedCandidateInstant(candidate.validFrom),\n});",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L434-L451",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              135,
+              147
+            ],
+            "symbol": "restore",
+            "quote": "const restoreCandidate = (snapshot: PartyCandidateSnapshot): PartyCandidate => ({\n  ...candidateDisplayName(snapshot.names),\n  evidenceRefs: snapshot.evidenceArtifactRefs ?? [],\n  officialIdentifiers: (snapshot.officialIdentifiers ?? []).map((identifier) => ({\n    identifierType: identifier.identifierTypeKey,\n    value: identifier.normalizedValue,\n    verification: identifier.verificationState,\n  })),\n  partyType: snapshot.partyType ?? 'UNRESOLVED',\n  provenance: snapshot.provenance,\n  subjectEvidence: snapshot.subjectEvidence ?? [],\n  validFrom: DateTime.makeUnsafe(snapshot.validFrom),\n});",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L135-L147",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/db/schema.ts",
+            "lines": [
+              129,
+              152
+            ],
+            "symbol": "candidate normalized snapshot + policyVersion",
+            "quote": "export interface PartyCandidateIdentifierSnapshot {\n  readonly identifierTypeKey: 'CZ_DIC' | 'ICO';\n  readonly namespace: string;\n  readonly normalizedValue: string;\n  readonly verificationState: 'REJECTED' | 'UNVERIFIED' | 'VERIFIED';\n}\n\nexport interface PartyCandidateSnapshot {\n  readonly subjectEvidence?: readonly PartySubjectEvidence[];\n  readonly contactSignals?: readonly string[];\n  readonly evidenceArtifactRefs?: readonly string[];\n  readonly intent?: string;\n  readonly names: readonly string[];\n  readonly officialIdentifiers?: readonly PartyCandidateIdentifierSnapshot[];\n  readonly partyType?: 'ORGANIZATION' | 'PERSON' | 'UNRESOLVED';\n  readonly policyVersion?: string;\n  readonly provenance: {\n    readonly externalEvidence?: AresAppliedEvidence;\n    readonly method: string;\n    readonly source: string;\n  };\n  readonly sourceRecordRefs?: readonly string[];\n  readonly validFrom: string;\n}",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/db/schema.ts#L129-L152",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__db__schema.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              1450,
+              1469
+            ],
+            "symbol": "reviewrestore",
+            "quote": "  if (\n    candidateCase.candidateSnapshot.provenance === undefined ||\n    candidateCase.candidateSnapshot.validFrom === undefined\n  ) {\n    return yield* new DuplicateCandidateConflict({\n      code: 'duplicate_candidate_conflict',\n      reason: 'The Candidate snapshot lacks its original provenance or effective time',\n    });\n  }\n  const candidate = restoreCandidate(candidateCase.candidateSnapshot);\n  const result: PartyCreateOutcome & {\n    readonly addedOfficialIdentifierRefs?: readonly PartyOfficialIdentifierRef[];\n  } = yield* createOrMatchParty(transaction, {\n    actionInvocationId: input.actionInvocationId,\n    candidate,\n    createWithoutStrongIdentifierReviewed: true,\n    operation: 'REVIEW_CREATE',\n    principalId: input.principalId,\n    tenantId: input.tenantId,\n  });",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L1450-L1469",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              878,
+              945
+            ],
+            "symbol": "native Create accepted identifiers",
+            "quote": "  input: Parameters<CreateOrMatchPartyOperation>[1],\n) {\n  yield* lockTenantIdentityWrites(transaction, input.tenantId);\n  const now = yield* DateTime.nowAsDate;\n  if (DateTime.toDateUtc(candidateInstant(input.candidate.validFrom)) > now) {\n    return yield* new PartyEvidenceInsufficient({\n      code: 'party_evidence_insufficient',\n      reason: 'Future-effective identity acceptance is not supported in V1',\n    });\n  }\n  yield* requirePartySubjectEvidence(input.candidate);\n  const operation = input.operation ?? 'CREATE';\n  const identifiers = input.candidate.officialIdentifiers.map(normalizeOfficialIdentifier);\n  const strong = qualifyingCandidateClaims(input.candidate);\n  const fingerprint = candidateFingerprint(input.candidate);\n  if (strong.length === 0) {\n    const eligibility = decideAtomicCreateWithoutStrongIdentifier(\n      input.candidate,\n      input.createWithoutStrongIdentifierReviewed === true,\n    );\n    if (eligibility.decision === 'DENY') {\n      return yield* new PartyEvidenceInsufficient({\n        code: 'party_evidence_insufficient',\n        reason: `Create without a strong identifier denied: ${eligibility.reasonCode}`,\n      });\n    }\n    if (eligibility.decision === 'REVIEW_REQUIRED') {\n      const weakPartyIds = yield* findWeakCandidatePartyIds(transaction, input.tenantId, input.candidate, now);\n      return yield* recordAmbiguousCreate(transaction, input, weakPartyIds);\n    }\n  }\n  const resolvedClaims = yield* lockAndResolveClaims(transaction, input.tenantId, strong);\n  const partyIds = [\n    ...new Set(resolvedClaims.flatMap((claim) => (claim.partyId === undefined ? [] : [claim.partyId]))),\n  ].toSorted();\n  if (partyIds.length > 1) {\n    return yield* recordAmbiguousCreate(transaction, input, partyIds, {\n      claims: resolvedClaims,\n    });\n  }\n  const [existingPartyId] = partyIds;\n  if (existingPartyId !== undefined) {\n    return yield* matchExistingCandidate(transaction, input, existingPartyId, partyIds, resolvedClaims, identifiers);\n  }\n  if (input.createWithoutStrongIdentifierReviewed !== true) {\n    const weakPartyIds = yield* findWeakCandidatePartyIds(transaction, input.tenantId, input.candidate, now);\n    if (weakPartyIds.length > 0) {\n      return yield* recordAmbiguousCreate(transaction, input, weakPartyIds);\n    }\n  }\n  const party = yield* insertPartyRecord(transaction, input.tenantId, input.candidate, {\n    actionInvocationId: input.actionInvocationId,\n    policyVersion: MATCH_RULE_VERSION,\n    principalId: input.principalId,\n  });\n  yield* Effect.forEach(\n    identifiers,\n    (identifier) =>\n      addOfficialIdentifierRecord(transaction, input.tenantId, party.partyRef.resourceId, identifier, {\n        actionInvocationId: input.actionInvocationId,\n        externalEvidence: input.candidate.provenance.externalEvidence,\n        matchRuleVersion: MATCH_RULE_VERSION,\n        partyType: input.candidate.partyType,\n        principalId: input.principalId,\n        provenanceMethod: input.candidate.provenance.method,\n        provenanceSource: input.candidate.provenance.source,\n        validFrom: encodedCandidateInstant(input.candidate.validFrom),\n      }),",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L878-L945",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/party-registry/src/services/party-matching-persistence.service.ts",
+            "lines": [
+              565,
+              580
+            ],
+            "symbol": "match decision stores match version",
+            "quote": "    actionInvocationId: input.actionInvocationId,\n    candidateFingerprint: input.candidateFingerprint,\n    committedCreateOutcome: null,\n    evidenceEvaluation: evaluatePartySubjectEvidence(input.candidate),\n    evidenceExplanation: explainCandidateEvidence(input.tenantId, input.candidate, input.outcome, input.claims),\n    matchRuleVersion: MATCH_RULE_VERSION,\n    operation: input.operation,\n    outcome: input.outcome,\n    tenantId: input.tenantId,\n  };\n  if (input.operation === 'CREATE' || input.operation === 'REVIEW_CREATE') {\n    values.committedCreateOutcome = input.outcome === 'MATCHED' ? 'MATCHED_EXISTING' : input.outcome;\n  }\n  if (input.candidateCaseId !== undefined) {\n    values.candidateCaseId = input.candidateCaseId;\n  }",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-matching-persistence.service.ts#L565-L580",
+            "snapshot": "continuation-9/party-provenance-history-evidence/app__verticals__party-registry__src__services__party-matching-persistence.service.ts.txt"
+          }
+        ],
+        "coverage_contracts": [
+          "Identifier type formal/normalization version → assertion acceptance policy → historical values",
+          "Normalized Candidate snapshot → reviewed native Create/Match restoration"
+        ],
+        "result": "Current decoder/store/version stamps/restoration examined. Author mapping policyVersion→type normalization/formal validation version není explicitní; není nový defect ani přijmutí všech historických verzí.",
+        "next_step": "V rozhodujícím author source dohledat výslovné určení, zda party-official-identifier.v1/match rule stamp pokrývá type normalization/formal validation version; bez takového podkladu ponechat jako nejednoznačnost, ne injektovat V2.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "normative_mapping_limit",
+      "reason": "Native stamp/restore read checked; author mapping policyVersion→normalization validation version unresolved, not unexamined runtime logic.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "ccc-mutation-matrix",
+      "primary_artifact": "continuation-9/ccc-mutation-matrix.json",
+      "json_pointer": "/residual_assessments/11",
+      "original_assessment": {
+        "issue": 268,
+        "named_residual": "Remaining named owner matrix, Assisted Support, provenance-preserving UX and accepted-history consumers",
+        "status": "unexamined_with_exact_nextstep",
+        "evidence": [
+          {
+            "artifact": "continuation-9/ccc-mutation-matrix/evidence.json",
+            "json_pointer": "/268-owner"
+          },
+          {
+            "artifact": "continuation-9/ccc-mutation-matrix/evidence.json",
+            "json_pointer": "/268-composition"
+          },
+          {
+            "artifact": "continuation-9/ccc-mutation-matrix/evidence.json",
+            "json_pointer": "/268-gold-lifecycle"
+          }
+        ],
+        "nextstep": "Read exact native currency preference, Payment Term grant/preference/removal, Price Group assign/remove/migrate, Access/Binding and Approval Hierarchy paths against each owner materiality and conflict rule; separately trace attributed Assisted Support and provenance aggregate roundtrip. Reuse prior PurchaseLimit/lifecycle evidence, do not restart whole leaf or provision tests.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "remaining_bounded_static_inventory",
+      "reason": "Known PurchaseLimit/lifecycle and new Group/address/binding cuts do not close currency/PaymentTerm preference/removal/ApprovalHierarchy owner materiality; PriceGroup basics already rows120/121/160, permissions/mutation consequences not wholly accepted.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ],
+      "evidence": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-selected-coverage-rows.json",
+          "json_pointer": "/ccc-owner-matrix"
+        }
+      ]
+    },
+    {
+      "package": "privacy-retention-versions",
+      "primary_artifact": "continuation-9/privacy-retention-versions.json",
+      "json_pointer": "/residual_assessments/6",
+      "original_assessment": {
+        "residual": "#525 rule10 native runtime idempotence/concurrency/ABA and business Effective time permutations",
+        "issues": [
+          525
+        ],
+        "status": "unexamined_with_exact_nextstep",
+        "coverage_contracts": [
+          "LIFECYCLE_CAS_HISTORY_AND_OWNER_LOCAL_TRANSACTION_SETTLEMENT"
+        ],
+        "evidence": [
+          {
+            "artifact": "privacy-retention-versions-evidence/code-evidence.json",
+            "evidence_key": "activity_transition",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+            "lines": [
+              377,
+              455
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L377-L455"
+          },
+          {
+            "artifact": "privacy-retention-versions-evidence/code-evidence.json",
+            "evidence_key": "activity_transition_model",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+            "lines": [
+              744,
+              803
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L744-L803"
+          },
+          {
+            "artifact": "privacy-retention-versions-evidence/code-evidence.json",
+            "evidence_key": "tx_settlement",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/actions/runtime.ts",
+            "lines": [
+              1982,
+              2037
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2037"
+          }
+        ],
+        "assessment": "Statická strukturální kontrola není execution acceptance. Runtime v continuation-9 zakázán.",
+        "unresolved": [
+          "Native runtime concurrent lifecycle loops, exact retries, transaction/commit uncertainty, all effective-time order permutations."
+        ],
+        "next_step": "Jen po samostatném oprávnění uživatele a bezpečném existujícím test setupu spustit existující relevantní integration tests; žádné nové testy/config/provisioning nyní.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "runtime_only_limit",
+      "reason": "Native transition/idempotence structure checked; runtime loops/schedules forbidden, not unread static path.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "privacy-minimal-evidence",
+      "primary_artifact": "continuation-9/privacy-minimal-evidence.json",
+      "json_pointer": "/residual_assessments/4",
+      "original_assessment": {
+        "issue": 526,
+        "residual": "Minimization beyond registry/Eligibility: Consent proof, DSR Case, Owner Contribution, anti-resurrection, exact owner collection/export",
+        "status": "unexamined_with_exact_nextstep",
+        "assessment": "Assigned continuation9 nedělá z tohoto family-wide zbytku další all-leaf audit. Nestačí absence payloadu v Eligibility schema.",
+        "evidence": [
+          {
+            "artifact": "continuation-9/privacy-minimal-evidence-evidence/issue-526-body-start.json",
+            "json_pointer": "/526-metadata",
+            "kind": "issue_body",
+            "issue": 526,
+            "url": "https://github.com/TechsioCZ/ontos/issues/526",
+            "section": "Pravidla 7",
+            "retrieved_at": "2026-10-14T15:19:06.872832+00:00",
+            "retrieval_timestamp_basis": "snapshot file write completion (request start separately recorded)",
+            "updated_at": "2026-10-02T07:07:48Z",
+            "quote": "7. Minimization platí také pro privacy evidence: Eligibility Evidence, Consent proof, DSR Case, Owner Contribution a anti-resurrection evidence nesmějí ukládat plný payload, pokud pro svůj účel potřebují pouze references/metadata.",
+            "normalized_quote": "7. Minimization platí také pro privacy evidence: Eligibility Evidence, Consent proof, DSR Case, Owner Contribution a anti-resurrection evidence nesmějí ukládat plný payload, pokud pro svůj účel potřebují pouze references/metadata."
+          }
+        ],
+        "next_step": "Samostatně ohraničit jeden existující producer→schema→persist→projection řetězec ostatní evidence family a jeho actual field necessity; sensitive owner effects nesmí být tvrzeny bez autorizovaného proof.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "remaining_bounded_static_inventory",
+      "reason": "Prior metadata-only Case/contribution/export cuts already cover rows218/263/264/416/554/555/561. Remaining field necessity in Consent proof/Anti-Resurrection not closed by Eligibility metadata schema.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ],
+      "evidence": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-selected-coverage-rows.json",
+          "json_pointer": "/privacy-minimization"
+        }
+      ]
+    },
+    {
+      "package": "pricing-semantic-revision",
+      "primary_artifact": "continuation-9/pricing-semantic-revision.json",
+      "json_pointer": "/residual_assessments/0",
+      "original_assessment": {
+        "residual": "Meaning-preserving Catalog revision alias/current exactKey mapping",
+        "issues": [
+          755,
+          763
+        ],
+        "status": "unexamined_with_exact_nextstep",
+        "checked_contracts": [
+          "catalog-meaning-revision-exact-key-mapping"
+        ],
+        "evidence": [
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts",
+            "lines": [
+              252,
+              319
+            ],
+            "quote": "  const at = input.effectiveFrom;\n  const sideInput: CurrentConfigurationAssessmentInput = { at, target, values: configurationValues(selection) };\n  const committed = yield* persistence\n    .readCurrent({ at, definitionId: input.definitionId, productId: input.productId })\n    .pipe(Effect.orElseSucceed(() => Option.none()));\n  if (Option.isNone(committed) || committed.value.revision !== configuration.definition.revision) {\n    return false;\n  }\n  const earlierAssessment = yield* evaluateCurrentProductConfiguration(revisionReader(committed.value), sideInput);\n  const earlierDefinition = definitionFromRevision(committed.value, selection, configuration.definition);\n  const proposed = proposedCurrentRevision(committed.value, input);\n  const proposedDefinition = definitionFromRevision(proposed, selection, proposedReference);\n  if (earlierAssessment.status !== 'VALID' || earlierDefinition === undefined || proposedDefinition === undefined) {\n    return false;\n  }\n  const currentAssessment = yield* evaluateCurrentProductConfiguration(revisionReader(proposed), sideInput);\n  const earlier: ProductConfigurationAssessmentSide = {\n    assessment: earlierAssessment,\n    definition: earlierDefinition,\n    input: sideInput,\n  };\n  const current: ProductConfigurationAssessmentSide = {\n    assessment: currentAssessment,\n    definition: proposedDefinition,\n    input: sideInput,\n  };\n  const proposedSelection = reexpressSelection(configuration, proposedDefinition.reference);\n  const attestation = productConfigurationRevisionEquivalenceAttestationFor({\n    attestationId: [\n      'commerce.catalog',\n      'configuration-equivalence',\n      input.tenantId,\n      input.definitionId,\n      String(input.previousRevision),\n      String(input.proposedRevision),\n      population.revisionToken,\n      reference.selectionId,\n    ].join(':'),\n    left: { ...earlier, selection: configuration },\n    right: { ...current, selection: proposedSelection },\n  });\n  const result = reassessProductConfigurationChange(\n    attestation === undefined\n      ? {\n          authority: {\n            complete: true,\n            observedAt: DateTime.toDateUtc(populationObservedAt.value),\n            revisionToken: population.revisionToken,\n            selectionId: reference.selectionId,\n          },\n          current,\n          earlier,\n          selection: configuration,\n        }\n      : {\n          attestation,\n          authority: {\n            complete: true,\n            observedAt: DateTime.toDateUtc(populationObservedAt.value),\n            revisionToken: population.revisionToken,\n            selectionId: reference.selectionId,\n          },\n          current,\n          earlier,\n          selection: configuration,\n        },\n  );\n  return result.status === 'CURRENT';",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts#L252-L319",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts",
+            "lines": [
+              391,
+              424
+            ],
+            "quote": "const selectionIdentity = (selection: CatalogSelection): string =>\n  encodeIdentity({\n    configuration:\n      selection.configuration === undefined\n        ? null\n        : {\n            choices: [...selection.configuration.choices]\n              .map((choice) => ({\n                attributeDefinition:\n                  choice.attributeDefinition === undefined\n                    ? null\n                    : [resourceIdentity(choice.attributeDefinition.resourceRef), choice.attributeDefinition.revision],\n                choiceKey: choice.choiceKey,\n                unit:\n                  choice.unit === undefined ? null : [resourceIdentity(choice.unit.resourceRef), choice.unit.revision],\n                value: choice.value,\n              }))\n              .toSorted((left, right) => left.choiceKey.localeCompare(right.choiceKey)),\n            definition: [\n              resourceIdentity(selection.configuration.definition.resourceRef),\n              selection.configuration.definition.revision,\n            ],\n          },\n    packageOption:\n      selection.packageOption === undefined\n        ? null\n        : [resourceIdentity(selection.packageOption.optionRef), selection.packageOption.contentRevision.revision],\n    product: resourceIdentity(selection.productRef),\n    setComposition:\n      selection.setComposition === undefined\n        ? null\n        : [resourceIdentity(selection.setComposition.resourceRef), selection.setComposition.revision],\n    variant: resourceIdentity(selection.variantRef),\n  });",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts#L391-L424",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+            "lines": [
+              181,
+              192
+            ],
+            "quote": "  WITH exact_prices AS (\n    SELECT price.price_id\n      FROM pricing.prices AS price\n     WHERE price.tenant_id = p_tenant_id\n       AND price.legal_entity_id = p_legal_entity_id\n       AND price.catalog_selection = v_key -> 'catalogSelection'\n       AND price.channel_id = v_key #>> '{commercialScope,channelId}'\n       AND price.market_id = v_key #>> '{commercialScope,marketId}'\n       AND price.currency_code = v_currency_code\n       AND price.unit_ref = v_key #> '{unitBasis,unitRef}'\n       AND price.basis_quantity = v_basis_quantity\n       AND price.price_group_selector = v_key -> 'priceGroupSelector'",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql#L181-L192",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+            "lines": [
+              148,
+              165
+            ],
+            "quote": "const identityBasis = (\n  request: CurrentPricingDecisionRequest,\n  line: CurrentPricingDecisionRequest['decision']['lines'][number],\n) => ({\n  catalogSelection: line.catalog.selection,\n  commercialScope: request.decision.commercialScope,\n  currencyCode: request.decision.currencyCode,\n  unitBasis: line.pricingBasis,\n});\n\nconst fallbackInput = Effect.fn('CurrentPricingDecisionAdapters.fallbackInput')(function* fallbackInputProgram(\n  request: CurrentPricingDecisionRequest,\n  line: CurrentPricingDecisionRequest['decision']['lines'][number],\n  interpreter: PriceGroupInterpretationPort,\n) {\n  const basis = identityBasis(request, line);\n  if (request.subject.kind === 'GUEST') {\n    return { _tag: 'GUEST' as const, basis, effectiveAt: request.decision.operationTime };",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L148-L165",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+          }
+        ],
+        "normative_sources": [
+          {
+            "kind": "issue",
+            "issue": 755,
+            "url": "https://github.com/TechsioCZ/ontos/issues/755",
+            "retrieved_at": "2026-10-14T15:18:29.064672+00:00",
+            "updated_at": "2026-10-02T16:20:49Z",
+            "quote": "Meaning-preserving Catalog Revision může zachovat Price identity jen s owner evidence; materially changed meaning nikoli. Equal JSON/labels/amounts nejsou proof.",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-755-start.json"
+          },
+          {
+            "kind": "issue",
+            "issue": 460,
+            "url": "https://github.com/TechsioCZ/ontos/issues/460",
+            "retrieved_at": "2026-10-14T15:21:38.045206+00:00",
+            "updated_at": "2026-10-02T14:21:39Z",
+            "quote": "Nová Definition Revision sama nemusí změnit fyzický význam zákaznického výběru. Ekvivalenci pro další použití ale potvrdí Catalog pouze při doloženě stejném cíli, významu voleb/hodnot/jednotek a stejné přípustnosti konkrétního zadání.",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-460-start.json"
+          }
+        ],
+        "checked_cut": "Native producer internal owner equivalence versus literal exact-key consumer and no public alias field identified in this chain. No mandatory automatic alias rule selected.",
+        "next_step": "Dohledat konkrétní již schválený Pricing-purpose cross-revision owner alias contract a jeho normální veřejný producer pro dvě přesné Current selection; pokud žádný takový podklad není, ponechat nejasnost a nepovažovat interní configuration publish attestation za Price alias. Bez nových tests či live calls.",
+        "closure_status": "bounded_semantic_mapping_examined_product_alias_choice_not_resolved"
+      },
+      "aftermap_classification": "normative_mapping_limit",
+      "reason": "Owner configuration equivalence and literal Price exact-key consumer checked; approved Pricing cross-revision alias choice not supplied.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "pricing-semantic-revision",
+      "primary_artifact": "continuation-9/pricing-semantic-revision.json",
+      "json_pointer": "/residual_assessments/5",
+      "original_assessment": {
+        "residual": "Native runtime / concurrency / deployed grants",
+        "issues": [
+          755,
+          763,
+          765
+        ],
+        "status": "unexamined_with_exact_nextstep",
+        "checked_contracts": [
+          "same-key-correction-cross-key-source-lineage",
+          "ordinary-native-lookup-known0057-mask"
+        ],
+        "evidence": [
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+            "lines": [
+              674,
+              711
+            ],
+            "quote": "  v_lock_a := pg_catalog.hashtextextended(p_tenant_id::text || ':price:' || v_price_id::text, 0);\n  v_lock_b := pg_catalog.hashtextextended(\n    p_tenant_id::text || ':identity:' || jsonb_build_array(\n      v_catalog, p_legal_entity_id, v_channel, v_market, v_currency, v_unit, v_basis, v_group\n    )::text, 0\n  );\n  PERFORM pg_catalog.pg_advisory_xact_lock(lock_key)\n    FROM unnest(ARRAY[v_lock_a, v_lock_b]) AS lock_key ORDER BY lock_key;\n\n  SELECT price.price_id INTO v_existing_price_id\n    FROM pricing.prices AS price\n   WHERE price.tenant_id = p_tenant_id\n     AND price.legal_entity_id = p_legal_entity_id\n     AND price.price_id = v_requested_price_id;\n  IF FOUND AND NOT EXISTS (\n    SELECT 1 FROM pricing.prices AS price\n     WHERE price.tenant_id = p_tenant_id AND price.legal_entity_id = p_legal_entity_id\n       AND price.price_id = v_requested_price_id\n       AND price.catalog_selection = v_catalog AND price.channel_id = v_channel\n       AND price.market_id = v_market AND price.currency_code = v_currency\n       AND price.unit_ref = v_unit AND price.basis_quantity = v_basis\n       AND price.price_group_selector = v_group\n  ) THEN\n    RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'PRICE_RESOURCE_ALREADY_BOUND');\n    RETURN;\n  END IF;\n\n  SELECT price.price_id INTO v_existing_price_id\n    FROM pricing.prices AS price\n   WHERE price.tenant_id = p_tenant_id\n     AND price.legal_entity_id = p_legal_entity_id\n     AND price.catalog_selection = v_catalog\n     AND price.channel_id = v_channel\n     AND price.market_id = v_market\n     AND price.currency_code = v_currency\n     AND price.unit_ref = v_unit\n     AND price.basis_quantity = v_basis\n     AND price.price_group_selector = v_group;",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L674-L711",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+            "lines": [
+              371,
+              433
+            ],
+            "quote": "BEGIN\n  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.define_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('CREATED', 'REUSED') THEN\n      v_price_id := (v_result #>> '{definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{definition,revision,revisionId}')::uuid;\n      v_binding := pricing.bind_price_source_provenance_v1(\n        p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n      );\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;\nEND;\n$function$;\n\nCREATE FUNCTION pricing.revise_price_v2(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n) RETURNS TABLE(payload jsonb)\nLANGUAGE plpgsql\nVOLATILE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nAS $function$\nDECLARE\n  v_binding jsonb;\n  v_failure jsonb;\n  v_price_id uuid;\n  v_price_revision_id uuid;\n  v_result jsonb;\nBEGIN\n  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.revise_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED') THEN\n      v_price_id := (v_result #>> '{revision,definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{revision,definition,revision,revisionId}')::uuid;\n      v_binding := CASE WHEN p_input ->> 'intent' = 'RETIRE_CURRENT'\n        THEN pricing.bind_price_retirement_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        )\n        ELSE pricing.bind_price_source_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        ) END;\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql#L371-L433",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+            "lines": [
+              2421,
+              2438
+            ],
+            "quote": "  return Effect.all(\n    {\n      catalogEquivalence: catalogPricingPurposeEquivalencePortFromEnvironment(environment),\n      catalogQuantity: catalogQuantityBasisCompatibilityPortFromEnvironment(environment),\n      commercePriceGroup: commercePriceGroupResolutionPortFromEnvironment(environment),\n      currency: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n      discount: contractualDiscountPersistenceForScope(transaction, scope),\n      exactPrice: exactPriceResolutionServiceForScope(transaction, scope, compositionRevision),\n      externalOwnerEvidence: currentPricingDecisionExternalOwnerEvidencePortFromEnvironment(environment),\n      fee: commercialFeePersistenceForScope(transaction, scope),\n      floor: zeroFloorAuthorizationPersistenceForScope(transaction, scope),\n      price: pricePersistenceForScope(transaction, scope),\n      priceGroupCompatibility: priceGroupCompatibilityPortFromEnvironment({\n        compositionRevision,\n        requestCorrelation: scope.correlationId,\n        tenantId: scope.tenantId,\n      }),\n      tier: quantityTierPersistenceForScope(transaction, scope),",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L2421-L2438",
+            "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+          }
+        ],
+        "next_step": "Až oddělené výslovné oprávnění umožní izolovaný native runtime: použít existující podporované testy a doložený bezpečný setup; nyní žádný setup/test/install/live. Source-authority producer musí být doložen vlastníkem, nikoli seedem v auditu.",
+        "closure_status": "runtime_unexamined_by_explicit_execution_prohibition"
+      },
+      "aftermap_classification": "runtime_only_limit",
+      "reason": "Native same-key correction/locks checked; runtime/grant acceptance forbidden.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "pricing-source-history",
+      "primary_artifact": "continuation-9/pricing-source-history.json",
+      "json_pointer": "/residual_assessments/6",
+      "original_assessment": {
+        "issue": 760,
+        "residual": "actual legacy partition-qualified history producer → recovery/Accepted request refs",
+        "status": "unexamined_with_exact_nextstep",
+        "evidence_refs": [
+          "C-legacy-namespace",
+          "C-recovery-planner",
+          "C-accepted-reference",
+          "C-accepted-duplicate"
+        ],
+        "evidence_artifact": "pricing-source-history-evidence/evidence-index.json",
+        "question": "Native legacy rows uchovávají full partition a Accepted refs jsou ownerScope-qualified. Planner originalScope+legacyRevisionRef jsou caller input a App-wide search má jen owner fixture callers. Chybí actual normal importer proof pro old identical revision strings → scopeRef/root/predicate/generation → mapping successor. Bez actual approved data/setup nelze tvrdit loss, merge ani správné end-to-end zachování.",
+        "exact_nextstep": "Při samostatném oprávnění a existujícím source produceru doložit konkrétní old row composite key→qualified source reference→canonical successor/root/revision→frozen Accepted read bez live zákaznických dat; neprovádět provisioning jako součást tohoto auditu.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "masked_provider_limit",
+      "reason": "Only fixture calls to legacy planner in saved bounded reverse search; actual approved legacy importer/source producer absent. Not immediate code audit task requiring provisioning.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "pricing-source-history",
+      "primary_artifact": "continuation-9/pricing-source-history.json",
+      "json_pointer": "/residual_assessments/7",
+      "original_assessment": {
+        "issue": 760,
+        "residual": "safe owner projections permission variants beyond named Current/definition/original-result reads",
+        "status": "unexamined_with_exact_nextstep",
+        "evidence_refs": [
+          "C-safe-read-consumer",
+          "C-definition-read",
+          "C-recovery-read"
+        ],
+        "evidence_artifact": "pricing-source-history-evidence/evidence-index.json",
+        "question": "Zde ověřeny právě CurrentPricingDecision, PriceDefinition a PriceResultLookup. Není vše-consumer acceptance pro Quotation/Confirmation nested reads, reports, search, bulk exports, actor delegation/admin privilege changes nebo customer historical reads.",
+        "exact_nextstep": "Z existujících c8 primary rows vybrat skutečně nepokryté private-history consumer registration + normal producer a exact permission resolver; prověřit jejich whole DTO/error/export projections a permission-denied/indeterminate paths staticky. Nedublovat celý #791/#799/#800 audit.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "remaining_static_projection_slice_qualified",
+      "reason": "Quotation actor-bound lookup basic auth already row314; Confirmation HTTP dormant/no installed signer row316. Pricing report/search slots empty on pinned registry; full exports/diagnostic grant variations are not 4 delivered unread consumers. Narrow remaining owner Quotation DTO/error deny/indeterminate projection field-necessity assessment only, not whole safe-history audit.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ],
+      "evidence": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-selected-coverage-rows.json",
+          "json_pointer": "/pricing-safe-history"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json",
+          "json_pointer": "/pricing-report-search-registration"
+        }
+      ]
+    },
+    {
+      "package": "inventory-physical-recovery",
+      "primary_artifact": "continuation-9/inventory-physical-recovery.json",
+      "json_pointer": "/residual_assessments/7",
+      "original_assessment": {
+        "issue": 831,
+        "residual": "Concrete selected backend physical effect/projection conformance beyond written owner port",
+        "status": "unexamined_with_exact_nextstep",
+        "detail": "Fresh #875 je explicit NOW, nikoli současný PARK. Na pinned code70519 však native physical backend je unavailable a recovery authority INDETERMINATE. Novější issue activation není důkaz novějšího code; konkrétní adapter/live conformance nebyly auditem spuštěny.",
+        "evidence": [
+          {
+            "ref": "C04",
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/inventory/src/services/inventory-backend-effects.service.ts",
+            "lines": [
+              20,
+              41
+            ],
+            "quote": "/** Provider adapters must use request.effectId as their immutable idempotency identity. */\nexport interface InventoryBackendEffectsService {\n  readonly execute: (\n    request: PhysicalStockEffectRequest,\n  ) => EffectType.Effect<InventoryBackendEffectOutcome, InventoryBackendEffectUnavailable>;\n}\n\nexport class InventoryBackendEffects extends Context.Service<InventoryBackendEffects, InventoryBackendEffectsService>()(\n  '@app/inventory/services/inventory-backend-effects.service/InventoryBackendEffects',\n) {}\n\n/** Fail-closed default until a selected backend adapter (#806) is installed in the worker host. */\nexport const InventoryBackendEffectsUnavailableLive = Layer.succeed(InventoryBackendEffects, {\n  execute: () =>\n    Effect.fail(\n      new InventoryBackendEffectUnavailable({\n        code: 'inventory_backend_effect_unavailable',\n        reason: 'The selected Inventory Backend physical-effect adapter is unavailable',\n        retryable: true,\n      }),\n    ),\n});",
+            "symbol": "",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-backend-effects.service.ts#L20-L41",
+            "artifact": "inventory-physical-recovery-evidence/code-evidence.json",
+            "retrieved_at": "2026-10-14T15:23:51.033773+00:00"
+          },
+          {
+            "ref": "C05",
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/inventory/src/worker-host/entry.ts",
+            "lines": [
+              37,
+              45
+            ],
+            "quote": "    outboxWorkerDefinitionLayer,\n  ).pipe(\n    Layer.provide(InventoryBackendEffectsUnavailableLive),\n    Layer.provide(outboxWorkerRepositoryLive),\n    Layer.provide(outboxWorkerCorePersistenceLive),\n    Layer.provide(outboxWorkerDatabaseConfigLive),\n  ),\n  registrations: outboxWorkers,\n  subscriptions: extractOutboxWorkerSubscriptions(outboxWorkers),",
+            "symbol": "",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/worker-host/entry.ts#L37-L45",
+            "artifact": "inventory-physical-recovery-evidence/code-evidence.json",
+            "retrieved_at": "2026-10-14T15:23:51.033823+00:00"
+          },
+          {
+            "ref": "C22",
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/inventory/src/services/inventory-effect-recovery-authority.ts",
+            "lines": [
+              17,
+              35
+            ],
+            "quote": "/** Fail closed until the selected Inventory Backend installs its owner-specific recovery adapter. */\nexport const InventoryEffectRecoveryAuthorityPort = Context.Reference<InventoryEffectRecoveryAuthority>(\n  '@app/inventory/services/inventory-effect-recovery-authority/InventoryEffectRecoveryAuthorityPort',\n  {\n    defaultValue: () => ({\n      recoverOriginal: (original) =>\n        DateTime.now.pipe(\n          Effect.map((now) => ({\n            _tag: 'INDETERMINATE' as const,\n            effectId: original.effectId,\n            intent: original.intent,\n            kind: original.intent._tag,\n            learnedAt: DateTime.formatIso(now),\n            reason: 'OWNER_UNAVAILABLE' as const,\n          })),\n        ),\n    }),\n  },\n);",
+            "symbol": "",
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-effect-recovery-authority.ts#L17-L35",
+            "artifact": "inventory-physical-recovery-evidence/code-evidence.json",
+            "retrieved_at": "2026-10-14T15:23:51.037551+00:00"
+          }
+        ],
+        "normative_sources": [
+          {
+            "kind": "issue",
+            "issue": 875,
+            "url": "https://github.com/TechsioCZ/ontos/issues/875",
+            "retrieved_at": "2026-10-14T15:22:16.884112+00:00",
+            "updated_at": "2026-10-07T08:44:40Z",
+            "quote": "**NOW — #253 / step 14 — ERP / External Business System integration foundation is explicitly activated.** The current `status:now` label is authoritative.",
+            "artifact": "inventory-physical-recovery-evidence/issue-875-start.json",
+            "timestamp_basis": "UTC filesystem mtime after successful redirected gh API retrieval"
+          },
+          {
+            "kind": "issue",
+            "issue": 882,
+            "url": "https://github.com/TechsioCZ/ontos/issues/882",
+            "retrieved_at": "2026-10-14T15:21:33.970941+00:00",
+            "updated_at": "2026-10-02T14:38:47Z",
+            "quote": "This issue proves Inventory's own business/domain contracts. It does **not** require implementation of Availability, a concrete External Business System Integration Route, Commerce Operations UI, Order Commitment orchestration, Fulfillment workflow, migration rehearsal, production acceptance, or final cutover.",
+            "artifact": "inventory-physical-recovery-evidence/issue-882-start.json",
+            "timestamp_basis": "UTC filesystem mtime after successful redirected gh API retrieval"
+          },
+          {
+            "kind": "issue",
+            "issue": 1102,
+            "url": "https://github.com/TechsioCZ/ontos/issues/1102",
+            "updated_at": "2026-10-09T09:57:29Z",
+            "retrieved_at": "2026-10-14T15:29:09.880068+00:00",
+            "quote": "It independently proves the selected external backend's full required stock/reservation/protection/recovery contract; familiar REST shape cannot prove these capabilities.",
+            "artifact": "inventory-physical-recovery-evidence/issue-1102-start.json",
+            "timestamp_basis": "UTC filesystem mtime after successful redirected gh retrieval"
+          }
+        ],
+        "next_missing_evidence": "Read-only dohledat případnou konkrétní #875 delivery/PR se SHA, porovnat vazbu na pinned main; runtime/provider acceptance jen po samostatném user authorization, nikdy nový main repin.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "masked_provider_limit",
+      "reason": "Physical adapter unavailable/recovery INDETERMINATE on pinned code; fresh NOW875 not evidence adapter is present.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "inventory-local-contention",
+      "primary_artifact": "continuation-9/inventory-local-contention.json",
+      "json_pointer": "/residual_assessments/5",
+      "original_assessment": {
+        "residual_id": "import_commit_cutover_full_actual_producer",
+        "issues": [
+          838
+        ],
+        "status": "unexamined_with_exact_nextstep",
+        "detail": "c8 already checked same identity/import exception, not repeated here. Full migration/cutover and actual Order proof issuer remain outside this exact local contention slice.",
+        "coverage_contracts": [],
+        "evidence_reference": "continuation-8/inventory-reservation-concurrency.json#/unresolved/2",
+        "next_step": "Read assigned migration/cutover producer package and the active Order proof issuer only when its execution gate permits; do not infer acceptance from imported schema/helper.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "future_written_boundary",
+      "reason": "Import same-identity/noAttempt exception checked in c8. Full cutover/actual Order proof issuer gated; no new static task simply from broad acceptance disclaimer.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    },
+    {
+      "package": "tax-history-safe-projection",
+      "primary_artifact": "continuation-9/tax-history-safe-projection.json",
+      "json_pointer": "/residual_assessments/2",
+      "original_assessment": {
+        "residual": "#919 source import actual dataset/onboarding/cutover",
+        "issue": 919,
+        "status": "unexamined_with_exact_nextstep",
+        "checked": "This lane does not repeat c8 seller native import; pure migration history/foreign guards used as shared required edge only.",
+        "evidence": [
+          {
+            "artifact": "tax-history-safe-projection-evidence/evidence.json",
+            "key": "migration-rejects-foreign-history"
+          },
+          {
+            "artifact": "tax-history-safe-projection-evidence/evidence.json",
+            "key": "norm-authority-preserved"
+          }
+        ],
+        "remaining": "Skutečný importer dataset mapping a onboarding/cutover/runtime acceptance neprovedeny.",
+        "exact_nextstep": "Navázat na c8 tax-participant-authority unresolved[1] a schválené izolované setup/dataset authorization; nyní žádné DB/provider/setup.",
+        "whole_leaf_acceptance": false,
+        "runtime_acceptance": false
+      },
+      "aftermap_classification": "runtime_and_dataset_limit",
+      "reason": "Seller import native Action/history/selection checked in c8. Actual dataset mapping/onboarding/deployment/setup remains forbidden, not unread native import implementation.",
+      "whole_leaf_acceptance": false,
+      "runtime_acceptance": false,
+      "bounded_inventory_support": [
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/prior-coverage-dedup-search.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/code-evidence.json"
+        },
+        {
+          "artifact": "continuation-9/residual-aftermap9-evidence/finite-native-consumer-inventory.json"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "normative_mapping_limit": 2,
+    "remaining_bounded_static_inventory": 2,
+    "runtime_only_limit": 2,
+    "masked_provider_limit": 2,
+    "remaining_static_projection_slice_qualified": 1,
+    "future_written_boundary": 1,
+    "runtime_and_dataset_limit": 1
+  },
+  "qualification": "3 records containing bounded static selection remain; two clear inventory scopes, one narrow partially-prior-covered projection qualification. Not 3 atomic tasks or exhaustive product todo."
+}

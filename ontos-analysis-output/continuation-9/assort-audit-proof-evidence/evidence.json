@@ -1,0 +1,745 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T15:27:29.146154+00:00",
+  "evidence": [
+    {
+      "evidence_id": "AAP9-E001",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        593,
+        669
+      ],
+      "quote": "const assortmentScopeIdentity = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: AssortmentPermissionAccessTarget,\n): readonly string[] | undefined => {\n  if (tenantId.length === 0) {\n    return undefined;\n  }\n  if (assortmentPermissionTargetRequiresLegalEntity(target)) {\n    return legalEntityId === undefined || legalEntityId.length === 0\n      ? undefined\n      : [tenantId, 'legal_entity', legalEntityId];\n  }\n  return [tenantId, 'tenant'];\n};\n\nexport const toAssortmentPermissionAccessKey = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: AssortmentPermissionAccessTarget,\n): string | undefined => {\n  if (!isAssortmentPermissionTargetValid(target)) {\n    return undefined;\n  }\n  const scopeIdentity = assortmentScopeIdentity(tenantId, legalEntityId, target);\n  return scopeIdentity === undefined\n    ? undefined\n    : [...scopeIdentity, target.permission, ...assortmentTargetParts(target)].join(':');\n};\n\nexport const toAssortmentPermissionAccessObjectId = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: AssortmentPermissionAccessTarget,\n): string | undefined => {\n  const scopeIdentity = isAssortmentPermissionTargetValid(target)\n    ? assortmentScopeIdentity(tenantId, legalEntityId, target)\n    : undefined;\n  return scopeIdentity === undefined\n    ? undefined\n    : `asp_${createHash('sha256')\n        .update(\n          Result.getOrThrow(\n            encodeContextAccessObjectIdParts([...scopeIdentity, target.permission, ...assortmentTargetParts(target)]),\n          ),\n        )\n        .digest('hex')}`;\n};\n\n/**\n * Canonical digest for an ordered conjunctive Assortment authorization request.\n * The ordered target list is part of the meaning: Replace operations must retain\n * both the old exact target and the proposed exact target in audit/transport data.\n */\nexport const toAssortmentPermissionAccessObjectIdForTargets = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  targets: readonly AssortmentPermissionAccessTarget[],\n): string | undefined => {\n  if (tenantId.length === 0 || targets.length === 0) {\n    return undefined;\n  }\n  const scopeIdentities: string[][] = [];\n  for (const target of targets) {\n    if (!isAssortmentPermissionTargetValid(target)) {\n      return undefined;\n    }\n    const scopeIdentity = assortmentScopeIdentity(tenantId, legalEntityId, target);\n    if (scopeIdentity === undefined) {\n      return undefined;\n    }\n    scopeIdentities.push([...scopeIdentity, target.permission, ...assortmentTargetParts(target)]);\n  }\n  const encoded = Result.getOrThrow(\n    encodeAssortmentDigestParts({ marker: 'assortment_permission_conjunction', targets: scopeIdentities }),\n  );\n  return `asp_${createHash('sha256').update(encoded).digest('hex')}`;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L593-L669",
+      "checked": "Exact scope/target SHA256 object ID, ordered conjunctive replacement target. Digest not full grant snapshot."
+    },
+    {
+      "evidence_id": "AAP9-E002",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        767,
+        845
+      ],
+      "quote": "export const makeContextAccess = (client: SpiceDbPermissionClient): ContextAccessService => {\n  const checkBatch = (\n    items: readonly BatchItem[],\n    principalId: string,\n  ): Effect.Effect<readonly ContextAccessResult[]> => {\n    const keys = items.map(({ key }) => key);\n    if (\n      principalId.length === 0 ||\n      new Set(keys).size !== keys.length ||\n      items.some(({ resourceId }) => resourceId.length === 0)\n    ) {\n      return Effect.succeed(unavailable(keys));\n    }\n    if (items.length === 0) {\n      return Effect.succeed([]);\n    }\n    const requests = items.map((item) => makeRequestItem(item, principalId));\n    return client\n      .checkBulkPermissions(\n        v1.CheckBulkPermissionsRequest.create({\n          consistency: fullyConsistent,\n          items: requests,\n          withTracing: false,\n        }),\n      )\n      .pipe(\n        Effect.map((response) => {\n          if (response.pairs.length !== requests.length) {\n            return unavailable(keys);\n          }\n          const seen = new Set<string>();\n          const decisions = response.pairs.map((pair, index) => {\n            const expected = requests[index];\n            const key = keys[index];\n            if (expected === undefined || key === undefined || !sameRequest(expected, pair.request) || seen.has(key)) {\n              return null;\n            }\n            seen.add(key);\n            return { decision: classifyPair(pair), key };\n          });\n          return decisions.every((decision): decision is ContextAccessResult => decision !== null)\n            ? decisions\n            : unavailable(keys);\n        }),\n        Effect.catchTag('SpiceDbPermissionClientError', () => Effect.succeed(unavailable(keys))),\n      );\n  };\n\n  const service: ContextAccessService = {\n    assortmentPermissions: ({ legalEntityId, principal, targets, trustedStorefrontId }) => {\n      const invalid =\n        principal.principalId.length === 0 ||\n        principal.tenantId.length === 0 ||\n        targets.some(({ target }) => !isAssortmentPermissionTargetValid(target)) ||\n        new Set(targets.map(({ target }) => toAssortmentPermissionAccessKey(principal.tenantId, legalEntityId, target)))\n          .size !== targets.length ||\n        targets.some(\n          ({ target }) =>\n            assortmentPermissionTargetRequiresLegalEntity(target) &&\n            (legalEntityId === undefined || legalEntityId.length === 0),\n        ) ||\n        targets.some(({ target }) => {\n          const effectiveStorefront = trustedStorefrontId;\n          return (\n            !assortmentTargetHasTrustedStorefront(target, effectiveStorefront) ||\n            assortmentTargetParts(target).some((part) => part.length === 0)\n          );\n        });\n      if (invalid) {\n        return Effect.succeed(unavailable(targets.map(({ target }) => `${target.permission}:${target.kind}`)));\n      }\n      const items = targets.map((entry): BatchItem => ({\n        key: toAssortmentPermissionAccessKey(principal.tenantId, legalEntityId, entry.target) ?? '',\n        permission: 'use',\n        resourceId: toAssortmentPermissionAccessObjectId(principal.tenantId, legalEntityId, entry.target) ?? '',\n        resourceType: 'business_permission',\n      }));\n      return checkBatch(items, principal.principalId);\n    },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L767-L845",
+      "checked": "Actual fully-consistent SpiceDB exact business_permission#use request, strict response matching; tracing false, result only key/decision."
+    },
+    {
+      "evidence_id": "AAP9-E003",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1317,
+        1332
+      ],
+      "quote": "      if (assortmentPermissionTargets.length > 0) {\n        const [singleTarget] = assortmentPermissionTargets;\n        const assortmentTargetResourceId =\n          assortmentPermissionTargets.length === 1 && singleTarget !== undefined\n            ? toAssortmentPermissionAccessObjectId(scope.tenantId, scope.legalEntityId, singleTarget)\n            : toAssortmentPermissionAccessObjectIdForTargets(\n                scope.tenantId,\n                scope.legalEntityId,\n                assortmentPermissionTargets,\n              );\n        const actionTarget = {\n          targetModuleKey: input.registration.descriptor.owningModuleKey,\n          targetResourceId: assortmentTargetResourceId ?? 'assortment-unavailable',\n          targetResourceType: 'assortment_permission',\n        };\n        return { actionTarget, governedTransport: buildGovernedTransport(transport, actionTarget) };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1317-L1332",
+      "checked": "Actual native transport target for one or conjunction."
+    },
+    {
+      "evidence_id": "AAP9-E004",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1115,
+        1159
+      ],
+      "quote": "  const checkActionAssortmentPermissions = (\n    scope: OperationalScope,\n    assortmentTargets: readonly ActionAssortmentPermissionTarget[],\n  ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {\n    if (assortmentTargets.length === 0) {\n      return Effect.succeed('allowed');\n    }\n    if (\n      contextAccess?.assortmentPermissions === undefined ||\n      assortmentTargets.some((target) => !isAssortmentPermissionTargetValid(target)) ||\n      (scope.legalEntityId === undefined && assortmentTargets.some(assortmentPermissionTargetRequiresLegalEntity))\n    ) {\n      return Effect.fail(permissionUnavailable());\n    }\n    const { legalEntityId } = scope;\n    const checkInputBase = {\n      principal: { principalId: scope.principalId, tenantId: scope.tenantId },\n      targets: assortmentTargets.map((entry) => ({ target: entry })),\n    };\n    const checkInputWithStorefront =\n      scope.trustedStorefrontId === undefined\n        ? checkInputBase\n        : { ...checkInputBase, trustedStorefrontId: scope.trustedStorefrontId };\n    const checkInput =\n      legalEntityId === undefined ? checkInputWithStorefront : { ...checkInputWithStorefront, legalEntityId };\n    return contextAccess.assortmentPermissions(checkInput).pipe(\n      Effect.flatMap((decisions) => {\n        if (\n          decisions.length !== assortmentTargets.length ||\n          decisions.some(\n            (decision, index) =>\n              decision.key !==\n                (assortmentTargets[index] === undefined\n                  ? undefined\n                  : toAssortmentPermissionAccessKey(scope.tenantId, legalEntityId, assortmentTargets[index])) ||\n              decision.decision === 'unavailable',\n          )\n        ) {\n          return Effect.fail(permissionUnavailable());\n        }\n        return decisions.some(({ decision }) => decision === 'denied')\n          ? Effect.succeed('denied' as const)\n          : Effect.succeed('allowed' as const);\n      }),\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1115-L1159",
+      "checked": "Exact target cardinality/keys, denial/unavailable fail closed."
+    },
+    {
+      "evidence_id": "AAP9-E005",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "lines": [
+        730,
+        796
+      ],
+      "quote": "  const flushSuccess: ActionRepositoryService['flushSuccess'] = Effect.fn('makeActionRepository.flushSuccess')(\n    function* flushSuccessEffect(transaction: CoreTransaction, input: FlushActionSuccessInput) {\n      const failureReason = 'Unable to persist successful Action evidence';\n      if (input.allowedPolicies.length > 0) {\n        yield* transaction\n          .insert(auditEvents)\n          .values(\n            input.allowedPolicies.map((policy) => ({\n              actionInvocationId: input.actionInvocationId,\n              auditProfile: input.auditProfile,\n              authBindingId: input.principal.authBindingId,\n              authContextRef: input.principal.authContextRef,\n              authMethod: input.principal.authMethod,\n              eventType: 'action.policy_checked',\n              evidenceJson: withOptionalProperty(\n                {\n                  actionKey: input.actionKey,\n                },\n                policy.owningModuleKey !== undefined,\n                'owningModuleKey',\n                policy.owningModuleKey,\n                {\n                  policyKey: policy.policyKey,\n                  policyScope: policy.scope,\n                },\n              ),\n              impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n              legalEntityId: input.principal.legalEntityId,\n              outcome: 'allowed',\n              outcomeCode: 'policy_allowed',\n              outcomeStage: 'policy',\n              principalId: input.principal.principalId,\n              targetModuleKey: input.transport.targetModuleKey,\n              targetResourceId: input.transport.targetResourceId,\n              targetResourceType: input.transport.targetResourceType,\n              tenantId: input.principal.tenantId,\n            })),\n          )\n          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));\n      }\n\n      yield* transaction\n        .insert(auditEvents)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          auditProfile: input.auditProfile,\n          authBindingId: input.principal.authBindingId,\n          authContextRef: input.principal.authContextRef,\n          authMethod: input.principal.authMethod,\n          eventType: 'action.executed',\n          evidenceJson: {\n            ...input.evidence.auditEvidence,\n            actionKey: input.actionKey,\n            resultHash: input.resultHash,\n          },\n          impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n          legalEntityId: input.principal.legalEntityId,\n          outcome: 'succeeded',\n          outcomeCode: 'action_executed',\n          outcomeStage: 'execution',\n          principalId: input.principal.principalId,\n          targetModuleKey: input.transport.targetModuleKey,\n          targetResourceId: input.transport.targetResourceId,\n          targetResourceType: input.transport.targetResourceType,\n          tenantId: input.principal.tenantId,\n        })\n        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L730-L796",
+      "checked": "action.executed persists effective Principal/authContext/action/invocation/target/evidence. No separate audit store assumed."
+    },
+    {
+      "evidence_id": "AAP9-E006",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/schema.ts",
+      "lines": [
+        328,
+        376
+      ],
+      "quote": "export const actionInvocations = coreSchema.table(\n  'action_invocations',\n  {\n    actionInvocationId: uuid('action_invocation_id').defaultRandom().primaryKey(),\n    tenantId: tenantId(),\n    legalEntityId: legalEntityId(),\n    principalId: optionalPrincipalId(),\n    ...authContextRefColumns(),\n    authMethod: text('auth_method').$type<ActionAuthMethod>(),\n    anonymousSessionRef: text('anonymous_session_ref'),\n    traceId: text('trace_id'),\n    correlationId: text('correlation_id'),\n    actionKey: text('action_key').notNull(),\n    idempotencyKey: text('idempotency_key'),\n    targetModuleKey: text('target_module_key'),\n    targetResourceType: text('target_resource_type'),\n    targetResourceId: text('target_resource_id'),\n    status: text('status').$type<ActionInvocationStatus>().notNull(),\n    requestHash: text('request_hash').notNull(),\n    startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),\n    completedAt: timestamp('completed_at', { withTimezone: true }),\n  },\n  (table) => [\n    uniqueIndex('core_action_invocations_tenant_id_uk').on(table.tenantId, table.actionInvocationId),\n    uniqueIndex('core_action_invocations_idempotency_uk')\n      .on(table.tenantId, table.actionKey, table.principalId, table.idempotencyKey)\n      .where(sql`${table.idempotencyKey} is not null`),\n    index('core_action_invocations_tenant_started_idx').on(table.tenantId, table.startedAt),\n    index('core_action_invocations_target_idx').on(\n      table.tenantId,\n      table.targetModuleKey,\n      table.targetResourceType,\n      table.targetResourceId,\n    ),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId],\n      foreignColumns: [legalEntities.tenantId, legalEntities.legalEntityId],\n      name: 'core_action_invocations_tenant_legal_entity_fk',\n    }).onDelete('restrict'),\n    ...authContextForeignKeys('core_action_invocations', table),\n    check(\n      'core_action_invocations_auth_method_ck',\n      sql`${table.authMethod} is null or ${table.authMethod} in ('session', 'api_key', 'system', 'support_impersonation')`,\n    ),\n    check(\n      'core_action_invocations_status_ck',\n      sql`${table.status} in ('received', 'rejected', 'running', 'succeeded', 'failed', 'indeterminate', 'replayed')`,\n    ),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/schema.ts#L328-L376",
+      "checked": "Invocation principal/action/idempotency/correlation/trace/target durable anchor."
+    },
+    {
+      "evidence_id": "AAP9-E007",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/schema.ts",
+      "lines": [
+        415,
+        459
+      ],
+      "quote": "export const auditEvents = coreSchema.table(\n  'audit_events',\n  {\n    auditEventId: uuid('audit_event_id').defaultRandom().primaryKey(),\n    tenantId: tenantId(),\n    legalEntityId: legalEntityId(),\n    actionInvocationId: actionInvocationId(),\n    principalId: optionalPrincipalId(),\n    ...authContextRefColumns(),\n    authMethod: text('auth_method').notNull(),\n    eventType: text('event_type').notNull(),\n    outcome: text('outcome').notNull(),\n    outcomeStage: text('outcome_stage').notNull(),\n    outcomeCode: text('outcome_code').notNull(),\n    auditProfile: text('audit_profile').notNull(),\n    targetModuleKey: text('target_module_key'),\n    targetResourceType: text('target_resource_type'),\n    targetResourceId: text('target_resource_id'),\n    evidenceJson: jsonb('evidence_json')\n      .notNull()\n      .default(sql`'{}'::jsonb`),\n    occurredAt: occurredAt(),\n  },\n  (table) => [\n    uniqueIndex('core_audit_events_tenant_id_uk').on(table.tenantId, table.auditEventId),\n    index('core_audit_events_tenant_occurred_idx').on(table.tenantId, table.occurredAt),\n    index('core_audit_events_action_idx').on(table.actionInvocationId),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId],\n      foreignColumns: [legalEntities.tenantId, legalEntities.legalEntityId],\n      name: 'core_audit_events_tenant_legal_entity_fk',\n    }).onDelete('restrict'),\n    foreignKey({\n      columns: [table.tenantId, table.actionInvocationId],\n      foreignColumns: [actionInvocations.tenantId, actionInvocations.actionInvocationId],\n      name: 'core_audit_events_tenant_invocation_fk',\n    }).onDelete('restrict'),\n    ...authContextForeignKeys('core_audit_events', table),\n    check('core_audit_events_outcome_ck', sql`${table.outcome} in ('allowed', 'denied', 'succeeded', 'failed')`),\n    check(\n      'core_audit_events_stage_ck',\n      sql`${table.outcomeStage} in ('system', 'authn', 'authz', 'policy', 'validation', 'execution')`,\n    ),\n    check('core_audit_events_profile_ck', sql`${table.auditProfile} in ('standard', 'sensitive', 'minimal')`),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/schema.ts#L415-L459",
+      "checked": "Audit event FK action invocation, occurredAt."
+    },
+    {
+      "evidence_id": "AAP9-E008",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/shared/actions/policy-administration.ts",
+      "lines": [
+        13,
+        129
+      ],
+      "quote": "\nconst ReasonSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));\nconst ProvenanceRefSchema = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));\nconst InstantSchema = Schema.DateTimeUtcFromString;\nconst FingerprintSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));\nconst RevisionNumberSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));\n\nexport const AssortmentBindingAudienceSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('SHARED') }),\n  Schema.Struct({\n    groupRef: AssortmentOwnerResourceRefSchema.check(\n      Schema.makeFilter((ref) =>\n        ref.moduleId === 'commerce.customer-context' && ref.resourceType === 'commerce.customer-context.customer-group'\n          ? undefined\n          : 'Binding Customer Group references must identify Commerce Customer Context groups',\n      ),\n    ),\n    kind: Schema.Literal('COMMERCE_CUSTOMER_GROUP'),\n  }),\n  Schema.Struct({ kind: Schema.Literal('SUBJECT'), subject: AssortmentPurchasingSubjectSchema }),\n]);\nexport type AssortmentBindingAudience = typeof AssortmentBindingAudienceSchema.Type;\n\nexport const CreateRulePayloadSchema = Schema.Struct({\n  effect: AssortmentEffectSchema,\n  provenanceRef: ProvenanceRefSchema,\n  purpose: AssortmentDecisionPurposeSchema,\n  reason: ReasonSchema,\n  selector: AssortmentCatalogSelectorSchema,\n  stableCode: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9._-]{0,127}$/u)),\n});\nexport type CreateRulePayload = typeof CreateRulePayloadSchema.Type;\nexport const CreateRuleResultSchema = Schema.Struct({\n  created: Schema.Boolean,\n  initialRuleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\n\nexport const CreateRuleRevisionPayloadSchema = Schema.Struct({\n  effect: AssortmentEffectSchema,\n  expectedLatestRevision: RevisionNumberSchema,\n  provenanceRef: ProvenanceRefSchema,\n  purpose: AssortmentDecisionPurposeSchema,\n  reason: ReasonSchema,\n  selector: AssortmentCatalogSelectorSchema,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\nexport type CreateRuleRevisionPayload = typeof CreateRuleRevisionPayloadSchema.Type;\nexport const CreateRuleRevisionResultSchema = Schema.Struct({\n  created: Schema.Boolean,\n  revisionNumber: RevisionNumberSchema,\n  ruleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n});\n\nexport const RetireRulePayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  expectedBasisFingerprint: FingerprintSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\nexport type RetireRulePayload = typeof RetireRulePayloadSchema.Type;\nexport const RetireRuleResultSchema = Schema.Struct({\n  retired: Schema.Boolean,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\n\nexport const CreateApplicabilityBindingPayloadSchema = Schema.Struct({\n  audience: AssortmentBindingAudienceSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  effectiveFrom: InstantSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  ruleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n});\nexport type CreateApplicabilityBindingPayload = typeof CreateApplicabilityBindingPayloadSchema.Type;\nexport const CreateApplicabilityBindingResultSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  created: Schema.Boolean,\n});\n\nexport const EndApplicabilityBindingPayloadSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  effectiveAt: InstantSchema,\n  expectedBasisFingerprint: FingerprintSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n});\nexport type EndApplicabilityBindingPayload = typeof EndApplicabilityBindingPayloadSchema.Type;\nexport const EndApplicabilityBindingResultSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  ended: Schema.Boolean,\n});\n\nexport const ReplaceApplicabilityBindingPayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  existingBindingRef: AssortmentApplicabilityBindingRefSchema,\n  expectedExistingBasisFingerprint: FingerprintSchema,\n  proposedAudience: AssortmentBindingAudienceSchema,\n  proposedCommercialScope: AssortmentCommercialScopeSchema,\n  proposedEffectiveFrom: InstantSchema,\n  proposedRuleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n}).check(\n  Schema.makeFilter((payload) =>\n    DateTime.formatIso(payload.effectiveAt) === DateTime.formatIso(payload.proposedEffectiveFrom)\n      ? undefined\n      : 'A Binding replacement must end and create at one trusted effective time',\n  ),\n);\nexport type ReplaceApplicabilityBindingPayload = typeof ReplaceApplicabilityBindingPayloadSchema.Type;\nexport const ReplaceApplicabilityBindingResultSchema = Schema.Struct({\n  createdBindingRef: AssortmentApplicabilityBindingRefSchema,\n  endedBindingRef: AssortmentApplicabilityBindingRefSchema,\n  replaced: Schema.Boolean,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/policy-administration.ts#L13-L129",
+      "checked": "Bounded reason/provenance and replacement effective equality; no trusted payload actor."
+    },
+    {
+      "evidence_id": "AAP9-E009",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/database/schema.ts",
+      "lines": [
+        67,
+        148
+      ],
+      "quote": "const attribution = () => ({\n  actionInvocationId: uuid('action_invocation_id').notNull(),\n  actorPrincipalId: uuid('actor_principal_id').notNull(),\n  idempotencyKey: text('idempotency_key').notNull(),\n  provenanceRef: text('provenance_ref').notNull(),\n  reason: text('reason').notNull(),\n  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),\n});\n\nconst scopedPolicies = (prefix: string, table: Readonly<Record<'tenantId' | 'legalEntityId', AnyPgColumn>>) =>\n  tenantLegalEntityRlsPolicies(prefix, table.tenantId, table.legalEntityId);\n\nconst tenantPolicies = (prefix: string, table: Readonly<Record<'tenantId', AnyPgColumn>>) =>\n  tenantRlsPolicies(prefix, table.tenantId);\n\nconst trimmed = (name: string, column: AnyPgColumn) =>\n  check(name, sql`${column} = btrim(${column}) and length(${column}) between 1 and 1000`);\n\nconst positive = (name: string, column: AnyPgColumn) => check(name, sql`${column} > 0`);\n\n/** Immutable governance shell. Retirement is represented by an append-only fact. */\nexport const stableRules = assortmentSchema.table.withRLS(\n  'assortment_stable_rules',\n  {\n    stableRuleId: uuid('stable_rule_id').defaultRandom().primaryKey(),\n    tenantId: uuid('tenant_id').notNull(),\n    stableCode: text('stable_code').notNull(),\n    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    tenantIdentity('assortment_stable_rules_scope_id_uk', table, table.stableRuleId),\n    unique('assortment_stable_rules_code_uk').on(table.tenantId, table.stableCode),\n    unique('assortment_stable_rules_idempotency_uk').on(table.tenantId, table.idempotencyKey),\n    check('assortment_stable_rules_code_ck', sql`${table.stableCode} ~ '^[a-z][a-z0-9._-]{0,127}$'`),\n    trimmed('assortment_stable_rules_provenance_ck', table.provenanceRef),\n    ...tenantPolicies('assortment_stable_rules_scope', table),\n  ],\n);\n\n/** Immutable ordinary policy meaning; it owns no scope or effective lifecycle. */\nexport const ruleRevisions = assortmentSchema.table.withRLS(\n  'assortment_rule_revisions',\n  {\n    ruleRevisionId: uuid('rule_revision_id').defaultRandom().primaryKey(),\n    tenantId: uuid('tenant_id').notNull(),\n    stableRuleId: uuid('stable_rule_id').notNull(),\n    revisionNumber: integer('revision_number').notNull(),\n    purpose: text('purpose').notNull(),\n    effect: text('effect').notNull(),\n    selectorKind: text('selector_kind').notNull(),\n    selectorTargetOwnerModuleId: text('selector_target_owner_module_id'),\n    selectorTargetResourceId: text('selector_target_resource_id'),\n    selectorTargetResourceType: text('selector_target_resource_type'),\n    semanticFingerprint: text('semantic_fingerprint').notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    tenantIdentity('assortment_rule_revisions_scope_id_uk', table, table.ruleRevisionId),\n    unique('assortment_rule_revisions_stable_number_uk').on(table.tenantId, table.stableRuleId, table.revisionNumber),\n    unique('assortment_rule_revisions_idempotency_uk').on(table.tenantId, table.idempotencyKey),\n    foreignKey({\n      columns: [table.tenantId, table.stableRuleId],\n      foreignColumns: [stableRules.tenantId, stableRules.stableRuleId],\n      name: 'assortment_rule_revisions_stable_rule_fk',\n    }).onDelete('restrict'),\n    index('assortment_rule_revisions_current_idx').on(table.tenantId, table.stableRuleId),\n    positive('assortment_rule_revisions_number_ck', table.revisionNumber),\n    check('assortment_rule_revisions_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),\n    check('assortment_rule_revisions_effect_ck', sql`${table.effect} in ('ALLOW', 'DENY')`),\n    check(\n      'assortment_rule_revisions_selector_ck',\n      sql`${table.selectorKind} in ('ALL', 'CATEGORY', 'PRODUCT', 'VARIANT', 'PACKAGE_OPTION') and ((${table.selectorKind} = 'ALL' and ${table.selectorTargetOwnerModuleId} is null and ${table.selectorTargetResourceId} is null and ${table.selectorTargetResourceType} is null) or (${table.selectorKind} <> 'ALL' and ${table.selectorTargetResourceId} is not null and ${table.selectorTargetResourceType} is not null and (${table.selectorTargetOwnerModuleId} is null or ${table.selectorTargetOwnerModuleId} ~ '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$')))`,\n    ),\n    check(\n      'assortment_rule_revisions_purpose_selector_ck',\n      sql`${table.purpose} = 'PURCHASE' or ${table.selectorKind} in ('ALL', 'CATEGORY', 'PRODUCT')`,\n    ),\n    check('assortment_rule_revisions_fingerprint_ck', sql`${table.semanticFingerprint} ~ '^[0-9a-f]{64}$'`),\n    trimmed('assortment_rule_revisions_provenance_ck', table.provenanceRef),\n    ...tenantPolicies('assortment_rule_revisions_scope', table),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/database/schema.ts#L67-L148",
+      "checked": "Owner durable attribution plus immutable exact rule revision columns."
+    },
+    {
+      "evidence_id": "AAP9-E010",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/create-rule-revision.action.ts",
+      "lines": [
+        39,
+        103
+      ],
+      "quote": "export const handleCreateRuleRevision = Effect.fn('CreateRuleRevisionAction.handle')(function* createRuleRevision(\n  payload: CreateRuleRevisionPayload,\n  context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n) {\n  const outcome = yield* context.services.createRuleRevision({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    if (outcome.kind === 'stale_basis') {\n      return yield* new AssortmentPolicyStaleBasis({\n        code: 'assortment_policy_stale_basis',\n        reason: 'The Rule Revision basis is stale',\n      });\n    }\n    if (outcome.kind === 'not_found') {\n      return yield* new AssortmentPolicyNotFound({\n        code: 'assortment_policy_not_found',\n        reason: 'The Stable Rule does not exist',\n      });\n    }\n    return yield* new AssortmentPolicyConflict({\n      code: 'assortment_policy_conflict',\n      conflict: outcome.conflict,\n      reason: 'The Rule Revision conflicts with durable policy state',\n    });\n  }\n  const ref = ruleRevisionRef(context.scope.tenantId, outcome.ruleRevisionId, outcome.revisionNumber);\n  yield* context.recordAuditEvidence({\n    action: 'CREATE_RULE_REVISION',\n    changed: outcome.created,\n    meaningFingerprint: outcome.meaningFingerprint,\n    operation: 'CREATE',\n    resourceId: ref.sourceRef.resourceId,\n    resourceType: ref.sourceRef.resourceType,\n  });\n  if (outcome.created) {\n    const eventPayload = yield* Schema.encodeEffect(\n      CreateRuleRevisionCommerceAssortmentRuleRevisionCreatedV1OutboxPayloadSchema,\n    )({\n      change: 'RULE_REVISION_CREATED' as const,\n      kind: 'ASSORTMENT_DISCOVERY_PROJECTION_INVALIDATION' as const,\n      slice: {\n        decisionPurpose: payload.purpose,\n        ruleRevisionRef: ref,\n        selector: payload.selector,\n        stableRuleRef: payload.stableRuleRef,\n      },\n    }).pipe(Effect.orDie);\n    const event = yield* context.addDomainEvent({\n      eventType: 'commerce.assortment.rule-revision-created.v1',\n      payloadJson: eventPayload,\n      producerModuleKey: ref.sourceRef.moduleId,\n      subjectModuleKey: ref.sourceRef.moduleId,\n      subjectResourceId: ref.sourceRef.resourceId,\n      subjectResourceType: ref.sourceRef.resourceType,\n    });\n    yield* context.addOutboxMessage(\n      event,\n      createCreateRuleRevisionCommerceAssortmentRuleRevisionCreatedV1OutboxMessage(eventPayload),\n    );\n  }\n  return { created: outcome.created, revisionNumber: outcome.revisionNumber, ruleRevisionRef: ref };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-rule-revision.action.ts#L39-L103",
+      "checked": "Native ALL revision trusted actor/invocation → immutable owner fact → audit evidence and correlated domain event."
+    },
+    {
+      "evidence_id": "AAP9-E011",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+      "lines": [
+        730,
+        805
+      ],
+      "quote": "    const stable = yield* query(\n      transaction\n        .select({ stableRuleId: stableRules.stableRuleId })\n        .from(stableRules)\n        .where(\n          and(eq(stableRules.tenantId, input.tenantId), eq(stableRules.stableRuleId, input.stableRuleRef.resourceId)),\n        )\n        .for('update')\n        .limit(1),\n    );\n    if (stable[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    const retirement = yield* query(\n      transaction\n        .select({ stableRuleId: ruleRetirementFacts.stableRuleId })\n        .from(ruleRetirementFacts)\n        .where(\n          and(\n            eq(ruleRetirementFacts.tenantId, input.tenantId),\n            eq(ruleRetirementFacts.stableRuleId, input.stableRuleRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (retirement[0] !== undefined) {\n      return { conflict: 'LIFECYCLE' as const, kind: 'conflict' as const };\n    }\n    const latest = yield* query(\n      transaction\n        .select({ revisionNumber: ruleRevisions.revisionNumber })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.stableRuleId, input.stableRuleRef.resourceId),\n          ),\n        )\n        .orderBy(desc(ruleRevisions.revisionNumber))\n        .limit(1),\n    );\n    const latestNumber = latest[0]?.revisionNumber ?? 0;\n    if (input.expectedLatestRevision !== latestNumber) {\n      return { kind: 'stale_basis' as const };\n    }\n    const target = selectorTarget(input.selector);\n    const meaningFingerprint = assortmentMeaningFingerprint(ruleMeaning(input));\n    const rows = yield* mutation(\n      transaction\n        .insert(ruleRevisions)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          effect: input.effect,\n          idempotencyKey: input.actionInvocationId,\n          provenanceRef: input.provenanceRef,\n          purpose: input.purpose,\n          reason: input.reason,\n          revisionNumber: latestNumber + 1,\n          selectorKind: input.selector.kind,\n          selectorTargetOwnerModuleId: target.ownerModuleId,\n          selectorTargetResourceId: target.id,\n          selectorTargetResourceType: target.type,\n          semanticFingerprint: meaningFingerprint,\n          stableRuleId: input.stableRuleRef.resourceId,\n          tenantId: input.tenantId,\n        })\n        .returning({ revisionNumber: ruleRevisions.revisionNumber, ruleRevisionId: ruleRevisions.ruleRevisionId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [row] = rows;\n    return row === undefined\n      ? yield* unavailable()\n      : { created: true, meaningFingerprint, revisionNumber: row.revisionNumber, ruleRevisionId: row.ruleRevisionId };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L730-L805",
+      "checked": "Append exact revision preserving actor/why/provenance/invocation, no rewrite predecessor."
+    },
+    {
+      "evidence_id": "AAP9-E012",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+      "lines": [
+        468,
+        598
+      ],
+      "quote": "const persistBoundaryEnd = (tx: ScopedTransaction, input: EndClosedAssortmentBoundaryPayload & Common) =>\n  db(\n    tx\n      .insert(closedBoundaryEndFacts)\n      .values({\n        actionInvocationId: input.actionInvocationId,\n        actorPrincipalId: input.actorPrincipalId,\n        basisFingerprint: input.expectedBasisFingerprint,\n        closedBoundaryId: input.boundaryRef.resourceId,\n        effectiveAt: DateTime.toDateUtc(input.effectiveAt),\n        idempotencyKey: input.actionInvocationId,\n        legalEntityId: input.legalEntityId,\n        provenanceRef: input.provenanceRef,\n        reason: input.reason,\n        tenantId: input.tenantId,\n      })\n      .returning({ id: closedBoundaryEndFacts.closedBoundaryEndFactId }),\n  ).pipe(\n    Effect.flatMap((rows) => (rows[0] === undefined ? Effect.fail(unavailable()) : Effect.succeed({ ended: true }))),\n  );\n\nconst persistCreatedBoundary = Effect.fn('BoundaryAdministrationService.persistCreatedBoundary')(\n  function* persistCreatedBoundaryEffect(\n    tx: ScopedTransaction,\n    input: CreateClosedAssortmentBoundaryPayload & Common,\n    evidence: BoundaryAdmissionEvidence,\n  ) {\n    const subject = subjectKey(input);\n    const rows = yield* db(\n      tx\n        .insert(closedBoundaries)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.commercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          semanticFingerprint: boundaryMeaningFingerprint(input),\n          storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n          subjectKind: subject.kind,\n          subjectResourceId: subject.id,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: closedBoundaries.closedBoundaryId }),\n    );\n    const boundaryId = rows[0]?.id;\n    if (boundaryId === undefined) {\n      return yield* unavailable();\n    }\n    const revisionRows = yield* db(\n      tx\n        .insert(collectionRevisions)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          aggregateId: boundaryId,\n          collectionKind: 'CLOSED_BOUNDARY_ADMISSION_SET',\n          completeness: 'COMPLETE',\n          contentHash: evidence.contentHash,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          memberCount: evidence.memberCount,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          revision: 1,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: collectionRevisions.collectionRevisionId }),\n    );\n    const collectionRevisionId = revisionRows[0]?.id;\n    if (collectionRevisionId === undefined) {\n      return yield* unavailable();\n    }\n    const setRows = yield* db(\n      tx\n        .insert(admissionSets)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          closedBoundaryId: boundaryId,\n          collectionRevisionId,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          setKind: evidence.setKind,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: admissionSets.admissionSetId }),\n    );\n    const setId = setRows[0]?.id;\n    if (setId === undefined) {\n      return yield* unavailable();\n    }\n    if (input.admissionSet.entries.length > 0) {\n      yield* db(\n        tx.insert(admissionSetEntries).values(\n          input.admissionSet.entries.map((entry, ordinal) => {\n            const target = entryTarget(entry);\n            return {\n              actionInvocationId: input.actionInvocationId,\n              actorPrincipalId: input.actorPrincipalId,\n              admissionSetId: setId,\n              coverageKind: entry.kind,\n              idempotencyKey: input.actionInvocationId,\n              legalEntityId: input.legalEntityId,\n              ordinal,\n              provenanceRef: input.provenanceRef,\n              reason: input.reason,\n              targetOwnerModuleId: target.moduleId,\n              targetResourceId: target.id,\n              targetResourceType: target.type,\n              tenantId: input.tenantId,\n            };\n          }),\n        ),\n      );\n    }\n    return {\n      admissionSet: { ...evidence, collectionRevisionRef: collectionRevisionRef(input.tenantId, collectionRevisionId) },\n      boundaryId,\n      created: true,\n    };\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L468-L598",
+      "checked": "Full immutable header/complete set entries plus End facts retain same invocation actor reason."
+    },
+    {
+      "evidence_id": "AAP9-E013",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+      "lines": [
+        723,
+        788
+      ],
+      "quote": "  const replace: BoundaryAdministrationService['replace'] = Effect.fn('boundaryAdministration.replace')(\n    function* replace(input) {\n      const proposed = {\n        ...input,\n        admissionSet: input.proposedAdmissionSet,\n        commercialScope: input.proposedCommercialScope,\n        decisionPurpose: input.proposedDecisionPurpose,\n        effectiveFrom: input.proposedEffectiveFrom,\n        subject: input.proposedSubject,\n      };\n      const replay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(replay)) {\n        return replay.value;\n      }\n      const [old] = yield* loadBoundary(tx, input, input.existingBoundaryRef.resourceId);\n      if (old === undefined) {\n        return notFound();\n      }\n      if (old.semanticFingerprint !== input.expectedExistingBasisFingerprint) {\n        return { kind: 'stale_basis' };\n      }\n      const oldGroup = groupForBoundary(old);\n      const newGroup = groupForCreate(proposed);\n      const groups = sameGroup(oldGroup, newGroup) ? [oldGroup] : [oldGroup, newGroup].toSorted(compareGroups);\n      yield* Effect.forEach(groups, (group) => lock(tx, group), { concurrency: 1, discard: true });\n      const completedReplay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(completedReplay)) {\n        return completedReplay.value;\n      }\n      const at = DateTime.toDateUtc(input.effectiveAt);\n      const candidate = proposedRow(proposed);\n      const states = yield* Effect.forEach(\n        groups,\n        (group) => loadBoundaryGroup(tx, input, group).pipe(Effect.map((existing) => ({ existing, group }))),\n        { concurrency: 1 },\n      );\n      if (states.some(({ existing }) => !stateIsVerifiable(existing))) {\n        return yield* unavailable();\n      }\n      for (const { existing, group } of states) {\n        const isOldGroup = sameGroup(group, oldGroup);\n        const isNewGroup = sameGroup(group, newGroup);\n        const current = isOldGroup ? existing.find((row) => row.boundaryId === old.boundaryId) : undefined;\n        if (isOldGroup && current === undefined) {\n          return notFound();\n        }\n        if (current?.effectiveTo !== undefined) {\n          return { conflict: 'LIFECYCLE', kind: 'conflict' };\n        }\n        const projected = isOldGroup ? endProjection(existing, old.boundaryId, at) : existing;\n        const resulting = isNewGroup ? [...projected, candidate] : projected;\n        const affected = [...(current === undefined ? [] : [current]), ...(isNewGroup ? [candidate] : [])];\n        if (boundaryResultingStateConflict(resulting, affected, at.getTime())) {\n          return overlapOutcome();\n        }\n      }\n      yield* persistBoundaryEnd(tx, {\n        ...input,\n        boundaryRef: input.existingBoundaryRef,\n        expectedBasisFingerprint: input.expectedExistingBasisFingerprint,\n      });\n      const created = yield* persistCreatedBoundary(tx, proposed, boundaryAdmissionEvidence(proposed));\n      return { createdBoundaryId: created.boundaryId, replaced: true };\n    },\n  );\n  return { create, end, replace };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L723-L788",
+      "checked": "Normal replacement old End+new complete Create within same tx after guards."
+    },
+    {
+      "evidence_id": "AAP9-E014",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+      "lines": [
+        35,
+        152
+      ],
+      "quote": "  AssortmentPolicyPersistenceUnavailable,\n  AssortmentPolicyStaleBasis,\n]);\nexport const handleReplaceClosedAssortmentBoundary = Effect.fn('ReplaceClosedAssortmentBoundaryAction.handle')(\n  function* replace(\n    payload: ReplaceClosedAssortmentBoundaryPayload,\n    context: ActionHandlerContext<typeof domainEvents, BoundaryAdministrationService>,\n  ) {\n    const outcome = yield* context.services.replace({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId: context.scope.legalEntityId ?? '',\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'conflict') {\n        return yield* new AssortmentPolicyConflict({\n          code: 'assortment_policy_conflict',\n          conflict: outcome.conflict,\n          reason: 'Boundary replacement conflicts with durable state',\n        });\n      }\n      if (outcome.kind === 'not_found') {\n        return yield* new AssortmentPolicyNotFound({\n          code: 'assortment_policy_not_found',\n          reason: 'Boundary does not exist',\n        });\n      }\n      return yield* new AssortmentPolicyStaleBasis({\n        code: 'assortment_policy_stale_basis',\n        reason: 'Boundary basis is stale',\n      });\n    }\n    yield* context.recordAuditEvidence({\n      action: 'REPLACE_CLOSED_ASSORTMENT_BOUNDARY',\n      changed: outcome.replaced,\n      meaningFingerprint: payload.expectedExistingBasisFingerprint,\n      operation: 'REPLACE',\n      resourceId: outcome.createdBoundaryId,\n      resourceType: 'commerce.assortment.closed-assortment-boundary',\n    });\n    const createdBoundaryRef = { ...payload.existingBoundaryRef, resourceId: outcome.createdBoundaryId };\n    if (outcome.replaced) {\n      const eventPayload = yield* Schema.encodeEffect(\n        ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxPayloadSchema,\n      )({\n        change: 'BOUNDARY_REPLACED' as const,\n        kind: 'ASSORTMENT_DISCOVERY_PROJECTION_INVALIDATION' as const,\n        slice: {\n          createdBoundaryRef,\n          endedBoundaryRef: payload.existingBoundaryRef,\n          proposedAdmissionSet: payload.proposedAdmissionSet,\n          proposedCommercialScope: payload.proposedCommercialScope,\n          proposedDecisionPurpose: payload.proposedDecisionPurpose,\n          proposedSubject: payload.proposedSubject,\n        },\n      }).pipe(Effect.orDie);\n      const event = yield* context.addDomainEvent({\n        eventType: 'commerce.assortment.boundary-replaced.v1',\n        payloadJson: eventPayload,\n        producerModuleKey: createdBoundaryRef.moduleId,\n        subjectModuleKey: createdBoundaryRef.moduleId,\n        subjectResourceId: createdBoundaryRef.resourceId,\n        subjectResourceType: createdBoundaryRef.resourceType,\n      });\n      yield* context.addOutboxMessage(\n        event,\n        createReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxMessage(eventPayload),\n      );\n    }\n    return {\n      createdBoundaryRef,\n      endedBoundaryRef: payload.existingBoundaryRef,\n      replaced: outcome.replaced,\n    };\n  },\n);\nexport const replaceClosedAssortmentBoundaryAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.assortment.replace-closed-assortment-boundary.access.v1',\n    },\n    actionKey: 'commerce.assortment.replace-closed-assortment-boundary',\n    assortmentPermissions: defineActionAssortmentPermissions<ReplaceClosedAssortmentBoundaryPayload>((payload, scope) =>\n      replaceBoundaryPermissionTargets(payload, scope),\n    ),\n    auditEvidenceSchema: AssortmentPolicyAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    domainErrorSchema: ActionErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.assortment.replace-closed-assortment-boundary',\n      moduleKey: 'commerce.assortment',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'commerce.assortment',\n    payloadSchema: ReplaceClosedAssortmentBoundaryPayloadSchema,\n    policies: [],\n    resultSchema: ReplaceClosedAssortmentBoundaryResultSchema,\n    schemaVersion: '1',\n  },\n  handleReplaceClosedAssortmentBoundary,\n  boundaryAdministrationService,\n);\n\n// <generated-outbox-message-exports>\nexport { createReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxMessage } from './replace-closed-assortment-boundary-commerce-assortment-boundary-replaced-v1.outbox-message.ts';\nexport { ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxPayloadSchema } from './replace-closed-assortment-boundary-commerce-assortment-boundary-replaced-v1.outbox-message.ts';\nexport { ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxProducerModuleKey } from './replace-closed-assortment-boundary-commerce-assortment-boundary-replaced-v1.outbox-message.ts';\nexport { ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxTopic } from './replace-closed-assortment-boundary-commerce-assortment-boundary-replaced-v1.outbox-message.ts';\nexport type { ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxPayload } from './replace-closed-assortment-boundary-commerce-assortment-boundary-replaced-v1.outbox-message.ts';\n// </generated-outbox-message-exports>",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts#L35-L152",
+      "checked": "Registered replacement actor/invocation and old+new audit identities."
+    },
+    {
+      "evidence_id": "AAP9-E015",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql",
+      "lines": [
+        15,
+        33
+      ],
+      "quote": "CREATE FUNCTION \"assortment\".\"reject_immutable_mutation\"()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE EXCEPTION 'assortment policy facts are append-only' USING ERRCODE = '55000';\nEND;\n$$;\n--> statement-breakpoint\nCREATE TRIGGER \"assortment_stable_rules_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_stable_rules\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_retirement_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_retirement_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_bindings_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_bindings\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_binding_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_binding_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_closed_boundaries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundaries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_boundary_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundary_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_admission_sets_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_sets\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_admission_entries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_set_entries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_collection_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_collection_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql#L15-L33",
+      "checked": "Append-only immutable management facts trigger."
+    },
+    {
+      "evidence_id": "AAP9-E016",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1864,
+        1927
+      ],
+      "quote": "          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });\n\n          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }\n          notifyStage('handler_executed');\n\n          const handlerValue = handlerExit.value;\n          let transactionValue: ResultSchema['Type'] | CommittedActionDomainRejection<DomainErrorSchema['Type']>;\n          let resultHash: string;\n          if (Schema.is(CommittedActionDomainRejectionSchema)(handlerValue)) {\n            const committedDomainError = yield* Schema.encodeUnknownEffect(\n              Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.domainErrorSchema.ast),\n            )(getCommittedActionDomainError(handlerValue)).pipe(\n              Effect.flatMap((encodedDomainError) =>\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(encodedDomainError).pipe(\n                  Effect.map((domainError) => ({ domainError, encodedDomainError })),\n                ),\n              ),\n              Effect.tapError((cause) =>\n                Effect.logError('Invalid committed Action domain rejection returned by handler', cause),\n              ),\n              Effect.mapError((cause) => attachFailureCause(makeHandlerExecutionError(), cause)),\n            );\n            transactionValue = commitActionThenReject(committedDomainError.domainError);\n            resultHash = yield* Effect.try({\n              catch: (cause) => attachFailureCause(makeHandlerExecutionError(), cause),\n              try: () => computeCanonicalValueHash(committedDomainError.encodedDomainError),\n            });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1864-L1927",
+      "checked": "Ordinary handler failure typed fail; explicit committed-domain rejection is separate. Not every failure is rollback."
+    },
+    {
+      "evidence_id": "AAP9-E017",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1982,
+        2035
+      ],
+      "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2035",
+      "checked": "Success evidence in native same business tx; native classification separately tracks indeterminate commit."
+    },
+    {
+      "evidence_id": "AAP9-E018",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/shared/domain/governed-read-contracts.ts",
+      "lines": [
+        29,
+        97
+      ],
+      "quote": "export const AssortmentConfigurationRequestSchema = Schema.Struct({\n  resource: Schema.Union([\n    StableRuleRefSchema,\n    RuleRevisionRefSchema,\n    ApplicabilityBindingRefSchema,\n    ClosedAssortmentBoundaryRefSchema,\n  ]),\n});\nexport type AssortmentConfigurationRequest = typeof AssortmentConfigurationRequestSchema.Type;\n\nexport const AssortmentConfigurationRuleSchema = Schema.Struct({\n  createdAt: InstantSchema,\n  retiredAt: Schema.optionalKey(InstantSchema),\n  stableCode: NonEmptyTextSchema,\n  stableRuleRef: StableRuleRefSchema,\n});\n\nexport const AssortmentConfigurationRevisionSchema = Schema.Struct({\n  createdAt: InstantSchema,\n  decisionPurpose: AssortmentDecisionPurposeSchema,\n  effect: AssortmentEffectSchema,\n  meaningFingerprint: MeaningFingerprintSchema,\n  revision: AssortmentRuleRevisionReferenceSchema,\n  selector: AssortmentCatalogSelectorSchema,\n});\n\nexport const AssortmentConfigurationBindingSchema = Schema.Struct({\n  audience: BindingAudienceSchema,\n  bindingRef: ApplicabilityBindingRefSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  effectiveFrom: InstantSchema,\n  effectiveTo: Schema.optionalKey(InstantSchema),\n  ruleRevision: AssortmentRuleRevisionReferenceSchema,\n});\n\nexport const AssortmentConfigurationBoundarySchema = Schema.Struct({\n  boundaryRef: ClosedAssortmentBoundaryRefSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  decisionPurpose: AssortmentDecisionPurposeSchema,\n  effectiveFrom: InstantSchema,\n  effectiveTo: Schema.optionalKey(InstantSchema),\n  meaningFingerprint: MeaningFingerprintSchema,\n  subject: AssortmentPurchasingSubjectSchema,\n});\n\nexport const AssortmentConfigurationResponseSchema = Schema.Struct({\n  configuration: Schema.Union([\n    Schema.Struct({ kind: Schema.Literal('BOUNDARY'), value: AssortmentConfigurationBoundarySchema }),\n    Schema.Struct({ kind: Schema.Literal('BINDING'), value: AssortmentConfigurationBindingSchema }),\n    Schema.Struct({ kind: Schema.Literal('REVISION'), value: AssortmentConfigurationRevisionSchema }),\n    Schema.Struct({ kind: Schema.Literal('RULE'), value: AssortmentConfigurationRuleSchema }),\n  ]),\n});\nexport type AssortmentConfigurationResponse = typeof AssortmentConfigurationResponseSchema.Type;\n\n/** Protected explanation input: the supplied evidence must belong to this exact request. */\nexport const AssortmentDecisionExplanationRequestSchema = Schema.Struct({\n  evidenceRef: AssortmentConsumerDecisionEvidenceReferenceSchema,\n  request: AssortmentDecisionRequestSchema,\n});\nexport type AssortmentDecisionExplanationRequest = typeof AssortmentDecisionExplanationRequestSchema.Type;\n\n/** Explanation detail is deliberately protected; the public decision response remains redacted. */\nexport const AssortmentDecisionExplanationResponseSchema = Schema.Struct({\n  evidence: AssortmentDecisionEvidenceSchema,\n  outcome: AssortmentDecisionOutcomeSchema,\n  requestFingerprint: MeaningFingerprintSchema,\n});\nexport type AssortmentDecisionExplanationResponse = typeof AssortmentDecisionExplanationResponseSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/governed-read-contracts.ts#L29-L97",
+      "checked": "Configuration projection is not generic audit reason viewer; exact stored decision explanation schema."
+    },
+    {
+      "evidence_id": "AAP9-E019",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+      "lines": [
+        348,
+        435
+      ],
+      "quote": "      return yield* decodeConfiguration({\n        configuration: {\n          kind: 'BOUNDARY',\n          value: {\n            boundaryRef: ref(resourceTypes.boundary, row.closedBoundaryId, tenant),\n            commercialScope: {\n              channelRef: ref('commerce.channel.channel', row.channelResourceId, tenant, 'commerce.channel'),\n              sellingLegalEntityRef: ref(\n                'party.registry.legal-entity',\n                legalEntityId,\n                tenant,\n                PARTY_REGISTRY_MODULE_ID,\n              ),\n              ...(row.marketResourceId !== null && {\n                commerceMarketRef: ref('commerce.market.market', row.marketResourceId, tenant, 'commerce.market'),\n              }),\n              ...(row.storefrontResourceId !== null && {\n                storefrontRef: ref(\n                  'commerce.storefront.storefront',\n                  row.storefrontResourceId,\n                  tenant,\n                  'commerce.storefront',\n                ),\n              }),\n            },\n            decisionPurpose: row.purpose,\n            effectiveFrom: instant(row.effectiveFrom),\n            ...(ends[0] !== undefined && { effectiveTo: instant(ends[0].effectiveTo) }),\n            meaningFingerprint: row.semanticFingerprint,\n            subject,\n          },\n        },\n      });\n    });\n  },\n});\n\nexport const assortmentConfigurationReadSourceForScope = configurationSourceForScope;\n\nconst isOwnedResource = (resource: ConfigurationResource): boolean =>\n  resource.moduleId === MODULE_ID &&\n  [\n    'commerce.assortment.stable-rule',\n    'commerce.assortment.rule-revision',\n    'commerce.assortment.applicability-binding',\n    'commerce.assortment.closed-assortment-boundary',\n  ].includes(resource.resourceType);\n\nexport const assortmentConfigurationReadService = (\n  source: AssortmentConfigurationReadSource,\n  scope: OperationalScope,\n): AssortmentConfigurationReadService => {\n  const read = Effect.fn('AssortmentConfigurationReadService.read')(function* readConfiguration(\n    request: AssortmentConfigurationRequest,\n  ) {\n    if (\n      scope.legalEntityId === undefined ||\n      request.resource.tenantId !== scope.tenantId ||\n      !isOwnedResource(request.resource)\n    ) {\n      return yield* unavailable();\n    }\n    return yield* source.resolve(request.resource, scope);\n  });\n  return { read };\n};\n\nexport const configurationPermissionTarget = (\n  request: AssortmentConfigurationRequest,\n  scope: OperationalScope,\n): Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_configuration' }> => {\n  if (\n    scope.legalEntityId === undefined ||\n    request.resource.tenantId !== scope.tenantId ||\n    !isOwnedResource(request.resource)\n  ) {\n    throw unavailable();\n  }\n  return {\n    kind: 'assortment_configuration',\n    permission: 'assortment.configuration.read',\n    resource: {\n      moduleId: request.resource.moduleId,\n      resourceId: request.resource.resourceId,\n      resourceType: request.resource.resourceType,\n    },\n  };\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L348-L435",
+      "checked": "Boundary detail projects scoped identity/purpose/lifecycle/fingerprint; no AdmissionSet/reason fields."
+    },
+    {
+      "evidence_id": "AAP9-E020",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/api/configuration.read.ts",
+      "lines": [
+        54,
+        77
+      ],
+      "quote": "    entrypoint: configurationEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.assortment.api.configuration.evidence.v1',\n    },\n    inputSchema: ConfigurationRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'assortment_permission',\n    policies: [],\n    readKey: 'commerce.assortment.api.configuration',\n    resultSchema: ConfigurationResponseSchema,\n    schemaVersion: '1',\n  },\n  readConfiguration,\n  (_transaction, scope) =>\n    Effect.succeed({\n      configuration: assortmentConfigurationReadService(\n        assortmentConfigurationReadSourceForScope(_transaction, scope),\n        scope,\n      ),\n    }),\n  (input, scope) => configurationReadPermissionTarget(input, scope),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/api/configuration.read.ts#L54-L77",
+      "checked": "Protected configuration read descriptor exact permission & required LE."
+    },
+    {
+      "evidence_id": "AAP9-E021",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/api/decision-explanation.read.ts",
+      "lines": [
+        74,
+        106
+      ],
+      "quote": "  );\n\nexport const decisionExplanationRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: decisionExplanationEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.assortment.api.decision-explanation.evidence.v1',\n    },\n    inputSchema: DecisionExplanationRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'assortment_permission',\n    policies: [],\n    readKey: 'commerce.assortment.api.decision-explanation',\n    resultSchema: DecisionExplanationResponseSchema,\n    schemaVersion: '1',\n  },\n  readDecisionExplanation,\n  (transaction, scope) => {\n    const resolveEvidence = assortmentDecisionEvidenceReferenceForScope(transaction, scope);\n    return Effect.succeed({\n      explanation: assortmentDecisionExplanationReadService(scope, (reference) =>\n        resolveEvidence(reference).pipe(Effect.mapError(evidencePersistenceUnavailable)),\n      ),\n    });\n  },\n  (input, scope) => ({\n    assortmentPermission: decisionExplanationPermissionTarget(input.request, scope),\n    kind: 'assortment_permission',\n  }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/api/decision-explanation.read.ts#L74-L106",
+      "checked": "Stored evidence resolver behind separately protected explain."
+    },
+    {
+      "evidence_id": "AAP9-E022",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/decision-explanation-read.service.ts",
+      "lines": [
+        102,
+        161
+      ],
+      "quote": "export const assortmentDecisionExplanationReadService = (\n  scope: OperationalScope,\n  resolveEvidence: AssortmentDecisionEvidenceResolver['resolve'],\n) => {\n  const explain = Effect.fn('AssortmentDecisionExplanationReadService.explain')(function* explainDecision(\n    input: AssortmentDecisionExplanationRequest,\n  ): Effect.fn.Return<AssortmentDecisionExplanationResponse, Failure> {\n    if (!requestInScope(input.request, scope)) {\n      return yield* invalid('Decision explanation request is outside the trusted tenant or legal-entity scope');\n    }\n    if (\n      input.evidenceRef.evidenceRef.tenantId !== scope.tenantId ||\n      input.evidenceRef.evidenceRef.moduleId !== 'commerce.assortment' ||\n      input.evidenceRef.evidenceRef.resourceType !== 'commerce.assortment.decision-evidence'\n    ) {\n      return yield* invalid('Decision explanation evidence reference is not owned by this tenant and module');\n    }\n    const stored = yield* resolveEvidence(input.evidenceRef.evidenceRef, scope);\n    if (!requestEquivalent(input.request, stored.request) || !isExactDecisionEvidence(input.request, stored.evidence)) {\n      return yield* invalid('Decision explanation evidence does not belong to the exact request');\n    }\n    if (!isExactDecisionEvidence(stored.request, stored.evidence)) {\n      return yield* invalid('Stored decision evidence failed exact request binding');\n    }\n    return {\n      evidence: stored.evidence,\n      outcome: stored.outcome,\n      requestFingerprint: requestFingerprint(input.request),\n    };\n  });\n  return { explain };\n};\n\nexport const decisionExplanationPermissionTarget = (\n  request: AssortmentDecisionRequest,\n  scope: OperationalScope,\n): Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_decision' }> => {\n  if (!requestInScope(request, scope)) {\n    throw invalid('Decision explanation permission target is outside the trusted scope');\n  }\n  const target = requestTarget(request);\n  const catalogSelection = target.kind === 'PRODUCT' ? target.productRef : target.selection.variantRef;\n  const subject = subjectRef(request.subject);\n  let permissionSubject;\n  if (request.subject.kind === 'GUEST_PURCHASE_CONTEXT') {\n    permissionSubject = { kind: 'GUEST' as const };\n  } else if (request.subject.subject.kind === 'COUNTERPARTY') {\n    permissionSubject = { kind: 'COUNTERPARTY' as const, ref: toResourceAccessTarget(subject) };\n  } else {\n    permissionSubject = { kind: 'RETAIL_CUSTOMER_PROFILE' as const, ref: toResourceAccessTarget(subject) };\n  }\n  return {\n    catalogSelection: toResourceAccessTarget(catalogSelection),\n    commercialScope: toCommercialScopeTarget(request.trustedContext),\n    kind: 'assortment_decision' as const,\n    permission: 'assortment.decision.explain' as const,\n    purpose: request.decisionPurpose,\n    subject: permissionSubject,\n  };\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-explanation-read.service.ts#L102-L161",
+      "checked": "Exact request/evidence tenant owner binding; no current-state recomputation."
+    },
+    {
+      "evidence_id": "AAP9-E023",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+      "lines": [
+        149,
+        199
+      ],
+      "quote": "const storedEvidence = (\n  decision: AssortmentGovernedDecision,\n  request: AssortmentDecisionRequest,\n  row: Readonly<{ readonly outcome: string; readonly requestFingerprint: string }>,\n): Effect.Effect<AssortmentPersistedDecisionEvidence, AssortmentOwnerFailure> => {\n  if (\n    (decision.outcome !== 'ELIGIBLE' && decision.outcome !== 'INELIGIBLE') ||\n    row.outcome !== decision.outcome ||\n    row.requestFingerprint !== assortmentDecisionRequestFingerprint(request) ||\n    decision.evidence === undefined ||\n    !Schema.is(AssortmentDecisionEvidenceSchema)(decision.evidence) ||\n    !assortmentDecisionMatchesRequest(request, decision)\n  ) {\n    return Effect.fail(unavailable());\n  }\n  return Effect.succeed({ evidence: decision.evidence, outcome: decision.outcome, request });\n};\n\nconst persistencePortForTransaction = (\n  transaction: ScopedTransactionExecutor,\n): AssortmentDecisionEvidencePersistencePort => ({\n  find: ({ id, legalEntityId, tenantId }) =>\n    transaction\n      .select({\n        decisionEvidenceId: decisionEvidence.decisionEvidenceId,\n        decisionJson: decisionEvidence.decisionJson,\n        legalEntityId: decisionEvidence.legalEntityId,\n        outcome: decisionEvidence.outcome,\n        requestFingerprint: decisionEvidence.requestFingerprint,\n        requestJson: decisionEvidence.requestJson,\n        tenantId: decisionEvidence.tenantId,\n      })\n      .from(decisionEvidence)\n      .where(\n        and(\n          eq(decisionEvidence.decisionEvidenceId, id),\n          eq(decisionEvidence.tenantId, tenantId),\n          eq(decisionEvidence.legalEntityId, legalEntityId),\n        ),\n      )\n      .limit(1)\n      .pipe(Effect.mapError(unavailable)),\n  insert: (record) =>\n    transaction\n      .insert(decisionEvidence)\n      .values(record)\n      .returning({ decisionEvidenceId: decisionEvidence.decisionEvidenceId })\n      .pipe(\n        Effect.map((rows) => Option.fromUndefinedOr(rows[0]?.decisionEvidenceId)),\n        Effect.mapError(unavailable),\n      ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L149-L199",
+      "checked": "Resolve retained historical JSON exact request fingerprint; owner-local scoped read."
+    },
+    {
+      "evidence_id": "AAP9-E024",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        1399,
+        1459
+      ],
+      "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),\n            ).pipe(\n              Effect.mapError((failure) =>\n                sanitizeReadHandlerFailure(getReadDomainErrorSchema(input.registration), failure),\n              ),\n            );\n            stage('handler_executed');\n            const result = yield* Schema.decodeUnknownEffect(\n              Schema.toType(input.registration.descriptor.resultSchema),\n              {\n                onExcessProperty: 'error',\n              },\n            )(handlerResult.result).pipe(\n              Effect.mapError((parseIssue) =>\n                preserveFailureCause(\n                  new ReadResultValidationError({\n                    code: 'read_result_invalid',\n                    reason: 'The read result does not match its declared schema',\n                  }),\n                  parseIssue,\n                ),\n              ),\n            );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1399-L1459",
+      "checked": "Native read owner gate before service+handler+schema; output not automatically available."
+    },
+    {
+      "evidence_id": "AAP9-E025",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+      "lines": [
+        90,
+        258
+      ],
+      "quote": "const currentnessForConfiguration = (\n  configuration: Configuration,\n  foreignDependenciesPresent: boolean,\n  operationAt: DateTime.Utc,\n): AssortmentAuthorizationCurrentResult => {\n  if (configuration.kind === 'BOUNDARY' || configuration.kind === 'BINDING') {\n    const operationEpoch = DateTime.toEpochMillis(operationAt);\n    if (DateTime.toEpochMillis(configuration.value.effectiveFrom) > operationEpoch) {\n      return resourceNotYetEffective();\n    }\n    if (\n      configuration.value.effectiveTo !== undefined &&\n      DateTime.toEpochMillis(configuration.value.effectiveTo) <= operationEpoch\n    ) {\n      return resourceEnded();\n    }\n  }\n  if (\n    configuration.kind === 'RULE' &&\n    configuration.value.retiredAt !== undefined &&\n    DateTime.toEpochMillis(configuration.value.retiredAt) <= DateTime.toEpochMillis(operationAt)\n  ) {\n    return ruleRetired();\n  }\n  return foreignDependenciesPresent ? foreignCurrentnessUnavailable() : current(configuration);\n};\n\nconst ruleTargetCurrentness = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n  operationAt: DateTime.Utc,\n  target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_rule' }>,\n): Effect.Effect<AssortmentAuthorizationCurrentResult> => {\n  if (target.mode === 'create') {\n    return Effect.succeed(localCurrentnessUnavailable());\n  }\n  return readConfiguration(transaction, scope, target.stableRule).pipe(\n    Effect.map((configuration) => {\n      if (configuration.kind !== 'RULE') {\n        return localCurrentnessUnavailable();\n      }\n      if (\n        configuration.value.retiredAt !== undefined &&\n        DateTime.toEpochMillis(configuration.value.retiredAt) <= DateTime.toEpochMillis(operationAt)\n      ) {\n        return ruleRetired();\n      }\n      const foreignSelector = target.mode === 'revision_create' && target.selector.kind !== 'ALL';\n      return foreignSelector ? foreignCurrentnessUnavailable() : current(configuration);\n    }),\n    Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n  );\n};\n\nconst ownedConfigurationTarget = (\n  target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_configuration' }>,\n) => target.resource;\n\nconst bindingResourceTarget = (\n  value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding' }>,\n) => (value.mode === 'end' ? value.binding : null);\nconst boundaryResourceTarget = (\n  value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_boundary' }>,\n) => (value.mode === 'end' ? value.boundary : null);\nconst noResourceTarget = (\n  _value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_decision' }>,\n) => null;\nconst noRuleResourceTarget = (\n  _value: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_rule' }>,\n) => null;\n\nconst resourceTarget = (target: AssortmentPermissionAccessTarget) =>\n  Match.value(target).pipe(\n    Match.discriminatorsExhaustive('kind')({\n      assortment_binding: bindingResourceTarget,\n      assortment_boundary: boundaryResourceTarget,\n      assortment_configuration: ownedConfigurationTarget,\n      assortment_decision: noResourceTarget,\n      assortment_rule: noRuleResourceTarget,\n    }),\n  );\n\nconst bindingCreateCurrentness = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n  target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding'; readonly mode: 'create' }>,\n): Effect.Effect<AssortmentAuthorizationCurrentResult> =>\n  readConfiguration(transaction, scope, target.ruleRevision).pipe(\n    Effect.map((configuration) =>\n      configuration.kind === 'REVISION' ? foreignCurrentnessUnavailable() : localCurrentnessUnavailable(),\n    ),\n    Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n  );\n\n/**\n * Reads only Assortment-owned Current meaning inside Core's operation transaction. Temporal facts\n * are evaluated against Core's trusted transaction start instant. A CURRENT result is limited to\n * targets with no unverified foreign references; other live local records remain unavailable\n * until their referenced owners publish matching Current contracts.\n */\nexport const assortmentAuthorizationCurrentForTransaction = (\n  transaction: ScopedTransactionExecutor,\n): AssortmentAuthorizationCurrentService => ({\n  assess: ({ operationAt, scope, target }) => {\n    if (transaction.scope.tenantId !== scope.tenantId || transaction.scope.legalEntityId !== scope.legalEntityId) {\n      return Effect.succeed(localCurrentnessUnavailable());\n    }\n    if (scope.legalEntityId === undefined && target.kind !== 'assortment_rule') {\n      return Effect.succeed(localCurrentnessUnavailable());\n    }\n    if (target.kind === 'assortment_rule') {\n      return ruleTargetCurrentness(transaction, scope, operationAt, target);\n    }\n    if (target.kind === 'assortment_binding' && target.mode === 'create') {\n      return bindingCreateCurrentness(transaction, scope, target);\n    }\n    const resource = resourceTarget(target);\n    if (resource === null) {\n      return Effect.succeed(foreignCurrentnessUnavailable());\n    }\n    return readConfiguration(transaction, scope, resource).pipe(\n      Effect.map((configuration) => {\n        const foreignDependenciesPresent =\n          configuration.kind === 'BOUNDARY' ||\n          configuration.kind === 'BINDING' ||\n          (configuration.kind === 'REVISION' && configuration.value.selector.kind !== 'ALL');\n        return currentnessForConfiguration(configuration, foreignDependenciesPresent, operationAt);\n      }),\n      Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n    );\n  },\n});\n\n/**\n * Core checks exact Permissions independently. Require every Assortment alternative to be\n * Current so a grant on one target cannot borrow the Current state of another target.\n */\nexport const assortmentOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = {\n  authorize: (transaction, input) => {\n    if (input.targets.some((target) => target.kind === 'business_permission')) {\n      return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);\n    }\n    const targets = input.targets.filter(\n      (target): target is Extract<OwnerAuthorizationTarget, { readonly kind: 'assortment_permission' }> =>\n        target.kind === 'assortment_permission',\n    );\n    if (targets.length === 0) {\n      return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);\n    }\n    if (\n      input.owningModuleKey !== 'commerce.assortment' ||\n      transaction.scope.tenantId !== input.scope.tenantId ||\n      transaction.scope.legalEntityId !== input.scope.legalEntityId\n    ) {\n      return Effect.succeed('unavailable' as const);\n    }\n    const currentService = assortmentAuthorizationCurrentForTransaction(transaction);\n    return Effect.forEach(\n      targets,\n      (target) => currentService.assess({ operationAt: input.operationAt, scope: input.scope, target: target.target }),\n      { concurrency: 1 },\n    ).pipe(\n      Effect.map((results) => {\n        if (results.some((result) => result.status === 'UNAVAILABLE')) {\n          return 'unavailable' as const;\n        }\n        return results.every((result) => result.status === 'CURRENT') ? ('allowed' as const) : ('denied' as const);\n      }),\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L90-L258",
+      "checked": "Current mask incl existing Boundary/Binding foreign unavailable and local unretired ALL revision possible; no positive grant claimed."
+    },
+    {
+      "evidence_id": "AAP9-E026",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/api/index.ts",
+      "lines": [
+        98,
+        135
+      ],
+      "quote": "const readRuntimeDependenciesLive = Layer.mergeAll(\n  CorePersistenceLive,\n  ContextAccessLive,\n  moduleEntrypointGatewayLive,\n  operationalScopeResolverLive,\n);\n\n/** Installs owner Current checks without replacing Core's separate exact Permission checks. */\nexport const withAssortmentOwnerAuthorizationOverlay = Layer.provide(assortmentOwnerAuthorizationOverlayLive);\n\nconst productionReadRuntimeLive = withAssortmentOwnerAuthorizationOverlay(ReadRuntimeLive).pipe(\n  Layer.provide(readRuntimeDependenciesLive),\n  Layer.provide(DatabaseConfigLive),\n);\nconst actionAuthorizationPreflightDatabaseLive = ActionAuthorizationPreflightDatabaseLive.pipe(\n  Layer.provideMerge(CorePersistenceLive),\n);\nconst actionRuntimeDependenciesLive = Layer.mergeAll(\n  CorePersistenceLive,\n  ActionRepositoryLive,\n  ActionPermissionLive,\n  ContextAccessLive,\n  moduleStateGateLive,\n  moduleEntrypointGatewayLive,\n  operationalScopeResolverLive,\n);\nconst actionRuntimeCoreLive = withAssortmentOwnerAuthorizationOverlay(\n  makeActionRuntimeLive(ultramodernDeliveryUnit),\n).pipe(\n  Layer.provide(\n    Layer.mergeAll(\n      actionAuthorizationPreflightDatabaseLive,\n      actionRuntimeDependenciesLive,\n      ActiveApplicationCompositionConfigLive.pipe(Layer.provide(compositionSourceLive)),\n    ),\n  ),\n);\nconst productionActionRuntimeLive = actionRuntimeCoreLive.pipe(Layer.provide(DatabaseConfigLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/api/index.ts#L98-L135",
+      "checked": "Actual production owner overlay installed both Read and Action runtimes."
+    },
+    {
+      "evidence_id": "AAP9-E027",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/shared/permissions/assortment-rule-revision-create.ts",
+      "lines": [
+        6,
+        17
+      ],
+      "quote": "export const assortmentRuleRevisionCreatePermission = defineBusinessPermission({\n  allowedScopeKinds: ['assortment_rule'],\n  auditSensitivity: 'sensitive',\n  authorityGroups: [],\n  customerDelegable: false,\n  internalGrantable: false,\n  key: 'assortment.rule.revision.create',\n  meaning: 'Assortment Rule Revision Create business permission.',\n  owningCapability: 'commerce.assortment',\n  protectedEntrypoints: [],\n  schemaVersion: '1',\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/permissions/assortment-rule-revision-create.ts#L6-L17",
+      "checked": "No native broad grants assumed: authorityGroups empty, no internal/customer grant."
+    },
+    {
+      "evidence_id": "AAP9-E028",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "lines": [
+        1,
+        18
+      ],
+      "quote": "# ADR-0003: State changes through Actions, side effects through events/outbox\n\nStatus: Accepted\n\n## Context\n\nNaive event-driven architecture can produce unpredictable state changes when synchronous subscribers mutate business state. The system must be understandable, auditable, and performant.\n\n## Decision\n\nBusiness state changes only through registered Actions implemented by Command Handlers. Successful commands record canonical state, audit events, domain events, and outbox messages in Postgres. Events and outbox messages trigger projections and integrations after commit.\n\n## Consequences\n\nBusiness correctness stays in commands. Events explain what happened. Outbox workers handle side effects such as Neo4j projection, search indexing, reporting refreshes, and accounting export preparation.\n\n## Risks\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0003-action-driven-core-evented-side-effects.md#L1-L18",
+      "checked": "Accepted architecture canonical state/audit/events in Postgres."
+    },
+    {
+      "evidence_id": "AAP9-E029",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "lines": [
+        1,
+        28
+      ],
+      "quote": "# ADR-0019: Action authorization is explicit and fail-closed\n\nStatus: Accepted.\n\nScope: Action authorization. [Issue #173](https://github.com/TechsioCZ/ontos/issues/173)\ntracks wider protected-entrypoint implementation and readiness;\n[issue #369](https://github.com/TechsioCZ/ontos/issues/369) owns the separate production-promotion\napproval gate.\n\nEvery Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation\nmust ensure each externally reachable Action is explicitly classified; an absent or indeterminate\nclassification fails closed.\n\nThe rollout is ordered to avoid locking every caller out:",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L1-L28",
+      "checked": "Accepted fail-closed Action authorization; broad executor grant is not Assortment business scope."
+    },
+    {
+      "evidence_id": "AAP9-E030",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/create-applicability-binding.action.ts",
+      "lines": [
+        40,
+        53
+      ],
+      "quote": "    context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n  ) {\n    const legalEntityId = payload.commercialScope.sellingLegalEntityRef.resourceId;\n    const outcome = yield* context.services.createBinding({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId,\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'not_found') {\n        return yield* new AssortmentPolicyNotFound({\n          code: 'assortment_policy_not_found',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-applicability-binding.action.ts#L40-L53",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E031",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/create-closed-assortment-boundary.action.ts",
+      "lines": [
+        41,
+        54
+      ],
+      "quote": "    payload: CreateClosedAssortmentBoundaryPayload,\n    context: ActionHandlerContext<typeof domainEvents, BoundaryAdministrationService>,\n  ) {\n    const outcome = yield* context.services.create({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId: context.scope.legalEntityId ?? '',\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'conflict') {\n        return yield* new AssortmentPolicyConflict({\n          code: 'assortment_policy_conflict',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-closed-assortment-boundary.action.ts#L41-L54",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E032",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/create-rule-revision.action.ts",
+      "lines": [
+        40,
+        53
+      ],
+      "quote": "  payload: CreateRuleRevisionPayload,\n  context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n) {\n  const outcome = yield* context.services.createRuleRevision({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    if (outcome.kind === 'stale_basis') {\n      return yield* new AssortmentPolicyStaleBasis({\n        code: 'assortment_policy_stale_basis',\n        reason: 'The Rule Revision basis is stale',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-rule-revision.action.ts#L40-L53",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E033",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/create-rule.action.ts",
+      "lines": [
+        39,
+        52
+      ],
+      "quote": "  payload: CreateRulePayload,\n  context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n) {\n  const outcome = yield* context.services.createRule({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    return yield* outcome.kind === 'conflict'\n      ? Effect.fail(\n          new AssortmentPolicyConflict({\n            code: 'assortment_policy_conflict',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-rule.action.ts#L39-L52",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E034",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/end-applicability-binding.action.ts",
+      "lines": [
+        49,
+        62
+      ],
+      "quote": "      reason: 'A trusted Legal Entity is required to end a Binding',\n    });\n  }\n  const outcome = yield* context.services.endBinding({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    legalEntityId,\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    if (outcome.kind === 'not_found') {\n      return yield* new AssortmentPolicyNotFound({\n        code: 'assortment_policy_not_found',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/end-applicability-binding.action.ts#L49-L62",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E035",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/end-closed-assortment-boundary.action.ts",
+      "lines": [
+        39,
+        52
+      ],
+      "quote": "  payload: EndClosedAssortmentBoundaryPayload,\n  context: ActionHandlerContext<typeof domainEvents, BoundaryAdministrationService>,\n) {\n  const outcome = yield* context.services.end({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    legalEntityId: context.scope.legalEntityId ?? '',\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    if (outcome.kind === 'conflict') {\n      return yield* new AssortmentPolicyConflict({\n        code: 'assortment_policy_conflict',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/end-closed-assortment-boundary.action.ts#L39-L52",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E036",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/replace-applicability-binding.action.ts",
+      "lines": [
+        50,
+        63
+      ],
+      "quote": "        reason: 'A trusted Legal Entity is required to replace a Binding',\n      });\n    }\n    const outcome = yield* context.services.replaceBinding({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId,\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'not_found') {\n        return yield* new AssortmentPolicyNotFound({\n          code: 'assortment_policy_not_found',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-applicability-binding.action.ts#L50-L63",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E037",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+      "lines": [
+        40,
+        53
+      ],
+      "quote": "    payload: ReplaceClosedAssortmentBoundaryPayload,\n    context: ActionHandlerContext<typeof domainEvents, BoundaryAdministrationService>,\n  ) {\n    const outcome = yield* context.services.replace({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId: context.scope.legalEntityId ?? '',\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'conflict') {\n        return yield* new AssortmentPolicyConflict({\n          code: 'assortment_policy_conflict',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts#L40-L53",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    },
+    {
+      "evidence_id": "AAP9-E038",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/retire-rule.action.ts",
+      "lines": [
+        35,
+        48
+      ],
+      "quote": "  payload: RetireRulePayload,\n  context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n) {\n  const outcome = yield* context.services.retireRule({\n    ...payload,\n    actionInvocationId: context.actionInvocationId,\n    actorPrincipalId: context.scope.principalId,\n    tenantId: context.scope.tenantId,\n  });\n  if ('kind' in outcome) {\n    if (outcome.kind === 'stale_basis') {\n      return yield* new AssortmentPolicyStaleBasis({\n        code: 'assortment_policy_stale_basis',\n        reason: 'The Stable Rule basis is stale',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/retire-rule.action.ts#L35-L48",
+      "checked": "Current exact native trusted actor + invocation overwritten after payload spread."
+    }
+  ],
+  "management_attribution_matrix": [
+    {
+      "path": "app/verticals/assortment/src/actions/create-applicability-binding.action.ts",
+      "evidence_id": "AAP9-E030",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/create-closed-assortment-boundary.action.ts",
+      "evidence_id": "AAP9-E031",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/create-rule-revision.action.ts",
+      "evidence_id": "AAP9-E032",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/create-rule.action.ts",
+      "evidence_id": "AAP9-E033",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/end-applicability-binding.action.ts",
+      "evidence_id": "AAP9-E034",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/end-closed-assortment-boundary.action.ts",
+      "evidence_id": "AAP9-E035",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/replace-applicability-binding.action.ts",
+      "evidence_id": "AAP9-E036",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+      "evidence_id": "AAP9-E037",
+      "commitActionThenReject_present": false
+    },
+    {
+      "path": "app/verticals/assortment/src/actions/retire-rule.action.ts",
+      "evidence_id": "AAP9-E038",
+      "commitActionThenReject_present": false
+    }
+  ],
+  "searches": {
+    "audit_consumer_search": [
+      [
+        "app/packages/core-runtime/src/auth/principal-resolver.ts",
+        [
+          [
+            7,
+            "import { actionInvocations, auditEvents, principalAuthBindings, principals, tenants } from '../db/schema.ts';"
+          ],
+          [
+            466,
+            ".select({ evidence: auditEvents.evidenceJson })"
+          ],
+          [
+            469,
+            "auditEvents,"
+          ],
+          [
+            471,
+            "eq(auditEvents.tenantId, actionInvocations.tenantId),"
+          ],
+          [
+            472,
+            "eq(auditEvents.actionInvocationId, actionInvocations.actionInvocationId),"
+          ],
+          [
+            482,
+            "eq(auditEvents.eventType, 'action.executed'),"
+          ],
+          [
+            483,
+            "eq(auditEvents.outcome, 'succeeded'),"
+          ]
+        ]
+      ],
+      [
+        "app/packages/core-runtime/src/testing/live-operations.ts",
+        [
+          [
+            18,
+            "auditEvents,"
+          ],
+          [
+            298,
+            ".from(auditEvents)"
+          ],
+          [
+            299,
+            ".where(eq(auditEvents.tenantId, tenantId))"
+          ]
+        ]
+      ],
+      [
+        "app/packages/core-runtime/src/actions/repository.ts",
+        [
+          [
+            11,
+            "auditEvents,"
+          ],
+          [
+            486,
+            ".select({ outcomeCode: auditEvents.outcomeCode, outcomeStage: auditEvents.outcomeStage })"
+          ],
+          [
+            487,
+            ".from(auditEvents)"
+          ],
+          [
+            488,
+            ".where(and(eq(auditEvents.actionInvocationId, invocationId), eq(auditEvents.eventType, 'action.rejected')))"
+          ],
+          [
+            612,
+            ".insert(auditEvents)"
+          ],
+          [
+            692,
+            ".insert(auditEvents)"
+          ],
+          [
+            735,
+            ".insert(auditEvents)"
+          ],
+          [
+            772,
+            ".insert(auditEvents)"
+          ]
+        ]
+      ]
+    ],
+    "append_guard_search": [
+      [
+        "app/verticals/assortment/drizzle/20260924170016_new_steve_rogers/migration.sql",
+        [
+          [
+            28,
+            "CREATE TRIGGER \"assortment_commitment_confirmations_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_commitment_confirmations\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();--> statement-breakpoint"
+          ]
+        ]
+      ],
+      [
+        "app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql",
+        [
+          [
+            15,
+            "CREATE FUNCTION \"assortment\".\"reject_immutable_mutation\"()"
+          ],
+          [
+            24,
+            "CREATE TRIGGER \"assortment_stable_rules_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_stable_rules\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            25,
+            "CREATE TRIGGER \"assortment_rule_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            26,
+            "CREATE TRIGGER \"assortment_rule_retirement_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_retirement_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            27,
+            "CREATE TRIGGER \"assortment_bindings_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_bindings\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            28,
+            "CREATE TRIGGER \"assortment_binding_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_binding_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            29,
+            "CREATE TRIGGER \"assortment_closed_boundaries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundaries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            30,
+            "CREATE TRIGGER \"assortment_boundary_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_closed_boundary_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            31,
+            "CREATE TRIGGER \"assortment_admission_sets_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_sets\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            32,
+            "CREATE TRIGGER \"assortment_admission_entries_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_admission_set_entries\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ],
+          [
+            33,
+            "CREATE TRIGGER \"assortment_collection_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_collection_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();"
+          ]
+        ]
+      ]
+    ],
+    "management_handlers": [
+      {
+        "path": "app/verticals/assortment/src/actions/create-applicability-binding.action.ts",
+        "evidence_id": "AAP9-E030",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/create-closed-assortment-boundary.action.ts",
+        "evidence_id": "AAP9-E031",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/create-rule-revision.action.ts",
+        "evidence_id": "AAP9-E032",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/create-rule.action.ts",
+        "evidence_id": "AAP9-E033",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/end-applicability-binding.action.ts",
+        "evidence_id": "AAP9-E034",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/end-closed-assortment-boundary.action.ts",
+        "evidence_id": "AAP9-E035",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/replace-applicability-binding.action.ts",
+        "evidence_id": "AAP9-E036",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+        "evidence_id": "AAP9-E037",
+        "commitActionThenReject_present": false
+      },
+      {
+        "path": "app/verticals/assortment/src/actions/retire-rule.action.ts",
+        "evidence_id": "AAP9-E038",
+        "commitActionThenReject_present": false
+      }
+    ]
+  }
+}

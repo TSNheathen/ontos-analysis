@@ -1,0 +1,1164 @@
+[
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[0]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      279,
+      313
+    ],
+    "quote": "const ownerLookupFromCandidateSet = (\n  request: ExactPriceLookupRequest,\n  outcome: Effect.Success<ReturnType<ExactPriceCandidateSetPersistence['readExactCandidateSet']>>,\n): ExactPriceOwnerLookupResult => {\n  if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n    return { _tag: 'UNVERIFIABLE', reason: 'SET_COMPLETENESS_UNVERIFIABLE', request };\n  }\n  const evidence = {\n    effectiveAt: request.effectiveAt,\n    observedAt: outcome.authority.observedAt,\n    ownerRevision: outcome.authority.ownerRevision,\n  };\n  if (outcome.authority.nextApplicabilityBoundary !== undefined) {\n    Object.assign(evidence, { nextApplicabilityBoundary: outcome.authority.nextApplicabilityBoundary });\n  }\n  if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_CONFLICT') {\n    return {\n      _tag: 'EXACT_PRICE_CONFLICT_DIAGNOSTIC',\n      claimants: outcome.candidateSet.candidates,\n      evidence,\n      reason: 'COMPETING_CURRENT_EXACT_PRICES',\n      request,\n      verification: 'OWNER_VERIFIED_COMPLETE_CURRENT_SET',\n    };\n  }\n  const [candidate] = outcome.candidateSet.candidates;\n  return candidate === undefined\n    ? { _tag: 'ABSENT', evidence, request }\n    : {\n        _tag: 'FOUND',\n        evidence,\n        priceRef: candidate.priceRef,\n        priceRevision: candidate.priceRevision,\n        request,\n      };",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[1]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      334,
+      375
+    ],
+    "quote": "const sameLookup = Schema.toEquivalence(ExactPriceLookupResultSchema);\nconst MaterialExactPriceLookupSchema = Schema.Union([ExactPriceLookupAbsentSchema, ExactPriceLookupFoundSchema]);\nconst isMaterialPriceLookup = Schema.is(MaterialExactPriceLookupSchema);\nconst isAbsentPriceLookup = Schema.is(ExactPriceLookupAbsentSchema);\nconst isFoundPriceLookup = Schema.is(ExactPriceLookupFoundSchema);\n\nconst priceCandidateSetAuthorities = (\n  resolution: ExactPriceResolution,\n  persistence: Pick<ExactPriceCandidateSetPersistence, 'readExactCandidateSet'>,\n): Effect.Effect<readonly PricingExactPriceOwnerReadReceipt[], CurrentPricingDecisionOwnerReadFailure> =>\n  Effect.forEach(\n    priceLookups(resolution),\n    (lookup) => {\n      if (\n        Schema.is(ExactPriceLookupInvalidSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnavailableSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnverifiableSchema)(lookup)\n      ) {\n        return Effect.succeed<Option.Option<PricingExactPriceOwnerReadReceipt>>(Option.none());\n      }\n      return persistence\n        .readExactCandidateSet({ effectiveAt: lookup.request.effectiveAt, exactKey: lookup.request.exactKey })\n        .pipe(\n          Effect.mapError(unavailable(EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unavailable')),\n          Effect.flatMap((outcome) => {\n            if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n              return Effect.fail(\n                failure('UNVERIFIABLE', EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unverifiable'),\n              );\n            }\n            const reread = publicLookup(ownerLookupFromCandidateSet(lookup.request, outcome));\n            return sameLookup(reread, lookup)\n              ? Effect.succeedSome({\n                  authority: outcome.authority,\n                  factProofs: 'factProofs' in outcome ? outcome.factProofs : [],\n                })\n              : Effect.fail(\n                  failure(\n                    'UNVERIFIABLE',\n                    EXACT_PRICE_OWNER_REF,\n                    'Exact Price resolution does not match its transaction-scoped candidate-set authority',\n                  ),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[2]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      418,
+      429
+    ],
+    "quote": "    const trustedOperationAt = DateTime.makeUnsafe(request.decision.operationTime);\n    const buildSourceLine = Effect.fn('CurrentPricingDecisionAttemptSource.buildSourceLine')(\n      function* buildSourceLineProgram(line: (typeof request.decision.lines)[number]) {\n        const resolutionInput = yield* fallbackInput(request, line, ports.interpreter);\n        const exactPriceInput = { currencySupport: support, resolutionInput };\n        const exactPriceTrustedContext = {\n          legalEntityId: trusted.sellingLegalEntityId,\n          tenantId: trusted.tenantId,\n          trustedOperationAt,\n        };\n        const exactPrice = yield* ports.exactPrice.resolve(exactPriceInput, exactPriceTrustedContext);\n        const priceAuthorities = yield* priceCandidateSetAuthorities(exactPrice, ports.priceCandidateSets);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[3]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+    "lines": [
+      2421,
+      2467
+    ],
+    "quote": "  return Effect.all(\n    {\n      catalogEquivalence: catalogPricingPurposeEquivalencePortFromEnvironment(environment),\n      catalogQuantity: catalogQuantityBasisCompatibilityPortFromEnvironment(environment),\n      commercePriceGroup: commercePriceGroupResolutionPortFromEnvironment(environment),\n      currency: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n      discount: contractualDiscountPersistenceForScope(transaction, scope),\n      exactPrice: exactPriceResolutionServiceForScope(transaction, scope, compositionRevision),\n      externalOwnerEvidence: currentPricingDecisionExternalOwnerEvidencePortFromEnvironment(environment),\n      fee: commercialFeePersistenceForScope(transaction, scope),\n      floor: zeroFloorAuthorizationPersistenceForScope(transaction, scope),\n      price: pricePersistenceForScope(transaction, scope),\n      priceGroupCompatibility: priceGroupCompatibilityPortFromEnvironment({\n        compositionRevision,\n        requestCorrelation: scope.correlationId,\n        tenantId: scope.tenantId,\n      }),\n      tier: quantityTierPersistenceForScope(transaction, scope),\n    },\n    { concurrency: 12 },\n  ).pipe(\n    Effect.map(\n      ({\n        catalogEquivalence,\n        catalogQuantity,\n        commercePriceGroup,\n        currency,\n        discount,\n        exactPrice,\n        externalOwnerEvidence,\n        fee,\n        floor,\n        price,\n        priceGroupCompatibility,\n        tier,\n      }) => {\n        const interpreter = makePriceGroupInterpretationService({\n          commerce: commercePriceGroup,\n          compatibility: priceGroupCompatibility,\n        });\n        return {\n          attemptSource: makeCurrentPricingDecisionAttemptSource({\n            catalogQuantity,\n            exactPrice,\n            interpreter,\n            loadCurrencySupport: currency.loadCurrent,\n            priceCandidateSets: price,",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[4]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+    "lines": [
+      405,
+      435
+    ],
+    "quote": "  v_owner_revision := 'pricing-exact-current-v1:' || pg_catalog.encode(\n    public.digest(\n      pg_catalog.convert_to(pg_catalog.jsonb_build_object(\n        'effectiveAt', v_effective_at,\n        'exactKey', v_key,\n        'matchingRootCount', v_matching_root_count,\n        'exactSchedules', v_exact_schedule_state,\n        'currentTruths', v_current_state,\n        'supportId', v_support_id,\n        'supportRevisionId', v_support_revision_id,\n        'supportScheduleRevision', v_support_schedule_revision,\n        'supportedCurrencies', v_supported_currencies\n      )::text, 'UTF8'),\n      'sha256'\n    ),\n    'hex'\n  );\n  v_evidence := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'effectiveAt', v_request ->> 'effectiveAt',\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE pg_catalog.to_char(\n      v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ) END,\n    'observedAt', pg_catalog.to_char(\n      v_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'\n    ),\n    'ownerRevision', v_owner_revision\n  ));\n\n  IF v_current_price_count = 0 THEN\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      '_tag', 'ABSENT', 'evidence', v_evidence, 'request', v_request",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[5]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927205633_pricing_exact_price_conflicts_v2/migration.sql",
+    "lines": [
+      202,
+      206
+    ],
+    "quote": "  v_claimant_count := pg_catalog.jsonb_array_length(v_claimants);\n  IF v_distinct_claimant_count < 2 THEN\n    RETURN QUERY SELECT v_v1_result;\n    RETURN;\n  END IF;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[6]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      729,
+      747
+    ],
+    "quote": "  v_observed_at := pg_catalog.to_char(v_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n  v_authority := pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(\n    'kind', 'PERSISTENT',\n    'generation', v_head.generation,\n    'nextApplicabilityBoundary', CASE WHEN v_next_boundary IS NULL THEN NULL ELSE\n      pg_catalog.to_char(v_next_boundary AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,\n    'observedAt', v_observed_at,\n    'ownerRootRef', v_root.price_candidate_set_root_id::text,\n    'ownerRevision', v_head.price_candidate_set_revision_id::text,\n    'predicateRef', 'commerce.pricing.exact-price-candidates:' || v_root.price_candidate_set_root_id::text,\n    'verificationRef', 'commerce.pricing.exact-price-candidate-set-proof:' ||\n      v_root.price_candidate_set_root_id::text || ':' || v_head.price_candidate_set_revision_id::text || ':' || v_head.generation::text\n  ));\n  v_outcome := CASE WHEN v_valid_count > 1 THEN 'EXACT_PRICE_CANDIDATE_SET_CONFLICT'\n                    ELSE 'EXACT_PRICE_CANDIDATE_SET_CURRENT' END;\n  RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n    'authority', v_authority,\n    'candidateSet', pg_catalog.jsonb_build_object('candidates',v_candidates,'effectiveAt',p_input->>'effectiveAt','exactKey',v_key),\n    'outcome', v_outcome",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[7]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      562,
+      579
+    ],
+    "quote": "    v_canonical_key := pg_catalog.jsonb_set(\n      v_key, '{unitBasis,quantity}',\n      pg_catalog.to_jsonb(v_stored_basis_quantity::text), false\n    );\n    v_predicate_digest := pg_catalog.encode(public.digest(pg_catalog.convert_to(v_canonical_key::text,'UTF8'),'sha256'),'hex');\n    v_observed_at := pg_catalog.to_char(v_effective_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"');\n    v_authority := pg_catalog.jsonb_build_object(\n      'kind','VIRTUAL_EMPTY','generation',0,'observedAt',v_observed_at,\n      'ownerRootRef','commerce.pricing.virtual-empty-price-set-root:' || v_predicate_digest,\n      'ownerRevision','commerce.pricing.virtual-empty-price-set-revision:' || v_predicate_digest,\n      'predicateRef','commerce.pricing.exact-price-candidates:' || v_predicate_digest,\n      'verificationRef','commerce.pricing.virtual-empty-price-set-proof:' || v_predicate_digest\n    );\n    RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n      'authority',v_authority,\n      'candidateSet',pg_catalog.jsonb_build_object(\n        'candidates','[]'::jsonb,'effectiveAt',p_input->>'effectiveAt','exactKey',v_key),\n      'outcome','EXACT_PRICE_CANDIDATE_SET_CURRENT'",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[8]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110015_pricing_material_proof_resolution_v1/migration.sql",
+    "lines": [
+      72,
+      100
+    ],
+    "quote": "  SELECT prior.payload INTO v_payload\n    FROM pricing.read_exact_price_candidate_set_unobserved_v1(p_tenant_id, p_legal_entity_id, p_input) AS prior;\n  IF v_at IS NULL OR v_at > v_observed THEN\n    RAISE EXCEPTION 'Exact Price requested instant follows owner observation' USING ERRCODE = '22023';\n  END IF;\n  IF v_payload ->> 'outcome' <> 'EXACT_PRICE_CANDIDATE_SET_CURRENT' THEN\n    RETURN QUERY SELECT v_payload;\n    RETURN;\n  END IF;\n  IF v_payload #>> '{authority,nextApplicabilityBoundary}' IS NOT NULL\n    AND (v_payload #>> '{authority,nextApplicabilityBoundary}')::timestamptz <= v_observed\n  THEN\n    RETURN QUERY SELECT jsonb_build_object(\n      'effectiveAt', p_input ->> 'effectiveAt', 'exactKey', p_input -> 'exactKey',\n      'outcome', 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE',\n      'reason', 'Exact Price applicability changed before owner observation');\n    RETURN;\n  END IF;\n  v_payload := jsonb_set(v_payload, '{authority,observedAt}', to_jsonb(v_observed_text));\n  v_authority := v_payload -> 'authority';\n  SELECT coalesce(jsonb_agg(jsonb_build_object(\n    'factRef', candidate.value #>> '{priceRef,resourceId}',\n    'factRevisionRef', candidate.value #>> '{priceRevision,revisionId}',\n    'verificationRef', v_authority ->> 'verificationRef')\n    ORDER BY candidate.value #>> '{priceRef,resourceId}',\n             candidate.value #>> '{priceRevision,revisionId}'), '[]'::jsonb)\n    INTO v_facts\n    FROM jsonb_array_elements(v_payload #> '{candidateSet,candidates}') AS candidate(value);\n  v_payload := jsonb_set(v_payload, '{factProofs}', v_facts, true);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[9]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/price-persistence.service.ts",
+    "lines": [
+      73,
+      87
+    ],
+    "quote": "const lookupExactCurrentPriceRoutine = defineScopedRoutine({\n  name: 'lookup_exact_current_price_v2',\n  ownerModuleKey,\n  parameters: [...scopeParameters, { source: 'input', type: 'jsonb' }],\n  resultSchema: PriceRoutineRowSchema,\n  routineKey: 'pricing.lookup-exact-current-price-v2',\n  schema,\n});\nexport const readExactPriceCandidateSetRoutine = defineScopedRoutine({\n  name: 'read_exact_price_candidate_set_v1',\n  ownerModuleKey,\n  parameters: [...scopeParameters, { source: 'input', type: 'jsonb' }],\n  resultSchema: PriceRoutineRowSchema,\n  routineKey: 'pricing.read-exact-price-candidate-set-v1',\n  schema,",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[10]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/price-persistence.service.ts",
+    "lines": [
+      449,
+      490
+    ],
+    "quote": "export const pricePersistenceForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n): Effect.Effect<\n  PricePersistence &\n    ExactPriceLookupPersistence &\n    ExactPriceCandidateSetPersistence &\n    PriceActionResultLookupPersistence\n> =>\n  Effect.succeed({\n    define: (command) =>\n      transaction.invoke(definePriceRoutine, [command]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(DefinePricePersistenceOutcomeSchema, rows)),\n      ),\n    exactLookup: (request) =>\n      transaction.invoke(lookupExactCurrentPriceRoutine, [request]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(ExactPriceOwnerLookupResultSchema, rows)),\n      ),\n    lookupResult: (query) =>\n      transaction\n        .invoke(lookupPriceActionResultRoutine, [\n          { actingPrincipalId: scope.principalId, actionInvocationId: query.actionInvocationId },\n        ])\n        .pipe(\n          Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n          Effect.flatMap((rows) => decodePayload(PriceActionResultLookupOutcomeSchema, rows)),\n          Effect.filterOrFail(\n            (outcome) => outcome.actionInvocationId === query.actionInvocationId,\n            () => unavailable('Pricing Price result lookup did not bind the original Action invocation'),\n          ),\n        ),\n    readCurrent: (priceRef) =>\n      transaction.invoke(readCurrentPriceDefinitionRoutine, [priceRef.resourceId]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(PriceDefinitionResponseSchema, rows)),\n      ),\n    readExactCandidateSet: (query) =>\n      transaction.invoke(readExactPriceCandidateSetRoutine, [query]).pipe(\n        Effect.mapError((cause: ScopedRoutineInvocationError) => unavailable(cause)),\n        Effect.flatMap((rows) => decodePayload(ReadExactPriceCandidateSetPersistenceOutcomeSchema, rows)),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[11]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      800,
+      815
+    ],
+    "quote": "      readonly tierReader: CurrentPricingDecisionTierSetReaderPort;\n    },\n    request: CurrentPricingDecisionRequest,\n    trustedScope: CurrentPricingDecisionTrustedScope,\n    ordinal: 1 | 2,\n  ): Effect.fn.Return<CurrentPricingDecisionWholeAttempt> {\n    const opened = yield* effectEither(dependencies.attemptSource.loadFresh(request, trustedScope, ordinal));\n    if (opened.failed) {\n      const [ownerRef, ...remainingOwnerRefs] = opened.failure.ownerRefs;\n      if (ownerRef === undefined) {\n        return yield* Effect.die('Owner-read failure omitted its required owner reference');\n      }\n      const requiredOwnerRefs: CurrentPricingDecisionRequiredOwnerRefs = [ownerRef, ...remainingOwnerRefs];\n      const attempt = yield* unavailableAttempt(request, ordinal, requiredOwnerRefs);\n      return wholeForFailure(request, attempt, requiredOwnerRefs, opened.failure);\n    }",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[12]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/services/current-pricing-decision-whole-evaluation.service.ts",
+    "lines": [
+      430,
+      435
+    ],
+    "quote": "  return {\n    candidate: identity,\n    inabilityEvidence: { attempts: attempt.attemptOrdinal, requiredOwnerRefs: failure.ownerRefs },\n    outcome: 'PRICING_INDETERMINATE',\n    reasonCode: failure.kind === 'UNAVAILABLE' ? 'OWNER_STATE_UNAVAILABLE' : 'CURRENTNESS_UNVERIFIABLE',\n    retryable: true,",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[13]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/api/current-pricing-decision.read.ts",
+    "lines": [
+      143,
+      166
+    ],
+    "quote": "    const verifiedAuthority = yield* verifySubjectAuthority(authorityInput).pipe(\n      Effect.mapError((failure) =>\n        Match.value(failure).pipe(\n          Match.tag('CurrentPricingDecisionSubjectAuthorityRejected', scopeDenied),\n          Match.tag('CurrentPricingDecisionSubjectAuthorityUnavailable', subjectAuthorityUnavailable),\n          Match.tag('CurrentPricingDecisionSubjectAuthorityUnverifiable', subjectAuthorityUnavailable),\n          Match.exhaustive,\n        ),\n      ),\n    );\n    if (!verifiedAuthorityMatches(verifiedAuthority, authorityInput)) {\n      return yield* subjectAuthorityUnavailable();\n    }\n    return yield* evaluate(input, {\n      purchaseContextEvidence: verifiedAuthority.evidence,\n      sellingLegalEntityId: trusted.legalEntityId,\n      tenantId: trusted.principal.tenantId,\n    }).pipe(\n      Effect.mapError(scopeDenied),\n      Effect.map((evaluation) =>\n        projectCurrentPricingDecisionResponse(\n          evaluation.kind === 'PRICE_RESOLVED' ? evaluation.projection : evaluation.outcome,\n        ),\n      ),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[14]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      310,
+      339
+    ],
+    "quote": "CREATE FUNCTION pricing.initialize_price_and_fee_set_authority_v1()\nRETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER\nSET search_path = pg_catalog, pg_temp AS $function$\nDECLARE\n  v_root_id uuid := pg_catalog.gen_random_uuid();\n  v_revision_id uuid := pg_catalog.gen_random_uuid();\n  v_fee_root_id uuid;\n  v_fee_revision_id uuid;\nBEGIN\n  INSERT INTO pricing.price_candidate_set_roots (\n    price_candidate_set_root_id, tenant_id, legal_entity_id, catalog_selection,\n    channel_id, market_id, currency_code, unit_ref, basis_quantity,\n    price_group_selector, created_by_action_invocation_id, created_at\n  ) VALUES (\n    v_root_id, NEW.tenant_id, NEW.legal_entity_id, NEW.catalog_selection,\n    NEW.channel_id, NEW.market_id, NEW.currency_code, NEW.unit_ref, NEW.basis_quantity,\n    NEW.price_group_selector, NEW.created_by_action_invocation_id, NEW.created_at\n  );\n  INSERT INTO pricing.price_candidate_set_revisions (\n    price_candidate_set_revision_id, tenant_id, legal_entity_id, price_candidate_set_root_id,\n    generation, previous_price_candidate_set_revision_id, action_invocation_id,\n    mutation_kind, recorded_at\n  ) VALUES (\n    v_revision_id, NEW.tenant_id, NEW.legal_entity_id, v_root_id, 1, NULL,\n    NEW.created_by_action_invocation_id, 'PRICE_DEFINED', NEW.created_at\n  );\n  INSERT INTO pricing.price_candidate_set_heads (\n    tenant_id, legal_entity_id, price_candidate_set_root_id,\n    price_candidate_set_revision_id, generation\n  ) VALUES (NEW.tenant_id, NEW.legal_entity_id, v_root_id, v_revision_id, 1);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[15]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110003_pricing_price_fee_set_runtime_v1/migration.sql",
+    "lines": [
+      372,
+      374
+    ],
+    "quote": "CREATE TRIGGER pricing_prices_candidate_and_fee_set_authority_v1\nAFTER INSERT ON pricing.prices\nFOR EACH ROW EXECUTE FUNCTION pricing.initialize_price_and_fee_set_authority_v1();",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[16]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/actions/define-price.action.ts",
+    "lines": [
+      213,
+      259
+    ],
+    "quote": "  const readiness = yield* services.assessExternalPriceInput({\n    actingPrincipalId: trusted.actingPrincipalId,\n    effectiveFrom: payload.effectiveFrom,\n    identityKey: payload.identityKey,\n    monetaryAmount: payload.monetaryAmount,\n    sourceAssertion: payload.sourceAssertion,\n    tenantId: trusted.tenantId,\n    trustedOperationAt: trusted.trustedOperationAt,\n  });\n  if (readiness.outcome !== 'READY_FOR_CANONICAL_WRITE') {\n    return readiness;\n  }\n  const currencySupportFailure = yield* requireSupportedCurrency(payload, trusted, services.loadCurrencySupport);\n  if (currencySupportFailure !== undefined) {\n    return currencySupportFailure;\n  }\n  const catalogFailure = yield* requireValidCatalogSelection(\n    payload.identityKey.catalogSelection,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCatalogSelection,\n  );\n  if (catalogFailure !== undefined) {\n    return catalogFailure;\n  }\n  const commercialContextFailure = yield* requireValidCommercialContext(\n    payload,\n    trusted,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCommercialContext,\n  );\n  if (commercialContextFailure !== undefined) {\n    return commercialContextFailure;\n  }\n\n  const persisted = yield* services\n    .define({\n      actingPrincipalId: trusted.actingPrincipalId,\n      actionInvocationId: trusted.actionInvocationId,\n      effectiveFrom: payload.effectiveFrom,\n      identityKey: payload.identityKey,\n      monetaryAmount: payload.monetaryAmount,\n      priceRef: payload.priceRef,\n      reason: payload.reason,\n      requestCorrelationId: trusted.requestCorrelationId,\n      sourceEvidence: readiness.evidence,\n      trustedOperationAt: trusted.trustedOperationAt,\n    })",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[17]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+    "lines": [
+      739,
+      797
+    ],
+    "quote": "  ELSE\n    v_created := true;\n    v_price_revision_id := pg_catalog.gen_random_uuid();\n    v_price_schedule_revision_id := pg_catalog.gen_random_uuid();\n    v_revision_number := 1;\n    INSERT INTO pricing.prices (\n      price_id, tenant_id, legal_entity_id, catalog_selection, channel_id, market_id,\n      currency_code, unit_ref, basis_quantity, price_group_selector,\n      created_by_action_invocation_id, created_by_principal_id\n    ) VALUES (\n      v_price_id, p_tenant_id, p_legal_entity_id, v_catalog, v_channel, v_market,\n      v_currency, v_unit, v_basis, v_group, v_action_invocation_id, v_acting_principal_id\n    );\n    INSERT INTO pricing.price_revisions (\n      price_revision_id, tenant_id, legal_entity_id, price_id, revision_number, amount,\n      currency_code, monetary_boundary, effective_from, effective_to, transition_kind,\n      action_invocation_id, acting_principal_id, reason\n    ) VALUES (\n      v_price_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, 1, v_amount,\n      v_currency, 'PRE_TAX', v_effective_from, NULL, 'INITIAL',\n      v_action_invocation_id, v_acting_principal_id, v_reason\n    );\n    INSERT INTO pricing.price_schedule_revisions (\n      price_schedule_revision_id, tenant_id, legal_entity_id, price_id, schedule_revision,\n      previous_schedule_revision_id, action_invocation_id, acting_principal_id, reason\n    ) VALUES (\n      v_price_schedule_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, 1,\n      NULL, v_action_invocation_id, v_acting_principal_id, v_reason\n    );\n    INSERT INTO pricing.price_schedule_entries (\n      tenant_id, legal_entity_id, price_id, price_revision_id, price_schedule_revision_id,\n      schedule_revision, effective_from, effective_to\n    ) VALUES (\n      p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, v_price_schedule_revision_id,\n      1, v_effective_from, NULL\n    );\n    INSERT INTO pricing.price_schedule_heads (\n      tenant_id, legal_entity_id, price_id, price_schedule_revision_id, schedule_revision\n    ) VALUES (p_tenant_id, p_legal_entity_id, v_price_id, v_price_schedule_revision_id, 1);\n  END IF;\n\n  INSERT INTO pricing.price_invocation_receipts (\n    tenant_id, legal_entity_id, action_invocation_id, requested_price_id, resolved_price_id,\n    resolved_price_revision_id, catalog_selection, channel_id, market_id, currency_code,\n    unit_ref, basis_quantity, price_group_selector, amount, monetary_boundary, effective_from,\n    acting_principal_id, reason\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, v_action_invocation_id, v_requested_price_id, v_price_id,\n    v_price_revision_id, v_catalog, v_channel, v_market, v_currency, v_unit, v_basis, v_group,\n    v_amount, 'PRE_TAX', v_effective_from, v_acting_principal_id, v_reason\n  );\n\n  v_definition := pricing.scheduled_price_revision_json_v1(\n    p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, v_effective_from, NULL\n  ) -> 'definition';\n  RETURN QUERY SELECT jsonb_build_object(\n    'definition', v_definition,\n    'outcome', CASE WHEN v_created THEN 'CREATED' ELSE 'REUSED' END\n  );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[18]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/tests/unit/current-pricing-decision-whole-evaluation-adapters.test.ts",
+    "lines": [
+      228,
+      243
+    ],
+    "quote": "  const authority = kind === 'RESOLVED' ? exactPriceAuthority : virtualEmptyPriceAuthority;\n  const expectedAuthority =\n    usedPrice.evidence.nextApplicabilityBoundary === undefined\n      ? {\n          ...authority,\n          observedAt: usedPrice.evidence.observedAt,\n          ownerRevision: usedPrice.evidence.ownerRevision,\n          predicateRef,\n        }\n      : {\n          ...authority,\n          nextApplicabilityBoundary: usedPrice.evidence.nextApplicabilityBoundary,\n          observedAt: usedPrice.evidence.observedAt,\n          ownerRevision: usedPrice.evidence.ownerRevision,\n          predicateRef,\n        };",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[19]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "lines": [
+      1399,
+      1442
+    ],
+    "quote": "      const transactionResult = executor\n        .transaction(\n          Effect.fn('ReadRuntime.readTransactionBody')(function* readTransactionBody(transaction: CoreTransaction) {\n            const scoped = yield* installOperationalScope(transaction, scope);\n            stage('scope_installed');\n            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),\n            ).pipe(\n              Effect.mapError((failure) =>\n                sanitizeReadHandlerFailure(getReadDomainErrorSchema(input.registration), failure),\n              ),\n            );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[20]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+    "lines": [
+      372,
+      390
+    ],
+    "quote": "  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.define_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('CREATED', 'REUSED') THEN\n      v_price_id := (v_result #>> '{definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{definition,revision,revisionId}')::uuid;\n      v_binding := pricing.bind_price_source_provenance_v1(\n        p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n      );\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[21]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+    "lines": [
+      285,
+      318
+    ],
+    "quote": "    IF v_result IS NULL OR jsonb_typeof(v_result) <> 'object' THEN\n      RAISE EXCEPTION 'Pricing Action returned no result' USING ERRCODE = 'P7602';\n    END IF;\n    IF (p_action_kind = 'DEFINE_PRICE' AND v_result ->> 'outcome' IN ('CREATED', 'REUSED'))\n      OR (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED'))\n      OR (p_action_kind = 'DEFINE_COMMERCIAL_FEE'\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_CREATED', 'COMMERCIAL_FEE_REUSED'))\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_REVISED', 'COMMERCIAL_FEE_UNCHANGED'))\n    THEN\n      INSERT INTO pricing.price_fee_action_result_receipts (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, request_payload, result_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input, v_result\n      );\n    ELSIF (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' = 'ACKNOWLEDGEMENT_REQUIRED')\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' = 'COMMERCIAL_FEE_ACKNOWLEDGEMENT_REQUIRED')\n    THEN\n      -- Keep the invocation claim and the owner-issued acknowledgement ledger.\n      -- A later attempt may add that exact acknowledgement while retaining the\n      -- same canonical business command and invocation.\n      NULL;\n    ELSE\n      -- Roll the pre-mutation claim back for a rejected/no-result command while\n      -- preserving its typed result in the local variable for the caller.\n      RAISE EXCEPTION 'Pricing Action did not commit' USING ERRCODE = 'P7603';\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7603' THEN\n    NULL;\n  END;\n  RETURN QUERY SELECT v_result;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[22]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "lines": [
+      25,
+      39
+    ],
+    "quote": "/**\n * These ports are deliberately server-side and receive only the bounded public context plus trusted\n * operation scope. Their adapters must resolve candidate identifiers from owner-issued state. A\n * caller can never submit a Price Group interpretation, quantity assessment, or source assessment.\n *\n * The current #765 read context does not contain the profile/Guest subject, purchase occurrence and\n * quantity, or source assertion identity required to call the respective owners. Until the whole\n * candidate read supplies those trusted identifiers, leaving a port absent is intentional: the\n * classifier returns a typed indeterminate result instead of manufacturing evidence.\n */\nexport interface BrokenExplicitInputCandidateObservationPorts {\n  readonly priceGroup?: TrustedObservation<PriceGroupObservation>;\n  readonly quantityBasis?: TrustedObservation<QuantityBasisObservation>;\n  readonly sourceAssessment?: TrustedObservation<SourceAssessmentObservation>;\n}",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0057",
+    "pointer": "$.evidence[23]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+    "lines": [
+      186,
+      200
+    ],
+    "quote": "/**\n * Production owner-local composition for #765. Currency Support is available from Pricing's scoped\n * transaction today. Candidate-only observations remain absent until the trusted whole-candidate\n * read provides their non-public identifiers; the runtime therefore fails closed.\n */\nexport const brokenExplicitInputObservationPortForScope: ReadServiceFactory<BrokenExplicitInputObservationPort> = (\n  transaction,\n  scope,\n  compositionRevision,\n) =>\n  currencySupportPersistenceForScope(transaction, scope, compositionRevision).pipe(\n    Effect.map((currencySupport) =>\n      makeBrokenExplicitInputObservationPort({ loadCurrencySupport: currencySupport.loadCurrent }),\n    ),\n  );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[0]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+    "lines": [
+      160,
+      205
+    ],
+    "quote": "export const insertPartyRecord = Effect.fn('PartyIdentityPersistenceService.insertPartyRecord')(function* insertParty(\n  transaction: Pick<PartyTransaction, 'select' | 'insert'>,\n  tenantId: string,\n  candidate: PartyCandidate,\n  acceptance: {\n    readonly actionInvocationId: string;\n    readonly principalId: string;\n    readonly policyVersion: string;\n  },\n) {\n  yield* lockTenantIdentityWrites(transaction, tenantId);\n  const evaluation = yield* requirePartySubjectEvidence(candidate);\n  const externalEvidence =\n    candidate.provenance.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(candidate.provenance.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [party] = yield* transaction\n    .insert(parties)\n    .values({\n      currentDisplayName: candidate.displayName ?? null,\n      currentType: candidate.partyType,\n      tenantId,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (party === undefined) {\n    return yield* unavailable();\n  }\n  yield* transaction\n    .insert(partyFactAssertions)\n    .values([\n      {\n        acceptedByActionInvocationId: acceptance.actionInvocationId,\n        acceptedByPrincipalId: acceptance.principalId,\n        evidenceEvaluation: evaluation,\n        externalEvidence,\n        factKind: 'PARTY_TYPE',\n        normalizedValue: candidate.partyType,\n        partyId: party.partyId,\n        policyVersion: acceptance.policyVersion,\n        provenanceMethod: candidate.provenance.method,\n        provenanceSource: candidate.provenance.source,\n        tenantId,\n        validFrom: instantAsDate(candidate.validFrom),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[1]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+    "lines": [
+      35,
+      56
+    ],
+    "quote": "export const AnonymousPrivacyContextSchema = Schema.Struct({\n  addressability: Schema.Literals(['COOKIE', 'SESSION', 'DEVICE_BOUND']),\n  contextRef: NonEmptyText,\n  createdAt: PrivacyIsoTimestampSchema,\n  expiresAt: PrivacyIsoTimestampSchema,\n  kind: Schema.Literal('ANONYMOUS_PRIVACY_CONTEXT'),\n  provenance: Schema.Struct({\n    method: NonEmptyText,\n    source: NonEmptyText,\n  }),\n});\n\nexport const PrivacySubjectSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DATA_SUBJECT'), partyRef: PrivacyPartyRefSchema }),\n  Schema.Struct({ anonymousContext: AnonymousPrivacyContextSchema, kind: Schema.Literal('ANONYMOUS') }),\n]);\nexport type PrivacySubject = typeof PrivacySubjectSchema.Type;\n\nexport const DataSubjectSchema = Schema.Struct({\n  kind: Schema.Literal('DATA_SUBJECT'),\n  partyRef: PrivacyPartyRefSchema,\n});",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[2]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/shared/domain/party-reference.ts",
+    "lines": [
+      1,
+      18
+    ],
+    "quote": "import { Schema } from 'effect';\n\nconst PartyResourceIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(\n  Schema.brand('PartyResourceId'),\n);\nconst TenantIdSchema = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('TenantId'));\n\n/**\n * Consumer-side validation for Party Registry's published opaque Party reference.\n * Privacy stores the reference only; Party Registry remains its canonical owner.\n */\nexport const PrivacyPartyRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('party.registry'),\n  resourceId: PartyResourceIdSchema,\n  resourceType: Schema.Literal('party.registry.party'),\n  tenantId: TenantIdSchema,\n});\nexport type PrivacyPartyRef = typeof PrivacyPartyRefSchema.Type;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[3]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/actions/create-privacy-subject.action.ts",
+    "lines": [
+      25,
+      72
+    ],
+    "quote": "const handleCreatePrivacySubject = Effect.fn('CreatePrivacySubjectAction.handle')(function* handleCreatePrivacySubject(\n  payload: CreatePrivacySubjectPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  if (payload.subjectRef.tenantId !== scope.tenantId) {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason: 'Privacy Subject must belong to the trusted Tenant',\n    });\n  }\n  const now = DateTime.formatIso(yield* DateTime.now);\n  const record = { createdAt: now, subject: payload.subject, subjectRef: payload.subjectRef, updatedAt: now };\n  const result = yield* context.services.createSubject(\n    { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n    { actionInvocationId: context.actionInvocationId, subject: record },\n  );\n  return yield* completePrivacyAction(context, 'create-privacy-subject', result.subjectRef.resourceId, result);\n});\n\nexport const createPrivacySubjectAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.create-privacy-subject.access.v1',\n    },\n    actionKey: 'privacy.core.create-privacy-subject',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.create-privacy-subject',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: CreatePrivacySubjectPayloadSchema,\n    policies: [],\n    resultSchema: CreatePrivacySubjectResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreatePrivacySubject,\n  privacyOperationRepositoryForScope,",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[4]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "lines": [
+      1904,
+      1939
+    ],
+    "quote": "    createSubject: Effect.fn('PrivacyOperationPostgresRepository.createSubject')(function* createSubjectEffect(\n      { legalEntityId, tenantId },\n      { actionInvocationId: _actionInvocationId, subject },\n    ) {\n      yield* assertScope(tenantId, legalEntityId);\n      const rows = yield* transaction\n        .select({ record: privacySubjects.subjectRecord })\n        .from(privacySubjects)\n        .where(\n          and(\n            eq(privacySubjects.tenantId, tenantId),\n            eq(privacySubjects.legalEntityId, legalEntityId),\n            eq(privacySubjects.privacySubjectId, subject.subjectRef.resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be loaded', cause)));\n      const row = rows.at(0);\n      if (row !== undefined) {\n        const current = yield* decode(PrivacySubjectRecordSchema, row.record, 'Privacy Subject');\n        return subjectEquivalent(current, subject) ? current : yield* conflict('Privacy Subject identity conflict');\n      }\n      yield* transaction\n        .insert(privacySubjects)\n        .values({\n          createdAt: date(subject.createdAt),\n          legalEntityId,\n          privacySubjectId: subject.subjectRef.resourceId,\n          subjectKind: subject.subject.kind,\n          subjectRecord: encode(PrivacySubjectRecordSchema, subject),\n          tenantId,\n          updatedAt: date(subject.updatedAt),\n        })\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be created', cause)));\n      return subject;\n    }),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[5]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/database/schema.ts",
+    "lines": [
+      60,
+      82
+    ],
+    "quote": "const recordedAt = () => timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull();\nconst scopeColumns = () => ({\n  legalEntityId: uuid('legal_entity_id').notNull(),\n  tenantId: uuid('tenant_id').notNull(),\n});\n\nexport const privacySubjects = privacySchema.table.withRLS(\n  'privacy_subjects',\n  {\n    privacySubjectId: uuid('privacy_subject_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    createdAt: recordedAt(),\n    subjectKind: text('subject_kind').notNull(),\n    subjectRecord: jsonb('subject_record').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    unique('privacy_subjects_scope_id_uk').on(table.tenantId, table.legalEntityId, table.privacySubjectId),\n    index('privacy_subjects_scope_kind_idx').on(table.tenantId, table.legalEntityId, table.subjectKind),\n    check('privacy_subjects_kind_ck', sql`${table.subjectKind} in ('DATA_SUBJECT', 'ANONYMOUS')`),\n    ...tenantLegalEntityRlsPolicies('privacy_subjects_scope', table.tenantId, table.legalEntityId),\n  ],\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[6]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+    "lines": [
+      135,
+      147
+    ],
+    "quote": "CREATE TABLE \"privacy\".\"privacy_subjects\" (\n\t\"privacy_subject_id\" uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n\t\"tenant_id\" uuid NOT NULL,\n\t\"legal_entity_id\" uuid NOT NULL,\n\t\"subject_kind\" text NOT NULL,\n\t\"subject_record\" jsonb NOT NULL,\n\t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"privacy_subjects_scope_id_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"privacy_subject_id\"),\n\tCONSTRAINT \"privacy_subjects_kind_ck\" CHECK (\"subject_kind\" in ('DATA_SUBJECT', 'ANONYMOUS'))\n);\n--> statement-breakpoint\nALTER TABLE \"privacy\".\"privacy_subjects\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[7]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+    "lines": [
+      276,
+      279
+    ],
+    "quote": "CREATE POLICY \"privacy_subjects_scope_select\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR SELECT TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_insert\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR INSERT TO \"ontos_runtime\" WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_update\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR UPDATE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid) WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_delete\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR DELETE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[8]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "lines": [
+      513,
+      529
+    ],
+    "quote": "  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',\n  )(function* listSubjectsEffect(tenantId, legalEntityId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: privacySubjects.subjectRecord })\n      .from(privacySubjects)\n      .where(and(eq(privacySubjects.tenantId, tenantId), eq(privacySubjects.legalEntityId, legalEntityId)))\n      .orderBy(asc(privacySubjects.createdAt))\n      .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subjects could not be listed', cause)));\n    return yield* decodeAll(\n      PrivacySubjectRecordSchema,\n      rows.map(({ record }) => record),\n      'Privacy Subject',\n    );\n  });\n",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[9]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/api/privacy-subjects.read.ts",
+    "lines": [
+      48,
+      70
+    ],
+    "quote": "      return Effect.fail(unavailable('A trusted Legal Entity scope is required'));\n    }\n    return Effect.gen(function* readPrivacySubjects() {\n      const [all, representations] = yield* Effect.all(\n        [\n          context.services.listSubjects(tenantId, legalEntityId),\n          context.services.listRepresentations(tenantId, legalEntityId),\n        ],\n        { concurrency: 2 },\n      );\n      const requested = new Set(\n        input.subjectRefs.flatMap((reference) => (reference.tenantId === tenantId ? [reference.resourceId] : [])),\n      );\n      const items = requested.size === 0 ? all : all.filter(({ subjectRef }) => requested.has(subjectRef.resourceId));\n      return {\n        evidence: { resultCount: items.length },\n        result: { items, metadata: { observedAt: DateTime.formatIso(yield* DateTime.now) }, representations },\n      };\n    }).pipe(Effect.mapError(unavailable));\n  },\n  (transaction, scope) => privacyOperationRepositoryForScope(transaction, scope),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[10]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+    "lines": [
+      3467,
+      3480
+    ],
+    "quote": "export const privacyOperationRepositoryForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n): Effect.Effect<PrivacyOperationRepositoryService, OperationContextUnavailable> =>\n  scope.legalEntityId === undefined\n    ? Effect.fail(scopeUnavailable())\n    : Effect.succeed(\n        PrivacyOperationRepository.of(\n          makeRepository(transaction, {\n            legalEntityId: scope.legalEntityId,\n            tenantId: scope.tenantId,\n          }),\n        ),\n      );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[11]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1928,
+      1948
+    ],
+    "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[12]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1982,
+      2034
+    ],
+    "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[13]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/privacy/CONTEXT.md",
+    "lines": [
+      79,
+      97
+    ],
+    "quote": "## Privacy subjects and responsibility\n\n**Data Subject** — Natural person whose personal data or rights are being considered. This privacy\nrole does not require creation of a Party, Principal, or account. Where a Party safely represents that\nperson, privacy uses its stable ResourceRef without taking identity ownership. A supplied name,\nContact Point, or account identifier is not automatically verified Data Subject identity.\n\n**Anonymous Privacy Context** — Bounded privacy context without an asserted canonical person identity,\nfor example a browser-scoped technology choice. It is not Party, Principal, Commerce Portal Account,\nor Commerce Guest Purchase Context. `Anonymous` here does not claim that the associated data is\nlegally anonymized. Later login, device reuse, matching, or technical continuity does not convert\nhistorical choices into personal Consent. Explicit linking preserves original provenance and does\nnot itself create a new Consent Decision.\n\n**Privacy Subject** — Explicit tagged subject of a privacy fact: a sufficiently resolved Data Subject\nreference or, only where supported, an Anonymous Privacy Context. It is not a new identity registry.\nUnresolved intake may be recorded without coercing uncertainty into a supposedly verified subject;\nsensitive reads and measures wait for their required assurance.\n",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[14]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+    "lines": [
+      86,
+      92
+    ],
+    "quote": "export const PrivacySubjectRecordSchema = Schema.Struct({\n  createdAt: PrivacyIsoTimestampSchema,\n  subject: PrivacySubjectSchema,\n  subjectRef: PrivacySubjectRefSchema,\n  updatedAt: PrivacyIsoTimestampSchema,\n});\nexport type PrivacySubjectRecord = typeof PrivacySubjectRecordSchema.Type;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "ONT-AUD-0058",
+    "pointer": "$.evidence[15]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/privacy/api/create-privacy-subject-action-server.ts",
+    "lines": [
+      22,
+      48
+    ],
+    "quote": "const execute = Effect.fn('CreatePrivacySubjectActionServer.execute')(function* executeCreatePrivacySubject(\n  payload: typeof createPrivacySubjectAction.descriptor.payloadSchema.Encoded,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  const correlationId = request.headers['x-correlation-id'];\n  if (correlationId !== undefined && correlationId.length > 200) {\n    return yield* Effect.fail(createPrivacySubjectActionProblem.invalid());\n  }\n  const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  const decoded = yield* Schema.decodeEffect(createPrivacySubjectAction.descriptor.payloadSchema)(payload).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  return yield* runActionHttp({\n    endpointHeaders,\n    internalProblem: createPrivacySubjectActionProblem.internal,\n    invalidCorrelationProblem: createPrivacySubjectActionProblem.invalid,\n    mapError: mapCreatePrivacySubjectActionProblem,\n    payload: decoded,\n    registration: createPrivacySubjectAction,\n    requestHeaders: {\n      authorization: Redacted.make(request.headers['authorization']),\n      'x-correlation-id': correlationId,\n    },\n  });\n});",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[12]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/claim-invitation.ts",
+    "lines": [
+      253,
+      305
+    ],
+    "quote": "  return run({ legalEntityId, tenantId }, (transaction) =>\n    counterpartyInvitationClaimRedemptionForTransaction(transaction, crypto, trustedScope)\n      .redeem({ invitationRef, proofReference: input.claimProofReference, rawProof: input.secret })\n      .pipe(\n        Effect.flatMap((redeemed) =>\n          readCounterpartyAccessInvitationForScope(transaction, tenantId, {\n            counterpartyRef: redeemed.counterpartyRef,\n            invitationId: input.invitationId,\n            scope: redeemed.scope,\n          }).pipe(Effect.map((invitation) => ({ invitation, redeemed }))),\n        ),\n        Effect.matchEffect({\n          onFailure: (failure: CounterpartyAccessDomainError) => Effect.succeed({ failure, kind: 'refused' as const }),\n          onSuccess: (resolved) => Effect.succeed({ kind: 'redeemed' as const, resolved }),\n        }),\n      ),\n  ).pipe(\n    Effect.mapError((failure) => claimUnavailable(failure.reason)),\n    Effect.flatMap((redemption) =>\n      redemption.kind === 'refused'\n        ? Effect.fail(ownerFailureFor(redemption.failure))\n        : runClaimAction({\n            claimant: { principalId, tenantId },\n            claimProofReference: redemption.resolved.redeemed.proofReference,\n            counterpartyRef: redemption.resolved.redeemed.counterpartyRef,\n            expectedRevision: redemption.resolved.invitation.revision,\n            invitationRef,\n            scope: redemption.resolved.redeemed.scope,\n          }).pipe(\n            Effect.flatMap(() =>\n              Effect.all(\n                {\n                  outcomeCode: Schema.decodeEffect(EnrollmentKeySchema)(INVITATION_CLAIMED_OUTCOME_CODE),\n                  resultReference: Schema.decodeEffect(EnrollmentResourceIdSchema)(\n                    redemption.resolved.redeemed.proofReference,\n                  ),\n                  // Two independent in-memory decodes; neither reaches a shared downstream resource.\n                },\n                { concurrency: 2 },\n              ).pipe(\n                Effect.map(({ outcomeCode, resultReference }): CommerceEnrollmentOwnerEffectOutcome => ({\n                  outcomeCode,\n                  resultReference,\n                  status: 'SUCCEEDED',\n                })),\n                Effect.mapError((cause) =>\n                  claimUnavailable(`The invitation claim proof reference is not a usable owner result (${cause._tag})`),\n                ),\n              ),\n            ),\n          ),\n    ),\n  );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[13]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/claim-invitation.ts",
+    "lines": [
+      411,
+      495
+    ],
+    "quote": "  const principal = yield* authenticateOperationPrincipal(Redacted.make(request.headers['authorization']), {\n    authentication: () => commercePortalAuthEnrollmentAuthenticationProblem,\n    unavailable: () => commercePortalAuthEnrollmentUnavailableProblem(),\n  });\n  const { actorPrincipalId, tenantId } = yield* Effect.all(\n    {\n      actorPrincipalId: Schema.decodeEffect(EnrollmentPrincipalIdSchema)(principal.principalId),\n      tenantId: Schema.decodeEffect(EnrollmentTenantIdSchema)(principal.tenantId),\n      // Two independent in-memory decodes; neither reaches a shared downstream resource.\n    },\n    { concurrency: 2 },\n  ).pipe(Effect.mapError(commercePortalAuthEnrollmentInvalidProblem));\n\n  const runner = yield* CommerceEnrollmentOwnerTransactionRunner;\n  const continuation = yield* CommerceEnrollmentContinuation;\n  const crypto = yield* Crypto.Crypto;\n  const store = commerceEnrollmentOwnerAttemptStoreForRun({ tenantId }, runner.run);\n  const attempt = yield* store\n    .read({ portalEnrollmentAttemptId, tenantId })\n    .pipe(\n      Effect.catch((error) =>\n        answerEnrollmentOwnerFailure(error.retryable, error, commercePortalAuthEnrollmentNotFoundProblem),\n      ),\n    );\n  const { accountSubject, invitationId, targetLegalEntityId } = attempt;\n  if (\n    !commercePortalAuthEnrollmentClaimableAttempt(attempt) ||\n    accountSubject === undefined ||\n    invitationId === undefined ||\n    targetLegalEntityId === undefined\n  ) {\n    // An Attempt of another journey, one that carries no invitation and one that is already\n    // terminal are all answered exactly as an absent Attempt is.\n    return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());\n  }\n  if (principal.legalEntityId !== String(targetLegalEntityId)) {\n    // The claim Action is Legal Entity scoped, and the only Legal Entity this Attempt may claim\n    // into is the one its own intent named.\n    return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());\n  }\n\n  const operations = yield* Effect.forEach(\n    [\n      { ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY, transitionKey: RESERVE_PRINCIPAL_BINDING_TRANSITION_KEY },\n      { ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY, transitionKey: ACTIVATE_PRINCIPAL_BINDING_TRANSITION_KEY },\n      {\n        ownerModuleKey: COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,\n        transitionKey: CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n      },\n    ],\n    ({ ownerModuleKey, transitionKey }) =>\n      Schema.decodeEffect(ReadEnrollmentOwnerOperationInputSchema)({\n        ownerModuleKey,\n        portalEnrollmentAttemptId,\n        tenantId,\n        transitionKey,\n      }).pipe(\n        Effect.flatMap((identity) =>\n          store.readOwnerOperation(identity).pipe(\n            Effect.asSome,\n            Effect.catchTag('CommerceEnrollmentAttemptNotFound', () => Effect.succeedNone),\n          ),\n        ),\n      ),\n    // Three durable reads of the same Attempt, each in its own transaction.\n    { concurrency: 3 },\n  ).pipe(\n    Effect.map((entries) => entries.flatMap((entry) => (Option.isNone(entry) ? [] : [entry.value]))),\n    Effect.catch(answerEnrollmentFailure(() => commercePortalAuthEnrollmentUnavailableProblem())),\n  );\n  if (!commercePortalAuthEnrollmentClaimantBinding(operations, principal.authBindingId)) {\n    return yield* Effect.fail(commercePortalAuthEnrollmentNotFoundProblem());\n  }\n  const provider = yield* CommercePortalAuthService;\n  const lifecycle = yield* CommercePortalAuthSessionLifecycle;\n  const session = yield* commercePortalAuthEnrollmentSessionSubject(\n    provider,\n    lifecycle,\n    requestHeaders(request.headers),\n  );\n  if (Option.isNone(session) || session.value.providerSubjectId !== accountSubject.providerSubjectId) {\n    return yield* Effect.fail(commercePortalAuthEnrollmentAuthenticationProblem);\n  }\n  if (!commercePortalAuthEnrollmentBindingEstablished(operations)) {\n    return yield* Effect.fail(commercePortalAuthEnrollmentBindingPendingProblem());",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[14]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/claim-invitation.ts",
+    "lines": [
+      512,
+      598
+    ],
+    "quote": "  const runActionHttp = bindGovernedActionHttp({ authenticate: () => Effect.succeed(principal) });\n  /**\n   * The claim Action's own service graph, captured here rather than left in the dispatch's\n   * requirements: the owner driver dispatches one external effect with nothing ambient behind it,\n   * so the services this route was composed with travel into that effect explicitly.\n   */\n  const claimActionServices = yield* Effect.context<\n    ActionRuntime | ContextAccess | CounterpartyInvitationProofDelivery | Crypto.Crypto | PrincipalEligibility\n  >();\n  const runClaimAction = (claimPayload: ClaimCounterpartyAccessInvitationPayload) =>\n    runActionHttp({\n      endpointHeaders: { idempotencyKey: claimIdempotencyKey, traceId: request.headers['x-trace-id'] },\n      internalProblem: () => claimUnavailable('The Counterparty Access invitation claim could not be executed'),\n      invalidCorrelationProblem: () =>\n        claimUnavailable('The Counterparty Access invitation claim carried an unusable correlation'),\n      mapError: claimActionFailure,\n      payload: claimPayload,\n      registration: claimCounterpartyAccessInvitationAction,\n      requestHeaders: {\n        authorization: Redacted.make(request.headers['authorization']),\n        'x-correlation-id': request.headers['x-correlation-id'],\n      },\n    }).pipe(Effect.provideContext(claimActionServices));\n\n  const claimCorrelation = `commerce-enrollment-invitation-claim:${portalEnrollmentAttemptId}`;\n  const transition: CommerceEnrollmentOwnerTransition = yield* Schema.decodeEffect(\n    CommerceEnrollmentOwnerTransitionSchema,\n  )({\n    actorPrincipalId,\n    compositionRevision: attempt.compositionRevision,\n    correlationId: claimCorrelation,\n    expectedRevision: attempt.revision,\n    ownerInvocationId: retailSelfEnrollmentEvidenceReference([\n      CLAIM_INVOCATION_PURPOSE,\n      String(tenantId),\n      String(portalEnrollmentAttemptId),\n      CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n    ]),\n    ownerModuleKey: COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,\n    portalEnrollmentAttemptId,\n    requestDigest: yield* Schema.decodeEffect(EnrollmentDigestSchema)(\n      digestOf([\n        COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,\n        CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n        String(portalEnrollmentAttemptId),\n        String(invitationId),\n      ]),\n    ).pipe(Effect.mapError(commercePortalAuthEnrollmentUnavailableProblem)),\n    tenantId,\n    transitionKey: CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n  }).pipe(Effect.mapError(commercePortalAuthEnrollmentUnavailableProblem));\n\n  const seams: ClaimSeams = {\n    crypto,\n    run: runner.run,\n    trustedScope: {\n      ...principal,\n      correlationId: claimCorrelation,\n      legalEntityId: String(targetLegalEntityId),\n    },\n  };\n  const driver = commerceEnrollmentOwnerTransitionDriverFor({\n    attempt: store,\n    owner: {\n      dispatch: () =>\n        claimInvitationEffect(\n          seams,\n          {\n            claimProofReference: input.claimProofReference,\n            invitationId: String(invitationId),\n            secret: input.invitationSecret,\n          },\n          runClaimAction,\n        ),\n      // Only the recipient holds the secret, so nothing may claim on its behalf — but the invitation\n      // the claim commits against is durable, so a lapsed claim is settled by reading it.\n      reconcile: counterpartyInvitationClaimReconciliationFor(runner.run, {\n        boundPrincipalId: String(actorPrincipalId),\n        invitationId: String(invitationId),\n        legalEntityId: String(targetLegalEntityId),\n        portalEnrollmentAttemptId,\n        tenantId: String(tenantId),\n      }),\n    },\n    required: true,\n    workerId: () => `commerce.customer-context.invitation-claim:${portalEnrollmentAttemptId}`,\n  });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[15]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/claim-invitation.ts",
+    "lines": [
+      610,
+      627
+    ],
+    "quote": "  const settled = yield* store\n    .read({ portalEnrollmentAttemptId, tenantId })\n    .pipe(Effect.catch(answerEnrollmentFailure(() => commercePortalAuthEnrollmentUnavailableProblem())));\n  // Detached for the same reason the start route detaches: cancelling this request must never\n  // cancel a claimed owner transition mid-flight.\n  yield* continuation.advance({ portalEnrollmentAttemptId, tenantId }).pipe(\n    Effect.matchCauseEffect({\n      onFailure: (cause) =>\n        Effect.annotateLogs(Effect.logWarning('The Commerce enrollment continuation did not advance this Attempt'), {\n          cause: Cause.pretty(cause),\n          portalEnrollmentAttemptId: String(portalEnrollmentAttemptId),\n        }),\n      onSuccess: () => Effect.void,\n    }),\n    Effect.forkDetach,\n    Effect.asVoid,\n  );\n  return commercePortalAuthEnrollmentAttemptProjection(settled);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[16]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/actions/claim-counterparty-access-invitation.action.ts",
+    "lines": [
+      99,
+      158
+    ],
+    "quote": "  const result = yield* context.services.claim({\n    actionInvocationId: context.actionInvocationId,\n    actor,\n    claimant: payload.claimant,\n    claimProofReference: payload.claimProofReference,\n    counterpartyRef: payload.counterpartyRef,\n    expectedRevision: payload.expectedRevision,\n    invitationRef: payload.invitationRef,\n    legalEntityId,\n    scope: payload.scope,\n  });\n  const { invitation } = result;\n  yield* recordAccessRead(context, invitation.counterpartyRef, 'counterparty-access-invitation-claim');\n  yield* context.recordAuditEvidence(\n    auditEvidence({\n      actor,\n      claimAttestationReference:\n        result.outcome === 'CLAIMED' || result.outcome === 'RECONCILIATION_REQUIRED'\n          ? result.attestation.attestationReference\n          : undefined,\n      counterpartyRef: invitation.counterpartyRef,\n      invitationRef: invitation.invitationRef,\n      outcome: result.outcome,\n      scope: invitation.scope,\n      target: payload.claimant,\n    }),\n  );\n  if (result.outcome === 'REJECTED') {\n    return commitActionThenReject(claimRejection(result.rejection));\n  }\n  if (result.outcome === 'RECONCILIATION_REQUIRED' && result.reconciliation.staged) {\n    const eventPayload = {\n      catalogVersion: invitation.catalogVersion,\n      counterpartyRef: invitation.counterpartyRef,\n      invitationRef: invitation.invitationRef,\n      legalEntityId,\n      mutationId: result.reconciliation.mutationId,\n      operation: result.reconciliation.operation,\n      permissionMutations: result.reconciliation.permissionMutations.map(\n        ({ grantRef, mutationId, operation, permission }) => ({\n          grantRef,\n          mutationId,\n          operation,\n          permission,\n        }),\n      ),\n      schemaVersion: '1' as const,\n      scope: invitation.scope,\n    };\n    const event = yield* context.addDomainEvent({\n      eventType: 'commerce.customer-context.counterparty-access-invitation-claim-authorization-mutation-requested.v1',\n      payloadJson: eventPayload,\n      producerModuleKey: invitation.invitationRef.moduleId,\n      subjectModuleKey: invitation.invitationRef.moduleId,\n      subjectResourceId: invitation.invitationRef.resourceId,\n      subjectResourceType: invitation.invitationRef.resourceType,\n    });\n    yield* context.addOutboxMessage(event, createAuthorizationMutationRequestedOutboxMessage(eventPayload));\n  }\n  return result;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[17]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/shared/actions/claim-counterparty-access-invitation.ts",
+    "lines": [
+      26,
+      42
+    ],
+    "quote": "export const ClaimCounterpartyAccessInvitationResultSchema = Schema.Union([\n  Schema.Struct({\n    attestation: VerifiedInvitationClaimAttestationSchema,\n    invitation: CounterpartyAccessInvitationSchema,\n    outcome: Schema.Literal('CLAIMED'),\n  }),\n  Schema.Struct({\n    attestation: VerifiedInvitationClaimAttestationSchema,\n    invitation: CounterpartyAccessInvitationSchema,\n    outcome: Schema.Literal('RECONCILIATION_REQUIRED'),\n    reconciliation: InvitationClaimAuthorizationMutationEvidenceSchema,\n  }),\n  Schema.Struct({\n    invitation: CounterpartyAccessInvitationSchema,\n    outcome: Schema.Literal('ALREADY_CLAIMED'),\n  }),\n]);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[18]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      958,
+      1013
+    ],
+    "quote": "const grantAccess = (\n  dependencies: CounterpartyAccessPersistenceContext,\n  input: GrantCounterpartyAccessInput,\n  bootstrap: boolean,\n): ReturnType<CounterpartyAccessPortService['grant']> => {\n  if (\n    !exactScope(dependencies.scope, {\n      counterpartyRef: input.counterpartyRef,\n      legalEntityId: input.legalEntityId,\n      principalRefs: [input.actor, input.recipient],\n    }) ||\n    !isTrustedPermissionScope(dependencies, input.scope)\n  ) {\n    return Effect.fail(\n      violation('counterparty_scope_mismatch', 'The grant does not match the verified operation scope'),\n    );\n  }\n  return Effect.gen(function* persistAccessGrant() {\n    yield* requireEligible(dependencies.eligibility, input.recipient);\n    const rows = yield* dependencies.transaction\n      .invoke(beginAccessGrantRoutine, [\n        input.counterpartyRef.resourceId,\n        input.recipient.principalId,\n        input.permission,\n        scopeStorefront(input.scope),\n        input.actor.principalId,\n        input.actionInvocationId,\n        input.reason ?? null,\n        bootstrap,\n      ])\n      .pipe(Effect.mapError(accessUnavailable));\n    const row = yield* firstGrant(rows);\n    const grant = grantFromRow(dependencies.scope.tenantId, row);\n    if (row.operation_outcome === 'PROFILE_NOT_FOUND') {\n      return yield* violation('counterparty_scope_mismatch', 'The Counterparty is unavailable in scope');\n    }\n    if (row.operation_outcome === 'CONFLICT') {\n      return { grant, outcome: 'CONFLICT' as const };\n    }\n    if (row.operation_outcome === 'ALREADY_ACTIVE') {\n      return { grant, outcome: 'ALREADY_ACTIVE' as const };\n    }\n    const reconciliation = yield* requireMutationIntent(row, 'grant');\n    const completed = yield* transitionGrant(\n      dependencies,\n      row.grant_id,\n      reconciliation.mutationId,\n      'grant',\n      'RECONCILIATION_REQUIRED',\n    );\n    return {\n      grant: grantFromRow(dependencies.scope.tenantId, completed),\n      outcome: 'RECONCILIATION_REQUIRED' as const,\n      reconciliation,\n    };\n  });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[19]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      1295,
+      1380
+    ],
+    "quote": "const grantInvitationClaimPermissions = Effect.fn('AccessPersistence.grantInvitationClaimPermissions')(\n  function* grantInvitationClaimPermissionsEffect(\n    dependencies: CounterpartyAccessPersistenceContext,\n    input: ClaimCounterpartyAccessInvitationInput,\n    row: InvitationMutationRow,\n    inviter: PrincipalRef,\n  ) {\n    yield* requireCurrentInviterAuthority(dependencies, inviter, input.counterpartyRef, input.scope);\n    const grants = yield* Effect.forEach(\n      row.requested_permission_codes,\n      (permission) =>\n        grantAccess(\n          dependencies,\n          {\n            actionInvocationId: input.actionInvocationId,\n            actor: input.actor,\n            counterpartyRef: input.counterpartyRef,\n            legalEntityId: input.legalEntityId,\n            permission,\n            reason: input.reason,\n            recipient: input.claimant,\n            scope: input.scope,\n          },\n          false,\n        ),\n      { concurrency: 1 },\n    );\n    yield* requireCurrentInviterAuthority(dependencies, inviter, input.counterpartyRef, input.scope);\n    return grants;\n  },\n);\n\nconst claimFinishOperation = (grants: readonly { readonly outcome: string }[]) =>\n  grants.some(({ outcome }) => outcome !== 'APPLIED' && outcome !== 'ALREADY_ACTIVE')\n    ? ('FINISH_RECONCILIATION' as const)\n    : ('FINISH_CLAIM' as const);\n\ntype InvitationClaimPermissionMutation = Readonly<{\n  readonly grantRef: CounterpartyAccessGrant['grantRef'];\n  readonly mutationId: string;\n  readonly operation: 'grant';\n  readonly permission: CounterpartyAccessGrant['permission'];\n  readonly staged: boolean;\n}>;\n\nconst finishInvitationClaim = Effect.fn('AccessPersistence.finishInvitationClaim')(\n  function* finishInvitationClaimEffect(\n    dependencies: CounterpartyAccessPersistenceContext,\n    input: ClaimCounterpartyAccessInvitationInput,\n    row: InvitationMutationRow,\n    attestation: VerifiedInvitationClaimAttestation,\n    claimReconciliation: InvitationClaimReconciliation,\n    operation: 'FINISH_CLAIM' | 'FINISH_RECONCILIATION',\n    permissionMutations: readonly InvitationClaimPermissionMutation[],\n  ) {\n    const completedRows = yield* dependencies.transaction\n      .invoke(mutateAccessInvitationRoutine, [\n        input.invitationRef.resourceId,\n        input.counterpartyRef.resourceId,\n        scopeStorefront(input.scope),\n        row.revision,\n        operation,\n        input.actor.principalId,\n        input.actionInvocationId,\n        input.reason ?? null,\n        input.claimant.principalId,\n        attestation.attestationReference,\n      ])\n      .pipe(Effect.mapError(accessUnavailable));\n    const [completed] = completedRows;\n    if (completed === undefined) {\n      return yield* accessUnavailable();\n    }\n    const invitation = invitationFromRow(dependencies.scope.tenantId, completed);\n    if (completed.state === 'CLAIMED') {\n      return { attestation, invitation, outcome: 'CLAIMED' as const };\n    }\n    return {\n      attestation,\n      invitation,\n      outcome: 'RECONCILIATION_REQUIRED' as const,\n      reconciliation: {\n        ...claimReconciliation,\n        permissionMutations,\n      },\n    };",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[20]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      1430,
+      1497
+    ],
+    "quote": "    claimInvitation: (input: ClaimCounterpartyAccessInvitationInput) => {\n      if (\n        !exactScope(dependencies.scope, {\n          counterpartyRef: input.counterpartyRef,\n          legalEntityId: input.legalEntityId,\n          principalRefs: [input.actor, input.claimant],\n        }) ||\n        !isTrustedPermissionScope(dependencies, input.scope) ||\n        input.invitationRef.tenantId !== dependencies.scope.tenantId\n      ) {\n        return Effect.fail(violation('invitation_claimant_mismatch', 'The claimant is outside the trusted scope'));\n      }\n      return Effect.gen(function* persistInvitationClaim() {\n        yield* requireEligible(dependencies.eligibility, input.claimant);\n        const [row] = yield* beginInvitationClaim(dependencies, input);\n        if (row === undefined) {\n          return yield* violation('invitation_invalid', invitationUnavailableReason);\n        }\n        const start = prepareInvitationClaimStart(dependencies, input, row);\n        if (start.kind === 'VIOLATION') {\n          return yield* violation(start.code, start.reason);\n        }\n        if (start.kind === 'UNAVAILABLE') {\n          return yield* accessUnavailable();\n        }\n        if (start.kind === 'ALREADY_CLAIMED') {\n          return { invitation: start.invitation, outcome: 'ALREADY_CLAIMED' as const };\n        }\n        const { claimReconciliation, inviter } = start;\n        const verification = yield* verifyOrPersistClaimRejection(dependencies, input, row, inviter);\n        if (!verification.verified) {\n          return {\n            invitation: verification.invitation,\n            outcome: 'REJECTED' as const,\n            rejection: verification.rejection,\n          };\n        }\n        const { attestation } = verification;\n        if (!attestationMatchesClaim(attestation, input, inviter)) {\n          return yield* violation(\n            'invitation_claim_proof_invalid',\n            'The verified claim attestation does not match this invitation claim',\n          );\n        }\n        const grants = yield* grantInvitationClaimPermissions(dependencies, input, row, inviter);\n        const permissionMutations = grants.flatMap((result) =>\n          result.outcome === 'RECONCILIATION_REQUIRED'\n            ? [\n                {\n                  grantRef: result.grant.grantRef,\n                  mutationId: result.reconciliation.mutationId,\n                  operation: 'grant' as const,\n                  permission: result.grant.permission,\n                  staged: result.reconciliation.staged,\n                },\n              ]\n            : [],\n        );\n        return yield* finishInvitationClaim(\n          dependencies,\n          input,\n          row,\n          attestation,\n          claimReconciliation,\n          claimFinishOperation(grants),\n          permissionMutations,\n        );\n      });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[21]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      1622,
+      1649
+    ],
+    "quote": "export const counterpartyAccessPortForScopedTransaction = Effect.fn(\n  'AccessPersistence.counterpartyAccessPortForScopedTransaction',\n)(function* bindCounterpartyAccessPort(\n  transaction: CounterpartyAccessScopedRoutineInvoker,\n  scope: OperationalScope & { readonly legalEntityId: string },\n) {\n  const contextAccess = yield* ContextAccess;\n  const crypto = yield* Crypto.Crypto;\n  const eligibility = yield* PrincipalEligibility;\n  const proofDelivery = yield* CounterpartyInvitationProofDelivery;\n  const currentOwnerAccess = lockingCurrentOwnerAccessForTransaction(transaction, scope);\n  const { claimAuthority, proofLifecycle } = counterpartyInvitationClaimServicesForTransaction(\n    transaction,\n    contextAccess,\n    crypto,\n    proofDelivery,\n    currentOwnerAccess,\n  );\n  return counterpartyAccessPortForTransaction({\n    claimAuthority,\n    contextAccess,\n    currentOwnerAccess,\n    eligibility,\n    proofLifecycle,\n    scope,\n    transaction,\n    ...(scope.trustedStorefrontId === undefined ? {} : { trustedStorefrontId: scope.trustedStorefrontId }),\n  });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[22]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      633,
+      660
+    ],
+    "quote": "const ownerAccessDecisionFromRows = (\n  rows: readonly AccessGrantRow[],\n  input: CurrentOwnerAccessDecisionInput,\n): CurrentOwnerAccessDecision => {\n  const relevant = rows.filter(\n    (row) => row.permission_code === input.permission && ownerGrantMatchesScope(row, input.scope),\n  );\n  // A broad ACTIVE owner grant is authoritative for a narrower requested scope. A\n  // stale/revoked row for that narrower scope must not shadow the active grant; only\n  // when no active grant covers the request do pending/reconciliation states decide it.\n  if (relevant.some(({ state }) => state === 'ACTIVE')) {\n    return 'ALLOWED';\n  }\n  if (relevant.some(({ state }) => state === 'RECONCILIATION_REQUIRED')) {\n    return 'UNAVAILABLE';\n  }\n  if (relevant.some(({ state }) => state === 'PENDING_REVOKE' || state === 'PENDING_GRANT' || state === 'REVOKED')) {\n    return 'DENIED';\n  }\n  return 'DENIED';\n};\n\nconst ownerAccessDecisionFromResult =\n  (input: CurrentOwnerAccessDecisionInput) =>\n  (result: OwnerGrantReadResult): CurrentOwnerAccessDecision =>\n    Result.match(result, {\n      onFailure: () => 'UNAVAILABLE' as const,\n      onSuccess: (rows) => ownerAccessDecisionFromRows(rows, input),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[23]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      1389,
+      1428
+    ],
+    "quote": "    check: (input) => {\n      if (\n        !exactScope(dependencies.scope, {\n          counterpartyRef: input.counterpartyRef,\n          principalRefs: [input.principal],\n        }) ||\n        !isTrustedPermissionScope(dependencies, input.scope) ||\n        dependencies.contextAccess.businessPermissions === undefined\n      ) {\n        return Effect.succeed('UNAVAILABLE' as const);\n      }\n      const target = businessTarget(dependencies.scope, input.counterpartyRef.resourceId, input.scope);\n      const checkCore = dependencies.contextAccess\n        .businessPermissions({\n          principal: input.principal,\n          targets: [{ permission: input.permission, target }],\n          ...(input.scope.kind === 'storefront' && dependencies.trustedStorefrontId !== undefined\n            ? { trustedStorefrontId: dependencies.trustedStorefrontId }\n            : {}),\n        })\n        .pipe(Effect.map(([result]) => accessDecision(result)));\n      if (dependencies.currentOwnerAccess === undefined) {\n        // The owner-local grant is conjunctive with Core's relationship projection. Do not\n        // silently downgrade to Core-only authorization when the owner adapter is absent.\n        return Effect.succeed('UNAVAILABLE' as const);\n      }\n      return dependencies\n        .currentOwnerAccess({\n          counterpartyRef: input.counterpartyRef,\n          legalEntityId: dependencies.scope.legalEntityId,\n          permission: input.permission,\n          principal: input.principal,\n          scope: input.scope,\n        })\n        .pipe(\n          Effect.filterOrElse(\n            (decision) => decision !== 'ALLOWED',\n            () => checkCore,\n          ),\n        );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[24]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+    "lines": [
+      2163,
+      2235
+    ],
+    "quote": "const reconcileInvitationClaimPermissions = (\n  scope: OutboxWorkerLegalEntityScope,\n  rows: readonly (typeof InvitationClaimPermissionMutationRowSchema.Type)[],\n  mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n) => {\n  if (rows.some(({ mutation_staged: staged }) => staged)) {\n    return Effect.succeed(false);\n  }\n  return Effect.forEach(\n    rows,\n    (row) => reconcileAccessRow({ scope, transaction: scope.routineInvoker }, mutation, row),\n    { concurrency: 1 },\n  ).pipe(Effect.map((results) => results.every(Boolean)));\n};\n\nconst finalizeInvitationClaimForWorker = Effect.fn('AccessPersistence.finalizeInvitationClaimForWorker')(\n  function* finalizeInvitationClaimEffect(scope: OutboxWorkerLegalEntityScope, request: DurableClaimRequest) {\n    const [finalized] = yield* scope.routineInvoker\n      .invoke(finalizeInvitationClaimRoutine, [request.mutationId])\n      .pipe(\n        Effect.mapError((cause) =>\n          workerRejected('RECONCILIATION_UNAVAILABLE', 'Invitation claim finalization is unavailable', cause),\n        ),\n      );\n    if (\n      finalized === undefined ||\n      finalized.operation_outcome === 'PENDING_AUTHORIZATION' ||\n      finalized.claimed_at === null ||\n      finalized.claimed_by_principal_id === null\n    ) {\n      return { outcome: 'INDETERMINATE' as const };\n    }\n    const { operation_outcome: _, ...invitationEvidence } = finalized;\n    return {\n      outcome: finalized.operation_outcome === 'CLAIMED' ? ('FINALIZED' as const) : ('ALREADY_FINAL' as const),\n      terminal: {\n        attestation: invitationClaimAttestation(scope, invitationEvidence, finalized.claimed_by_principal_id),\n        completionId: finalized.claim_mutation_id,\n        invitation: invitationFromRow(scope.tenantId, invitationEvidence),\n        kind: 'INVITATION_CLAIM' as const,\n        occurredAt: DateTime.toDateUtc(DateTime.makeUnsafe(finalized.claimed_at)),\n        sourceActionInvocationId: finalized.source_action_invocation_id,\n      },\n    };\n  },\n);\n\nconst reconcileDurableClaim = Effect.fn('AccessPersistence.reconcileDurableClaim')(\n  function* reconcileDurableClaimEffect(\n    scope: OutboxWorkerLegalEntityScope,\n    request: DurableClaimRequest,\n    root: DurableClaimRoot,\n    contextAccess: Pick<ContextAccessService, 'businessPermissions'>,\n    mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n    ownerAccessReader?: typeof currentOwnerAccessForTransaction,\n  ) {\n    if (root.state === 'REVOKED') {\n      return yield* compensateInvitationClaim(scope, root, mutation);\n    }\n    const initialAuthority = yield* claimInviterAuthorityDecision(contextAccess, scope, root, ownerAccessReader);\n    if (initialAuthority !== 'allowed') {\n      return yield* compensateInvitationClaim(scope, root, mutation);\n    }\n    const pending = yield* stageInvitationClaimPermissions(scope, root, request);\n    const permissionsReconciled = yield* reconcileInvitationClaimPermissions(scope, pending, mutation);\n    if (!permissionsReconciled) {\n      return { outcome: 'INDETERMINATE' as const };\n    }\n    const terminalAuthority = yield* claimInviterAuthorityDecision(contextAccess, scope, root, ownerAccessReader);\n    if (terminalAuthority !== 'allowed') {\n      return yield* compensateInvitationClaim(scope, root, mutation);\n    }\n    return yield* finalizeInvitationClaimForWorker(scope, request);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[25]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql",
+    "lines": [
+      114,
+      159
+    ],
+    "quote": "  ELSE\n    INSERT INTO commerce_customer_context.counterparty_commerce_access_grants (\n      tenant_id, legal_entity_id, counterparty_purchasing_profile_id, principal_id,\n      permission_code, storefront_resource_id, lifecycle, revision, actor_principal_id,\n      action_invocation_id, reason\n    ) VALUES (\n      p_tenant_id, p_legal_entity_id, v_profile_id, p_principal_id,\n      p_permission_code, p_storefront_resource_id, 'PENDING_GRANT', 1,\n      p_actor_principal_id, p_action_invocation_id, p_reason\n    ) RETURNING counterparty_commerce_access_grant_id INTO v_grant_id;\n    v_outcome := 'PENDING_GRANT';\n  END IF;\n\n  IF v_outcome = 'PENDING_GRANT' THEN\n    INSERT INTO commerce_customer_context.access_mutation_journal (\n      tenant_id, legal_entity_id, counterparty_purchasing_profile_id, subject_principal_id,\n      mutation_kind, resource_id, revision, safe_facts, actor_principal_id,\n      action_invocation_id, reason\n    ) VALUES (\n      p_tenant_id, p_legal_entity_id, v_profile_id, p_principal_id,\n      CASE WHEN p_bootstrap THEN 'BOOTSTRAP_ADMIN' ELSE 'GRANT' END,\n      v_grant_id, 1,\n      jsonb_build_object('requestedState', 'PENDING_GRANT', 'permissionCode', p_permission_code,\n        'storefrontScoped', p_storefront_resource_id IS NOT NULL),\n      p_actor_principal_id, p_action_invocation_id, p_reason\n    ) ON CONFLICT (tenant_id, action_invocation_id, mutation_kind, resource_id) DO NOTHING\n    RETURNING access_mutation_id INTO v_mutation_id;\n    v_mutation_staged := v_mutation_id IS NOT NULL;\n    IF v_mutation_id IS NULL THEN\n      SELECT journal.access_mutation_id INTO v_mutation_id\n      FROM commerce_customer_context.access_mutation_journal AS journal\n      WHERE journal.tenant_id = p_tenant_id\n        AND journal.legal_entity_id = p_legal_entity_id\n        AND journal.action_invocation_id = p_action_invocation_id\n        AND journal.mutation_kind = CASE WHEN p_bootstrap THEN 'BOOTSTRAP_ADMIN' ELSE 'GRANT' END\n        AND journal.resource_id = v_grant_id;\n    END IF;\n  END IF;\n  RETURN QUERY SELECT projection.*,\n    CASE WHEN v_mutation_id IS NULL THEN NULL::uuid ELSE p_action_invocation_id END,\n    v_mutation_id,\n    CASE WHEN v_mutation_id IS NULL THEN NULL::text ELSE 'grant'::text END,\n    CASE WHEN v_mutation_id IS NULL THEN NULL::boolean ELSE v_mutation_staged END\n  FROM commerce_customer_context.access_grant_row(\n    p_tenant_id, p_legal_entity_id, v_grant_id, v_outcome\n  ) AS projection;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[26]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql",
+    "lines": [
+      312,
+      365
+    ],
+    "quote": "  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n    OR p_expected_operation NOT IN ('grant', 'revoke') THEN\n    RAISE EXCEPTION 'verified operation scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  SELECT lifecycle INTO v_current_state\n  FROM commerce_customer_context.counterparty_commerce_access_grants\n  WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n    AND counterparty_commerce_access_grant_id = p_grant_id\n  FOR UPDATE;\n  IF v_current_state IS NULL THEN\n    RAISE EXCEPTION 'access grant is unavailable in scope' USING ERRCODE = 'P0002';\n  END IF;\n  SELECT journal.access_mutation_id, journal.mutation_kind, journal.action_invocation_id\n    INTO v_latest_mutation_id, v_latest_mutation_kind, v_action_invocation_id\n  FROM commerce_customer_context.access_mutation_journal AS journal\n  WHERE journal.tenant_id = p_tenant_id\n    AND journal.legal_entity_id = p_legal_entity_id\n    AND journal.resource_id = p_grant_id\n  ORDER BY journal.recorded_at DESC, journal.access_mutation_id DESC\n  LIMIT 1;\n  v_operation := CASE WHEN v_latest_mutation_kind = 'REVOKE' THEN 'revoke' ELSE 'grant' END;\n  IF v_latest_mutation_id IS DISTINCT FROM p_mutation_id\n    OR v_operation IS DISTINCT FROM p_expected_operation THEN\n    RAISE EXCEPTION 'access mutation intent is stale or mismatched' USING ERRCODE = '40001';\n  END IF;\n  IF p_target_state <> 'RECONCILIATION_REQUIRED'\n    AND ((p_expected_operation = 'grant' AND p_target_state <> 'ACTIVE')\n      OR (p_expected_operation = 'revoke' AND p_target_state <> 'REVOKED')) THEN\n    RAISE EXCEPTION 'access mutation target conflicts with its operation' USING ERRCODE = '23514';\n  END IF;\n  IF NOT (\n    p_target_state = v_current_state\n    OR (p_target_state = 'ACTIVE' AND v_current_state IN ('PENDING_GRANT', 'RECONCILIATION_REQUIRED'))\n    OR (p_target_state = 'REVOKED' AND v_current_state IN ('PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))\n    OR (p_target_state = 'RECONCILIATION_REQUIRED' AND v_current_state IN ('PENDING_GRANT', 'PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))\n  ) THEN\n    RAISE EXCEPTION 'invalid access grant transition' USING ERRCODE = '23514';\n  END IF;\n  UPDATE commerce_customer_context.counterparty_commerce_access_grants\n  SET lifecycle = p_target_state,\n      revision = revision + CASE WHEN lifecycle = p_target_state THEN 0 ELSE 1 END,\n      recorded_at = CASE\n        WHEN p_target_state = 'ACTIVE' AND lifecycle <> 'ACTIVE' THEN statement_timestamp()\n        ELSE recorded_at\n      END,\n      revoked_at = CASE WHEN p_target_state = 'REVOKED' THEN coalesce(revoked_at, statement_timestamp()) ELSE NULL END\n  WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n    AND counterparty_commerce_access_grant_id = p_grant_id;\n  RETURN QUERY SELECT projection.*, v_action_invocation_id, p_mutation_id,\n    p_expected_operation, false\n  FROM commerce_customer_context.access_grant_row(\n    p_tenant_id, p_legal_entity_id, p_grant_id, NULL\n  ) AS projection;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[27]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql",
+    "lines": [
+      592,
+      618
+    ],
+    "quote": "    SELECT jsonb_array_length(v_invitation.requested_permission_codes), count(active_grant.*)\n      INTO v_permission_count, v_active_count\n    FROM jsonb_array_elements_text(v_invitation.requested_permission_codes) AS permission(value)\n    LEFT JOIN commerce_customer_context.counterparty_commerce_access_grants AS active_grant\n      ON active_grant.tenant_id = p_tenant_id\n      AND active_grant.legal_entity_id = p_legal_entity_id\n      AND active_grant.counterparty_purchasing_profile_id = v_invitation.counterparty_purchasing_profile_id\n      AND active_grant.principal_id = v_claim.subject_principal_id\n      AND active_grant.permission_code = permission.value\n      AND active_grant.storefront_resource_id IS NOT DISTINCT FROM v_invitation.storefront_resource_id\n      AND active_grant.lifecycle = 'ACTIVE';\n    IF v_invitation.lifecycle IN ('CLAIMING', 'RECONCILIATION_REQUIRED')\n      AND v_active_count = v_permission_count THEN\n      UPDATE commerce_customer_context.counterparty_access_invitations\n        SET lifecycle = 'CLAIMED', claimed_at = statement_timestamp(), revision = revision + 1\n      WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n        AND counterparty_access_invitation_id = v_invitation.counterparty_access_invitation_id;\n      v_outcome := 'CLAIMED';\n    ELSE\n      UPDATE commerce_customer_context.counterparty_access_invitations\n        SET lifecycle = 'RECONCILIATION_REQUIRED',\n            revision = revision + CASE WHEN lifecycle = 'RECONCILIATION_REQUIRED' THEN 0 ELSE 1 END\n      WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n        AND counterparty_access_invitation_id = v_invitation.counterparty_access_invitation_id\n        AND lifecycle IN ('CLAIMING', 'RECONCILIATION_REQUIRED');\n      v_outcome := 'PENDING_AUTHORIZATION';\n    END IF;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[28]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20260921000000_invitation-mutation-column-ambiguity/migration.sql",
+    "lines": [
+      289,
+      317
+    ],
+    "quote": "        UPDATE commerce_customer_context.counterparty_access_invitations\n          SET lifecycle = 'CLAIMING', revision = counterparty_access_invitations.revision + 1,\n              claimed_by_principal_id = p_claimant_principal_id,\n              claim_proof_reference = p_claim_proof_reference,\n              claim_origin_principal_id = p_claimant_principal_id,\n              claim_origin_action_invocation_id = p_action_invocation_id,\n              claim_origin_proof_reference = p_claim_proof_reference\n        WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n          AND counterparty_access_invitation_id = p_invitation_id;\n        v_outcome := 'CLAIMING';\n      END IF;\n\n    ELSE\n      v_mutation_kind := 'CLAIM_INVITE';\n      IF v_invitation.lifecycle = 'CLAIMED' THEN\n        v_outcome := 'ALREADY_CLAIMED';\n      ELSIF v_invitation.lifecycle NOT IN ('CLAIMING', 'RECONCILIATION_REQUIRED')\n        OR p_claimant_principal_id IS NULL OR p_claim_proof_reference IS NULL THEN\n        v_outcome := 'INVALID';\n      ELSIF v_invitation.revision <> p_expected_revision THEN\n        v_outcome := 'REVISION_CONFLICT';\n      ELSIF p_operation = 'FINISH_RECONCILIATION' THEN\n        UPDATE commerce_customer_context.counterparty_access_invitations\n          SET lifecycle = 'RECONCILIATION_REQUIRED', revision = counterparty_access_invitations.revision + 1,\n              claim_proof_reference = p_claim_proof_reference,\n              claim_origin_proof_reference = p_claim_proof_reference\n        WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n          AND counterparty_access_invitation_id = p_invitation_id;\n        v_outcome := 'RECONCILIATION_REQUIRED';",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[29]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts",
+    "lines": [
+      558,
+      648
+    ],
+    "quote": "/** The three lifecycles the claim Action's own transaction can leave an invitation in. */\nconst CLAIMED_INVITATION_LIFECYCLES: ReadonlySet<string> = new Set(['CLAIMED', 'CLAIMING', 'RECONCILIATION_REQUIRED']);\n\n/**\n * The invitation's own reading of one claim.\n *\n * Redemption never moves the invitation, so a still PENDING invitation is a claim that did not\n * commit. A claim that did commit stamps the claimant and the claim proof in the Action's own\n * transaction — whether its staged grants have finished or not — so those two fields, not the\n * lifecycle a later grant pass moves on, are what identify this Attempt's own claim.\n */\nconst counterpartyInvitationClaimVerdict = (\n  claimability: CounterpartyInvitationClaimability,\n  boundPrincipalId: string,\n): CounterpartyInvitationClaimVerdict => {\n  const { claimedByPrincipalId, claimProofReference, lifecycle } = claimability;\n  if (lifecycle === undefined) {\n    return {\n      kind: 'REFUSED',\n      outcomeCode: 'invitation_invalid',\n      reason: 'The Counterparty Access invitation this Attempt names no longer exists in its scope',\n    };\n  }\n  if (claimedByPrincipalId !== undefined && claimedByPrincipalId !== boundPrincipalId) {\n    return {\n      kind: 'REFUSED',\n      outcomeCode: 'invitation_claimed_by_other',\n      reason: 'The Counterparty Access invitation was claimed by another Principal',\n    };\n  }\n  if (CLAIMED_INVITATION_LIFECYCLES.has(lifecycle)) {\n    return claimedByPrincipalId === boundPrincipalId && claimProofReference !== undefined\n      ? { kind: 'SETTLED', resultReference: claimProofReference }\n      : { kind: 'UNKNOWN', reason: 'The Counterparty Access invitation names no claimant for this claim yet' };\n  }\n  if (lifecycle === 'PENDING') {\n    return { kind: 'OPEN' };\n  }\n  return {\n    kind: 'REFUSED',\n    outcomeCode: lifecycle === 'REVOKED' ? 'invitation_revoked' : 'invitation_expired',\n    reason: 'The Counterparty Access invitation can no longer be claimed',\n  };\n};\n\n/**\n * Settle one invitation claim by reading the invitation it was made against.\n *\n * The secret itself exists nowhere the server may read, so no caller but the recipient can *make*\n * the claim — but the invitation the claim commits against is durable, and reading it is what\n * separates \"the answer was lost after it committed\" from \"it never committed at all\". A claim that\n * committed replays from the invitation's own attestation; one that did not reopens the transition.\n */\nexport const counterpartyInvitationClaimReconciliationFor = (\n  run: CommerceEnrollmentOwnerTransactionRun,\n  subject: CounterpartyInvitationClaimReconciliationSubject,\n): CommerceEnrollmentOwnerEffect['reconcile'] =>\n  Effect.fn('CommerceEnrollmentCounterpartyInvitationClaim.reconcile')(function* reconcileInvitationClaim(\n    input: CommerceEnrollmentOwnerReconciliationInput,\n  ): Effect.fn.Return<ReconcileEnrollmentResolution, CommerceEnrollmentOwnerEffectError> {\n    const claimability = yield* run(\n      { legalEntityId: subject.legalEntityId, tenantId: subject.tenantId },\n      (transaction) =>\n        readCounterpartyInvitationClaimability(transaction, subject.invitationId).pipe(\n          Effect.mapError((failure) => attemptUnavailable(failure.reason, subject.portalEnrollmentAttemptId, failure)),\n        ),\n    ).pipe(Effect.mapError((failure) => claimUnavailable(failure.reason, failure)));\n    const verdict = counterpartyInvitationClaimVerdict(claimability, subject.boundPrincipalId);\n    if (verdict.kind === 'UNKNOWN') {\n      return yield* claimUnavailable(verdict.reason);\n    }\n    const decode = (draft: OwnerResolutionDraft) =>\n      decodeOwnerResolution(\n        draft,\n        COUNTERPARTY_INVITATION_CLAIM_UNAVAILABLE_CODE,\n        'The Counterparty Access invitation reconciliation result is not representable',\n      );\n    const reconciliationRef = retailSelfEnrollmentEvidenceReference([\n      COUNTERPARTY_INVITATION_CLAIM_RECONCILIATION_PURPOSE,\n      subject.tenantId,\n      String(subject.portalEnrollmentAttemptId),\n      CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n    ]);\n    if (verdict.kind === 'SETTLED') {\n      return yield* decode({\n        actorPrincipalId: input.actorPrincipalId,\n        outcomeCode: COUNTERPARTY_INVITATION_CLAIMED_OUTCOME_CODE,\n        reconciliationRef,\n        resultReference: verdict.resultReference,\n        status: 'SUCCEEDED',\n      });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[30]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/counterparty-invitation.ts",
+    "lines": [
+      10,
+      64
+    ],
+    "quote": "/**\n * Counterparty invitation enrollment journey: the portal account creation, the Tenant-scoped\n * Principal Auth Binding this recipient is then known by, and the existing\n * `claim-counterparty-access-invitation` Action.\n *\n * There is deliberately no fifth \"grant\" transition: the claim owner already stages the\n * invitation's intended Permission mutations inside its own transaction, so a journey-level grant\n * loop would either duplicate those mutations or invent authority the invitation never carried.\n */\n\n/** Owner module that owns the Counterparty Access invitation claim and its staged grants. */\nexport const COUNTERPARTY_ACCESS_OWNER_MODULE_KEY = 'commerce.customer-context';\n/** Stable transition identity of the existing claim-counterparty-access-invitation Action. */\nexport const CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY = 'counterparty-access-invitation.claim';\n/** Owner module that owns the Tenant-scoped Principal Auth Binding. */\nconst CORE_IDENTITY_OWNER_MODULE_KEY = 'core.identity';\n/** Byte-identical to the Existing-account keys, so one owner effect case serves both journeys. */\nconst CORE_PRINCIPAL_BINDING_RESERVATION_TRANSITION_KEY = 'core.principal-binding.reserve';\n/** Enrollment may only establish a binding; disable/revoke stays with its own owner Action. */\nconst CORE_PRINCIPAL_BINDING_ACTIVATION_TRANSITION_KEY = 'core.principal-binding.activate';\n\n/**\n * Dispatch order. The portal account must exist before a Principal can be bound to it, the binding\n * must be active before the recipient can authenticate as the Principal that claims, and the claim\n * is last because it is the only transition the recipient performs itself: the claim route records\n * it under the very Principal this journey bound.\n */\nexport const counterpartyInvitationJourneyDefinition: JourneyDefinition = Result.getOrThrow(\n  Schema.decodeResult(JourneyDefinitionSchema)({\n    kind: 'COUNTERPARTY_INVITATION',\n    optionalTransitions: [],\n    requiredTransitions: [\n      {\n        ownerModuleKey: PORTAL_AUTH_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: PORTAL_ACCOUNT_CREATION_TRANSITION_KEY,\n      },\n      {\n        ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: CORE_PRINCIPAL_BINDING_RESERVATION_TRANSITION_KEY,\n      },\n      {\n        ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: CORE_PRINCIPAL_BINDING_ACTIVATION_TRANSITION_KEY,\n      },\n      {\n        ownerModuleKey: COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,\n      },\n    ],\n  }),\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[31]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+    "lines": [
+      61,
+      94
+    ],
+    "quote": "/** A required transition is proven only by a durable, final, required SUCCEEDED owner outcome. */\nconst isProven = (proofs: readonly EnrollmentTransitionProof[], transition: JourneyTransitionSpec): boolean =>\n  proofs.some((proof) => sameTransition(proof, transition) && proof.required && proof.status === 'SUCCEEDED');\n\nconst awaitsReconciliation = (proof: EnrollmentTransitionProof): boolean =>\n  proof.status === 'INDETERMINATE' || proof.status === 'RECONCILIATION_REQUIRED';\n\n/**\n * The single completion rule.\n *\n * An unresolved owner effect outranks everything: while any declared transition is indeterminate,\n * the Attempt cannot be described as progressing or finished, only as needing reconciliation.  A\n * failed outcome never completes a journey even when every required transition is already proven,\n * because the Attempt's last word would then contradict its own state.  Otherwise the Attempt is\n * COMPLETE exactly when every required transition the journey declares carries proof, and stays\n * IN_PROGRESS — or VERIFICATION_REQUIRED, when the owner asked for it — while one does not.\n */\nexport const deriveEnrollmentAttemptState = ({\n  definition,\n  outcomeStatus,\n  proofs,\n  signal,\n}: EnrollmentCompletionInput): DerivedEnrollmentAttemptState => {\n  if (signal === 'RECONCILIATION_REQUIRED' || proofs.some(awaitsReconciliation)) {\n    return 'RECONCILIATION_REQUIRED';\n  }\n  if (\n    outcomeStatus === 'SUCCEEDED' &&\n    definition.requiredTransitions.every((transition) => isProven(proofs, transition))\n  ) {\n    return 'COMPLETE';\n  }\n  return signal === 'VERIFICATION_REQUIRED' ? 'VERIFICATION_REQUIRED' : 'IN_PROGRESS';\n};",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[32]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/completion.ts",
+    "lines": [
+      190,
+      222
+    ],
+    "quote": "/** The pending outcome is authoritative for its own transition: it has not been journalled yet. */\nconst applyPendingOutcome = (\n  proofs: readonly EnrollmentTransitionProof[],\n  outcome: CommerceEnrollmentAttemptPendingOutcome,\n): readonly EnrollmentTransitionProof[] =>\n  proofs.map((proof) =>\n    proof.ownerModuleKey === outcome.ownerModuleKey && proof.transitionKey === outcome.transitionKey\n      ? { ...proof, status: outcome.status }\n      : proof,\n  );\n\nconst completionInputFor = (\n  definition: JourneyDefinition,\n  outcome: CommerceEnrollmentAttemptPendingOutcome,\n  proofs: readonly EnrollmentTransitionProof[],\n): EnrollmentCompletionInput => {\n  const applied = applyPendingOutcome(proofs, outcome);\n  const base = { definition, outcomeStatus: outcome.status, proofs: applied };\n  return outcome.signal === undefined ? base : { ...base, signal: outcome.signal };\n};\n\nconst deriveForDefinition = (\n  persistence: CommerceEnrollmentAttemptPersistence,\n  attempt: EnrollmentAttemptSnapshot,\n  outcome: CommerceEnrollmentAttemptPendingOutcome,\n  definition: JourneyDefinition,\n): Effect.Effect<DerivedEnrollmentAttemptState, CommerceEnrollmentAttemptError> =>\n  persistence\n    .readOperations({ portalEnrollmentAttemptId: attempt.portalEnrollmentAttemptId, tenantId: attempt.tenantId })\n    .pipe(\n      Effect.map((operations) => completionInputFor(definition, outcome, requiredProofs(definition, operations))),\n      Effect.map(deriveEnrollmentAttemptState),\n    );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[33]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/attempts/attempt-service.ts",
+    "lines": [
+      280,
+      318
+    ],
+    "quote": "/**\n * Record one final owner outcome.  The Attempt is read, its immutable subject re-checked, the new\n * state derived from the journey and the journal, and only then is the durable routine entered.\n */\nconst recordDecodedOutcome = (\n  persistence: CommerceEnrollmentAttemptPersistence,\n  completion: CommerceEnrollmentAttemptCompletionAuthority,\n  attempt: EnrollmentAttemptSnapshot,\n  decodedInput: RecordEnrollmentOutcomeInput,\n): Effect.Effect<AttemptRecordResult, CommerceEnrollmentAttemptError> =>\n  ensureSubjectConsistent(attempt, decodedInput.accountSubject).pipe(\n    Effect.flatMap(() => derivedStateFor(completion, attempt, pendingOutcome(decodedInput))),\n    Effect.flatMap((derivedState) => persistence.record(decodedInput, derivedState)),\n  );\n\nconst recordOutcomeForInput = (\n  persistence: CommerceEnrollmentAttemptPersistence,\n  completion: CommerceEnrollmentAttemptCompletionAuthority,\n  decodedInput: RecordEnrollmentOutcomeInput,\n): Effect.Effect<AttemptRecordResult, CommerceEnrollmentAttemptError> =>\n  persistence\n    .read({\n      portalEnrollmentAttemptId: decodedInput.portalEnrollmentAttemptId,\n      tenantId: decodedInput.tenantId,\n    })\n    .pipe(\n      Effect.flatMap((attempt) =>\n        isEnrollmentAttemptTerminal(attempt.state)\n          ? Effect.fail(\n              new CommerceEnrollmentAttemptRejected({\n                attemptId: attempt.portalEnrollmentAttemptId,\n                code: 'attempt_terminal',\n                reason: 'A terminal Enrollment Attempt cannot record a new owner outcome',\n                retryable: false,\n              }),\n            )\n          : recordDecodedOutcome(persistence, completion, attempt, decodedInput),\n      ),\n    );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[34]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+    "lines": [
+      563,
+      583
+    ],
+    "quote": "    const dispatchResult = yield* Effect.matchEffect(options.owner.dispatch(input), {\n      onFailure: (error) => Effect.succeed({ error, kind: 'failure' as const }),\n      onSuccess: (outcome) => Effect.succeed({ kind: 'success' as const, outcome }),\n    });\n    if (dispatchResult.kind === 'failure') {\n      if (Schema.is(CommerceEnrollmentOwnerEffectRejected)(dispatchResult.error)) {\n        const outcome = yield* rejectedOutcome(input, dispatchResult.error);\n        const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n        const recorded = yield* options.attempt\n          .recordOutcome(recordInput)\n          .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner rejection could not be recorded', cause)));\n        return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };\n      }\n      return yield* mapOwnerFailure(input, dispatchResult.error);\n    }\n    const outcome = yield* decodeOwnerOutcome(input, dispatchResult.outcome);\n    const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n    const recorded = yield* options.attempt\n      .recordOutcome(recordInput)\n      .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner outcome could not be recorded', cause)));\n    return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[35]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+    "lines": [
+      763,
+      836
+    ],
+    "quote": "  UPDATE commerce_customer_context.portal_enrollment_owner_operations AS operation\n     SET revision = operation.revision + 1,\n         status = p_status,\n         result_reference = p_result_reference,\n         reconciliation_ref = NULL,\n         result_digest = p_result_digest,\n         outcome_code = p_outcome_code,\n         failure_code = p_failure_code,\n         failure_reason = p_failure_reason,\n         actor_principal_id = p_actor_principal_id,\n         lease_owner = NULL,\n         lease_token = NULL,\n         lease_expires_at = NULL,\n         completed_at = now_at,\n         updated_at = now_at\n   WHERE operation.tenant_id = p_tenant_id\n     AND operation.portal_enrollment_owner_operation_id = current_operation.portal_enrollment_owner_operation_id;\n  IF p_authentication_namespace_id IS NOT NULL THEN\n    UPDATE commerce_customer_context.portal_enrollment_attempts AS attempt\n       SET authentication_namespace_id = p_authentication_namespace_id,\n           subject_type = 'user',\n           provider_subject_id = p_provider_subject_id\n     WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id;\n  END IF;\n  IF p_status IN ('INDETERMINATE', 'RECONCILIATION_REQUIRED') OR p_next_state = 'RECONCILIATION_REQUIRED'\n     OR EXISTS (\n       SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n        WHERE operation.tenant_id = p_tenant_id\n          AND operation.portal_enrollment_attempt_id = p_attempt_id\n          AND operation.status IN ('INDETERMINATE', 'RECONCILIATION_REQUIRED')\n     ) THEN\n    next_state := 'RECONCILIATION_REQUIRED';\n  ELSIF EXISTS (\n    SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n     WHERE operation.tenant_id = p_tenant_id\n       AND operation.portal_enrollment_attempt_id = p_attempt_id\n       AND operation.required\n       AND operation.status <> 'SUCCEEDED'\n  ) THEN\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  ELSIF p_next_state = 'COMPLETE'\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n         AND operation.status <> 'SUCCEEDED'\n    ) THEN\n    next_state := 'COMPLETE';\n  ELSE\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  END IF;\n  UPDATE commerce_customer_context.portal_enrollment_attempts AS attempt\n     SET authentication_namespace_id = CASE WHEN p_authentication_namespace_id IS NULL THEN attempt.authentication_namespace_id ELSE p_authentication_namespace_id END,\n         subject_type = CASE WHEN p_authentication_namespace_id IS NULL THEN attempt.subject_type ELSE 'user' END,\n         provider_subject_id = CASE WHEN p_provider_subject_id IS NULL THEN attempt.provider_subject_id ELSE p_provider_subject_id END,\n         state = next_state,\n         revision = attempt.revision + 1,\n         last_owner_invocation_id = p_owner_invocation_id,\n         last_failure_code = CASE WHEN p_status = 'SUCCEEDED' THEN NULL ELSE p_failure_code END,\n         last_failure_reason = CASE WHEN p_status = 'SUCCEEDED' THEN NULL ELSE p_failure_reason END,\n         lease_owner = NULL,\n         lease_token = NULL,\n         lease_expires_at = NULL,\n         updated_at = now_at\n   WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id;\n  RETURN QUERY SELECT * FROM commerce_customer_context.portal_enrollment_attempt_projection(\n    p_tenant_id, p_attempt_id, 'RECORDED', p_owner_module_key, p_transition_key",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[36]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+    "lines": [
+      997,
+      1069
+    ],
+    "quote": "  UPDATE commerce_customer_context.portal_enrollment_owner_operations AS operation\n     SET revision = operation.revision + 1,\n         status = p_status,\n         reconciliation_ref = p_reconciliation_ref,\n         result_reference = p_result_reference,\n         result_digest = p_result_digest,\n         outcome_code = p_outcome_code,\n         failure_code = p_failure_code,\n         failure_reason = p_failure_reason,\n         actor_principal_id = p_actor_principal_id,\n         lease_owner = NULL,\n         lease_token = NULL,\n         lease_expires_at = NULL,\n         completed_at = now_at,\n         updated_at = now_at\n   WHERE operation.tenant_id = p_tenant_id\n     AND operation.portal_enrollment_owner_operation_id = current_operation.portal_enrollment_owner_operation_id;\n  IF p_authentication_namespace_id IS NOT NULL THEN\n    UPDATE commerce_customer_context.portal_enrollment_attempts AS attempt\n       SET authentication_namespace_id = p_authentication_namespace_id,\n           subject_type = 'user',\n           provider_subject_id = p_provider_subject_id\n     WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id;\n  END IF;\n  IF p_next_state = 'RECONCILIATION_REQUIRED'\n     OR (p_status = 'FAILED' AND p_failure_code = 'owner_reconciliation_required')\n     OR EXISTS (\n       SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n        WHERE operation.tenant_id = p_tenant_id\n          AND operation.portal_enrollment_attempt_id = p_attempt_id\n          AND operation.status IN ('INDETERMINATE', 'RECONCILIATION_REQUIRED')\n     ) THEN\n    next_state := 'RECONCILIATION_REQUIRED';\n  ELSIF EXISTS (\n    SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n     WHERE operation.tenant_id = p_tenant_id\n       AND operation.portal_enrollment_attempt_id = p_attempt_id\n       AND operation.required\n       AND operation.status <> 'SUCCEEDED'\n  ) THEN\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  ELSIF p_next_state = 'COMPLETE'\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n       WHERE operation.tenant_id = p_tenant_id\n         AND operation.portal_enrollment_attempt_id = p_attempt_id\n         AND operation.required\n         AND operation.status <> 'SUCCEEDED'\n    ) THEN\n    next_state := 'COMPLETE';\n  ELSE\n    next_state := CASE WHEN p_next_state = 'VERIFICATION_REQUIRED' THEN 'VERIFICATION_REQUIRED' ELSE 'IN_PROGRESS' END;\n  END IF;\n  UPDATE commerce_customer_context.portal_enrollment_attempts AS attempt\n     SET authentication_namespace_id = CASE WHEN p_authentication_namespace_id IS NULL THEN attempt.authentication_namespace_id ELSE p_authentication_namespace_id END,\n         subject_type = CASE WHEN p_authentication_namespace_id IS NULL THEN attempt.subject_type ELSE 'user' END,\n         provider_subject_id = CASE WHEN p_provider_subject_id IS NULL THEN attempt.provider_subject_id ELSE p_provider_subject_id END,\n         state = next_state,\n         revision = attempt.revision + 1,\n         last_owner_invocation_id = current_operation.owner_invocation_id,\n         last_failure_code = CASE WHEN p_status = 'SUCCEEDED' THEN NULL ELSE p_failure_code END,\n         last_failure_reason = CASE WHEN p_status = 'SUCCEEDED' THEN NULL ELSE p_failure_reason END,\n         lease_owner = NULL,\n         lease_token = NULL,\n         lease_expires_at = NULL,\n         updated_at = now_at\n   WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[37]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/drizzle/20261002171500_enrollment-composition-fence/migration.sql",
+    "lines": [
+      58,
+      84
+    ],
+    "quote": "  IF TG_TABLE_NAME = 'portal_enrollment_attempts' THEN\n    IF NEW.state IN ('COMPLETE', 'TERMINATED') AND EXISTS (\n      SELECT 1\n      FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n      WHERE operation.tenant_id = NEW.tenant_id\n        AND operation.portal_enrollment_attempt_id = NEW.portal_enrollment_attempt_id\n        AND (\n          operation.status IN ('IN_PROGRESS', 'INDETERMINATE', 'RECONCILIATION_REQUIRED')\n          OR (operation.status = 'FAILED' AND operation.failure_code = 'owner_reconciliation_required')\n          OR coalesce(operation.lease_expires_at > clock_timestamp(), false)\n        )\n    ) THEN\n      RAISE EXCEPTION 'Enrollment cannot finish while an owner operation needs reconciliation' USING ERRCODE = '55000';\n    END IF;\n    work_id := 'enrollment-attempt:' || NEW.tenant_id || ':' || NEW.portal_enrollment_attempt_id;\n    pending := NEW.state NOT IN ('COMPLETE', 'TERMINATED');\n    -- The Attempt conservatively accounts for every child owner effect until the native\n    -- terminal guard above proves that no unresolved operation or live claim remains.\n    -- Closing new durable admission must still allow its existing owner transitions.\n    PERFORM core.track_application_composition_durable_work(\n      'commerce.customer-context', expected_revision, work_id, pending\n    );\n  ELSE\n    pending := NEW.status IN ('IN_PROGRESS', 'INDETERMINATE', 'RECONCILIATION_REQUIRED')\n      OR (NEW.status = 'FAILED' AND NEW.failure_code = 'owner_reconciliation_required')\n      OR coalesce(NEW.lease_expires_at > clock_timestamp(), false);\n    IF pending AND attempt_state IN ('COMPLETE', 'TERMINATED') THEN",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[38]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/http/http-instrumentation-seam.ts",
+    "lines": [
+      255,
+      278
+    ],
+    "quote": "    const action = runtime.runAction({\n      ...receivingAudience,\n      payload: encodedPayload,\n      principal,\n      registration: input.registration,\n      transport,\n    });\n    if (input.recoverAlreadyCommitted === undefined) {\n      return yield* action.pipe(Effect.mapError(input.mapError));\n    }\n    const endpointResult = action.pipe(\n      Effect.catchIf(Schema.is(ActionAlreadyCommitted), (failure) =>\n        Effect.sync(() => input.recoverAlreadyCommitted(failure)),\n      ),\n    );\n    return yield* endpointResult.pipe(Effect.mapError(input.mapError));\n  });\n\n  return recoverUnexpectedDefect(\n    program,\n    input.registration.descriptor.actionKey,\n    safeCorrelationId,\n    input.internalProblem,\n  );",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[39]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1928,
+      1948
+    ],
+    "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[40]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1982,
+      2023
+    ],
+    "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[41]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      2060,
+      2076
+    ],
+    "quote": "        if (Exit.isFailure(transactionOutcomeExit)) {\n          const ownerDenied = transactionOutcomeExit.cause.reasons.some(\n            (reason) => Cause.isFailReason(reason) && Schema.is(ActionPermissionDenied)(reason.error),\n          );\n          if (ownerDenied) {\n            return yield* rejectPermission();\n          }\n          return yield* Effect.failCause(transactionOutcomeExit.cause);\n        }\n        const transactionResult = transactionOutcomeExit.value;\n        if (Schema.is(CommittedActionDomainRejectionSchema)(transactionResult)) {\n          return yield* Effect.fail(getCommittedActionDomainError<DomainErrorSchema['Type']>(transactionResult));\n        }\n        return transactionResult;\n      },\n    );\n    return yield* executeTransactionAndHandleExit();",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[42]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transaction-runner.ts",
+    "lines": [
+      72,
+      100
+    ],
+    "quote": "/**\n * One owner phase, one transaction, on the vertical's own governed database connection. Nothing\n * here touches the Commerce portal-auth provider pool: the Enrollment Attempt journal is\n * Commerce-owned business state, not provider state, and it must never share a transaction with\n * the governed Action that prepared the owner binding.\n */\nexport const CommerceEnrollmentOwnerTransactionRunnerLive = Layer.effect(\n  CommerceEnrollmentOwnerTransactionRunner,\n  Effect.gen(function* makeCommerceEnrollmentOwnerTransactionRunnerLive() {\n    const database = yield* ActionAuthorizationPreflightDatabase;\n    const run: CommerceEnrollmentOwnerTransactionRun = (scope, operation) =>\n      database\n        .transaction((transaction) => runScopedOwnerPhase(transaction, scope, operation))\n        .pipe(\n          Effect.mapError((failure) =>\n            Schema.is(CommerceEnrollmentAttemptErrorSchema)(failure) ? failure : transactionUnavailable(failure),\n          ),\n        );\n    const runWorker: CommerceEnrollmentWorkerTransactionRun = (operation) =>\n      database\n        .transaction((transaction) => operation(workerExecution(transaction)))\n        .pipe(\n          Effect.mapError((failure) =>\n            Schema.is(CommerceEnrollmentAttemptErrorSchema)(failure) ? failure : transactionUnavailable(failure),\n          ),\n        );\n    return { run, runWorker };\n  }),\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[43]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-production.ts",
+    "lines": [
+      88,
+      115
+    ],
+    "quote": "const attemptServiceForScope = (\n  scope: CommerceEnrollmentOwnerScope,\n  run: CommerceEnrollmentOwnerTransactionRun,\n  reconciliationAuthority: CommerceEnrollmentAttemptReconciliationAuthority,\n): CommerceEnrollmentAttemptService => {\n  const attemptFor = (transaction: EnrollmentAttemptScopedRoutineInvoker) => {\n    const persistence = commerceEnrollmentAttemptPersistenceForTransaction(transaction, scope);\n    return commerceEnrollmentAttemptServiceForPersistence(\n      persistence,\n      reconciliationAuthority,\n      commerceEnrollmentCompletionAuthorityForPersistence(persistence),\n    );\n  };\n\n  const claimTransition: CommerceEnrollmentAttemptService['claimTransition'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).claimTransition(input));\n  const read: CommerceEnrollmentAttemptService['read'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).read(input));\n  const readOwnerOperation: CommerceEnrollmentAttemptService['readOwnerOperation'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).readOwnerOperation(input));\n  const reconcileOutcome: CommerceEnrollmentAttemptService['reconcileOutcome'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).reconcileOutcome(input));\n  const recordOutcome: CommerceEnrollmentAttemptService['recordOutcome'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).recordOutcome(input));\n  const start: CommerceEnrollmentAttemptService['start'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).start(input));\n  const terminate: CommerceEnrollmentAttemptService['terminate'] = (input) =>\n    run(scope, (transaction) => attemptFor(transaction).terminate(input));",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[44]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/contracts.ts",
+    "lines": [
+      130,
+      160
+    ],
+    "quote": " * owner-internal and never reach a customer. `state` is derived from durable owner outcomes, so a\n * caller reads completion rather than asserting it.\n */\nexport const CommercePortalAuthEnrollmentAttemptProjectionSchema = Schema.Struct({\n  invitationId: Schema.optionalKey(EnrollmentInvitationIdSchema),\n  journey: EnrollmentJourneySchema,\n  portalEnrollmentAttemptId: EnrollmentAttemptIdSchema,\n  revision: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),\n  state: EnrollmentAttemptStateSchema,\n  targetLegalEntityId: Schema.optionalKey(EnrollmentLegalEntityIdSchema),\n});\nexport type CommercePortalAuthEnrollmentAttemptProjection =\n  typeof CommercePortalAuthEnrollmentAttemptProjectionSchema.Type;\n\n/**\n * Narrow one durable Attempt to its published projection. Written as an explicit field list rather\n * than a spread so that a field added to the durable snapshot is never published by accident.\n */\nexport const commercePortalAuthEnrollmentAttemptProjection = (\n  attempt: EnrollmentAttemptSnapshot,\n): CommercePortalAuthEnrollmentAttemptProjection => {\n  const base = {\n    journey: attempt.journey,\n    portalEnrollmentAttemptId: attempt.portalEnrollmentAttemptId,\n    revision: attempt.revision,\n    state: attempt.state,\n  };\n  const withInvitation = attempt.invitationId === undefined ? base : { ...base, invitationId: attempt.invitationId };\n  return attempt.targetLegalEntityId === undefined\n    ? withInvitation\n    : { ...withInvitation, targetLegalEntityId: attempt.targetLegalEntityId };",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[45]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      979,
+      989
+    ],
+    "quote": "const apiRuntime = makeCommerceCustomerContextApiRuntime(\n  productionReadRuntimeLive,\n  productionActionRuntimeLive,\n  GovernedGatewayAssertionRedemptionLive,\n  deploymentPortalAuthRuntimeLive,\n  Layer.empty,\n  DatabaseConfigLive,\n  ContextAccessLive,\n);\n\nexport default apiRuntime;",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[46]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+    "lines": [
+      10,
+      26
+    ],
+    "quote": "/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[47]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/tests/integration/enrollment-counterparty-invitation.test.ts",
+    "lines": [
+      968,
+      1022
+    ],
+    "quote": "it.live(\n  'settles a lost claim answer from a continuation pass, with no request from the recipient',\n  () =>\n    Effect.scoped(\n      Effect.gen(function* sweepSettlesALostClaimAnswer() {\n        const { scenario } = yield* invitationScenario({\n          advanceBinding: 'ACTIVATED',\n          loseFirstCommittedClaimAnswer: true,\n        });\n        const body = { claimProofReference: scenario.claimProofReference, invitationSecret: scenario.secret };\n\n        const assertion = yield* recipientAssertion(scenario);\n        const claimed = yield* Effect.promise(\n          async () =>\n            await scenario.runtime.handler(\n              claimInvitationRequest(scenario.attemptId, body, { assertion, cookie: scenario.session.cookie }),\n            ),\n        );\n        expect(claimed.status).toBe(503);\n        expect(yield* responseBody(claimed)).toMatchObject({ code: 'enrollment_unavailable', retryable: true });\n        const claims = yield* countCounterpartyInvitationClaims(\n          scenario.fixture,\n          scenario.realm,\n          scenario.invitationId,\n        );\n        const claimedInvitation = yield* readCounterpartyInvitationRow(\n          scenario.fixture,\n          scenario.realm,\n          scenario.invitationId,\n        );\n\n        expect(claims).toBe(1);\n        expect(claimedInvitation.lifecycle).toBe('RECONCILIATION_REQUIRED');\n        expect(scenario.droppedClaimAnswers).toStrictEqual([claimedInvitation.claim_proof_reference]);\n        expect(yield* claimTransitionFor(scenario)).toMatchObject({\n          result_reference: null,\n          status: 'IN_PROGRESS',\n        });\n        expect((yield* readEnrollmentAcceptanceAttempt(scenario.fixture, scenario.attemptId)).state).toBe(\n          'IN_PROGRESS',\n        );\n        yield* expireEnrollmentAcceptanceLeases(scenario.fixture, scenario.attemptId);\n        const continuation = yield* sweepingContinuation(scenario);\n        const advanced = yield* continuation.advance({\n          portalEnrollmentAttemptId: Schema.decodeSync(EnrollmentAttemptIdSchema)(scenario.attemptId),\n          tenantId: Schema.decodeSync(EnrollmentTenantIdSchema)(scenario.realm.tenantId),\n        });\n\n        expect(advanced.outcome).toBe('COMPLETE');\n        expect(yield* claimTransitionFor(scenario)).toMatchObject({\n          outcome_code: 'counterparty_invitation_claimed',\n          result_reference: claimedInvitation.claim_proof_reference,\n          status: 'SUCCEEDED',\n        });\n        expect((yield* claimTransitionFor(scenario))?.reconciliation_ref).not.toBeNull();",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[48]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/persistence/owner-authorization-overlay.ts",
+    "lines": [
+      114,
+      137
+    ],
+    "quote": "const checkCounterpartyTarget = (\n  transaction: ScopedTransactionExecutor,\n  target: Extract<OwnerAuthorizationTarget, { readonly kind: 'business_permission' }>,\n  scope: OwnerAuthorizationInput['scope'],\n): Effect.Effect<OwnerAuthorizationDecision> =>\n  decodeCounterpartyTarget(target, scope).pipe(\n    Effect.flatMap((decoded) => {\n      if (Option.isNone(decoded) || scope.legalEntityId === undefined) {\n        return Effect.succeed('unavailable' as const);\n      }\n      return lockingCurrentOwnerAccessForTransaction(transaction, {\n        legalEntityId: scope.legalEntityId,\n        tenantId: scope.tenantId,\n      })({\n        counterpartyRef: decoded.value.counterpartyRef,\n        legalEntityId: scope.legalEntityId,\n        permission: decoded.value.permission,\n        principal: decoded.value.principal,\n        scope: decoded.value.permissionScope,\n      }).pipe(\n        Effect.map(ownerDecision),\n        Effect.orElseSucceed(() => 'unavailable' as const),\n      );\n    }),",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[49]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/docs/architecture/ACTIONS.md",
+    "lines": [
+      95,
+      102
+    ],
+    "quote": "Cross-MicroVertical consumers use only the message producer's published schema-only contract and the post-commit lifecycle defined by [Outbox Worker Architecture](./OUTBOX_WORKERS.md). Worker execution never joins or extends the originating Action transaction.\n\nWhen a successful business transition requires an external authorization projection that cannot\nparticipate in the database transaction, the Action commits only a durable pending intent and an\nexact self-outbox request. It returns a pending or reconciliation-required result and emits no\nterminal business fact. The owner Worker then follows the restricted external-projection completion\nprotocol in [Outbox Worker Architecture](./OUTBOX_WORKERS.md). An external success before the\nAction's database commit is forbidden because rollback would erase the only recovery anchor.",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[50]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/commerce/CONTEXT.md",
+    "lines": [
+      14,
+      19
+    ],
+    "quote": "`B2B Customer` when the intended subject is a Party, Counterparty, Principal, account, role, or\nprofile.\n\n**Current** — Evaluated from authoritative facts, Permissions, Business Policies, and Effective\nPeriods valid at the trusted operation time. A value retained by a Cart, client, cache, proposal, or\nprevious evaluation is not Current merely because it still exists.",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[51]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/commerce/CONTEXT.md",
+    "lines": [
+      17,
+      19
+    ],
+    "quote": "**Current** — Evaluated from authoritative facts, Permissions, Business Policies, and Effective\nPeriods valid at the trusted operation time. A value retained by a Cart, client, cache, proposal, or\nprevious evaluation is not Current merely because it still exists.",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[52]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/adr/0003-action-driven-core-evented-side-effects.md",
+    "lines": [
+      3,
+      11
+    ],
+    "quote": "Status: Accepted\n\n## Context\n\nNaive event-driven architecture can produce unpredictable state changes when synchronous subscribers mutate business state. The system must be understandable, auditable, and performant.\n\n## Decision\n\nBusiness state changes only through registered Actions implemented by Command Handlers. Successful commands record canonical state, audit events, domain events, and outbox messages in Postgres. Events and outbox messages trigger projections and integrations after commit.",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[53]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/adr/0019-explicit-action-authorization.md",
+    "lines": [
+      3,
+      24
+    ],
+    "quote": "Status: Accepted.\n\nScope: Action authorization. [Issue #173](https://github.com/TechsioCZ/ontos/issues/173)\ntracks wider protected-entrypoint implementation and readiness;\n[issue #369](https://github.com/TechsioCZ/ontos/issues/369) owns the separate production-promotion\napproval gate.\n\nEvery Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  },
+  {
+    "owner": "0010-affected-extension",
+    "pointer": "$.evidence[54]",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      299,
+      311
+    ],
+    "quote": "  CommercePortalAuthStepUpLive,\n).pipe(Layer.provideMerge(commercePortalAuthLifecycleLive));\n\nconst actionAuthorizationPreflightDatabaseWithCoreLive = ActionAuthorizationPreflightDatabaseLive.pipe(\n  Layer.provideMerge(CorePersistenceLive),\n);\n/**\n * The vertical's own governed transaction seam. The Enrollment Attempt journal is Commerce business\n * state, never provider state, so it is never opened on the portal-auth provider pool.\n */\nconst commerceEnrollmentOwnerTransactionRunnerProductionLive = CommerceEnrollmentOwnerTransactionRunnerLive.pipe(\n  Layer.provide(actionAuthorizationPreflightDatabaseWithCoreLive),\n);",
+    "exact_bounds": true,
+    "contained_in_bounds": true,
+    "sha_pinned": true
+  }
+]

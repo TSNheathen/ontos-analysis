@@ -1,0 +1,2850 @@
+{
+  "package": "Commerce Portal Account — residual provider recovery/session/MFA/admission and enrollment partial-effect lookup",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:21:57.068371+00:00",
+  "findings": [],
+  "coverage": [
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Password reset: subject-bound ledger, single-dispatch claim, uncertain provider result and no business re-enable",
+      "issue_branches": [
+        337,
+        338,
+        339,
+        340
+      ],
+      "status": "prověřeno",
+      "provider": "Recovery HTTP origin + durable rate budget → recovery service → BetterAuth reset",
+      "consumer": "reset ledger terminal/audit transaction + recovery reconciliation; Core/business grants are not called",
+      "verification": "ODVOZENO Z KÓDU; pending claim uses UPDATE RETURNING, contention never calls provider; completion ledger+audit share native transaction. Password provider mutation is separate; no fake cross-owner rollback.",
+      "limits": "BetterAuth reset internal implementation is dependency source not present; no live reset, unknown provider failures retain dispatched row until reconciliation/sweep. This does not prove all recovery timing races.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts",
+        "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/provider-service.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/auth.ts",
+        "app/verticals/commerce-customer-context/api/index.ts"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu v ohraničené cestě",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+          "symbol": "resetPassword conflict/claim before provider",
+          "lines": [
+            230,
+            286
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L230-L286",
+          "quote": "    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthPasswordResetSchema, { onExcessProperty: 'error' })(\n        input,\n      ).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before any token is spent: a conflict is terminal, and the provider's\n      // reset must never run once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: RECOVERY_RESET_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // The same row reconciliation just cleared, read again for the subject and token digest the\n      // evidence rows name. A token with no ledger row is submitted anyway — the provider decides\n      // whether it is valid — and its intent row simply names no subject.\n      const binding = yield* store.peekPasswordResetLedger({ token: request.token });\n      const correlationDigest = Option.isSome(binding) ? binding.value.tokenDigest : undefined;\n      const ledgerSubjectId = Option.isSome(binding) ? binding.value.providerSubjectId : undefined;\n      yield* recordIntent({\n        correlationDigest,\n        eventType: 'commerce.portal-auth.recovery-reset-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: RECOVERY_RESET_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: ledgerSubjectId,\n      });\n      // Claim before dispatch. Better Auth consumes its own token row atomically inside\n      // `resetPassword`, so a call that never answers may still have committed the new password.\n      // The claim is taken first and in its own transaction, which makes it survive exactly the\n      // failures that lose the answer; a store that cannot take it refuses before the provider is\n      // ever asked, because an unclaimed dispatch is the case nothing can reconstruct afterwards.\n      const claim = yield* store.dispatchPasswordResetLedger({ token: request.token });\n      if (claim === 'already-dispatched') {\n        // Somebody else already holds the claim, so this caller can't know their outcome and must\n        // not spend the token a second time; answer as the reconciliation the holder already owns.\n        const contended = yield* reconciliation.recordIndeterminateReset({ token: request.token });\n        if (Option.isSome(contended)) {\n          return contended.value;\n        }\n        // The holder settled the row since the refused claim, so the token really is spent.\n        return yield* rejected(\n          RECOVERY_RESET_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal authentication recovery token has already been spent',\n        );\n      }\n      // The failure is read before it is mapped, since the mapped rejection collapses to\n      // `PROVIDER_REJECTED` and loses the code this branch needs to judge.\n      const attempt = yield* Effect.result(\n        provider.resetPassword({\n          body: {\n            newPassword: Redacted.value(request.newPassword),\n            token: Redacted.value(request.token),\n          },\n        }),\n      );",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+          "symbol": "atomic pending reset dispatch claim",
+          "lines": [
+            778,
+            808
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L778-L808",
+          "quote": "    const dispatchPasswordResetLedger = Effect.fn('CommercePortalAuthRecoveryStore.dispatchPasswordResetLedger')(\n      function* dispatchPasswordResetLedgerEffect(input: {\n        readonly token: Redacted.Redacted;\n      }): Effect.fn.Return<CommercePortalAuthRecoveryResetClaim, CommercePortalAuthRecoveryUnavailable> {\n        const now = yield* DateTime.nowAsDate;\n        const tokenDigest = yield* digestToken(crypto, input.token).pipe(\n          Effect.mapError((cause) => unavailable('password-reset-ledger-dispatch-hash', cause)),\n        );\n        const claimed = yield* database\n          .update(recoveryResetLedger)\n          .set({ dispatchedAt: now, state: RESET_LEDGER_STATE_DISPATCHED, updatedAt: now })\n          .where(\n            and(\n              eq(recoveryResetLedger.tokenDigest, tokenDigest),\n              eq(recoveryResetLedger.state, RESET_LEDGER_STATE_PENDING),\n              gt(recoveryResetLedger.expiresAt, now),\n            ),\n          )\n          .returning({ tokenDigest: recoveryResetLedger.tokenDigest })\n          .pipe(Effect.mapError((cause) => unavailable('password-reset-ledger-dispatch', cause)));\n        if (claimed.length > 0) {\n          return 'claimed';\n        }\n        const rows = yield* database\n          .select({ state: recoveryResetLedger.state })\n          .from(recoveryResetLedger)\n          .where(eq(recoveryResetLedger.tokenDigest, tokenDigest))\n          .limit(1)\n          .pipe(Effect.mapError((cause) => unavailable('password-reset-ledger-dispatch-state', cause)));\n        return rows[0]?.state === RESET_LEDGER_STATE_DISPATCHED ? 'already-dispatched' : 'not-pending';\n      },",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+          "symbol": "consume+audit owner transaction",
+          "lines": [
+            882,
+            909
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L882-L909",
+          "quote": "    const consumePasswordResetLedgerWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumePasswordResetLedgerWithAudit',\n    )(function* consumePasswordResetLedgerWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<void, CommercePortalAuthRecoveryUnavailable> {\n      const now = yield* DateTime.nowAsDate;\n      const tokenDigest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('password-reset-ledger-consume-hash', cause)),\n      );\n      yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumePasswordResetLedgerWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              yield* transaction\n                .update(recoveryResetLedger)\n                .set({ email: null, providerSubjectId: null, state: RESET_LEDGER_STATE_CONSUMED, updatedAt: now })\n                .where(\n                  and(\n                    eq(recoveryResetLedger.tokenDigest, tokenDigest),\n                    inArray(recoveryResetLedger.state, [RESET_LEDGER_STATE_PENDING, RESET_LEDGER_STATE_DISPATCHED]),\n                  ),\n                );\n              yield* writeCommercePortalAuthAuditRow(transaction, input.audit);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('password-reset-ledger-consume', cause)));",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts",
+          "symbol": "same-subject conflict classification",
+          "lines": [
+            29,
+            47
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts#L29-L47",
+          "quote": " * must reconcile — or `None` when the evidence is still consistent.\n *\n * Priority is deliberate: a subject that no longer names any account is always `TOKEN_SUBJECT_STALE`,\n * even when the identifier also now belongs to someone else — a deleted/recreated account is the\n * more specific fact, and collapsing it into a same-operation mismatch class would hide it.\n */\nexport const detectRecoveryReconciliationConflict = (input: {\n  readonly currentAccountSubjectId: Option.Option<string>;\n  readonly ledgerSubjectAccountExists: boolean;\n  readonly ledgerSubjectId: string;\n  readonly operation: CommercePortalAuthRecoveryReconciliationOperation;\n}): Option.Option<CommercePortalAuthRecoveryReconciliationConflictClass> => {\n  if (!input.ledgerSubjectAccountExists) {\n    return Option.some('TOKEN_SUBJECT_STALE');\n  }\n  if (Option.isNone(input.currentAccountSubjectId) || input.currentAccountSubjectId.value !== input.ledgerSubjectId) {\n    return Option.some(conflictClassForMismatch(input.operation));\n  }\n  return Option.none();",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Email verification: same exact provider user + identifier, one-time consume, audit rollback",
+      "issue_branches": [
+        337,
+        340
+      ],
+      "status": "prověřeno",
+      "provider": "registered issuance-time token-digest + immutable user/email ledger",
+      "consumer": "consumeEmailVerificationWithAudit → guarded user.id/user.email update → audit + delete in same transaction",
+      "verification": "ODVOZENO Z KÓDU; reconciliation before mutation; atomic guarded update repeats identity, zero-row miss preserves ledger, audit failure rolls back verification. No Core/status/grant mutation is reachable here.",
+      "limits": "Pure helper/test descriptions are not executed proof. Sequential independent reconciliation reads are not claimed a distributed snapshot. Expiry-under-lock timing not dynamically exercised.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts",
+        "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+        "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts",
+        "app/packages/better-auth-effect-drizzle/src/server.ts"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu v ohraničené cestě",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+          "symbol": "consume verification same id+email and audit tx",
+          "lines": [
+            347,
+            409
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L347-L409",
+          "quote": "      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts",
+          "symbol": "same-subject conflict classification",
+          "lines": [
+            29,
+            47
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts#L29-L47",
+          "quote": " * must reconcile — or `None` when the evidence is still consistent.\n *\n * Priority is deliberate: a subject that no longer names any account is always `TOKEN_SUBJECT_STALE`,\n * even when the identifier also now belongs to someone else — a deleted/recreated account is the\n * more specific fact, and collapsing it into a same-operation mismatch class would hide it.\n */\nexport const detectRecoveryReconciliationConflict = (input: {\n  readonly currentAccountSubjectId: Option.Option<string>;\n  readonly ledgerSubjectAccountExists: boolean;\n  readonly ledgerSubjectId: string;\n  readonly operation: CommercePortalAuthRecoveryReconciliationOperation;\n}): Option.Option<CommercePortalAuthRecoveryReconciliationConflictClass> => {\n  if (!input.ledgerSubjectAccountExists) {\n    return Option.some('TOKEN_SUBJECT_STALE');\n  }\n  if (Option.isNone(input.currentAccountSubjectId) || input.currentAccountSubjectId.value !== input.ledgerSubjectId) {\n    return Option.some(conflictClassForMismatch(input.operation));\n  }\n  return Option.none();",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/reconciliation.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/better-auth-effect-drizzle/src/server.ts",
+          "symbol": "native transaction services/rollback bridge",
+          "lines": [
+            381,
+            435
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/better-auth-effect-drizzle/src/server.ts#L381-L435",
+          "quote": "/** The Better Auth adapter for one open transaction, running with that transaction's services. */\nconst transactionAdapter = Effect.fnUntraced(function* transactionAdapter(\n  tables: EffectDrizzleAuthTables,\n  transaction: Executor,\n  options: BetterAuthOptions,\n) {\n  const services = yield* Effect.context();\n  return createAdapterFactory({\n    adapter: promiseAdapter(makeOperations(tables, transaction), Effect.runPromiseWith(services)),\n    config: { ...factoryConfig, transaction: false },\n  })(options);\n});\n\nconst transactionBody =\n  <Result>(\n    tables: EffectDrizzleAuthTables,\n    options: BetterAuthOptions,\n    body: (adapter: DBTransactionAdapter) => Promise<Result>,\n  ) =>\n  (transaction: Executor) =>\n    Effect.flatMap(transactionAdapter(tables, transaction, options), (adapter) =>\n      // A rejected body must reach Better Auth unchanged (an APIError stays an APIError), so it\n      // travels as the defect that rolls the transaction back and is rethrown by the runner.\n      // oxlint-disable-next-line effect-native/require-timeout-on-external-effect, typescript/promise-function-async -- Effect owns this foreign Promise boundary; every statement in the body is bounded by the connection's server-side statement_timeout.\n      Effect.promise(() => body(adapter)),\n    );\n\n/**\n * Better Auth database adapter over an owner's native Effect Drizzle executor; it opens no connection.\n *\n * Better Auth calls its adapter through Promises, so each operation runs with the services captured\n * here. A Better Auth transaction runs inside `database.transaction`, and its adapter runs with the\n * services captured inside that transaction, so every statement uses the transaction's connection\n * and a rejected transaction body rolls the transaction back.\n */\nexport const makeEffectDrizzleAuthAdapter = Effect.fn('EffectDrizzleAuthAdapter.make')(function* makeAdapter(\n  database: EffectPgDatabase<AnyRelations>,\n  tables: EffectDrizzleAuthTables,\n): Effect.fn.Return<EffectDrizzleAuthAdapter> {\n  const run = Effect.runPromiseWith(yield* Effect.context());\n  const runTransaction: <A>(effect: Effect.Effect<A, SqlError>) => ReturnType<typeof run<A, SqlError>> = run;\n  return (options) => {\n    const transaction = Effect.fnUntraced(function* betterAuthTransaction<Result>(\n      // oxlint-disable-next-line effect-native/no-promise-shaped-port -- Better Auth's transaction body is a Promise port by contract; this is its only conversion.\n      body: (adapter: DBTransactionAdapter) => Promise<Result>,\n    ) {\n      // The first step runs synchronously inside Better Auth's call. Its async context carries the\n      // endpoint context that database hooks read, and it is lost once the connection wait resumes\n      // on the driver's socket, so the body stays bound to it.\n      return yield* database.transaction(transactionBody(tables, options, AsyncResource.bind(body)));\n    }, runTransaction);\n    return createAdapterFactory({\n      adapter: promiseAdapter(makeOperations(tables, database), run),\n      config: { ...factoryConfig, transaction },\n    })(options);",
+          "snapshot": "portal-recovery-sources/code/app/packages/better-auth-effect-drizzle/src/server.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Session refresh/rotation versus single/account revoke; provider account scope versus Tenant binding",
+      "issue_branches": [
+        337,
+        339,
+        340
+      ],
+      "status": "prověřeno",
+      "provider": "session HTTP current cookie evidence → lifecycle (explicit policy lifetimes)",
+      "consumer": "native touch/revoke/revokeAll/disable/rotate store with stable provider user lock and audit transaction",
+      "verification": "ODVOZENO Z KÓDU; store serializes mutations on account user row, rotation preserves createdAt while fresh authentication stamp travels separately; account-disable deletes account sessions. No Tenant binding writes.",
+      "limits": "No PostgreSQL concurrency run. Late sign-in Promise after five seconds is known evaluated limitation PR883/#872 comment5753950909, not new discovery. Live cookies/deployed proxy topology not checked.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/session/http.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/session/lifecycle.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/session/provider.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/auth.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/config.ts",
+        "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu; známé omezení nepřihlášeno znovu",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts",
+          "symbol": "touch serialization and audit",
+          "lines": [
+            210,
+            246
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts#L210-L246",
+          "quote": "          // Every session mutation takes the account row lock. This serializes refresh, rotation,\n          // single-session revoke and account-wide revoke under PostgreSQL READ COMMITTED.\n          const locked = yield* transaction\n            .update(user)\n            .set({ updatedAt: sql`${user.updatedAt}` })\n            .where(eq(user.id, initialRow.providerSubjectId))\n            .returning({ id: user.id });\n          if (locked.length === 0) {\n            return Option.none();\n          }\n\n          const current = yield* transaction\n            .select(sessionProjection)\n            .from(session)\n            .innerJoin(user, eq(session.userId, user.id))\n            .where(\n              and(\n                eq(session.id, input.sessionId),\n                eq(session.updatedAt, input.expectedUpdatedAt),\n                gt(session.expiresAt, input.now),\n              ),\n            )\n            .limit(1);\n          const [currentRow] = current;\n          if (currentRow === undefined) {\n            return Option.none();\n          }\n\n          yield* transaction\n            .update(session)\n            .set({ expiresAt: input.expiresAt, updatedAt: input.now })\n            .where(eq(session.id, input.sessionId));\n          yield* writeCommercePortalAuthAuditRow(transaction, audit);\n          return Option.some(projectRecord({ ...currentRow, expiresAt: input.expiresAt, updatedAt: input.now }));\n        }),\n      )\n      .pipe(Effect.mapError((cause) => mutationFailure('session-touch', cause)));",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts",
+          "symbol": "rotation stable subject lock and audit",
+          "lines": [
+            405,
+            474
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts#L405-L474",
+          "quote": "          // Lock the stable provider subject before reading the session again. A concurrent\n          // revoke-all therefore either commits first (and rotation sees no source row) or waits\n          // for this replacement transaction and deletes the replacement in its own transaction.\n          const locked = yield* transaction\n            .update(user)\n            .set({ updatedAt: sql`${user.updatedAt}` })\n            .where(eq(user.id, initialRow.providerSubjectId))\n            .returning({ id: user.id });\n          if (locked.length === 0) {\n            return Option.none();\n          }\n\n          const rows = yield* transaction\n            .select(sessionProjection)\n            .from(session)\n            .innerJoin(user, eq(session.userId, user.id))\n            .where(\n              and(\n                eq(session.id, input.sessionId),\n                eq(session.userId, initialRow.providerSubjectId),\n                input.expectedProviderSubjectId === undefined\n                  ? undefined\n                  : eq(user.id, input.expectedProviderSubjectId),\n              ),\n            )\n            .limit(1);\n          const [current] = rows;\n          if (current === undefined) {\n            return Option.none();\n          }\n\n          const newSessionId = newOpaqueId(18);\n          const newToken = newOpaqueId(32);\n          yield* transaction.insert(session).values({\n            // `createdAt` carries the absolute session lifetime, so rotation preserves it. The\n            // fresh-authentication stamp travels separately: supplied when this rotation itself\n            // re-authenticated the customer, carried forward from the source row otherwise.\n            authenticatedAt: input.authenticatedAt ?? current.authenticatedAt,\n            createdAt: current.createdAt,\n            expiresAt: input.expiresAt,\n            id: newSessionId,\n            ipAddress: null,\n            token: newToken,\n            updatedAt: input.now,\n            userAgent: null,\n            userId: current.providerSubjectId,\n          });\n          const deleted = yield* transaction\n            .delete(session)\n            .where(and(eq(session.id, input.sessionId), eq(session.userId, current.providerSubjectId)))\n            .returning({ id: session.id });\n          if (deleted.length === 0) {\n            return yield* new CommercePortalAuthSessionRefreshConflict({\n              reason: 'Commerce portal session changed while its identifier was rotating',\n            });\n          }\n          const replacement = yield* transaction\n            .select(sessionProjection)\n            .from(session)\n            .innerJoin(user, eq(session.userId, user.id))\n            .where(eq(session.id, newSessionId))\n            .limit(1);\n          const [row] = replacement;\n          if (row === undefined) {\n            return Option.none();\n          }\n          yield* writeCommercePortalAuthAuditRow(transaction, input.audit);\n          // Written last, so it never commits without the rotation.\n          yield* writeCommercePortalAuthAuditRow(transaction, input.completion);\n          return Option.some(projectRecord(row));",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "MFA enrollment/administration exact-session freshness and evidence failure",
+      "issue_branches": [
+        337,
+        340
+      ],
+      "status": "prověřeno",
+      "provider": "published enable/confirm/disable/regenerate/totp-uri routes → trusted origin + freshness reader + durable subject budget",
+      "consumer": "provider driver schema decode → strict audit facade → owner unaudited issued-session rollback/no-cookie error",
+      "verification": "ODVOZENO Z KÓDU; future/skewed or old authenticatedAt denied; malformed 2xx cookie handoff dropped; strict completion failure takes back provider-issued session and returns no cookies.",
+      "limits": "Provider factor activation is not rolled back after successful confirm then failed audit (explicit operator fact in code); no blanket atomic provider+audit claim. Linking deferred by PO comment5740585984; missing linking not defect.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/http.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/service.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/better-auth-provider.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/plugin.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/session/lifecycle.ts",
+        "app/verticals/commerce-customer-context/api/index.ts"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu; scoped supersession zachována",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/http.ts",
+          "symbol": "exact-session fresh stamp administrative gate",
+          "lines": [
+            350,
+            383
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/http.ts#L350-L383",
+          "quote": "const requireFreshMfaAuthentication = Effect.fn('CommercePortalAuthMfaHttp.requireFresh')(\n  function* requireFreshMfaAuthenticationEffect(headers: Headers) {\n    const reader = yield* CommercePortalAuthMfaFreshnessReaderService;\n    const current = yield* reader.readCurrentSession(headers);\n    if (Option.isNone(current)) {\n      return yield* Effect.fail(commercePortalAuthMfaNotFreshProblem);\n    }\n    const nowMillis = yield* Clock.currentTimeMillis;\n    const ageMillis = nowMillis - current.value.authenticatedAtMillis;\n    const freshWindowMillis = Duration.toMillis(Duration.seconds(COMMERCE_PORTAL_AUTH_POLICY.session.freshAgeSeconds));\n    /** A negative age (clock skew, a stamp in the future) is never treated as fresh. */\n    if (ageMillis < 0 || ageMillis >= freshWindowMillis) {\n      return yield* Effect.fail(commercePortalAuthMfaNotFreshProblem);\n    }\n    return yield* Effect.void;\n  },\n);\n\n/**\n * Shared preparation for the administrative routes: origin gate before the budget (matching\n * `prepareMfaCall`), the owner-enforced freshness gate, then the same durable per-subject budget.\n * None of these routes accept `trustDevice`.\n */\nconst prepareMfaAdminCall = Effect.fn('CommercePortalAuthMfaHttp.prepareAdmin')(function* prepareMfaAdminCallEffect(\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  yield* noStoreHeaders;\n  yield* requireTrustedOrigin(request.headers, () => commercePortalAuthMfaUntrustedOriginProblem);\n  const headers = requestHeaders(request.headers);\n  yield* requireFreshMfaAuthentication(headers);\n  const evidence = yield* consumeMfaBudget(request);\n  const service = yield* CommercePortalAuthMfaService;\n  const call: CommercePortalAuthMfaCall = { evidence, headers, service };\n  return call;",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/http.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/service.ts",
+          "symbol": "MFA audit failure rollback and no cookie",
+          "lines": [
+            343,
+            373
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/service.ts#L343-L373",
+          "quote": "    if (Result.isFailure(completion)) {\n      if (Result.isFailure(outcome)) {\n        // The provider judged and refused: no credential exists to take back, and the intent row\n        // above already stands for the attempt. The refusal keeps its own status.\n        yield* Effect.annotateLogs(Effect.logError('Commerce portal MFA verification evidence was not persisted'), {\n          auditOperation: evidence.method,\n          auditOutcome: mfaVerificationOutcome(outcome.failure),\n        });\n        return yield* outcome.failure;\n      }\n      // The provider already minted or rotated this session. Forwarding its cookie would leave a\n      // live credential whose admission nothing durable records, so the session is taken back and\n      // the caller is told the deployment is unavailable, with no cookies at all.\n      const compensated = yield* Effect.result(rollback.revokeIssuedSession(outcome.success.issuedSessionToken));\n      // Always an operator fact, however the compensation went: the provider completed a\n      // verification the deployment cannot evidence. For `confirm-enable` the activated factor\n      // itself stands — Better Auth's only deactivation needs the account password, which that\n      // route never receives — so this line is the whole record of that activation.\n      yield* Effect.annotateLogs(\n        Effect.logError('Commerce portal MFA verification completed with no durable evidence'),\n        {\n          auditOperation: evidence.method,\n          sessionRevoked: Result.isSuccess(compensated) && compensated.success,\n        },\n      );\n      return yield* completion.failure;\n    }\n    if (Result.isFailure(outcome)) {\n      return yield* outcome.failure;\n    }\n    return { body: outcome.success.body, setCookieHeaders: outcome.success.setCookieHeaders };",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/service.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/better-auth-provider.ts",
+          "symbol": "provider schema decode drops malformed success cookies",
+          "lines": [
+            233,
+            270
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/better-auth-provider.ts#L233-L270",
+          "quote": "    Effect.flatMap((response) =>\n      Schema.decodeUnknownEffect(Schema.instanceOf(Response))(response).pipe(\n        Effect.mapError((cause) => commercePortalAuthMfaProviderUnavailable(operation, safeProviderCause(cause), [])),\n      ),\n    ),\n    Effect.flatMap((response) => readBetterAuthResponse(operation, response)),\n    Effect.flatMap((response) => {\n      const setCookieHeaders = setCookieHeadersFrom(response.headers);\n      if (!response.ok) {\n        const errorBody = Schema.decodeOption(Schema.fromJsonString(BetterAuthErrorBodySchema))(response.bodyText);\n        const code = Option.isSome(errorBody) ? errorBody.value.code : undefined;\n        return Effect.fail(\n          classifyProviderFailure(operation, code, response.status, setCookieHeaders, {\n            code,\n            kind: 'http-error',\n            statusCode: response.status,\n          }),\n        );\n      }\n      return Schema.decodeEffect(Schema.fromJsonString(schema))(response.bodyText).pipe(\n        Effect.map((body) => ({ body, setCookieHeaders })),\n        // A 2xx body that fails to decode is an indeterminate mutation: Better Auth may already\n        // have minted or rotated a session, so its Set-Cookie headers are never forwarded from\n        // here — only a successfully decoded body's cookies are trusted downstream.\n        Effect.mapError((cause) =>\n          commercePortalAuthMfaProviderUnavailable(operation, malformedResponseCause(cause), []),\n        ),\n      );\n    }),\n  );\n\n/**\n * The token stays inside the owner boundary rather than being dropped here: it is the only handle\n * on the session this verification just minted, and the owner service needs it to take that session\n * back when the verification's completion evidence is refused. It is projected out of the published\n * body in the same step, so no caller, log or audit row can reach it.\n */\nconst mapVerificationResult = (",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/better-auth-provider.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Step-up challenge concurrency and exact session; strengthening is not business permission",
+      "issue_branches": [
+        337,
+        340
+      ],
+      "status": "prověřeno",
+      "provider": "step-up HTTP/lifecycle exact cookie-derived subject+session → challenge issuance",
+      "consumer": "row-locked reserveAttempt → code verifier → atomic challenge consume+audit → session identifier rotation",
+      "verification": "ODVOZENO Z KÓDU; reservation spends budget before code verification; challenge is subject/session-bound and consumption atomic. Rotation may fail after challenge spent, with no false success.",
+      "limits": "Existing unit scenarios read, not run. No claim of one transaction spanning MFA provider, challenge and rotation. Domain business permission gates outside this path remain separate.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/step-up/step-up.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/mfa/step-up-verifier.ts",
+        "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-step-up-store.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/session/lifecycle.ts"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu v ohraničené cestě",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-step-up-store.ts",
+          "symbol": "row-locked attempt reserve",
+          "lines": [
+            317,
+            365
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-step-up-store.ts#L317-L365",
+          "quote": "    const reserveAttempt = Effect.fn('CommercePortalAuthStepUpChallengeStore.reserveAttempt')(\n      function* reserveAttemptEffect(input: {\n        readonly challengeIdHash: string;\n        readonly now: Date;\n        readonly providerSubjectId: string;\n        readonly reservationId: string;\n        readonly sessionId: string;\n      }): Effect.fn.Return<boolean, CommercePortalAuthStepUpUnavailable> {\n        return yield* database\n          .transaction(\n            Effect.fn('CommercePortalAuthStepUpChallengeStore.reserveAttempt.transaction')(\n              function* reserveAttemptTransaction(transaction) {\n                const challenges = yield* transaction\n                  .select({\n                    attemptsRemaining: stepUpChallenge.attemptsRemaining,\n                    consumedAt: stepUpChallenge.consumedAt,\n                    expiresAt: stepUpChallenge.expiresAt,\n                    providerSubjectId: stepUpChallenge.providerSubjectId,\n                    sessionId: stepUpChallenge.sessionId,\n                  })\n                  .from(stepUpChallenge)\n                  .where(eq(stepUpChallenge.challengeIdHash, input.challengeIdHash))\n                  .limit(1)\n                  .for('update');\n                const challenge = challenges.at(0);\n                if (\n                  challenge === undefined ||\n                  challenge.providerSubjectId !== input.providerSubjectId ||\n                  challenge.sessionId !== input.sessionId ||\n                  challenge.attemptsRemaining <= 0 ||\n                  !isActiveChallenge(challenge, input.now)\n                ) {\n                  return false;\n                }\n                yield* transaction\n                  .update(stepUpChallenge)\n                  .set({ attemptsRemaining: challenge.attemptsRemaining - 1, updatedAt: input.now })\n                  .where(exactChallengeBinding(input));\n                yield* transaction.insert(stepUpChallengeAttempt).values({\n                  challengeIdHash: input.challengeIdHash,\n                  providerSubjectId: input.providerSubjectId,\n                  reservationId: input.reservationId,\n                  reservedAt: input.now,\n                  sessionId: input.sessionId,\n                });\n                return true;\n              },\n            ),\n          )",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-step-up-store.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts",
+          "symbol": "rotation stable subject lock and audit",
+          "lines": [
+            405,
+            474
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts#L405-L474",
+          "quote": "          // Lock the stable provider subject before reading the session again. A concurrent\n          // revoke-all therefore either commits first (and rotation sees no source row) or waits\n          // for this replacement transaction and deletes the replacement in its own transaction.\n          const locked = yield* transaction\n            .update(user)\n            .set({ updatedAt: sql`${user.updatedAt}` })\n            .where(eq(user.id, initialRow.providerSubjectId))\n            .returning({ id: user.id });\n          if (locked.length === 0) {\n            return Option.none();\n          }\n\n          const rows = yield* transaction\n            .select(sessionProjection)\n            .from(session)\n            .innerJoin(user, eq(session.userId, user.id))\n            .where(\n              and(\n                eq(session.id, input.sessionId),\n                eq(session.userId, initialRow.providerSubjectId),\n                input.expectedProviderSubjectId === undefined\n                  ? undefined\n                  : eq(user.id, input.expectedProviderSubjectId),\n              ),\n            )\n            .limit(1);\n          const [current] = rows;\n          if (current === undefined) {\n            return Option.none();\n          }\n\n          const newSessionId = newOpaqueId(18);\n          const newToken = newOpaqueId(32);\n          yield* transaction.insert(session).values({\n            // `createdAt` carries the absolute session lifetime, so rotation preserves it. The\n            // fresh-authentication stamp travels separately: supplied when this rotation itself\n            // re-authenticated the customer, carried forward from the source row otherwise.\n            authenticatedAt: input.authenticatedAt ?? current.authenticatedAt,\n            createdAt: current.createdAt,\n            expiresAt: input.expiresAt,\n            id: newSessionId,\n            ipAddress: null,\n            token: newToken,\n            updatedAt: input.now,\n            userAgent: null,\n            userId: current.providerSubjectId,\n          });\n          const deleted = yield* transaction\n            .delete(session)\n            .where(and(eq(session.id, input.sessionId), eq(session.userId, current.providerSubjectId)))\n            .returning({ id: session.id });\n          if (deleted.length === 0) {\n            return yield* new CommercePortalAuthSessionRefreshConflict({\n              reason: 'Commerce portal session changed while its identifier was rotating',\n            });\n          }\n          const replacement = yield* transaction\n            .select(sessionProjection)\n            .from(session)\n            .innerJoin(user, eq(session.userId, user.id))\n            .where(eq(session.id, newSessionId))\n            .limit(1);\n          const [row] = replacement;\n          if (row === undefined) {\n            return Option.none();\n          }\n          yield* writeCommercePortalAuthAuditRow(transaction, input.audit);\n          // Written last, so it never commits without the rotation.\n          yield* writeCommercePortalAuthAuditRow(transaction, input.completion);\n          return Option.some(projectRecord(row));",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-session-store.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Enrollment owner claim/revision/lease concurrency and terminal Attempt",
+      "issue_branches": [
+        337,
+        338,
+        339
+      ],
+      "status": "prověřeno",
+      "provider": "governed claim/terminate Actions and continuation → attempt service",
+      "consumer": "latest SQL claim/record/reconcile/terminate routines + native owner transaction runner",
+      "verification": "ODVOZENO Z KÓDU; claim transaction ends before owner HTTP; expired IN_PROGRESS fences into durable INDETERMINATE value (not rollbacking error), terminate locks Attempt and refuses unresolved/in-flight operations. Current terminal Attempt denied in facade and SQL.",
+      "limits": "No PostgreSQL race run. Admission composition/drain is covered by prior packages and not re-adjudicated. This bounded pass does not claim every preparation race closed.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/enrollment/attempts/attempt-service.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/attempts/attempt-persistence.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-production.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transaction-runner.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+        "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql"
+      ],
+      "closure_category": "staticky prověřeno bez nového nálezu v claim→dispatch→termination slice",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+          "symbol": "claim returns before owner dispatch, outcome after",
+          "lines": [
+            540,
+            583
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts#L540-L583",
+          "quote": "    const claimInput = yield* toClaimInput(input, workerId, leaseDurationMs, required);\n    const claim = yield* options.attempt\n      .claimTransition(claimInput)\n      .pipe(Effect.flatMap(claimedOrIndeterminate(input)));\n    if (claim.attempt.compositionRevision !== input.compositionRevision) {\n      return yield* invalid('The owner transition does not match the durable Attempt Application Composition revision');\n    }\n    if (claim.operation.status === 'SUCCEEDED') {\n      return { claim, outcome: 'REPLAYED' };\n    }\n    if (claim.outcome === 'ALREADY_CLAIMED') {\n      return { claim, outcome: 'LEASE_HELD' };\n    }\n    if (claim.operation.status !== 'IN_PROGRESS') {\n      return yield* indeterminate(input, 'The durable claim returned an unexpected owner status');\n    }\n    if (!(yield* claimIsDispatchable(input, claim, workerId))) {\n      return yield* indeterminate(\n        input,\n        'The durable owner claim is missing the exact active worker lease required before dispatch',\n      );\n    }\n\n    const dispatchResult = yield* Effect.matchEffect(options.owner.dispatch(input), {\n      onFailure: (error) => Effect.succeed({ error, kind: 'failure' as const }),\n      onSuccess: (outcome) => Effect.succeed({ kind: 'success' as const, outcome }),\n    });\n    if (dispatchResult.kind === 'failure') {\n      if (Schema.is(CommerceEnrollmentOwnerEffectRejected)(dispatchResult.error)) {\n        const outcome = yield* rejectedOutcome(input, dispatchResult.error);\n        const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n        const recorded = yield* options.attempt\n          .recordOutcome(recordInput)\n          .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner rejection could not be recorded', cause)));\n        return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };\n      }\n      return yield* mapOwnerFailure(input, dispatchResult.error);\n    }\n    const outcome = yield* decodeOwnerOutcome(input, dispatchResult.outcome);\n    const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n    const recorded = yield* options.attempt\n      .recordOutcome(recordInput)\n      .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner outcome could not be recorded', cause)));\n    return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql",
+          "symbol": "terminate cannot close unresolved owner effects",
+          "lines": [
+            1148,
+            1199
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql#L1148-L1199",
+          "quote": "  SELECT attempt.* INTO current_attempt\n    FROM commerce_customer_context.portal_enrollment_attempts AS attempt\n   WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id\n   FOR UPDATE;\n  IF NOT FOUND THEN\n    RETURN;\n  END IF;\n  IF current_attempt.state IN ('COMPLETE', 'TERMINATED') THEN\n    RETURN QUERY SELECT * FROM commerce_customer_context.portal_enrollment_attempt_projection(\n      p_tenant_id, p_attempt_id, 'ALREADY_TERMINAL', NULL, NULL\n    );\n    RETURN;\n  END IF;\n  IF current_attempt.revision <> p_expected_revision THEN\n    RETURN QUERY SELECT * FROM commerce_customer_context.portal_enrollment_attempt_projection(\n      p_tenant_id, p_attempt_id, 'REVISION_CONFLICT', NULL, NULL\n    );\n    RETURN;\n  END IF;\n  IF EXISTS (\n    SELECT 1 FROM commerce_customer_context.portal_enrollment_owner_operations AS operation\n    WHERE operation.tenant_id = p_tenant_id\n      AND operation.portal_enrollment_attempt_id = p_attempt_id\n      AND (\n        operation.status IN ('IN_PROGRESS', 'INDETERMINATE', 'RECONCILIATION_REQUIRED')\n        OR (operation.status = 'FAILED' AND operation.failure_code = 'owner_reconciliation_required')\n        OR operation.lease_expires_at > now_at\n      )\n  ) THEN\n    RETURN QUERY SELECT * FROM commerce_customer_context.portal_enrollment_attempt_projection(\n      p_tenant_id, p_attempt_id, 'INDETERMINATE', NULL, NULL\n    );\n    RETURN;\n  END IF;\n  UPDATE commerce_customer_context.portal_enrollment_owner_operations AS operation\n     SET lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = now_at\n   WHERE operation.tenant_id = p_tenant_id AND operation.portal_enrollment_attempt_id = p_attempt_id;\n  UPDATE commerce_customer_context.portal_enrollment_attempts AS attempt\n     SET state = 'TERMINATED',\n         revision = attempt.revision + 1,\n         last_owner_invocation_id = p_action_invocation_id,\n         last_failure_code = 'attempt_terminated',\n         last_failure_reason = p_reason,\n         lease_owner = NULL,\n         lease_token = NULL,\n         lease_expires_at = NULL,\n         terminated_at = now_at,\n         updated_at = now_at\n   WHERE attempt.tenant_id = p_tenant_id AND attempt.portal_enrollment_attempt_id = p_attempt_id;\n  RETURN QUERY SELECT * FROM commerce_customer_context.portal_enrollment_attempt_projection(\n    p_tenant_id, p_attempt_id, 'TERMINATED', NULL, NULL\n  );",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/drizzle/20261002170900_enrollment-original-composition-revision/migration.sql"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Lost profile/binding owner response exact lookup; partial effects retained",
+      "issue_branches": [
+        337,
+        338,
+        325,
+        266
+      ],
+      "status": "prověřeno",
+      "provider": "retail profile ensure/bind typed HTTP under stable owner invocation",
+      "consumer": "native ownerReadFor → readRetailProfileByParty / readRetailPortalBindingForPrincipal → recovery verdict → Attempt outcome",
+      "verification": "ODVOZENO Z KÓDU; production registry installs transaction runner, not always-unavailable seam. Latest implementation reads exact Party+SLE profile and Principal+profile binding. Party read-match outage uses recoverPartyCreate and only NOT_FOUND reruns match.",
+      "limits": "COMPLETE with PENDING_GRANT remains canonical ONT-AUD-0010; not counted as new. Default public transport is masked by ONT-AUD-0009. Claims do not imply profile permission currently usable; commit history not treated as Current access.",
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-profile-owners.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/journeys/retail-self-enrollment-party-owner.ts",
+        "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-production.ts"
+      ],
+      "closure_category": "známé nedostatky deduplikovány; zbylý bounded lookup staticky prověřen",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts",
+          "symbol": "native exact profile and binding result lookup",
+          "lines": [
+            359,
+            407
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts#L359-L407",
+          "quote": "const ensureProfileCommitResolution = (\n  run: Option.Option<CommerceEnrollmentOwnerTransactionRun>,\n  context: CommerceEnrollmentOwnerEffectContext,\n  partyResourceId: string,\n): RetailCustomerProfileOwnerExecutors['commitResolution'] =>\n  Option.isNone(run)\n    ? actionResultNotRepublished\n    : () =>\n        ownerReadFor(\n          run.value,\n          context,\n        )((invoker) => readRetailProfileByParty(invoker, partyResourceId)).pipe(\n          Effect.map((found) =>\n            Option.isNone(found)\n              ? ({ state: 'OPEN' } as const)\n              : ({ result: found.value, state: 'COMMITTED' } as const),\n          ),\n        );\n\n/**\n * The binding Action's own result, rebuilt from the Retail Portal Profile Binding the owner holds\n * for the Attempt's exact profile and enrolling Principal, with the durable authorization state\n * carrying grant completeness. `none` is that binding never having committed.\n */\nconst bindProfileCommitResolution = (\n  run: Option.Option<CommerceEnrollmentOwnerTransactionRun>,\n  context: CommerceEnrollmentOwnerEffectContext,\n  profileResourceId: string,\n): RetailPortalBindingOwnerExecutors['commitResolution'] =>\n  Option.isNone(run)\n    ? actionResultNotRepublished\n    : () =>\n        ownerReadFor(\n          run.value,\n          context,\n        )((invoker) =>\n          readRetailPortalBindingForPrincipal(\n            invoker,\n            {\n              legalEntityId: context.subject.sellingLegalEntityRef.resourceId,\n              principalId: context.subject.principalRef.resourceId,\n              tenantId: context.attempt.tenantId,\n            },\n            profileResourceId,\n          ),\n        ).pipe(\n          Effect.map((found) =>\n            Option.isNone(found)\n              ? ({ state: 'OPEN' } as const)",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+          "symbol": "claim returns before owner dispatch, outcome after",
+          "lines": [
+            540,
+            583
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts#L540-L583",
+          "quote": "    const claimInput = yield* toClaimInput(input, workerId, leaseDurationMs, required);\n    const claim = yield* options.attempt\n      .claimTransition(claimInput)\n      .pipe(Effect.flatMap(claimedOrIndeterminate(input)));\n    if (claim.attempt.compositionRevision !== input.compositionRevision) {\n      return yield* invalid('The owner transition does not match the durable Attempt Application Composition revision');\n    }\n    if (claim.operation.status === 'SUCCEEDED') {\n      return { claim, outcome: 'REPLAYED' };\n    }\n    if (claim.outcome === 'ALREADY_CLAIMED') {\n      return { claim, outcome: 'LEASE_HELD' };\n    }\n    if (claim.operation.status !== 'IN_PROGRESS') {\n      return yield* indeterminate(input, 'The durable claim returned an unexpected owner status');\n    }\n    if (!(yield* claimIsDispatchable(input, claim, workerId))) {\n      return yield* indeterminate(\n        input,\n        'The durable owner claim is missing the exact active worker lease required before dispatch',\n      );\n    }\n\n    const dispatchResult = yield* Effect.matchEffect(options.owner.dispatch(input), {\n      onFailure: (error) => Effect.succeed({ error, kind: 'failure' as const }),\n      onSuccess: (outcome) => Effect.succeed({ kind: 'success' as const, outcome }),\n    });\n    if (dispatchResult.kind === 'failure') {\n      if (Schema.is(CommerceEnrollmentOwnerEffectRejected)(dispatchResult.error)) {\n        const outcome = yield* rejectedOutcome(input, dispatchResult.error);\n        const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n        const recorded = yield* options.attempt\n          .recordOutcome(recordInput)\n          .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner rejection could not be recorded', cause)));\n        return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };\n      }\n      return yield* mapOwnerFailure(input, dispatchResult.error);\n    }\n    const outcome = yield* decodeOwnerOutcome(input, dispatchResult.outcome);\n    const recordInput = yield* toRecordInput(input, claim, outcome, workerId);\n    const recorded = yield* options.attempt\n      .recordOutcome(recordInput)\n      .pipe(Effect.mapError((cause) => indeterminate(input, 'The owner outcome could not be recorded', cause)));\n    return { claim, outcome: 'RECORDED', ownerOutcome: outcome, recorded };",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts"
+        }
+      ]
+    },
+    {
+      "domain": "Commerce Portal Account / Core identity",
+      "contract": "Fresh receiving admission/retry nonce + five-second capability currentness and actually composed transport",
+      "issue_branches": [
+        337,
+        338,
+        339,
+        340
+      ],
+      "status": "částečně prověřeno",
+      "provider": "Core OperationalScopeResolver fresh UUID nonce/ref → optional ExternalOperationAuthentication; Shell composition uses published Commerce verifier client",
+      "consumer": "trusted observation freshness/WeakMap consumption → persisted binding/Principal/Tenant C; Commerce authoritative provider session P",
+      "verification": "ODVOZENO Z KÓDU; each receiving resolve allocates fresh nonce/ref; opaque capability is consume-once with bounded observedAt/expiresAt and current binding revision checked after P. Shell composition explicitly wires typed verifier transport. Repository search found CCC adapter/observation installer only in own definition/test usage, no default downstream ExternalOperationAuthentication install. Missing capability fails closed.",
+      "limits": "ČÁSTEČNĚ: no concrete end-to-end receiving backend successful proof (0009 masks CCC and default receiver capability missing). Five-second accepted-evidence freshness is proved statically, not five-second wall-clock transport completion: published client has no local timeout and installed framework implementation absent. This is unresolved, not security bypass/finding. No future #869 absence defect.",
+      "examined_files": [
+        "app/packages/core-runtime/src/operations/context.ts",
+        "app/packages/core-runtime/src/auth/external-identity/verifier.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/admission/adapter.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/admission/observation.ts",
+        "app/verticals/commerce-customer-context/api/portal-auth/provider/verification.ts",
+        "app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts",
+        "app/apps/shell-super-app/api/auth/commerce-external-identity.ts",
+        "app/apps/shell-super-app/api/auth/external-identity/commerce-admission-observation.ts",
+        "app/verticals/commerce-customer-context/api/index.ts"
+      ],
+      "closure_category": "částečné uzavření; fail-closed masking a konkrétní timing mezera ověření",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/operations/context.ts",
+          "symbol": "receiving call fresh random nonce",
+          "lines": [
+            419,
+            446
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L419-L446",
+          "quote": "      const authenticationOption = yield* Effect.serviceOption(ExternalOperationAuthentication);\n      if (Option.isNone(authenticationOption)) {\n        return yield* operationContextUnavailable();\n      }\n      const operationRef = yield* Effect.sync(randomUUID).pipe(Effect.mapError(operationContextUnavailable));\n      const nonce = yield* Effect.sync(randomUUID).pipe(Effect.mapError(operationContextUnavailable));\n      const request: ExternalOperationAuthenticationRequest = {\n        audience: input.audience,\n        authBindingId,\n        authContextRef,\n        authenticationNamespaceId,\n        nonce,\n        operationRef,\n        principal,\n        principalId: PrincipalIdSchema.make(principal.principalId),\n        subjectType,\n        tenantId: TenantIdSchema.make(principal.tenantId),\n      };\n      const admission = yield* authenticationOption.value.verify(request);\n      return Option.some({\n        admission,\n        audience: input.audience,\n        authBindingId,\n        authContextRef,\n        authenticationNamespaceId,\n        nonce,\n        operationRef,\n      });",
+          "snapshot": "portal-recovery-sources/code/app/packages/core-runtime/src/operations/context.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/operations/context.ts",
+          "symbol": "P then current C and capability consumption",
+          "lines": [
+            463,
+            491
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L463-L491",
+          "quote": "    const persisted = yield* repository.load(principal);\n    const supportRecovery = isTrustedSupportRecoveryPrincipalContext(principal);\n    const persistedFailure = validatePersistedPrincipal(principal, persisted, supportRecovery);\n    if (persistedFailure !== undefined) {\n      return yield* persistedFailure;\n    }\n\n    if (Option.isSome(externalAdmission)) {\n      if (persisted.bindingRevision === null || persisted.bindingRevision === undefined) {\n        return yield* operationContextUnavailable();\n      }\n      yield* assertAuthenticationAdmission(externalAdmission.value.admission, {\n        audience: externalAdmission.value.audience,\n        authBindingId: externalAdmission.value.authBindingId,\n        authContextRef: externalAdmission.value.authContextRef,\n        authenticationNamespaceId: externalAdmission.value.authenticationNamespaceId,\n        bindingRevision: persisted.bindingRevision,\n        nonce: externalAdmission.value.nonce,\n        operationRef: externalAdmission.value.operationRef,\n        principalId: PrincipalIdSchema.make(principal.principalId),\n        tenantId: TenantIdSchema.make(principal.tenantId),\n      }).pipe(\n        Effect.mapError((cause) => {\n          const failure = new OperationAuthenticationRequired({\n            code: 'operation_authentication_required',\n            reason: 'The authentication admission does not match current Core identity',\n          });\n          return Object.defineProperty(failure, 'cause', { configurable: true, value: cause });\n        }),",
+          "snapshot": "portal-recovery-sources/code/app/packages/core-runtime/src/operations/context.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/auth/external-identity/verifier.ts",
+          "symbol": "consume-once and freshness",
+          "lines": [
+            300,
+            325
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/external-identity/verifier.ts#L300-L325",
+          "quote": "  // Membership, matching, freshness and the consume transition all execute on\n  // the same post-clock synchronous step. This makes a returned Effect safe to\n  // reuse and makes concurrent assertions resolve to exactly one success.\n  Effect.suspend(() => {\n    if (!isObject(admission)) {\n      return Effect.fail(invalid(requiredReason));\n    }\n    const payload = admissions.get(admission);\n    if (payload === undefined) {\n      return Effect.fail(invalid(requiredReason));\n    }\n    return payload.clock().pipe(\n      Effect.flatMap((now) =>\n        Effect.suspend(() => {\n          if (payload.consumed) {\n            return Effect.fail(invalid('The authentication admission has already been consumed'));\n          }\n          if (!matches(payload)) {\n            return Effect.fail(invalid(mismatchReason));\n          }\n          if (!isFresh(payload.observation, now, payload.maxAdmissionWindowMillis)) {\n            return Effect.fail(invalid('The authentication admission is expired or outside its bounded deadline'));\n          }\n          payload.consumed = true;\n          return Effect.void;\n        }),",
+          "snapshot": "portal-recovery-sources/code/app/packages/core-runtime/src/auth/external-identity/verifier.ts"
+        },
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts",
+          "symbol": "transport verify after workload acquire",
+          "lines": [
+            59,
+            78
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts#L59-L78",
+          "quote": "      options: CommercePortalAuthVerificationClientRequestOptions,\n    ): Effect.fn.Return<VerifyExternalAuthenticationResult, CommercePortalAuthVerificationClientUnavailable> {\n      const workloadAuthorization: Redacted.Redacted = yield* authorization.acquire({\n        request,\n        requestCorrelation: options.requestCorrelation,\n      });\n      return yield* generated.externalAuthenticationVerification\n        .verifyExternalAuthentication({\n          headers: {\n            authorization: workloadAuthorization,\n            'x-correlation-id': options.requestCorrelation,\n          },\n          payload: request,\n        })\n        .pipe(Effect.mapError(mapTransportFailure));\n    });\n\n    return { verify };\n  },\n);",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "question": "Je pětisekundová mez admission skutečně wall-clock mez celé transportní cesty, nejen platnosti přijaté evidence?",
+      "evidence": [
+        {
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts",
+          "symbol": "transport verify after workload acquire",
+          "lines": [
+            59,
+            78
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts#L59-L78",
+          "quote": "      options: CommercePortalAuthVerificationClientRequestOptions,\n    ): Effect.fn.Return<VerifyExternalAuthenticationResult, CommercePortalAuthVerificationClientUnavailable> {\n      const workloadAuthorization: Redacted.Redacted = yield* authorization.acquire({\n        request,\n        requestCorrelation: options.requestCorrelation,\n      });\n      return yield* generated.externalAuthenticationVerification\n        .verifyExternalAuthentication({\n          headers: {\n            authorization: workloadAuthorization,\n            'x-correlation-id': options.requestCorrelation,\n          },\n          payload: request,\n        })\n        .pipe(Effect.mapError(mapTransportFailure));\n    });\n\n    return { verify };\n  },\n);",
+          "snapshot": "portal-recovery-sources/code/app/verticals/commerce-customer-context/src/api/portal-auth-verification/client.ts"
+        }
+      ],
+      "scope": "Shell composed verification workload acquisition + generated HTTP client + Core fresh admission; framework @bleedingdev/modern-js-bff-effect@3.9.0-ultramodern.28 dependency implementation not installed",
+      "status": "neprokázáno; nehlášeno jako nový nález",
+      "reason": "Repository client does not wrap timeout. Accepted proof rejects stale response, but this alone does not establish bounded wait. No dependency install/trust/live call authorized."
+    },
+    {
+      "question": "Plná convergence lost reserve-response mezi různými Attempts pro stejné K.",
+      "scope": "coreReserveEntry → default reservationCreatedThisBinding; production resolveSubject separately reserve/activate via stable per-Attempt keys before registry owner step",
+      "status": "částečně prověřeno; nehlášeno jako nový nález",
+      "reason": "Standalone owner helper rejects different originalInvocationId; production preparation resolver is alternate path already creating/activating pair, so isolated helper failure is insufficient. No claim of current native flow regression without end-to-end proof."
+    },
+    {
+      "question": "Current native admission u všech affected receivers za opravitelného 0009 masking.",
+      "scope": "Missing composition capability denies request; adapter installer absence from default runtime distinguished from unsafe stale allow.",
+      "status": "částečně prověřeno",
+      "reason": "Tracked default CCC route uses fail-closed redemption (ONT-AUD-0009). Successful default governed receiving flow not demonstrated; absence of future Storefront/browser #869 intentionally not audited."
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/337",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-10-01T08:20:06Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:tracking"
+      ],
+      "snapshot": "portal-recovery-sources/issue-337.json",
+      "end_snapshot": "portal-recovery-sources/issue-337-end.json",
+      "changed_at_end": false
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/337#issuecomment-5634781380",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-11T12:59:15Z",
+      "created_at": "2026-09-11T12:59:15Z",
+      "snapshot": "portal-recovery-sources/issue-337-comments.json",
+      "id": 5634781380
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/337#issuecomment-5678423037",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-15T10:11:15Z",
+      "created_at": "2026-09-15T10:11:15Z",
+      "snapshot": "portal-recovery-sources/issue-337-comments.json",
+      "id": 5678423037
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/337/parent",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-337-parent.json",
+      "exit_code": 1,
+      "result": "no parent (404)",
+      "related_numbers": []
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/337/sub_issues",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-337-sub_issues.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": [
+        340,
+        338,
+        339
+      ]
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/338",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-10-01T08:20:09Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ],
+      "snapshot": "portal-recovery-sources/issue-338.json",
+      "end_snapshot": "portal-recovery-sources/issue-338-end.json",
+      "changed_at_end": false
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/338#issuecomment-5634741434",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-11T12:55:44Z",
+      "created_at": "2026-09-11T12:55:44Z",
+      "snapshot": "portal-recovery-sources/issue-338-comments.json",
+      "id": 5634741434
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/338#issuecomment-5740569825",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:46:01Z",
+      "created_at": "2026-09-19T08:46:01Z",
+      "snapshot": "portal-recovery-sources/issue-338-comments.json",
+      "id": 5740569825
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/338#issuecomment-5745004208",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T20:17:33Z",
+      "created_at": "2026-09-19T20:17:33Z",
+      "snapshot": "portal-recovery-sources/issue-338-comments.json",
+      "id": 5745004208
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/338/parent",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-338-parent.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": [
+        337
+      ]
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/338/sub_issues",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-338-sub_issues.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": []
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-10-01T08:20:12Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ],
+      "snapshot": "portal-recovery-sources/issue-339.json",
+      "end_snapshot": "portal-recovery-sources/issue-339-end.json",
+      "changed_at_end": false
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339#issuecomment-5634752562",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-11T12:56:42Z",
+      "created_at": "2026-09-11T12:56:42Z",
+      "snapshot": "portal-recovery-sources/issue-339-comments.json",
+      "id": 5634752562
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339#issuecomment-5669647977",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-14T19:31:56Z",
+      "created_at": "2026-09-14T19:31:56Z",
+      "snapshot": "portal-recovery-sources/issue-339-comments.json",
+      "id": 5669647977
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339#issuecomment-5740569634",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:45:58Z",
+      "created_at": "2026-09-19T08:45:58Z",
+      "snapshot": "portal-recovery-sources/issue-339-comments.json",
+      "id": 5740569634
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339#issuecomment-5740579012",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:47:56Z",
+      "created_at": "2026-09-19T08:47:56Z",
+      "snapshot": "portal-recovery-sources/issue-339-comments.json",
+      "id": 5740579012
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/339#issuecomment-5745004360",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T20:17:34Z",
+      "created_at": "2026-09-19T20:17:34Z",
+      "snapshot": "portal-recovery-sources/issue-339-comments.json",
+      "id": 5745004360
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/339/parent",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-339-parent.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": [
+        337
+      ]
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/339/sub_issues",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-339-sub_issues.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": []
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-10-01T08:20:15Z",
+      "state": "closed",
+      "state_reason": "completed",
+      "execution_labels": [
+        "status:now"
+      ],
+      "snapshot": "portal-recovery-sources/issue-340.json",
+      "end_snapshot": "portal-recovery-sources/issue-340-end.json",
+      "changed_at_end": false
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340#issuecomment-5634764691",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-11T12:57:47Z",
+      "created_at": "2026-09-11T12:57:47Z",
+      "snapshot": "portal-recovery-sources/issue-340-comments.json",
+      "id": 5634764691
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340#issuecomment-5740569717",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:45:59Z",
+      "created_at": "2026-09-19T08:45:59Z",
+      "snapshot": "portal-recovery-sources/issue-340-comments.json",
+      "id": 5740569717
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340#issuecomment-5740585984",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:49:21Z",
+      "created_at": "2026-09-19T08:49:21Z",
+      "snapshot": "portal-recovery-sources/issue-340-comments.json",
+      "id": 5740585984
+    },
+    {
+      "kind": "issue_comment",
+      "url": "https://github.com/TechsioCZ/ontos/issues/340#issuecomment-5745004554",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T20:17:36Z",
+      "created_at": "2026-09-19T20:17:36Z",
+      "snapshot": "portal-recovery-sources/issue-340-comments.json",
+      "id": 5745004554
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/340/parent",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-340-parent.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": [
+        337
+      ]
+    },
+    {
+      "kind": "relationship",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/340/sub_issues",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/issue-340-sub_issues.json",
+      "exit_code": 0,
+      "result": "retrieved",
+      "related_numbers": []
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/870",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-19T08:17:36Z",
+      "state": "closed",
+      "merged_at": "2026-09-19T08:17:33Z",
+      "base_sha": "69c05bdc59cbf6691f67e8c65dcf6326be97d0f1",
+      "head_sha": "4fb5873cff9e5eafe12d7fe6aa64c9d0742298ad",
+      "merge_sha": "27800eafeab78bfafe6279a097cd6b8a66e275cd",
+      "ancestor_of_pinned_main": true,
+      "snapshot": "portal-recovery-sources/pr-870.json"
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/872",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-21T00:41:37Z",
+      "state": "closed",
+      "merged_at": "2026-09-20T23:38:22Z",
+      "base_sha": "1a07b78ce40c6d4678542c68011e98c6c87cdb6b",
+      "head_sha": "18780ec219d7b378d75fa074768af2da3cb22fe5",
+      "merge_sha": "a3bc593a323c51df41054b14861ed22b0491ecbe",
+      "ancestor_of_pinned_main": true,
+      "snapshot": "portal-recovery-sources/pr-872.json"
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/883",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-21T12:29:04Z",
+      "state": "closed",
+      "merged_at": "2026-09-21T12:29:04Z",
+      "base_sha": "a3bc593a323c51df41054b14861ed22b0491ecbe",
+      "head_sha": "737dfc9af6631aec23867e73342189a2064f65a3",
+      "merge_sha": "284a003bee4d79cc7d263901499d0561952fe4a9",
+      "ancestor_of_pinned_main": true,
+      "snapshot": "portal-recovery-sources/pr-883.json"
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/970",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "updated_at": "2026-09-27T13:01:40Z",
+      "state": "closed",
+      "merged_at": "2026-09-27T13:01:40Z",
+      "base_sha": "52442aae596d6ddfe4961e0258c862cd6f72b889",
+      "head_sha": "26e7a1798d6218fd76e55cb550f0de51df5ff10c",
+      "merge_sha": "002ce988723162207bcf902262c1426149791a37",
+      "ancestor_of_pinned_main": true,
+      "snapshot": "portal-recovery-sources/pr-970.json"
+    },
+    {
+      "kind": "PR_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/872/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-872-comments.json",
+      "count": 4,
+      "entries": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#issuecomment-5742351601",
+          "updated_at": "2026-09-20T23:32:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#issuecomment-5742352617",
+          "updated_at": "2026-09-20T23:37:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#issuecomment-5742353354",
+          "updated_at": "2026-09-20T23:32:23Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#issuecomment-5753950909",
+          "updated_at": "2026-09-21T00:41:37Z",
+          "submitted_at": null
+        }
+      ]
+    },
+    {
+      "kind": "PR_reviews",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/872/reviews",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-872-reviews.json",
+      "count": 157,
+      "entries": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5255905749",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T13:46:26Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5255971824",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T14:09:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5255973863",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T14:11:01Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5255976458",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T14:12:07Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256826271",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:50:58Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838387",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:41Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838515",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:42Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838614",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:44Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838700",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838785",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:46Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256838941",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:48Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839008",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:49Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839122",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:51Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839230",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:52Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839329",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:54Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839514",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:55Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839656",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:56Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839746",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839791",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839931",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:59Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256839949",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:53:59Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840020",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:00Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840036",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:00Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840102",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:01Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840226",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:03Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840321",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:03Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840338",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:04Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840351",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:04Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840508",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:06Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256840878",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:12Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256841049",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:14Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256841450",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:18Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256841740",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:22Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256841892",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:24Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256842001",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T17:54:24Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5256891838",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T18:03:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5257069209",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T18:45:18Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5257413635",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T19:57:52Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5257503433",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T20:20:24Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5257544736",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T20:29:48Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5257736994",
+          "updated_at": null,
+          "submitted_at": "2026-09-19T21:20:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322394",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:19Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322456",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:21Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322502",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322541",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:25Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322660",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:29Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322816",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:36Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322862",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:38Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260322865",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:38Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260323014",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:44Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260323247",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:53Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260323248",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:06:53Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260327998",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:40Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328051",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:41Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328106",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:43Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328161",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328204",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:46Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328254",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:48Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328297",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:49Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328415",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:53Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328455",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:55Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328499",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328542",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:09:58Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328601",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:00Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328645",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:02Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328713",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:04Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328768",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:06Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328805",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:07Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328856",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:09Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260328895",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:09Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260329888",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:10:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260404048",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:53:00Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260404090",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:53:01Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260409203",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T10:56:10Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260459936",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T11:26:54Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260459988",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T11:26:55Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260460037",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T11:26:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260469451",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T11:32:42Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260527942",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:07:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260527983",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:07:25Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260528014",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:07:26Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260528057",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:07:27Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260537596",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:13:09Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260586948",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:42:10Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260587000",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:42:11Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260597155",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T12:47:41Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260673742",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T13:22:28Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260673794",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T13:22:30Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260687518",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T13:29:38Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260769023",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:02:58Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260780751",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:08:54Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260840921",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:39:55Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260840995",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:39:57Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260841038",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:39:58Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260851687",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T14:45:26Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260987453",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T15:53:24Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260987499",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T15:53:26Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5260987554",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T15:53:27Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261000391",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T15:59:50Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261165271",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T17:09:05Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261179769",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T17:14:59Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261296574",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T17:58:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261296622",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T17:58:24Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261307808",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:03:44Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261356781",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:27:43Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261356848",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:27:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261356937",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:27:47Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261368213",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:33:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261410246",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:52:17Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261410298",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:52:18Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261425463",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T18:59:18Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261461666",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T19:15:50Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261479829",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T19:21:38Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261537963",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T19:40:49Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261538002",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T19:40:50Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261565561",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T19:50:47Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261612558",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:08:47Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261625871",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:14:35Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261630262",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:16:22Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261650455",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:25:31Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261676875",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:37:58Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261676920",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:37:59Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261692011",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T20:44:22Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261972230",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T22:39:31Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261972270",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T22:39:33Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5261982297",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T22:44:02Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262146996",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T23:31:50Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262147108",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T23:31:52Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262160949",
+          "updated_at": null,
+          "submitted_at": "2026-09-20T23:37:04Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229211",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229264",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:17Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229310",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:18Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229367",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:19Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229405",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229443",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:22Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229491",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229539",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:25Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229595",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:26Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229612",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:27Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229625",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:27Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229655",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:28Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229692",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:29Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229758",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:30Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229767",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:31Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229830",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:32Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229833",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:32Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229881",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:33Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229907",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:34Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229926",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:34Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262229955",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:35Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262230207",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:41Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262230277",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:43Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262230340",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:44Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262230402",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:46Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262230446",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:07:47Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262316838",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:41:31Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#pullrequestreview-5262316928",
+          "updated_at": null,
+          "submitted_at": "2026-09-21T00:41:33Z"
+        }
+      ]
+    },
+    {
+      "kind": "PR_inline-comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/872/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-872-inline-comments.json",
+      "count": 205,
+      "entries": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053348098",
+          "updated_at": "2026-09-19T13:46:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053348102",
+          "updated_at": "2026-09-19T13:46:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053348103",
+          "updated_at": "2026-09-19T13:46:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406228",
+          "updated_at": "2026-09-19T17:53:48Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406233",
+          "updated_at": "2026-09-19T17:53:51Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406241",
+          "updated_at": "2026-09-19T17:53:51Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406246",
+          "updated_at": "2026-09-19T17:53:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406249",
+          "updated_at": "2026-09-19T17:53:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406256",
+          "updated_at": "2026-09-19T17:53:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053406260",
+          "updated_at": "2026-09-19T17:53:56Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053408310",
+          "updated_at": "2026-09-19T17:53:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053408311",
+          "updated_at": "2026-09-19T17:54:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053408318",
+          "updated_at": "2026-09-19T17:54:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053408323",
+          "updated_at": "2026-09-19T17:54:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053410884",
+          "updated_at": "2026-09-19T17:54:03Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053410895",
+          "updated_at": "2026-09-19T17:54:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053410899",
+          "updated_at": "2026-09-19T17:54:06Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4053410908",
+          "updated_at": "2026-09-19T17:54:11Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054092097",
+          "updated_at": "2026-09-19T17:50:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054092104",
+          "updated_at": "2026-09-19T17:50:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054102780",
+          "updated_at": "2026-09-19T17:53:41Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054102877",
+          "updated_at": "2026-09-19T17:53:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054102954",
+          "updated_at": "2026-09-19T17:53:44Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103024",
+          "updated_at": "2026-09-19T17:53:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103077",
+          "updated_at": "2026-09-19T17:53:46Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103215",
+          "updated_at": "2026-09-19T17:53:48Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103292",
+          "updated_at": "2026-09-19T17:53:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103405",
+          "updated_at": "2026-09-19T17:53:51Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103542",
+          "updated_at": "2026-09-19T17:53:52Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103642",
+          "updated_at": "2026-09-19T17:53:54Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103753",
+          "updated_at": "2026-09-19T17:53:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103850",
+          "updated_at": "2026-09-19T17:53:56Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103912",
+          "updated_at": "2026-09-19T17:53:57Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054103947",
+          "updated_at": "2026-09-19T17:53:57Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104047",
+          "updated_at": "2026-09-19T17:53:59Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104061",
+          "updated_at": "2026-09-19T17:53:59Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104118",
+          "updated_at": "2026-09-19T17:54:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104128",
+          "updated_at": "2026-09-19T17:54:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104180",
+          "updated_at": "2026-09-19T17:54:01Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104285",
+          "updated_at": "2026-09-19T17:54:03Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104353",
+          "updated_at": "2026-09-19T17:54:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104373",
+          "updated_at": "2026-09-19T17:54:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104383",
+          "updated_at": "2026-09-19T17:54:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104525",
+          "updated_at": "2026-09-19T17:54:07Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104805",
+          "updated_at": "2026-09-19T17:54:12Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054104901",
+          "updated_at": "2026-09-19T17:54:14Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054105195",
+          "updated_at": "2026-09-19T17:54:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054105420",
+          "updated_at": "2026-09-19T17:54:22Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054105537",
+          "updated_at": "2026-09-19T17:54:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054105577",
+          "updated_at": "2026-09-19T17:54:25Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054140847",
+          "updated_at": "2026-09-19T18:03:15Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054140850",
+          "updated_at": "2026-09-19T18:03:15Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054140854",
+          "updated_at": "2026-09-19T18:03:15Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054267524",
+          "updated_at": "2026-09-19T18:45:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054267529",
+          "updated_at": "2026-09-19T18:45:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054267533",
+          "updated_at": "2026-09-19T18:45:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054267535",
+          "updated_at": "2026-09-19T18:45:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054500237",
+          "updated_at": "2026-09-19T19:57:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054500238",
+          "updated_at": "2026-09-19T19:57:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054500239",
+          "updated_at": "2026-09-19T19:57:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054578136",
+          "updated_at": "2026-09-19T20:20:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054578140",
+          "updated_at": "2026-09-19T20:20:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054578143",
+          "updated_at": "2026-09-19T20:20:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054613246",
+          "updated_at": "2026-09-19T20:29:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054613248",
+          "updated_at": "2026-09-19T20:29:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054613252",
+          "updated_at": "2026-09-19T20:29:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054777420",
+          "updated_at": "2026-09-19T21:20:20Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4054777425",
+          "updated_at": "2026-09-19T21:20:20Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690057",
+          "updated_at": "2026-09-20T10:06:20Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690116",
+          "updated_at": "2026-09-20T10:06:21Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690161",
+          "updated_at": "2026-09-20T10:06:23Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690196",
+          "updated_at": "2026-09-20T10:06:25Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690295",
+          "updated_at": "2026-09-20T10:06:29Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690456",
+          "updated_at": "2026-09-20T10:06:36Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690509",
+          "updated_at": "2026-09-20T10:06:38Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690513",
+          "updated_at": "2026-09-20T10:06:38Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690661",
+          "updated_at": "2026-09-20T10:06:44Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690871",
+          "updated_at": "2026-09-20T10:06:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056690872",
+          "updated_at": "2026-09-20T10:06:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695610",
+          "updated_at": "2026-09-20T10:09:40Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695654",
+          "updated_at": "2026-09-20T10:09:41Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695710",
+          "updated_at": "2026-09-20T10:09:43Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695774",
+          "updated_at": "2026-09-20T10:09:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695842",
+          "updated_at": "2026-09-20T10:09:46Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695900",
+          "updated_at": "2026-09-20T10:09:48Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056695950",
+          "updated_at": "2026-09-20T10:09:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696075",
+          "updated_at": "2026-09-20T10:09:53Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696118",
+          "updated_at": "2026-09-20T10:09:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696150",
+          "updated_at": "2026-09-20T10:09:57Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696205",
+          "updated_at": "2026-09-20T10:09:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696260",
+          "updated_at": "2026-09-20T10:10:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696303",
+          "updated_at": "2026-09-20T10:10:02Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696372",
+          "updated_at": "2026-09-20T10:10:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696413",
+          "updated_at": "2026-09-20T10:10:06Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696447",
+          "updated_at": "2026-09-20T10:10:07Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696503",
+          "updated_at": "2026-09-20T10:10:09Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696532",
+          "updated_at": "2026-09-20T10:10:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056696540",
+          "updated_at": "2026-09-20T10:10:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056697516",
+          "updated_at": "2026-09-20T10:10:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056771372",
+          "updated_at": "2026-09-20T10:53:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056771411",
+          "updated_at": "2026-09-20T10:53:01Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056776765",
+          "updated_at": "2026-09-20T10:56:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056776766",
+          "updated_at": "2026-09-20T10:56:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056776770",
+          "updated_at": "2026-09-20T10:56:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056829705",
+          "updated_at": "2026-09-20T11:26:54Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056829770",
+          "updated_at": "2026-09-20T11:26:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056829817",
+          "updated_at": "2026-09-20T11:26:57Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056839556",
+          "updated_at": "2026-09-20T11:32:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056839559",
+          "updated_at": "2026-09-20T11:32:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056839560",
+          "updated_at": "2026-09-20T11:32:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056839562",
+          "updated_at": "2026-09-20T11:32:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056898903",
+          "updated_at": "2026-09-20T12:07:23Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056898971",
+          "updated_at": "2026-09-20T12:07:25Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056898997",
+          "updated_at": "2026-09-20T12:07:26Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056899019",
+          "updated_at": "2026-09-20T12:07:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056908916",
+          "updated_at": "2026-09-20T12:13:09Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056908917",
+          "updated_at": "2026-09-20T12:13:09Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056960315",
+          "updated_at": "2026-09-20T12:42:10Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056960376",
+          "updated_at": "2026-09-20T12:42:11Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056970458",
+          "updated_at": "2026-09-20T12:47:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4056970463",
+          "updated_at": "2026-09-20T12:47:42Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057037605",
+          "updated_at": "2026-09-20T13:22:28Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057037661",
+          "updated_at": "2026-09-20T13:22:30Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057051662",
+          "updated_at": "2026-09-20T13:29:38Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057123580",
+          "updated_at": "2026-09-20T14:02:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057134885",
+          "updated_at": "2026-09-20T14:08:54Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057134890",
+          "updated_at": "2026-09-20T14:08:54Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057134894",
+          "updated_at": "2026-09-20T14:08:54Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057197621",
+          "updated_at": "2026-09-20T14:39:55Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057197695",
+          "updated_at": "2026-09-20T14:39:57Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057197729",
+          "updated_at": "2026-09-20T14:39:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057208973",
+          "updated_at": "2026-09-20T14:45:26Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057208975",
+          "updated_at": "2026-09-20T14:45:26Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057208979",
+          "updated_at": "2026-09-20T14:45:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057349818",
+          "updated_at": "2026-09-20T15:53:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057349866",
+          "updated_at": "2026-09-20T15:53:26Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057349911",
+          "updated_at": "2026-09-20T15:53:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057363447",
+          "updated_at": "2026-09-20T15:59:50Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057513715",
+          "updated_at": "2026-09-20T17:09:05Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057527784",
+          "updated_at": "2026-09-20T17:15:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057527787",
+          "updated_at": "2026-09-20T17:15:00Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057642155",
+          "updated_at": "2026-09-20T17:58:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057642202",
+          "updated_at": "2026-09-20T17:58:24Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057653842",
+          "updated_at": "2026-09-20T18:03:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057653843",
+          "updated_at": "2026-09-20T18:03:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057653845",
+          "updated_at": "2026-09-20T18:03:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057705982",
+          "updated_at": "2026-09-20T18:27:43Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057706061",
+          "updated_at": "2026-09-20T18:27:45Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057706163",
+          "updated_at": "2026-09-20T18:27:47Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057717826",
+          "updated_at": "2026-09-20T18:33:20Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057717830",
+          "updated_at": "2026-09-20T18:33:20Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057761352",
+          "updated_at": "2026-09-20T18:52:17Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057761428",
+          "updated_at": "2026-09-20T18:52:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057777798",
+          "updated_at": "2026-09-20T18:59:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057815917",
+          "updated_at": "2026-09-20T19:15:50Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057834772",
+          "updated_at": "2026-09-20T19:21:38Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057834776",
+          "updated_at": "2026-09-20T19:21:38Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057886354",
+          "updated_at": "2026-09-20T19:40:49Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057886392",
+          "updated_at": "2026-09-20T19:40:50Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057910978",
+          "updated_at": "2026-09-20T19:50:47Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057956908",
+          "updated_at": "2026-09-20T20:08:47Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057970609",
+          "updated_at": "2026-09-20T20:14:35Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057974795",
+          "updated_at": "2026-09-20T20:16:22Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057995606",
+          "updated_at": "2026-09-20T20:25:32Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4057995610",
+          "updated_at": "2026-09-20T20:25:32Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058022676",
+          "updated_at": "2026-09-20T20:37:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058022728",
+          "updated_at": "2026-09-20T20:46:40Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058038041",
+          "updated_at": "2026-09-20T20:44:22Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058038048",
+          "updated_at": "2026-09-20T20:44:22Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058311425",
+          "updated_at": "2026-09-20T22:39:31Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058311462",
+          "updated_at": "2026-09-20T22:39:33Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058320969",
+          "updated_at": "2026-09-20T22:44:02Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058320973",
+          "updated_at": "2026-09-20T22:44:02Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058455697",
+          "updated_at": "2026-09-20T23:31:50Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058455780",
+          "updated_at": "2026-09-20T23:31:52Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058468881",
+          "updated_at": "2026-09-20T23:37:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058468883",
+          "updated_at": "2026-09-20T23:37:04Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534743",
+          "updated_at": "2026-09-21T00:07:15Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534792",
+          "updated_at": "2026-09-21T00:07:17Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534830",
+          "updated_at": "2026-09-21T00:07:18Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534871",
+          "updated_at": "2026-09-21T00:07:19Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534893",
+          "updated_at": "2026-09-21T00:07:21Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534913",
+          "updated_at": "2026-09-21T00:07:22Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058534979",
+          "updated_at": "2026-09-21T00:07:23Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535009",
+          "updated_at": "2026-09-21T00:07:25Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535051",
+          "updated_at": "2026-09-21T00:07:26Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535064",
+          "updated_at": "2026-09-21T00:07:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535072",
+          "updated_at": "2026-09-21T00:07:27Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535090",
+          "updated_at": "2026-09-21T00:07:28Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535128",
+          "updated_at": "2026-09-21T00:07:29Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535223",
+          "updated_at": "2026-09-21T00:07:30Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535234",
+          "updated_at": "2026-09-21T00:07:31Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535288",
+          "updated_at": "2026-09-21T00:07:32Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535292",
+          "updated_at": "2026-09-21T00:07:32Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535327",
+          "updated_at": "2026-09-21T00:07:33Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535346",
+          "updated_at": "2026-09-21T00:07:34Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535357",
+          "updated_at": "2026-09-21T00:07:35Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535376",
+          "updated_at": "2026-09-21T00:07:35Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535670",
+          "updated_at": "2026-09-21T00:07:41Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535728",
+          "updated_at": "2026-09-21T00:07:43Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535789",
+          "updated_at": "2026-09-21T00:07:44Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535853",
+          "updated_at": "2026-09-21T00:07:46Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058535908",
+          "updated_at": "2026-09-21T00:07:47Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058614747",
+          "updated_at": "2026-09-21T00:41:31Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/872#discussion_r4058614827",
+          "updated_at": "2026-09-21T00:41:33Z",
+          "submitted_at": null
+        }
+      ]
+    },
+    {
+      "kind": "PR_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/883/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-883-comments.json",
+      "count": 4,
+      "entries": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/883#issuecomment-5753948758",
+          "updated_at": "2026-09-21T12:16:58Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/883#issuecomment-5753949337",
+          "updated_at": "2026-09-21T00:45:33Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/883#issuecomment-5753949833",
+          "updated_at": "2026-09-21T12:17:01Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/883#issuecomment-5759538692",
+          "updated_at": "2026-09-21T11:11:06Z",
+          "submitted_at": null
+        }
+      ]
+    },
+    {
+      "kind": "PR_reviews",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/883/reviews",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-883-reviews.json",
+      "count": 0,
+      "entries": []
+    },
+    {
+      "kind": "PR_inline-comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/883/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-883-inline-comments.json",
+      "count": 0,
+      "entries": []
+    },
+    {
+      "kind": "PR_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/970/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-970-comments.json",
+      "count": 3,
+      "entries": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/970#issuecomment-5855772071",
+          "updated_at": "2026-09-27T12:52:39Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/970#issuecomment-5855772750",
+          "updated_at": "2026-09-27T12:52:59Z",
+          "submitted_at": null
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/pull/970#issuecomment-5855773344",
+          "updated_at": "2026-09-27T12:56:53Z",
+          "submitted_at": null
+        }
+      ]
+    },
+    {
+      "kind": "PR_reviews",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/970/reviews",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-970-reviews.json",
+      "count": 0,
+      "entries": []
+    },
+    {
+      "kind": "PR_inline-comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/970/comments",
+      "retrieved_at": "2026-10-14T10:12:44.672066+00:00",
+      "snapshot": "portal-recovery-sources/pr-970-inline-comments.json",
+      "count": 0,
+      "entries": []
+    }
+  ],
+  "tests": [
+    {
+      "status": "NOT_RUN",
+      "command": null,
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "reason": "Safe static-only package. Fresh checkout has no node_modules, mise config untrusted; no trust/install authorized. Existing integration setup accesses Config DATABASE_URL/COMMERCE_PORTAL_AUTH_DATABASE_URL and owner PostgreSQL/provider services, so no test execution or config/env read. Source test descriptions are not results.",
+      "source_files": [
+        "app/verticals/commerce-customer-context/tests/unit/portal-auth-recovery-reconciliation.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/portal-auth-recovery.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/portal-auth-mfa.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/portal-auth-step-up.test.ts",
+        "app/verticals/commerce-customer-context/tests/integration/portal-auth-session.test.ts",
+        "app/verticals/commerce-customer-context/tests/integration/enrollment-attempts.test.ts",
+        "app/verticals/commerce-customer-context/tests/integration/enrollment-profile-reconciliation.test.ts",
+        "app/verticals/commerce-customer-context/tests/integration/portal-auth-configured-composition.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/enrollment-core-identity-reconciliation.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/enrollment-owner-transition-driver.test.ts",
+        "app/verticals/commerce-customer-context/tests/unit/enrollment-owner-transition-composition.test.ts"
+      ]
+    }
+  ],
+  "limits": [
+    "Static analysis only; no runtime reproduction, new tests, PoC, config, .env, DB, provider, live deployment or GitHub mutation.",
+    "8 bounded producer→consumer paths; not a claim of entire #337-340 correctness or launch readiness.",
+    "Backend delivery scope retained; browser/support/Storefront #869 PARK not activated. Login-method linking expressly waived for #340; fresh-deployment migration waiver expressly scoped #339.",
+    "Historical PR test/gate assertions are provenance only, not audit test results.",
+    "Severity/confidence fields not needed for empty candidate list; known findings are referenced with stable IDs, never re-numbered.",
+    "Incorrect PR endpoint errors saved separately and corrected; root337 no-parent404 is a relationship result, not permission failure."
+  ],
+  "constants_changed": [],
+  "assumptions": [
+    "Native transaction semantics traced through pinned Effect Drizzle executor/BetterAuth adapter; no external provider implementation silently inferred from unit tests.",
+    "Deployment optional configuration selects only fail-closed variants when absent; no .env or actual credential/operator environment was inspected."
+  ],
+  "dedup": [
+    {
+      "id": "ONT-AUD-0009",
+      "disposition": "default CCC redemption continues to mask governed receiving transport; no duplicate"
+    },
+    {
+      "id": "ONT-AUD-0010",
+      "disposition": "PENDING_GRANT classified SUCCEEDED still known; exact owner lookup addition not new COMPLETE finding"
+    },
+    {
+      "id": "ONT-AUD-0016",
+      "disposition": "invitation preflight executor-denial issue belongs to canonical prior finding; not reopened by new enrollment scope"
+    }
+  ],
+  "retrieval_errors": [
+    {
+      "command": "gh api --paginate repos/TechsioCZ/ontos/pulls/872/review_comments > \"/Users/jiprochazka/Projects/Programming/TechsioCZ/ontos-analysis/ontos-analysis-output/continuation-7/portal-recovery-sources/pr-872-review_comments.json\"",
+      "exit_code": 1,
+      "output": "gh: Not Found (HTTP 404)\n",
+      "snapshot": "portal-recovery-sources/pr-872-review_comments.json",
+      "qualification": "Incorrect PR review_comments endpoint; corrected pulls/N/comments source fetched and saved."
+    },
+    {
+      "command": "gh api --paginate repos/TechsioCZ/ontos/pulls/883/review_comments > \"/Users/jiprochazka/Projects/Programming/TechsioCZ/ontos-analysis/ontos-analysis-output/continuation-7/portal-recovery-sources/pr-883-review_comments.json\"",
+      "exit_code": 1,
+      "output": "gh: Not Found (HTTP 404)\n",
+      "snapshot": "portal-recovery-sources/pr-883-review_comments.json",
+      "qualification": "Incorrect PR review_comments endpoint; corrected pulls/N/comments source fetched and saved."
+    },
+    {
+      "command": "gh api --paginate repos/TechsioCZ/ontos/pulls/970/review_comments > \"/Users/jiprochazka/Projects/Programming/TechsioCZ/ontos-analysis/ontos-analysis-output/continuation-7/portal-recovery-sources/pr-970-review_comments.json\"",
+      "exit_code": 1,
+      "output": "gh: Not Found (HTTP 404)\n",
+      "snapshot": "portal-recovery-sources/pr-970-review_comments.json",
+      "qualification": "Incorrect PR review_comments endpoint; corrected pulls/N/comments source fetched and saved."
+    }
+  ],
+  "closure": {
+    "category": "bounded static residual coverage completed; no new confirmed candidate",
+    "not_closed": [
+      "Full receiving transport five-second wall-clock bound",
+      "All Core pending/disable/revoke native concurrency outcomes",
+      "End-to-end default protected receiver delivery behind known masking defects"
+    ],
+    "historically_resolved": [
+      "Lost ensure/bind response uses native owner exact reads on pinned main, not the earlier unavailable stub (#872 discussion4057349866).",
+      "MFA malformed 2xx cookies now dropped (#883); prior findings historical.",
+      "Account creation subject unknown uses atomic user.enrollment_owner_invocation_id correlation; prior post-commit correlation gap historical."
+    ]
+  }
+}

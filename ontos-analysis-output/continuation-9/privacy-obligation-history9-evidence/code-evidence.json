@@ -1,0 +1,426 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "retrieved_at": "2026-10-14T15:37:38.644073+00:00",
+  "evidence": [
+    {
+      "evidence_id": "E01",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/api/record-external-obligation-action-server.ts",
+      "lines": [
+        23,
+        54
+      ],
+      "quote": "  payload: typeof recordExternalObligationAction.descriptor.payloadSchema.Encoded,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  const correlationId = request.headers['x-correlation-id'];\n  if (correlationId !== undefined && correlationId.length > 200) {\n    return yield* Effect.fail(recordExternalObligationActionProblem.invalid());\n  }\n  const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n    Effect.mapError(recordExternalObligationActionProblem.invalid),\n  );\n  const decoded = yield* Schema.decodeEffect(recordExternalObligationAction.descriptor.payloadSchema)(payload).pipe(\n    Effect.mapError(recordExternalObligationActionProblem.invalid),\n  );\n  return yield* runActionHttp({\n    endpointHeaders,\n    internalProblem: recordExternalObligationActionProblem.internal,\n    invalidCorrelationProblem: recordExternalObligationActionProblem.invalid,\n    mapError: mapRecordExternalObligationActionProblem,\n    payload: decoded,\n    registration: recordExternalObligationAction,\n    requestHeaders: {\n      authorization: Redacted.make(request.headers['authorization']),\n      'x-correlation-id': correlationId,\n    },\n  });\n});\n\nexport const recordExternalObligationActionApiLive = HttpApiBuilder.group(\n  privacyApi,\n  'recordExternalObligationAction',\n  (handlers) => handlers.handle('execute', ({ payload, request }) => execute(payload, request)),\n).pipe(Layer.provide(recordExternalObligationActionSchemaErrorLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/record-external-obligation-action-server.ts#L23-L54"
+    },
+    {
+      "evidence_id": "E02",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/record-external-obligation.action.ts",
+      "lines": [
+        24,
+        81
+      ],
+      "quote": "const handleRecordExternalObligation = Effect.fn('RecordExternalObligationAction.handle')(\n  function* handleRecordExternalObligation(\n    payload: RecordExternalObligationPayload,\n    context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    if (\n      payload.obligation.tenantId !== scope.tenantId ||\n      payload.obligation.affectedScopeRefs.length === 0 ||\n      payload.obligation.provenanceRefs.length === 0\n    ) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: 'External Obligation requires trusted Tenant scope, affected scope, and provenance',\n      });\n    }\n    const result = yield* context.services.recordExternalObligation(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.obligation,\n    );\n    return yield* completePrivacyAction(context, 'record-external-obligation', result.obligationId, result);\n  },\n);\n\nexport const recordExternalObligationAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.record-external-obligation.access.v1',\n    },\n    actionKey: 'privacy.core.record-external-obligation',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.record-external-obligation',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: RecordExternalObligationPayloadSchema,\n    policies: [],\n    resultSchema: RecordExternalObligationResultSchema,\n    schemaVersion: '1',\n  },\n  handleRecordExternalObligation,\n  privacyOperationRepositoryForScope,\n);\n\n// <generated-outbox-message-exports>\n// </generated-outbox-message-exports>",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-external-obligation.action.ts#L24-L81"
+    },
+    {
+      "evidence_id": "E03",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/actions/privacy-operations.ts",
+      "lines": [
+        215,
+        217
+      ],
+      "quote": "export const RecordExternalObligationPayloadSchema = Schema.Struct({ obligation: ExternalObligationSchema });\nexport type RecordExternalObligationPayload = typeof RecordExternalObligationPayloadSchema.Type;\nexport { ExternalObligationSchema as RecordExternalObligationResultSchema } from '../domain/external-obligations.ts';",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/actions/privacy-operations.ts#L215-L217"
+    },
+    {
+      "evidence_id": "E04",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        2678,
+        2742
+      ],
+      "quote": "    recordExternalObligation: Effect.fn('PrivacyOperationPostgresRepository.recordExternalObligation')(\n      function* recordExternalObligationEffect(tenantId, legalEntityId, actionInvocationId, obligation) {\n        yield* assertScope(tenantId, legalEntityId);\n        const rows = yield* transaction\n          .select({ record: externalObligations.obligationRecord })\n          .from(externalObligations)\n          .where(\n            and(\n              eq(externalObligations.tenantId, tenantId),\n              eq(externalObligations.legalEntityId, legalEntityId),\n              eq(externalObligations.obligationId, obligation.obligationId),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be loaded', cause)));\n        const row = rows.at(0);\n        if (row !== undefined) {\n          const current = yield* decode(ExternalObligationSchema, row.record, 'External Obligation');\n          if (obligation.revision !== current.revision + 1) {\n            return yield* conflict('External Obligation revision must advance exactly once');\n          }\n          const changed = yield* transaction\n            .update(externalObligations)\n            .set({\n              actionInvocationId,\n              obligationRecord: encode(ExternalObligationSchema, obligation),\n              revision: obligation.revision,\n              status: obligation.executionStatus,\n              updatedAt: date(obligation.updatedAt),\n            })\n            .where(\n              and(\n                eq(externalObligations.tenantId, tenantId),\n                eq(externalObligations.legalEntityId, legalEntityId),\n                eq(externalObligations.obligationId, obligation.obligationId),\n                eq(externalObligations.revision, current.revision),\n              ),\n            )\n            .returning({ obligationId: externalObligations.obligationId })\n            .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be updated', cause)));\n          if (changed.length !== 1) {\n            return yield* conflict('External Obligation changed concurrently');\n          }\n          return obligation;\n        }\n        if (obligation.revision !== 1) {\n          return yield* conflict('A new External Obligation must start at revision one');\n        }\n        yield* transaction\n          .insert(externalObligations)\n          .values({\n            actionInvocationId,\n            createdAt: date(obligation.createdAt),\n            legalEntityId,\n            measureId: obligation.measureId,\n            obligationId: obligation.obligationId,\n            obligationRecord: encode(ExternalObligationSchema, obligation),\n            revision: obligation.revision,\n            status: obligation.executionStatus,\n            tenantId,\n            updatedAt: date(obligation.updatedAt),\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be recorded', cause)));\n        return obligation;\n      },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L2678-L2742"
+    },
+    {
+      "evidence_id": "E05",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/database/schema.ts",
+      "lines": [
+        884,
+        925
+      ],
+      "quote": "export const externalObligations = privacySchema.table.withRLS(\n  'external_obligations',\n  {\n    obligationId: text('obligation_id').primaryKey(),\n    ...scopeColumns(),\n    actionInvocationId: uuid('action_invocation_id').notNull(),\n    createdAt: recordedAt(),\n    measureId: text('measure_id').notNull(),\n    obligationRecord: jsonb('obligation_record').notNull(),\n    revision: integer('revision').notNull(),\n    status: text('status').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    unique('privacy_external_obligations_scope_id_uk').on(table.tenantId, table.legalEntityId, table.obligationId),\n    unique('privacy_external_obligations_invocation_uk').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.actionInvocationId,\n    ),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId, table.measureId],\n      foreignColumns: [\n        privacyMeasureDispatches.tenantId,\n        privacyMeasureDispatches.legalEntityId,\n        privacyMeasureDispatches.measureId,\n      ],\n      name: 'privacy_external_obligations_measure_fk',\n    }),\n    index('privacy_external_obligations_status_idx').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.measureId,\n      table.status,\n    ),\n    check('privacy_external_obligations_revision_ck', sql`${table.revision} > 0`),\n    check(\n      'privacy_external_obligations_status_ck',\n      sql`${table.status} in ('PENDING', 'ACHIEVED', 'PARTIAL', 'BUSINESS_REJECTED', 'NOT_APPLICABLE', 'FAILED', 'BLOCKED', 'INDETERMINATE')`,\n    ),\n    ...tenantLegalEntityRlsPolicies('privacy_external_obligations_scope', table.tenantId, table.legalEntityId),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts#L884-L925"
+    },
+    {
+      "evidence_id": "E06",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/privacy-operation-action-support.ts",
+      "lines": [
+        37,
+        42
+      ],
+      "quote": "export const PrivacyActionAuditEvidenceSchema = Schema.Struct({\n  operationKind: Schema.String,\n  recordId: Schema.toEncoded(Schema.String.pipe(Schema.brand('PrivacyRecordId'))),\n});\n\nexport const privacyActionDomainEvents = {} as const;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-operation-action-support.ts#L37-L42"
+    },
+    {
+      "evidence_id": "E07",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/privacy-operation-action-support.ts",
+      "lines": [
+        165,
+        171
+      ],
+      "quote": "export const completePrivacyAction = <DomainEvents extends DomainEventContractMap, Result>(\n  context: Pick<ActionHandlerContext<DomainEvents, unknown>, 'recordAuditEvidence'>,\n  operationKind: string,\n  recordId: string,\n  result: Result,\n): Effect.Effect<Result, ActionCollectorError> =>\n  context.recordAuditEvidence({ operationKind, recordId }).pipe(Effect.as(result));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-operation-action-support.ts#L165-L171"
+    },
+    {
+      "evidence_id": "E08",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1865,
+        1903
+      ],
+      "quote": "          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });\n\n          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1865-L1903"
+    },
+    {
+      "evidence_id": "E09",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1929,
+        1948
+      ],
+      "quote": "            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1929-L1948"
+    },
+    {
+      "evidence_id": "E10",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1982,
+        2022
+      ],
+      "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2022"
+    },
+    {
+      "evidence_id": "E11",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "lines": [
+        771,
+        796
+      ],
+      "quote": "      yield* transaction\n        .insert(auditEvents)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          auditProfile: input.auditProfile,\n          authBindingId: input.principal.authBindingId,\n          authContextRef: input.principal.authContextRef,\n          authMethod: input.principal.authMethod,\n          eventType: 'action.executed',\n          evidenceJson: {\n            ...input.evidence.auditEvidence,\n            actionKey: input.actionKey,\n            resultHash: input.resultHash,\n          },\n          impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n          legalEntityId: input.principal.legalEntityId,\n          outcome: 'succeeded',\n          outcomeCode: 'action_executed',\n          outcomeStage: 'execution',\n          principalId: input.principal.principalId,\n          targetModuleKey: input.transport.targetModuleKey,\n          targetResourceId: input.transport.targetResourceId,\n          targetResourceType: input.transport.targetResourceType,\n          tenantId: input.principal.tenantId,\n        })\n        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L771-L796"
+    },
+    {
+      "evidence_id": "E12",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/domain/external-obligations.ts",
+      "lines": [
+        33,
+        62
+      ],
+      "quote": "  role: ExternalPrivacyRoleSchema,\n  /** A real role holder reference, never an External Business System or route. */\n  holderKnown: Schema.Boolean,\n  holderRef: Schema.toEncoded(Schema.OptionFromNullOr(Ref)),\n  unknownReason: Schema.toEncoded(Schema.OptionFromNullOr(Ref)),\n});\nexport type ExternalRoleHolder = typeof ExternalRoleHolderSchema.Type;\n\nexport const ExternalObligationSchema = Schema.Struct({\n  measureId: Schema.toEncoded(Ref.pipe(Schema.brand('PrivacyMeasureId'))),\n  obligationId: Schema.toEncoded(Ref.pipe(Schema.brand('PrivacyObligationId'))),\n  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),\n  roleHolder: ExternalRoleHolderSchema,\n  sourceDecisionRef: Ref,\n  sourceDecisionRevision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),\n  subjectRef: Ref,\n  tenantId: Schema.toEncoded(Ref.pipe(Schema.brand('PrivacyTenantId'))),\n  /** Original processing/disclosure relation, retained across route changes. */\n  affectedScopeRefs: Schema.Array(Ref).check(Schema.isMinLength(1), Schema.isMaxLength(256)),\n  createdAt: Timestamp,\n  evidenceRefs: Schema.Array(Ref).check(Schema.isMaxLength(128)),\n  executionStatus: ExternalObligationStatusSchema,\n  forwardingStatus: ExternalDeliveryStatusSchema,\n  notificationStatus: ExternalDeliveryStatusSchema,\n  processingRelationshipRef: Ref,\n  provenanceRefs: Schema.Array(Ref).check(Schema.isMinLength(1), Schema.isMaxLength(256)),\n  reason: Schema.toEncoded(Schema.OptionFromNullOr(Ref)),\n  requiredResult: Ref,\n  updatedAt: Timestamp,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/external-obligations.ts#L33-L62"
+    },
+    {
+      "evidence_id": "E13",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/domain/external-obligations.ts",
+      "lines": [
+        84,
+        137
+      ],
+      "quote": "export const createExternalObligation = (input: ExternalObligation): ExternalObligation => {\n  if (input.affectedScopeRefs.length === 0) {\n    throw new ExternalObligationInvariantError({ reason: 'External obligation requires an affected scope' });\n  }\n  if (input.provenanceRefs.length === 0) {\n    throw new ExternalObligationInvariantError({ reason: 'External obligation requires provenance' });\n  }\n  if (input.roleHolder.holderKnown !== (input.roleHolder.holderRef !== null)) {\n    throw new ExternalObligationInvariantError({ reason: 'Role-holder identity must be explicit' });\n  }\n  if (!input.roleHolder.holderKnown && input.roleHolder.unknownReason === null) {\n    throw new ExternalObligationInvariantError({ reason: 'Unknown role holder requires a reason' });\n  }\n  if (input.roleHolder.holderKnown && input.roleHolder.unknownReason !== null) {\n    throw new ExternalObligationInvariantError({ reason: 'Known role holder cannot carry unknown reason' });\n  }\n  return {\n    ...input,\n    affectedScopeRefs: [...new Set(input.affectedScopeRefs)],\n    evidenceRefs: [...new Set(input.evidenceRefs)],\n    provenanceRefs: [...new Set(input.provenanceRefs)],\n  };\n};\n\n/** Notification/forwarding receipts never promote execution to a completed outcome. */\nexport const assessExternalObligations = (obligations: readonly ExternalObligation[]): ExternalObligationSet => {\n  const unresolved: string[] = [];\n  for (const obligation of obligations) {\n    if (\n      !obligation.roleHolder.holderKnown ||\n      !terminalExecution.has(obligation.executionStatus) ||\n      !deliveryComplete(obligation.notificationStatus) ||\n      !deliveryComplete(obligation.forwardingStatus)\n    ) {\n      unresolved.push(obligation.obligationId);\n    }\n  }\n  return {\n    complete: obligations.length > 0 && unresolved.length === 0,\n    obligations: [...obligations],\n    unresolvedObligationIds: unresolved,\n  };\n};\n\n/** A route/provider change updates transport provenance, not business identity. */\nexport const updateExternalObligationDelivery = (\n  obligation: ExternalObligation,\n  update: Pick<ExternalObligation, 'notificationStatus' | 'forwardingStatus' | 'evidenceRefs' | 'reason' | 'updatedAt'>,\n): ExternalObligation => ({\n  ...obligation,\n  ...update,\n  evidenceRefs: [...new Set(update.evidenceRefs)],\n  revision: obligation.revision + 1,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/external-obligations.ts#L84-L137"
+    },
+    {
+      "evidence_id": "E14",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/domain/processing-coverage.ts",
+      "lines": [
+        31,
+        40
+      ],
+      "quote": "export const ProcessingRecipientTransferSchema = Schema.Struct({\n  dataCategoryRefs: Schema.Array(PrivacyOwnerResourceRefSchema).check(Schema.isMaxLength(64)),\n  downstreamSystemRefs: Schema.Array(PrivacyOwnerResourceRefSchema).check(Schema.isMaxLength(64)),\n  recipientTarget: Schema.Union([\n    Schema.Struct({ recipientCategoryRef: PrivacyOwnerResourceRefSchema }),\n    Schema.Struct({ recipientRef: PrivacyOwnerResourceRefSchema }),\n  ]),\n  role: Schema.Literals(['CONTROLLER', 'PROCESSOR', 'RECIPIENT']),\n});\nexport type ProcessingRecipientTransfer = typeof ProcessingRecipientTransferSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/processing-coverage.ts#L31-L40"
+    },
+    {
+      "evidence_id": "E15",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        720,
+        741
+      ],
+      "quote": "    activityRef: request.activityRef ?? activityRef(tenantId, id),\n    applicabilityDecisions: copyOrEmpty(request.applicabilityDecisions),\n    createdAt,\n    currentLifecycle: 'PROPOSED',\n    dataCategoryRefs: copyOrEmpty(request.dataCategoryRefs),\n    dataCoverage: copyOrEmpty(request.dataCoverage),\n    legalBasisAssignmentRefs: copyOrEmpty(request.legalBasisAssignmentRefs),\n    legalEntityId,\n    lifecycle: [initialEvent],\n    processingScope: {\n      applicabilityScope: request.processingScope.applicabilityScope,\n      purposeRef: request.processingScope.purposeRef,\n      purposeVersionId: request.processingScope.purposeVersionId,\n      responsibilityAssignmentRefs: [...request.processingScope.responsibilityAssignmentRefs],\n    },\n    recipientRefs: copyOrEmpty(request.recipientRefs),\n    recipientTransfers: copyOrEmpty(request.recipientTransfers),\n    retentionCoverage: copyOrEmpty(request.retentionCoverage),\n    retentionRuleRefs: copyOrEmpty(request.retentionRuleRefs),\n    systemOfRecordRefs: copyOrEmpty(request.systemOfRecordRefs),\n    updatedAt: createdAt,\n  };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L720-L741"
+    },
+    {
+      "evidence_id": "E16",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/domain/processing-activity-registry.ts",
+      "lines": [
+        780,
+        803
+      ],
+      "quote": "export const applyProcessingActivityTransition = (\n  activity: ProcessingActivity,\n  actor: PrincipalRef,\n  to: ProcessingActivityLifecycle,\n  decisionEvidenceRefs: readonly string[],\n  effectiveAt: string,\n  recordedAt: string,\n): ProcessingActivity => ({\n  ...activity,\n  currentLifecycle: to,\n  lifecycle: [\n    ...activity.lifecycle,\n    {\n      actor,\n      decisionEvidenceRefs: [...decisionEvidenceRefs],\n      effectiveAt,\n      from: activity.currentLifecycle,\n      reason: `Processing Activity transitioned to ${to}`,\n      recordedAt,\n      to,\n    },\n  ],\n  updatedAt: recordedAt,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/domain/processing-activity-registry.ts#L780-L803"
+    },
+    {
+      "evidence_id": "E17",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        294,
+        360
+      ],
+      "quote": "  const get: ProcessingActivityRepositoryService['get'] = Effect.fn('ProcessingActivityPostgresRepository.get')(\n    function* getActivity(tenantId, legalEntityId, resourceId) {\n      yield* assertScope(tenantId, legalEntityId);\n      const rows = yield* transaction\n        .select({ activityRecord: processingActivities.activityRecord })\n        .from(processingActivities)\n        .where(\n          and(\n            eq(processingActivities.tenantId, tenantId),\n            eq(processingActivities.legalEntityId, legalEntityId),\n            eq(processingActivities.processingActivityId, resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => failure('Processing Activity persistence is unavailable', cause)));\n      const [row] = rows;\n      return row === undefined ? Option.none() : Option.some(yield* decodeActivity(row.activityRecord));\n    },\n  );\n\n  return {\n    create: Effect.fn('ProcessingActivityPostgresRepository.create')(function* createActivity(\n      ...args: Parameters<ProcessingActivityRepositoryService['create']>\n    ) {\n      const [tenantId, legalEntityId, actor, actionInvocationId, input] = args;\n      yield* assertScope(tenantId, legalEntityId);\n      const foreignReferenceReason = processingActivityInputForeignReferenceReason(tenantId, input);\n      if (foreignReferenceReason !== undefined) {\n        return yield* new ProcessingActivityRegistryError({\n          code: 'privacy_processing_activity_transition_rejected',\n          reason: foreignReferenceReason,\n        });\n      }\n      const nowDateTime = yield* DateTime.now;\n      const now = DateTime.toDateUtc(nowDateTime);\n      const createdAt = DateTime.formatIso(nowDateTime);\n      const activity = buildProcessingActivity({ actor, createdAt, legalEntityId, request: input, tenantId });\n      yield* transaction\n        .insert(processingActivities)\n        .values({\n          activityRecord: activity,\n          createdAt: now,\n          currentLifecycle: activity.currentLifecycle,\n          legalEntityId,\n          processingActivityId: activity.activityRef.resourceId,\n          tenantId,\n          updatedAt: now,\n        })\n        .pipe(Effect.mapError((cause) => failure('Processing Activity could not be created', cause)));\n      yield* transaction\n        .insert(processingActivityLifecycleEvents)\n        .values({\n          actionInvocationId,\n          effectiveAt: now,\n          eventRecord: activity.lifecycle[0],\n          fromLifecycle: null,\n          legalEntityId,\n          lifecycleEventId: randomUUID(),\n          processingActivityId: activity.activityRef.resourceId,\n          recordedAt: now,\n          tenantId,\n          toLifecycle: 'PROPOSED',\n        })\n        .pipe(\n          Effect.mapError((cause) => failure('Processing Activity lifecycle evidence could not be recorded', cause)),\n        );\n      return activity;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L294-L360"
+    },
+    {
+      "evidence_id": "E18",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts",
+      "lines": [
+        391,
+        454
+      ],
+      "quote": "      const current = yield* get(tenantId, legalEntityId, resourceId);\n      if (Option.isNone(current)) {\n        return yield* new ProcessingActivityRegistryError({\n          code: 'privacy_processing_activity_not_found',\n          reason: 'Processing Activity was not found',\n        });\n      }\n      const prerequisites =\n        to === 'EFFECTIVE' ? yield* resolvePrerequisites(current.value, effectiveAt, authoritativeCoverage) : undefined;\n      const rejection = processingActivityTransitionRejection(current.value, to, effectiveAt, prerequisites);\n      if (rejection !== undefined) {\n        return yield* rejection;\n      }\n      const nowDateTime = yield* DateTime.now;\n      const now = DateTime.toDateUtc(nowDateTime);\n      const updated = applyProcessingActivityTransition(\n        current.value,\n        actor,\n        to,\n        decisionEvidenceRefs,\n        effectiveAt,\n        DateTime.formatIso(nowDateTime),\n      );\n      const changed = yield* transaction\n        .update(processingActivities)\n        .set({ activityRecord: updated, currentLifecycle: to, updatedAt: now })\n        .where(\n          and(\n            eq(processingActivities.tenantId, tenantId),\n            eq(processingActivities.legalEntityId, legalEntityId),\n            eq(processingActivities.processingActivityId, resourceId),\n            eq(processingActivities.currentLifecycle, current.value.currentLifecycle),\n          ),\n        )\n        .returning({ processingActivityId: processingActivities.processingActivityId })\n        .pipe(Effect.mapError((cause) => failure('Processing Activity transition could not be stored', cause)));\n      if (changed.length !== 1) {\n        return yield* new ProcessingActivityRegistryError({\n          code: 'privacy_processing_activity_transition_rejected',\n          reason: 'Processing Activity changed concurrently; reload current lifecycle before retrying',\n        });\n      }\n      const event = updated.lifecycle.at(-1);\n      if (event === undefined) {\n        return yield* failure('Processing Activity transition evidence is missing');\n      }\n      yield* transaction\n        .insert(processingActivityLifecycleEvents)\n        .values({\n          actionInvocationId,\n          effectiveAt: DateTime.toDateUtc(DateTime.makeUnsafe(effectiveAt)),\n          eventRecord: event,\n          fromLifecycle: current.value.currentLifecycle,\n          legalEntityId,\n          lifecycleEventId: randomUUID(),\n          processingActivityId: resourceId,\n          recordedAt: now,\n          tenantId,\n          toLifecycle: to,\n        })\n        .pipe(\n          Effect.mapError((cause) => failure('Processing Activity transition evidence could not be recorded', cause)),\n        );\n      return updated;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/processing-activity-postgres-repository.ts#L391-L454"
+    },
+    {
+      "evidence_id": "E19",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/transition-processing-activity.action.ts",
+      "lines": [
+        78,
+        102
+      ],
+      "quote": "      context.scope.tenantId,\n      legalEntityId,\n      payload.activityRef.resourceId,\n      { principalId: context.scope.principalId, tenantId: context.scope.tenantId },\n      context.actionInvocationId,\n      payload.to,\n      payload.decisionEvidenceRefs,\n      payload.effectiveAt,\n      authoritativeCoverage,\n    );\n    yield* context.recordAuditEvidence({\n      activityId: activity.activityRef.resourceId,\n      effectiveAt: payload.effectiveAt,\n      lifecycle: activity.currentLifecycle,\n    });\n    const lifecycleEvent = activity.lifecycle.at(-1);\n    if (lifecycleEvent === undefined) {\n      return yield* new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_persistence_unavailable',\n        reason: 'Processing Activity transition evidence is missing',\n      });\n    }\n    const eventPayload = { activityRef: activity.activityRef, lifecycleEvent };\n    const event = yield* context.addDomainEvent({\n      eventType: 'privacy.processing-activity.lifecycle-transitioned',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/transition-processing-activity.action.ts#L78-L102"
+    },
+    {
+      "evidence_id": "E20",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts",
+      "lines": [
+        30,
+        43
+      ],
+      "quote": "export const processingActivityCoverageAuthorityUnavailable = Object.freeze({\n  resolve: () =>\n    Effect.fail(\n      new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_persistence_unavailable',\n        reason: 'Processing Activity owner coverage authority is not configured',\n      }),\n    ),\n}) satisfies ProcessingActivityCoverageAuthorityService;\n\nexport const ProcessingActivityCoverageAuthorityUnavailableLive = Layer.succeed(\n  ProcessingActivityCoverageAuthority,\n  processingActivityCoverageAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts#L30-L43"
+    },
+    {
+      "evidence_id": "E21",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/api/index.ts",
+      "lines": [
+        161,
+        178
+      ],
+      "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L178"
+    },
+    {
+      "evidence_id": "E22",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+      "lines": [
+        29,
+        59
+      ],
+      "quote": "const handleDispatchPrivacyMeasure = Effect.fn('DispatchPrivacyMeasureAction.handle')(\n  function* handleDispatchPrivacyMeasure(\n    payload: DispatchPrivacyMeasurePayload,\n    context: ActionHandlerContext<typeof domainEvents, PrivacyOperationRepositoryService>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    const reasons = validatePrivacyMeasureHandoff(payload.handoff);\n    if (reasons.length > 0 || payload.handoff.tenantId !== scope.tenantId) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: reasons.join('; ') || 'Privacy Measure must belong to the trusted Tenant',\n      });\n    }\n    const result = yield* context.services.dispatchMeasure(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.handoff,\n    );\n    const eventPayload = { handoff: result };\n    const event = yield* context.addDomainEvent({\n      eventType: 'privacy.measure.dispatched',\n      payloadJson: eventPayload,\n      producerModuleKey: MODULE_KEY,\n      subjectModuleKey: MODULE_KEY,\n      subjectResourceId: result.measureId,\n      subjectResourceType: 'privacy.core.privacy-measure',\n    });\n    yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n    return yield* completePrivacyAction(context, 'dispatch-privacy-measure', result.measureId, result);\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts#L29-L59"
+    },
+    {
+      "evidence_id": "E23",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        1940,
+        1974
+      ],
+      "quote": "    dispatchMeasure: Effect.fn('PrivacyOperationPostgresRepository.dispatchMeasure')(\n      function* dispatchMeasureEffect(tenantId, legalEntityId, _actionInvocationId, handoff) {\n        yield* assertScope(tenantId, legalEntityId);\n        const existing = yield* transaction\n          .select({ record: privacyMeasureDispatches.handoffRecord })\n          .from(privacyMeasureDispatches)\n          .where(\n            and(\n              eq(privacyMeasureDispatches.tenantId, tenantId),\n              eq(privacyMeasureDispatches.legalEntityId, legalEntityId),\n              eq(privacyMeasureDispatches.idempotencyKey, handoff.idempotencyKey),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure dispatch could not be loaded', cause)));\n        const replay = existing.at(0);\n        if (replay !== undefined) {\n          const previous = yield* decode(PrivacyMeasureHandoffSchema, replay.record, 'Privacy Measure Handoff');\n          return Schema.toEquivalence(PrivacyMeasureHandoffSchema)(previous, handoff)\n            ? previous\n            : yield* conflict('Privacy Measure idempotency conflict');\n        }\n        yield* transaction\n          .insert(privacyMeasureDispatches)\n          .values({\n            handoffRecord: encode(PrivacyMeasureHandoffSchema, handoff),\n            idempotencyKey: handoff.idempotencyKey,\n            legalEntityId,\n            measureId: handoff.measureId,\n            status: 'RECEIVED',\n            tenantId,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure could not be dispatched', cause)));\n        return handoff;\n      },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1940-L1974"
+    },
+    {
+      "evidence_id": "E24",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        714,
+        731
+      ],
+      "quote": "  const getPrivacyMeasureHandoff: PrivacyOperationRepositoryService['getPrivacyMeasureHandoff'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.getPrivacyMeasureHandoff',\n  )(function* getPrivacyMeasureHandoffEffect(tenantId, legalEntityId, measureId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: privacyMeasureDispatches.handoffRecord })\n      .from(privacyMeasureDispatches)\n      .where(\n        and(\n          eq(privacyMeasureDispatches.tenantId, tenantId),\n          eq(privacyMeasureDispatches.legalEntityId, legalEntityId),\n          eq(privacyMeasureDispatches.measureId, measureId),\n        ),\n      )\n      .limit(1)\n      .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure Handoff could not be loaded', cause)));\n    const row = rows.at(0);\n    return row === undefined",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L714-L731"
+    },
+    {
+      "evidence_id": "E25",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/record-processing-intervention.action.ts",
+      "lines": [
+        23,
+        48
+      ],
+      "quote": "\nconst handleRecordProcessingIntervention = Effect.fn('RecordProcessingInterventionAction.handle')(function* handle(\n  payload: RecordProcessingInterventionPayload,\n  context: ActionHandlerContext<\n    typeof privacyActionDomainEvents,\n    Pick<PrivacyOperationRepositoryService, 'recordProcessingIntervention'> & {\n      readonly authority: ProcessingInterventionAuthorityService;\n    }\n  >,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  const asOf = DateTime.formatIso(yield* DateTime.now);\n  const authority = yield* context.services.authority.resolve(payload.request, {\n    actionInvocationId: context.actionInvocationId,\n    asOf,\n    legalEntityId: scope.legalEntityId,\n    principalId: context.scope.principalId,\n    tenantId: scope.tenantId,\n  });\n  const result = yield* context.services.recordProcessingIntervention(\n    scope.tenantId,\n    scope.legalEntityId,\n    context.actionInvocationId,\n    authority,\n  );\n  return yield* completePrivacyAction(context, 'record-processing-intervention', result.interventionRef, result);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-processing-intervention.action.ts#L23-L48"
+    },
+    {
+      "evidence_id": "E26",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        2868,
+        2922
+      ],
+      "quote": "    recordProcessingIntervention: Effect.fn('PrivacyOperationPostgresRepository.recordProcessingIntervention')(\n      function* recordProcessingInterventionEffect(\n        tenantId,\n        legalEntityId,\n        actionInvocationId,\n        authorityResult: ProcessingInterventionAuthorityResult,\n      ) {\n        yield* assertScope(tenantId, legalEntityId);\n        const { intervention } = authorityResult;\n        if (!processingInterventionAuthorityMatches(authorityResult, actionInvocationId, tenantId, legalEntityId)) {\n          return yield* conflict('Processing Intervention must come from an authoritative source');\n        }\n        if (authorityResult.asOf < intervention.currentness.observedAt || authorityResult.receiptRef.length === 0) {\n          return yield* conflict('Processing Intervention authority receipt does not match its materialized state');\n        }\n        const replayRows = yield* transaction\n          .select({ record: processingInterventions.interventionRecord })\n          .from(processingInterventions)\n          .where(\n            and(\n              eq(processingInterventions.tenantId, tenantId),\n              eq(processingInterventions.legalEntityId, legalEntityId),\n              eq(processingInterventions.actionInvocationId, actionInvocationId),\n            ),\n          )\n          .limit(1)\n          .pipe(\n            Effect.mapError((cause) =>\n              persistenceFailure('Processing Intervention replay could not be resolved', cause),\n            ),\n          );\n        const replay = replayRows.at(0);\n        if (replay !== undefined) {\n          const retained = yield* decode(PrivacyProcessingInterventionSchema, replay.record, 'Processing Intervention');\n          return interventionEquivalent(retained, intervention)\n            ? retained\n            : yield* conflict('Processing Intervention Action invocation was replayed with different input');\n        }\n        yield* transaction\n          .insert(processingInterventions)\n          .values({\n            actionInvocationId,\n            interventionKind: intervention.kind,\n            interventionRecord: encode(PrivacyProcessingInterventionSchema, intervention),\n            interventionRef: intervention.interventionRef,\n            legalEntityId,\n            observedAt: date(intervention.currentness.observedAt),\n            processingScopeRef: intervention.scope.processingScopeRef.scopeId,\n            status: intervention.status,\n            tenantId,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Processing Intervention could not be recorded', cause)));\n        return intervention;\n      },\n    ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L2868-L2922"
+    },
+    {
+      "evidence_id": "E27",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/processing-intervention-authority.ts",
+      "lines": [
+        29,
+        43
+      ],
+      "quote": "\nexport const processingInterventionAuthorityUnavailable = Object.freeze({\n  resolve: (..._args: readonly unknown[]) =>\n    Effect.fail(\n      new PrivacyOperationPersistenceError({\n        code: 'privacy_operation_persistence_unavailable',\n        reason: 'Processing Intervention authority is not configured',\n      }),\n    ),\n}) satisfies ProcessingInterventionAuthorityService;\n\nexport const ProcessingInterventionAuthorityUnavailableLive = Layer.succeed(\n  ProcessingInterventionAuthority,\n  processingInterventionAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/processing-intervention-authority.ts#L29-L43"
+    },
+    {
+      "evidence_id": "E28",
+      "kind": "static_test_read",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/tests/unit/external-obligations.test.ts",
+      "lines": [
+        30,
+        88
+      ],
+      "quote": "describe('Privacy external recipient and processor obligations', () => {\n  it('keeps processor and known subprocessor obligations separate', () => {\n    const a = createExternalObligation(base);\n    const b = createExternalObligation({\n      ...base,\n      obligationId: 'obligation-b',\n      processingRelationshipRef: 'disclosure-b',\n      roleHolder: { holderKnown: true, holderRef: 'subprocessor-b', role: 'PROCESSOR', unknownReason: null },\n    });\n    expect(assessExternalObligations([a, b]).complete).toBe(true);\n    expect(a.roleHolder.holderRef).not.toBe(b.roleHolder.holderRef);\n  });\n\n  it('does not treat forwarding or notification as execution', () => {\n    const pending = createExternalObligation({\n      ...base,\n      executionStatus: 'PENDING',\n      forwardingStatus: 'ACKNOWLEDGED',\n      notificationStatus: 'ACKNOWLEDGED',\n    });\n    expect(assessExternalObligations([pending]).complete).toBe(false);\n    const receipt = updateExternalObligationDelivery(pending, {\n      evidenceRefs: ['receipt'],\n      forwardingStatus: 'SENT',\n      notificationStatus: 'SENT',\n      reason: null,\n      updatedAt: '2026-09-14T10:01:00Z',\n    });\n    expect(receipt.executionStatus).toBe('PENDING');\n  });\n\n  it('fails closed for unknown role holders', () => {\n    const unknown = createExternalObligation({\n      ...base,\n      obligationId: 'unknown',\n      roleHolder: {\n        holderKnown: false,\n        holderRef: null,\n        role: 'RECIPIENT',\n        unknownReason: 'historical transfer has no reliable holder identity',\n      },\n    });\n    expect(assessExternalObligations([unknown]).complete).toBe(false);\n    expect(assessExternalObligations([unknown]).unresolvedObligationIds).toEqual(['unknown']);\n  });\n\n  it('preserves the original relationship when delivery route changes', () => {\n    const original = createExternalObligation(base);\n    const updated = updateExternalObligationDelivery(original, {\n      evidenceRefs: ['new-route-proof'],\n      forwardingStatus: 'ACKNOWLEDGED',\n      notificationStatus: 'ACKNOWLEDGED',\n      reason: null,\n      updatedAt: '2026-09-14T10:02:00Z',\n    });\n    expect(updated.processingRelationshipRef).toBe('disclosure-a');\n    expect(updated.roleHolder).toEqual(original.roleHolder);\n    expect(updated.revision).toBe(2);\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/tests/unit/external-obligations.test.ts#L30-L88"
+    },
+    {
+      "evidence_id": "N01",
+      "kind": "normative_context",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        44,
+        56
+      ],
+      "quote": "**Privacy responsibility versus fact ownership** — Controller/Processor/Recipient describes a role\nin processing, not ownership of an OntOS fact. System-of-Record ownership likewise does not establish\none of those roles. A technical provider, Integration Route, or host does not become a legal role holder\nmerely because bytes pass through it.\n\n**Current** — Uses OntOS meaning: authoritative facts and Effective Periods at trusted operation time.\nA cached Consent, stored decision, queued task, export, or old policy result is not Current merely\nbecause it exists. Effective Period starts are inclusive and ends exclusive unless the owning\ncapability explicitly defines otherwise. Effective time and recorded time are distinguishable facts.\n\n**Historical truth** — Current changes do not recalculate Accepted Facts, retained Snapshots,\nConsent Decisions, Privacy Notice Provisions, or proven execution outcomes. Immutability of retained\nvalues is not unlimited retention of the Resource. Historical content needs its own applicable reason.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L44-L56"
+    },
+    {
+      "evidence_id": "N02",
+      "kind": "normative_context",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        120,
+        132
+      ],
+      "quote": "**Recipient** — Concrete real role holder to whom data is disclosed in a declared scope, subject to\napplicable legal distinctions. A Recipient Category is not that concrete identity. One role holder\nmay also be a Processor in the same or another scope, but the roles are not inferred from topology.\n\n**Recipient Category** — Governed grouping used where descriptions of recipients by category are\nappropriate. It is not proof that every specific recipient is known or that downstream obligations\nare complete. Actual known relevant recipients retain their concrete responsibility and outcomes.\n\n**Privacy Responsibility Assignment** — Effective, historically explainable assignment of Controller,\nProcessor, or Recipient roles to a Processing Activity or narrower scope. Multiple Controllers remain\nexplicit; there is no implicit primary Controller. Changing arrangements preserves prior assignments.\nRole-holder identity, role assignment, and the technical External Business System are distinct.\n",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L120-L132"
+    },
+    {
+      "evidence_id": "N03",
+      "kind": "normative_context",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/privacy/CONTEXT.md",
+      "lines": [
+        566,
+        573
+      ],
+      "quote": "**External Privacy Obligation** — Exact role-holder/measure/scope-linked duty to notify, forward, or\nobtain a required outcome through an owning integration boundary. These are different expected results:\nnotification is not proof of downstream deletion. All known relevant downstream Recipients/Processors\nare included, not merely the first hop. Unknown required downstream scope remains unresolved. Existing\npublic contracts, Integration Routes, Symmy Connector or owner-local Direct Provider Adapters handle\nprovider work; privacy is not a second integration hub. Historical recipient A remains relevant after\nreplacement with Current provider B. Legitimate rejection/exception is distinguished from technical\nuncertainty and cannot be bypassed through private provider access.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L566-L573"
+    },
+    {
+      "evidence_id": "N04",
+      "kind": "normative_context",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "lines": [
+        10,
+        26
+      ],
+      "quote": "Every Action requires explicit SpiceDB authorization configuration. Missing configuration denies\nexecution; it is never an implicit allow rule. The default authorization rule is an explicit\nallow-everyone grant from an Action to the membership set of its trusted Tenant. In this decision,\n\"everyone\" means every authenticated, active Principal who is a member of that Tenant. It does not\ninclude anonymous callers, inactive Principals, Principals from another Tenant, or a global\nPrincipal wildcard. An Action may replace this default with a narrower explicit rule when its\nauthorization requirements demand it.\n\nThe default rule is provisioned as environment data rather than implemented as an application-code\nbypass. If the rule is absent, incomplete, or removed, the Action is unconfigured and execution is\ndenied. Development and stage provisioning materialize the same rule separately for each fixed\nTenant; neither environment receives an implicit exception in the runtime.\n\nThis keeps authorization behavior identical in development and production while making broad\ndevelopment access intentional, inspectable, testable, and removable. Provisioning and validation\nmust ensure each externally reachable Action is explicitly classified; an absent or indeterminate\nclassification fails closed.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md#L10-L26"
+    },
+    {
+      "evidence_id": "E29",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        508,
+        514
+      ],
+      "quote": "  const assertScope = (tenantId: string, legalEntityId: string) =>\n    tenantId === trustedScope.tenantId && legalEntityId === trustedScope.legalEntityId\n      ? Effect.void\n      : Effect.fail(scopeMismatch('Privacy request scope does not match the trusted operation scope'));\n\n  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L508-L514"
+    },
+    {
+      "evidence_id": "E30",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql",
+      "lines": [
+        54,
+        69
+      ],
+      "quote": "CREATE TABLE \"privacy\".\"external_obligations\" (\n\t\"obligation_id\" text PRIMARY KEY,\n\t\"tenant_id\" uuid NOT NULL,\n\t\"legal_entity_id\" uuid NOT NULL,\n\t\"measure_id\" text NOT NULL,\n\t\"revision\" integer NOT NULL,\n\t\"status\" text NOT NULL,\n\t\"obligation_record\" jsonb NOT NULL,\n\t\"action_invocation_id\" uuid NOT NULL,\n\t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"privacy_external_obligations_scope_id_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"obligation_id\"),\n\tCONSTRAINT \"privacy_external_obligations_invocation_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"action_invocation_id\"),\n\tCONSTRAINT \"privacy_external_obligations_revision_ck\" CHECK (\"revision\" > 0),\n\tCONSTRAINT \"privacy_external_obligations_status_ck\" CHECK (\"status\" in ('PENDING', 'ACHIEVED', 'PARTIAL', 'BUSINESS_REJECTED', 'NOT_APPLICABLE', 'FAILED', 'BLOCKED', 'INDETERMINATE'))\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql#L54-L69"
+    },
+    {
+      "evidence_id": "E31",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql",
+      "lines": [
+        179,
+        179
+      ],
+      "quote": "ALTER TABLE \"privacy\".\"external_obligations\" ADD CONSTRAINT \"privacy_external_obligations_measure_fk\" FOREIGN KEY (\"tenant_id\",\"legal_entity_id\",\"measure_id\") REFERENCES \"privacy\".\"privacy_measure_dispatches\"(\"tenant_id\",\"legal_entity_id\",\"measure_id\");--> statement-breakpoint",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql#L179-L179"
+    }
+  ]
+}

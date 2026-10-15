@@ -1,0 +1,80 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "next_step_groups": [
+    "pricing-bulk-independent-settlement"
+  ],
+  "original_residual_records": [
+    {
+      "package": "continuation-7/pricing-administration.json",
+      "unresolved_index": 0,
+      "record": {
+        "topic": "Native Product bulk independent transaction/partial-batch guarantee",
+        "classification": "neuzavřený bounded static kontrakt; nepovýšeno na nález",
+        "issue_branches": [
+          738,
+          797,
+          802,
+          805,
+          807
+        ],
+        "evidence_paths": [
+          "app/verticals/pricing/src/actions/manage-product-prices-bulk.action.ts",
+          "app/verticals/pricing/src/services/product-price-bulk.service.ts",
+          "app/packages/core-runtime/src/actions/runtime.ts"
+        ],
+        "remaining": "Normal factory supplies same outer scopedTransaction to per-target helpers. Need exact native database statement failure semantics and actual per-target independent authorization/commit-resolution before declaring partialbatch invariant either met or violated. No DB/test execution allowed here."
+      }
+    },
+    {
+      "package": "continuation-7/pricing-bulk-recovery.json",
+      "unresolved_index": 0,
+      "record": {
+        "topic": "Shared native tx after escaping SQL failure",
+        "classification": "unresolved_no_finding; sharedtx-only suspicion rejected",
+        "evidence": [
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/db/scoped-routine.ts",
+            "symbol": "native invoke has no own savepoint",
+            "lines": [
+              375,
+              425
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-routine.ts#L375-L425",
+            "quote": "/** Internal live adapter used only while Core owns the active transaction. */\nexport const scopedRoutineInvokerFromTransaction = (\n  execute: ScopedRoutineSqlExecution,\n  scope: ScopedRoutineScope,\n): ScopedRoutineInvoker => ({\n  invoke: <\n    RowSchema extends Schema.ConstraintDecoder<object>,\n    const Parameters extends readonly ScopedRoutineParameter[],\n  >(\n    routine: ScopedRoutineDefinition<RowSchema, Parameters>,\n    inputValues: ScopedRoutineInputValues<Parameters>,\n  ): Effect.Effect<readonly RowSchema['Type'][], ScopedRoutineInvocationError> => {\n    if (!Schema.is(AnyScopedRoutineDefinitionSchema)(routine)) {\n      return Effect.fail(invalidDeclarationError());\n    }\n    return resolveInvocationValues(routine, inputValues, scope).pipe(\n      Effect.flatMap((values) =>\n        Result.match(invocationStatement(routine, values), {\n          onFailure: () =>\n            Effect.fail(\n              invocationError(\n                routine,\n                'scoped_routine_arguments_invalid',\n                'The scoped routine arguments do not match its declared signature',\n              ),\n            ),\n          onSuccess: Effect.succeed,\n        }),\n      ),\n      Effect.flatMap((statement) =>\n        execute(statement).pipe(\n          Effect.mapError((failure) =>\n            invocationError(\n              routine,\n              'scoped_routine_invocation_failed',\n              'The scoped database routine could not be executed',\n              failure,\n            ),\n          ),\n        ),\n      ),\n      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.toType(routine.resultSchema)))),\n      Effect.mapError((failure) =>\n        Schema.is(ScopedRoutineInvocationError)(failure)\n          ? failure\n          : invocationError(\n              routine,\n              'scoped_routine_result_invalid',\n              'The scoped database routine returned an invalid result',\n            ),\n      ),",
+            "snapshot": "pricing-bulk-recovery-evidence/code/app/packages/core-runtime/src/db/scoped-routine.ts"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+            "symbol": "P7603 per-command subtransaction",
+            "lines": [
+              236,
+              318
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L236-L318",
+            "quote": "  BEGIN\n    -- Claim the Tenant-wide invocation before any owner mutation. The unique\n    -- constraint sees a claim from another SLE even though RLS correctly hides\n    -- its payload. A zero-row insert therefore becomes a typed conflict without\n    -- exposing cross-SLE data or executing the owner mutation.\n    IF v_existing_claim THEN\n      v_claimed := 1;\n    ELSE\n      INSERT INTO pricing.price_fee_action_invocation_claims (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, canonical_request_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input\n      ) ON CONFLICT (tenant_id, action_invocation_id) DO NOTHING;\n      GET DIAGNOSTICS v_claimed = ROW_COUNT;\n    END IF;\n    IF v_claimed <> 1 THEN\n      IF p_action_kind IN ('DEFINE_PRICE', 'REVISE_PRICE') THEN\n        RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n          'outcome', 'CONFLICT', 'reason', 'IDEMPOTENCY_CONFLICT');\n      ELSE\n        IF jsonb_typeof(p_input -> 'identityKey') <> 'object' THEN\n          RAISE EXCEPTION 'Pricing Commercial Fee identity is invalid' USING ERRCODE = '22023';\n        END IF;\n        RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n          'identityKey', p_input -> 'identityKey',\n          'outcome', 'COMMERCIAL_FEE_CONFLICT', 'reason', 'IDENTITY_MISMATCH');\n      END IF;\n      RETURN;\n    END IF;\n\n    CASE p_action_kind\n      WHEN 'DEFINE_PRICE' THEN\n        SELECT result.payload INTO v_result FROM pricing.define_price_unwrapped_v2(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'REVISE_PRICE' THEN\n        SELECT result.payload INTO v_result FROM pricing.revise_price_unwrapped_v2(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'DEFINE_COMMERCIAL_FEE' THEN\n        SELECT result.payload INTO v_result FROM pricing.define_commercial_fee_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'REVISE_COMMERCIAL_FEE' THEN\n        SELECT result.payload INTO v_result FROM pricing.revise_commercial_fee_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'MANAGE_COMMERCIAL_FEE_REVISION' THEN\n        SELECT result.payload INTO v_result FROM pricing.manage_commercial_fee_revision_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n    END CASE;\n    IF v_result IS NULL OR jsonb_typeof(v_result) <> 'object' THEN\n      RAISE EXCEPTION 'Pricing Action returned no result' USING ERRCODE = 'P7602';\n    END IF;\n    IF (p_action_kind = 'DEFINE_PRICE' AND v_result ->> 'outcome' IN ('CREATED', 'REUSED'))\n      OR (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED'))\n      OR (p_action_kind = 'DEFINE_COMMERCIAL_FEE'\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_CREATED', 'COMMERCIAL_FEE_REUSED'))\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_REVISED', 'COMMERCIAL_FEE_UNCHANGED'))\n    THEN\n      INSERT INTO pricing.price_fee_action_result_receipts (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, request_payload, result_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input, v_result\n      );\n    ELSIF (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' = 'ACKNOWLEDGEMENT_REQUIRED')\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' = 'COMMERCIAL_FEE_ACKNOWLEDGEMENT_REQUIRED')\n    THEN\n      -- Keep the invocation claim and the owner-issued acknowledgement ledger.\n      -- A later attempt may add that exact acknowledgement while retaining the\n      -- same canonical business command and invocation.\n      NULL;\n    ELSE\n      -- Roll the pre-mutation claim back for a rejected/no-result command while\n      -- preserving its typed result in the local variable for the caller.\n      RAISE EXCEPTION 'Pricing Action did not commit' USING ERRCODE = 'P7603';\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7603' THEN\n    NULL;\n  END;\n  RETURN QUERY SELECT v_result;",
+            "snapshot": "pricing-bulk-recovery-evidence/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+          },
+          {
+            "kind": "code",
+            "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+            "path": "app/packages/core-runtime/src/actions/runtime.ts",
+            "symbol": "Core evidence + outer transaction settlement",
+            "lines": [
+              1982,
+              2023
+            ],
+            "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+            "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+            "snapshot": "pricing-bulk-recovery-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+          }
+        ],
+        "result": "No supported canonical input escaping native SQL failure concretely established. Uncaught constraint/kill scenarios would abort whole transaction, not retain per-item partial; same behavior governed by Core ACTIONS general failure rollback. Do not infer every infrastructure failure must preserve earlier provisional items or declare false APPLIED commit. Normal rejection uses P7601/P7603 inside SQL blocks and can commit partial. No PoC/test/DB permitted."
+      }
+    }
+  ],
+  "scope": "ExistingbulkPrice/Fee targetpermission andperitemstatement failure settlementwithinCoretx. SharedtxaloneNOTdefect; nativeSQLsubtransactionP7601/P7603 catches rollbacklocally vsunhandledSQLaborts22023/25P02. Existing0055/0056remainknown; no duplicateoutcomereconciliation. Need exactnormindependentitems beforenewcandidate; 3–4chains."
+}

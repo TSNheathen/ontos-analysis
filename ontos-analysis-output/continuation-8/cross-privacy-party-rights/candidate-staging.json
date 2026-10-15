@@ -1,0 +1,768 @@
+{
+  "package": "cross-privacy-party-rights-candidate-staging",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T12:54:58.254004+00:00",
+  "findings": [
+    {
+      "candidate_id": "C8-CROSS-PARTY-SUBJECT",
+      "title": "Privacy Subject ukládá ORGANIZATION nebo UNRESOLVED Party jako vyřešeného DATA_SUBJECT bez owner type kontroly",
+      "summary": "Běžná create-privacy-subject Action přebírá structurally valid PartyRef, nativní repository jej ukládá jako DATA_SUBJECT a public Read jej tak vrací. Žádná cesta se neptá Party ownera na existenci ani PERSON type. Přímo doložený dopad je nesprávný identity fact v Privacy foundation; neprokazuje citlivý export nebo povolený outbound processing.",
+      "type": "implementovaný provider–consumer semantic/type mismatch",
+      "domains": [
+        "Party Registry",
+        "Consent + Privacy / Privacy Subject"
+      ],
+      "issues": [
+        196,
+        197,
+        198,
+        509,
+        513,
+        514
+      ],
+      "flow": "PartyCreate ORGANIZATION/UNRESOLVED → stable PartyRef → public create-privacy-subject(DATA_SUBJECT) → native privacy_subjects insert → public privacy-subjects read",
+      "history": {
+        "authority": "docs/README routes product meaning to contexts; Privacy context defines Data Subject as natural person and Privacy Subject as sufficiently resolved. #509 current body scoped-authority rule and #513 rules1/5/6 preserve this. ADR0015/0018 Party owner supplies PERSON/ORGANIZATION/UNRESOLVED canonical classification. GOLD comments are provenance, not general override.",
+        "supersession": "Fresh #509/#513/#514/#517 comments contain no permission to coerce organization or unresolved type to DATA_SUBJECT. #1197 changes future ICO ownership only; explicitly must not change Party Type/identity via ICO. PR863 deferred authorities govern production use and native owner measures, not a license to return asserted resolved DATA_SUBJECT for an organization.",
+        "delivery": "PR863 merged foundation, privacy inactive default, real production authorities deferred. Pinned code70519 unaffected by later main dc58868c/PR1210 and separate open PR1211."
+      },
+      "incompatible_assertions": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/513",
+          "rule": "Pravidla 1/5/6",
+          "quote": "Privacy Subject je explicitně vyřešený Data Subject reference nebo podporovaný Anonymous Privacy Context. Anonymní kontext není Party, Principal ani Commerce Guest Purchase Context; nejistota se nesmí skrýt jeho přepsáním na osobní identitu.",
+          "snapshot": "continuation-8/cross-privacy-party-rights/513-body.json"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L79-L97",
+          "quote": "## Privacy subjects and responsibility\n\n**Data Subject** — Natural person whose personal data or rights are being considered. This privacy\nrole does not require creation of a Party, Principal, or account. Where a Party safely represents that\nperson, privacy uses its stable ResourceRef without taking identity ownership. A supplied name,\nContact Point, or account identifier is not automatically verified Data Subject identity.\n\n**Anonymous Privacy Context** — Bounded privacy context without an asserted canonical person identity,\nfor example a browser-scoped technology choice. It is not Party, Principal, Commerce Portal Account,\nor Commerce Guest Purchase Context. `Anonymous` here does not claim that the associated data is\nlegally anonymized. Later login, device reuse, matching, or technical continuity does not convert\nhistorical choices into personal Consent. Explicit linking preserves original provenance and does\nnot itself create a new Consent Decision.\n\n**Privacy Subject** — Explicit tagged subject of a privacy fact: a sufficiently resolved Data Subject\nreference or, only where supported, an Anonymous Privacy Context. It is not a new identity registry.\nUnresolved intake may be recorded without coercing uncertainty into a supposedly verified subject;\nsensitive reads and measures wait for their required assurance.\n"
+        },
+        {
+          "implementation": "PrivacySubjectSchema DATA_SUBJECT only requires PrivacyPartyRefSchema; createSubject never resolves Party type and stores it as DATA_SUBJECT. Its public result/read has no asserted/unverified tag."
+        }
+      ],
+      "evidence": [
+        {
+          "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            160,
+            205
+          ],
+          "start_line": 160,
+          "end_line": 205,
+          "symbol": "insertPartyRecord native type/provenance producer",
+          "quote": "export const insertPartyRecord = Effect.fn('PartyIdentityPersistenceService.insertPartyRecord')(function* insertParty(\n  transaction: Pick<PartyTransaction, 'select' | 'insert'>,\n  tenantId: string,\n  candidate: PartyCandidate,\n  acceptance: {\n    readonly actionInvocationId: string;\n    readonly principalId: string;\n    readonly policyVersion: string;\n  },\n) {\n  yield* lockTenantIdentityWrites(transaction, tenantId);\n  const evaluation = yield* requirePartySubjectEvidence(candidate);\n  const externalEvidence =\n    candidate.provenance.externalEvidence === undefined\n      ? null\n      : yield* Schema.encodeUnknownEffect(AresAppliedEvidenceSchema)(candidate.provenance.externalEvidence).pipe(\n          Effect.mapError(unavailable),\n        );\n  const [party] = yield* transaction\n    .insert(parties)\n    .values({\n      currentDisplayName: candidate.displayName ?? null,\n      currentType: candidate.partyType,\n      tenantId,\n    })\n    .returning()\n    .pipe(Effect.mapError(unavailable));\n  if (party === undefined) {\n    return yield* unavailable();\n  }\n  yield* transaction\n    .insert(partyFactAssertions)\n    .values([\n      {\n        acceptedByActionInvocationId: acceptance.actionInvocationId,\n        acceptedByPrincipalId: acceptance.principalId,\n        evidenceEvaluation: evaluation,\n        externalEvidence,\n        factKind: 'PARTY_TYPE',\n        normalizedValue: candidate.partyType,\n        partyId: party.partyId,\n        policyVersion: acceptance.policyVersion,\n        provenanceMethod: candidate.provenance.method,\n        provenanceSource: candidate.provenance.source,\n        tenantId,\n        validFrom: instantAsDate(candidate.validFrom),",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L160-L205"
+        },
+        {
+          "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            35,
+            56
+          ],
+          "start_line": 35,
+          "end_line": 56,
+          "symbol": "Anonymous and DATA_SUBJECT variants",
+          "quote": "export const AnonymousPrivacyContextSchema = Schema.Struct({\n  addressability: Schema.Literals(['COOKIE', 'SESSION', 'DEVICE_BOUND']),\n  contextRef: NonEmptyText,\n  createdAt: PrivacyIsoTimestampSchema,\n  expiresAt: PrivacyIsoTimestampSchema,\n  kind: Schema.Literal('ANONYMOUS_PRIVACY_CONTEXT'),\n  provenance: Schema.Struct({\n    method: NonEmptyText,\n    source: NonEmptyText,\n  }),\n});\n\nexport const PrivacySubjectSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DATA_SUBJECT'), partyRef: PrivacyPartyRefSchema }),\n  Schema.Struct({ anonymousContext: AnonymousPrivacyContextSchema, kind: Schema.Literal('ANONYMOUS') }),\n]);\nexport type PrivacySubject = typeof PrivacySubjectSchema.Type;\n\nexport const DataSubjectSchema = Schema.Struct({\n  kind: Schema.Literal('DATA_SUBJECT'),\n  partyRef: PrivacyPartyRefSchema,\n});",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L35-L56"
+        },
+        {
+          "path": "app/verticals/privacy/shared/domain/party-reference.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1,
+            18
+          ],
+          "start_line": 1,
+          "end_line": 18,
+          "symbol": "opaque Party ref structural schema",
+          "quote": "import { Schema } from 'effect';\n\nconst PartyResourceIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(\n  Schema.brand('PartyResourceId'),\n);\nconst TenantIdSchema = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('TenantId'));\n\n/**\n * Consumer-side validation for Party Registry's published opaque Party reference.\n * Privacy stores the reference only; Party Registry remains its canonical owner.\n */\nexport const PrivacyPartyRefSchema = Schema.Struct({\n  moduleId: Schema.Literal('party.registry'),\n  resourceId: PartyResourceIdSchema,\n  resourceType: Schema.Literal('party.registry.party'),\n  tenantId: TenantIdSchema,\n});\nexport type PrivacyPartyRef = typeof PrivacyPartyRefSchema.Type;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/party-reference.ts#L1-L18"
+        },
+        {
+          "path": "app/verticals/privacy/src/actions/create-privacy-subject.action.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            25,
+            72
+          ],
+          "start_line": 25,
+          "end_line": 72,
+          "symbol": "public subject producer and native factory",
+          "quote": "const handleCreatePrivacySubject = Effect.fn('CreatePrivacySubjectAction.handle')(function* handleCreatePrivacySubject(\n  payload: CreatePrivacySubjectPayload,\n  context: ActionHandlerContext<typeof privacyActionDomainEvents, PrivacyOperationRepositoryService>,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  if (payload.subjectRef.tenantId !== scope.tenantId) {\n    return yield* new PrivacyActionRejected({\n      code: 'privacy_action_rejected',\n      reason: 'Privacy Subject must belong to the trusted Tenant',\n    });\n  }\n  const now = DateTime.formatIso(yield* DateTime.now);\n  const record = { createdAt: now, subject: payload.subject, subjectRef: payload.subjectRef, updatedAt: now };\n  const result = yield* context.services.createSubject(\n    { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n    { actionInvocationId: context.actionInvocationId, subject: record },\n  );\n  return yield* completePrivacyAction(context, 'create-privacy-subject', result.subjectRef.resourceId, result);\n});\n\nexport const createPrivacySubjectAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'privacy.core.create-privacy-subject.access.v1',\n    },\n    actionKey: 'privacy.core.create-privacy-subject',\n    auditEvidenceSchema: PrivacyActionAuditEvidenceSchema,\n    auditProfile: 'standard',\n    domainErrorSchema: PrivacyActionErrorSchema,\n    domainEvents: privacyActionDomainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'privacy.core.create-privacy-subject',\n      moduleKey: 'privacy.core',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'privacy.core',\n    payloadSchema: CreatePrivacySubjectPayloadSchema,\n    policies: [],\n    resultSchema: CreatePrivacySubjectResultSchema,\n    schemaVersion: '1',\n  },\n  handleCreatePrivacySubject,\n  privacyOperationRepositoryForScope,",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/create-privacy-subject.action.ts#L25-L72"
+        },
+        {
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1904,
+            1939
+          ],
+          "start_line": 1904,
+          "end_line": 1939,
+          "symbol": "createSubject complete native producer",
+          "quote": "    createSubject: Effect.fn('PrivacyOperationPostgresRepository.createSubject')(function* createSubjectEffect(\n      { legalEntityId, tenantId },\n      { actionInvocationId: _actionInvocationId, subject },\n    ) {\n      yield* assertScope(tenantId, legalEntityId);\n      const rows = yield* transaction\n        .select({ record: privacySubjects.subjectRecord })\n        .from(privacySubjects)\n        .where(\n          and(\n            eq(privacySubjects.tenantId, tenantId),\n            eq(privacySubjects.legalEntityId, legalEntityId),\n            eq(privacySubjects.privacySubjectId, subject.subjectRef.resourceId),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be loaded', cause)));\n      const row = rows.at(0);\n      if (row !== undefined) {\n        const current = yield* decode(PrivacySubjectRecordSchema, row.record, 'Privacy Subject');\n        return subjectEquivalent(current, subject) ? current : yield* conflict('Privacy Subject identity conflict');\n      }\n      yield* transaction\n        .insert(privacySubjects)\n        .values({\n          createdAt: date(subject.createdAt),\n          legalEntityId,\n          privacySubjectId: subject.subjectRef.resourceId,\n          subjectKind: subject.subject.kind,\n          subjectRecord: encode(PrivacySubjectRecordSchema, subject),\n          tenantId,\n          updatedAt: date(subject.updatedAt),\n        })\n        .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subject could not be created', cause)));\n      return subject;\n    }),",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1904-L1939"
+        },
+        {
+          "path": "app/verticals/privacy/src/database/schema.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            60,
+            82
+          ],
+          "start_line": 60,
+          "end_line": 82,
+          "symbol": "privacySubjects scope/type JSONB constraints",
+          "quote": "const recordedAt = () => timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull();\nconst scopeColumns = () => ({\n  legalEntityId: uuid('legal_entity_id').notNull(),\n  tenantId: uuid('tenant_id').notNull(),\n});\n\nexport const privacySubjects = privacySchema.table.withRLS(\n  'privacy_subjects',\n  {\n    privacySubjectId: uuid('privacy_subject_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    createdAt: recordedAt(),\n    subjectKind: text('subject_kind').notNull(),\n    subjectRecord: jsonb('subject_record').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    unique('privacy_subjects_scope_id_uk').on(table.tenantId, table.legalEntityId, table.privacySubjectId),\n    index('privacy_subjects_scope_kind_idx').on(table.tenantId, table.legalEntityId, table.subjectKind),\n    check('privacy_subjects_kind_ck', sql`${table.subjectKind} in ('DATA_SUBJECT', 'ANONYMOUS')`),\n    ...tenantLegalEntityRlsPolicies('privacy_subjects_scope', table.tenantId, table.legalEntityId),\n  ],\n);",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts#L60-L82"
+        },
+        {
+          "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            135,
+            147
+          ],
+          "start_line": 135,
+          "end_line": 147,
+          "symbol": "native privacy_subjects DDL",
+          "quote": "CREATE TABLE \"privacy\".\"privacy_subjects\" (\n\t\"privacy_subject_id\" uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n\t\"tenant_id\" uuid NOT NULL,\n\t\"legal_entity_id\" uuid NOT NULL,\n\t\"subject_kind\" text NOT NULL,\n\t\"subject_record\" jsonb NOT NULL,\n\t\"recorded_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"privacy_subjects_scope_id_uk\" UNIQUE(\"tenant_id\",\"legal_entity_id\",\"privacy_subject_id\"),\n\tCONSTRAINT \"privacy_subjects_kind_ck\" CHECK (\"subject_kind\" in ('DATA_SUBJECT', 'ANONYMOUS'))\n);\n--> statement-breakpoint\nALTER TABLE \"privacy\".\"privacy_subjects\" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql#L135-L147"
+        },
+        {
+          "path": "app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            276,
+            279
+          ],
+          "start_line": 276,
+          "end_line": 279,
+          "symbol": "row-level scope policies not nested Party type",
+          "quote": "CREATE POLICY \"privacy_subjects_scope_select\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR SELECT TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_insert\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR INSERT TO \"ontos_runtime\" WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_update\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR UPDATE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid) WITH CHECK (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint\nCREATE POLICY \"privacy_subjects_scope_delete\" ON \"privacy\".\"privacy_subjects\" AS PERMISSIVE FOR DELETE TO \"ontos_runtime\" USING (\"privacy\".\"privacy_subjects\".\"tenant_id\" = nullif(current_setting('ontos.tenant_id', true), '')::uuid and \"privacy\".\"privacy_subjects\".\"legal_entity_id\" = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid);--> statement-breakpoint",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914134202_privacy-foundation/migration.sql#L276-L279"
+        },
+        {
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            513,
+            529
+          ],
+          "start_line": 513,
+          "end_line": 529,
+          "symbol": "listSubjects decode persisted record",
+          "quote": "  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',\n  )(function* listSubjectsEffect(tenantId, legalEntityId) {\n    yield* assertScope(tenantId, legalEntityId);\n    const rows = yield* transaction\n      .select({ record: privacySubjects.subjectRecord })\n      .from(privacySubjects)\n      .where(and(eq(privacySubjects.tenantId, tenantId), eq(privacySubjects.legalEntityId, legalEntityId)))\n      .orderBy(asc(privacySubjects.createdAt))\n      .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Subjects could not be listed', cause)));\n    return yield* decodeAll(\n      PrivacySubjectRecordSchema,\n      rows.map(({ record }) => record),\n      'Privacy Subject',\n    );\n  });\n",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L513-L529"
+        },
+        {
+          "path": "app/verticals/privacy/src/api/privacy-subjects.read.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            48,
+            70
+          ],
+          "start_line": 48,
+          "end_line": 70,
+          "symbol": "public Privacy Subject Read projection",
+          "quote": "      return Effect.fail(unavailable('A trusted Legal Entity scope is required'));\n    }\n    return Effect.gen(function* readPrivacySubjects() {\n      const [all, representations] = yield* Effect.all(\n        [\n          context.services.listSubjects(tenantId, legalEntityId),\n          context.services.listRepresentations(tenantId, legalEntityId),\n        ],\n        { concurrency: 2 },\n      );\n      const requested = new Set(\n        input.subjectRefs.flatMap((reference) => (reference.tenantId === tenantId ? [reference.resourceId] : [])),\n      );\n      const items = requested.size === 0 ? all : all.filter(({ subjectRef }) => requested.has(subjectRef.resourceId));\n      return {\n        evidence: { resultCount: items.length },\n        result: { items, metadata: { observedAt: DateTime.formatIso(yield* DateTime.now) }, representations },\n      };\n    }).pipe(Effect.mapError(unavailable));\n  },\n  (transaction, scope) => privacyOperationRepositoryForScope(transaction, scope),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),\n);",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/api/privacy-subjects.read.ts#L48-L70"
+        },
+        {
+          "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            3467,
+            3480
+          ],
+          "start_line": 3467,
+          "end_line": 3480,
+          "symbol": "scope-bound repository factory",
+          "quote": "export const privacyOperationRepositoryForScope = (\n  transaction: ScopedTransaction,\n  scope: OperationalScope,\n): Effect.Effect<PrivacyOperationRepositoryService, OperationContextUnavailable> =>\n  scope.legalEntityId === undefined\n    ? Effect.fail(scopeUnavailable())\n    : Effect.succeed(\n        PrivacyOperationRepository.of(\n          makeRepository(transaction, {\n            legalEntityId: scope.legalEntityId,\n            tenantId: scope.tenantId,\n          }),\n        ),\n      );",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L3467-L3480"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1928,
+            1948
+          ],
+          "start_line": 1928,
+          "end_line": 1948,
+          "symbol": "Action result schema decode",
+          "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({\n              catch: (cause) =>\n                attachFailureCause(\n                  new ActionResultValidationError({\n                    code: 'action_result_invalid',\n                    reason: 'The decoded Action result cannot be normalized safely',\n                  }),\n                  cause,\n                ),\n              try: () =>\n                computeCanonicalValueHash(\n                  Result.getOrThrow(\n                    Schema.encodeUnknownResult(\n                      Schema.make<Schema.ConstraintEncoder<unknown>>(input.registration.descriptor.resultSchema.ast),\n                    )(result),\n                  ),\n                ),\n            });",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1928-L1948"
+        },
+        {
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            1982,
+            2034
+          ],
+          "start_line": 1982,
+          "end_line": 2034,
+          "symbol": "success flush and native transaction/rollback",
+          "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2034"
+        },
+        {
+          "path": "docs/contexts/privacy/CONTEXT.md",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            79,
+            97
+          ],
+          "start_line": 79,
+          "end_line": 97,
+          "symbol": "natural-person and sufficiently resolved Privacy Subject",
+          "quote": "## Privacy subjects and responsibility\n\n**Data Subject** — Natural person whose personal data or rights are being considered. This privacy\nrole does not require creation of a Party, Principal, or account. Where a Party safely represents that\nperson, privacy uses its stable ResourceRef without taking identity ownership. A supplied name,\nContact Point, or account identifier is not automatically verified Data Subject identity.\n\n**Anonymous Privacy Context** — Bounded privacy context without an asserted canonical person identity,\nfor example a browser-scoped technology choice. It is not Party, Principal, Commerce Portal Account,\nor Commerce Guest Purchase Context. `Anonymous` here does not claim that the associated data is\nlegally anonymized. Later login, device reuse, matching, or technical continuity does not convert\nhistorical choices into personal Consent. Explicit linking preserves original provenance and does\nnot itself create a new Consent Decision.\n\n**Privacy Subject** — Explicit tagged subject of a privacy fact: a sufficiently resolved Data Subject\nreference or, only where supported, an Anonymous Privacy Context. It is not a new identity registry.\nUnresolved intake may be recorded without coercing uncertainty into a supposedly verified subject;\nsensitive reads and measures wait for their required assurance.\n",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/privacy/CONTEXT.md#L79-L97"
+        },
+        {
+          "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            86,
+            92
+          ],
+          "start_line": 86,
+          "end_line": 92,
+          "symbol": "record has no unverified claim/status",
+          "quote": "export const PrivacySubjectRecordSchema = Schema.Struct({\n  createdAt: PrivacyIsoTimestampSchema,\n  subject: PrivacySubjectSchema,\n  subjectRef: PrivacySubjectRefSchema,\n  updatedAt: PrivacyIsoTimestampSchema,\n});\nexport type PrivacySubjectRecord = typeof PrivacySubjectRecordSchema.Type;",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L86-L92"
+        },
+        {
+          "path": "app/verticals/privacy/api/create-privacy-subject-action-server.ts",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "lines": [
+            22,
+            48
+          ],
+          "start_line": 22,
+          "end_line": 48,
+          "symbol": "boundary decode and exact owner registration",
+          "quote": "const execute = Effect.fn('CreatePrivacySubjectActionServer.execute')(function* executeCreatePrivacySubject(\n  payload: typeof createPrivacySubjectAction.descriptor.payloadSchema.Encoded,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  const correlationId = request.headers['x-correlation-id'];\n  if (correlationId !== undefined && correlationId.length > 200) {\n    return yield* Effect.fail(createPrivacySubjectActionProblem.invalid());\n  }\n  const endpointHeaders = yield* decodeActionEndpointHeaders(request.headers).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  const decoded = yield* Schema.decodeEffect(createPrivacySubjectAction.descriptor.payloadSchema)(payload).pipe(\n    Effect.mapError(createPrivacySubjectActionProblem.invalid),\n  );\n  return yield* runActionHttp({\n    endpointHeaders,\n    internalProblem: createPrivacySubjectActionProblem.internal,\n    invalidCorrelationProblem: createPrivacySubjectActionProblem.invalid,\n    mapError: mapCreatePrivacySubjectActionProblem,\n    payload: decoded,\n    registration: createPrivacySubjectAction,\n    requestHeaders: {\n      authorization: Redacted.make(request.headers['authorization']),\n      'x-correlation-id': correlationId,\n    },\n  });\n});",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/create-privacy-subject-action-server.ts#L22-L48"
+        }
+      ],
+      "expected_behavior": "DATA_SUBJECT znamená člověka, ne libovolný Party typ. Nevyřešený intake může být zachován jako minimální tvrzení, ale nesmí být prezentován jako resolved Privacy Subject. Samotné IČO, role nebo stable reference nerozhoduje lidský type. Nepředjímám konkrétní assurance mechanismus/API ani nepožaduji automatickou PartyCreate.",
+      "scenario": [
+        "Normální PartyCreate vytvoří doloženou ORGANIZATION (nebo type-unknown UNRESOLVED) a vrátí stable ref v témže Tenantu. Toto není neexistující ID ani testdouble.",
+        "Privacy module je legitimně available a Principal má explicitní create-privacy-subject Action permission, trusted Tenant+LegalEntity context, nové validní UUID subjectRef.resourceId a idempotency key.",
+        "Caller předá subject.kind=DATA_SUBJECT s tímto ORGANIZATION/UNRESOLVED PartyRef. Vnější subjectRef.tenantId odpovídá trusted scope; žádný cizí read není potřebný.",
+        "Core payload schema propustí opaque PartyRef; Action/native repo uloží nový DATA_SUBJECT record. Result schema stejný tvar přijme, success evidence se flushne v jedné nativní tx.",
+        "Oprávněný privacy-subjects governed Read dekóduje a vrací záznam jako DATA_SUBJECT bez zachování uncertainty."
+      ],
+      "actual_behavior": {
+        "verification": "ODVOZENO Z KÓDU; bez spuštění testu/DB/provideru",
+        "native_path": "createSubject assertScope kontroluje owner-local Tenant/LE. DDL kontroluje subject_kind DATA_SUBJECT|ANONYMOUS a row RLS; JSONB Party type se neověřuje. Core result decode používá stejný schema a neobsahuje Party resolution. Jen skutečná chyba SQL/audit/result/schema vyvolá rollback; samotný ORGANIZATION ref ji v této cestě nevytváří.",
+        "qualified_prediction": "Za available module/permission/db podmínek je přijat nesprávný identity fact. Inactive default a gates zablokují volání předem; nežádám ani netvrdím jejich aktuální aktivaci. Pozdější sensitive DSR/ALLOWED/outbound consumer vyžaduje unavailable authorities, proto jeho success/přenos cizích dat není tvrzen."
+      },
+      "impact": "Privacy registry může prezentovat právnický/organizovaný subjekt nebo nevyřešený lidský type jako přirozenou osobu. Navazující evidence obsahuje sémanticky chybný referenční základ. Ztrátu, disclosure, owner mutation ani lawful rights compliance incident nelze z tohoto běhu tvrdit.",
+      "interstage_importance": "Shared Party type už vzniká autoritativním owner postupem. Privacy foundation nad touto hranicí přidává resolved-subject tag bez kontroly owner meaning; další consent/verification/applicability/DSR integrace by na tagu mohla stavět. Finding není absence deferred natural-person provider ani full product acceptance.",
+      "severity": "střední",
+      "severity_rationale": "Poškozuje implementovaný privacy identity kontrakt a může kontaminovat následné evidence; zatím pouze registry/result semantic effect a modul je inactive default. Není prokázán leak ani produkční incident.",
+      "confidence": "high pro statický přijatelný tvar a chybějící gate; runtime přijetí podmíněno availability/permission/db, skutečně neprovedeno",
+      "remediation": {
+        "status": "Konkrétní repair v inspected evidence nenalezen; no fixes suggested.",
+        "search_scope": "Canonical56 full records (dedup0038/0043/0049/0050), c3privacy-subject-independent, c6privacy-processing-authority + controller independent, c7privacy-notice, all native privacy sourceTS/migrations and fresh scoped issue/comments+PR863.",
+        "known_boundaries": "PR863 deferred production dependencies/owner-native measures; #1197 ICO discovery not type supersession. Findings0038 subject cross-scope consent,0050 Party-controller conversion,0043 owner-count,0049 deadline identity remain separate."
+      },
+      "counterevidence": [
+        "Public system permission/module-state/scope gates still apply; a bad reference does not bypass them.",
+        "Schema accurately separates DATA_SUBJECT from ANONYMOUS and privacy stores ref only, not private Party payload.",
+        "DSR verification/intake/applicability providers fail closed; this record alone does not grant sensitive rights or Permission.",
+        "No proof that an actual integration passes such reference today. Same-Tenant existing ORGANIZATION scenario does not rely on spoofed future authority.",
+        "Foreign embedded Party tenant is also structurally permitted but not needed for core finding; no cross-Tenant data access proven.",
+        "LegalEntityRef cannot be passed as PartyRef (literal module/type reject), so no implicit LE mirror is claimed."
+      ],
+      "limitations": [
+        "Static only, no productive tests allowed. Privacy default inactive; no runtime acceptance.",
+        "All normal producer code traced to native PostgreSQL path, not testdouble green success.",
+        "No added test/PoC/product configuration/provider binding; whole leaf and domain acceptance false.",
+        "Reference ID must be UUID for native subjects table even though schema broader; scenario selects valid UUID to avoid unrelated SQL error."
+      ]
+    }
+  ],
+  "coverage": [],
+  "unresolved": [],
+  "source_records": [
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/509",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:04:19Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/509-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:07:49Z",
+        "2026-09-18T10:16:04Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/509-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": null,
+      "snapshot": "continuation-8/cross-privacy-party-rights/509-parent.json",
+      "exit_code": 1
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/509/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-10-02T07:04:24Z",
+        "2026-10-02T07:04:29Z",
+        "2026-10-02T07:04:33Z",
+        "2026-10-02T07:04:38Z",
+        "2026-10-02T07:04:45Z",
+        "2026-10-02T07:04:51Z",
+        "2026-10-02T07:27:36Z",
+        "2026-10-02T07:27:36Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/509-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/511",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:06:49Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/511-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/511/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T09:11:00Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/511-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/511/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-02T07:04:24Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/511-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/511/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/511-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/513",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:06:57Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/513-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/513/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:20:12Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/513-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/513/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-02T07:04:24Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/513-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/513/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/513-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/514",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:07:04Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/514-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/514/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T09:11:25Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/514-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/514/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-02T07:04:24Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/514-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/514/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/514-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/517",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:07:13Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/517-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/517/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:22:24Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/517-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/517/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-02T07:05:08Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/517-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/517/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/517-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/196",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:12:42Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/196-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/196/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/196-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/196/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-01T08:12:40Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/196-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/196/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/196-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/197",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:12:44Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/197-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/197/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/197-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/197/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-01T08:12:40Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/197-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/197/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/197-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/198",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:12:47Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/198-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/198/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/198-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/198/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-01T08:12:40Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/198-parent.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/198/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/198-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/1197",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-09T11:14:46Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/1197-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1197/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/1197-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1197/parent",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": null,
+      "snapshot": "continuation-8/cross-privacy-party-rights/1197-parent.json",
+      "exit_code": 1
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1197/sub_issues",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [],
+      "snapshot": "continuation-8/cross-privacy-party-rights/1197-subissues.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/863",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": "2026-10-12T13:05:57Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/pr863.json",
+      "state": "closed",
+      "merged_at": "2026-10-12T13:05:57Z",
+      "base_sha": "19f856f8871e197c35a0fe5ab1edc510a828fda9",
+      "head_sha": "f0d70253b493f22ddf78d3d72948ffb7aae87ea4"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/510",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:04:24Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/510-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/516",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:05:08Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/516-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/179",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:11:43Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/179-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/180",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:11:46Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/180-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/195",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:12:40Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/195-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/201",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:12:56Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/201-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/203",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-01T08:13:01Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/203-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/512",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:06:53Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/512-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/535",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:05:23Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/535-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/556",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:09:33Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/556-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/575",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:10:46Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/575-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/595",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:27:36Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/595-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/599",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:27:35Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/599-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/600",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:27:36Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/600-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/601",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:27:36Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/601-body.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/602",
+      "retrieved_at": "2026-10-14T12:49:31.449455+00:00",
+      "updated_at": "2026-10-02T07:27:36Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/602-body.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/512/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:20:01Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/512-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/535/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:07:06Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/535-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/556/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T09:07:32Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/556-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/575/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:54:13Z",
+        "2026-09-11T08:54:19Z",
+        "2026-09-11T08:54:26Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/575-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/595/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:21:43Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/595-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/599/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-09-11T08:28:43Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/599-comments.json",
+      "exit_code": 0
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/863/comments",
+      "retrieved_at": "2026-10-14T12:50:55.443012+00:00",
+      "updated_at": [
+        "2026-10-09T08:38:32Z",
+        "2026-10-12T12:47:50Z"
+      ],
+      "snapshot": "continuation-8/cross-privacy-party-rights/pr863-comments.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/509",
+      "retrieved_at": "2026-10-14T12:59:20.533421+00:00",
+      "updated_at": "2026-10-02T07:04:19Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/509-recheck.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/513",
+      "retrieved_at": "2026-10-14T12:59:20.533421+00:00",
+      "updated_at": "2026-10-02T07:06:57Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/513-recheck.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/514",
+      "retrieved_at": "2026-10-14T12:59:20.533421+00:00",
+      "updated_at": "2026-10-02T07:07:04Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/514-recheck.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/517",
+      "retrieved_at": "2026-10-14T12:59:20.533421+00:00",
+      "updated_at": "2026-10-02T07:07:13Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/517-recheck.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/1197",
+      "retrieved_at": "2026-10-14T12:59:20.533421+00:00",
+      "updated_at": "2026-10-09T11:14:46Z",
+      "snapshot": "continuation-8/cross-privacy-party-rights/1197-recheck.json"
+    }
+  ],
+  "tests": {
+    "executed": 0
+  },
+  "limits": [
+    "static only; bounded work in progress"
+  ],
+  "constants_changed": []
+}

@@ -1,0 +1,1577 @@
+{
+  "package": "continuation-7/tax-recovery-independent",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:23:46.921954+00:00",
+  "verdict": "CONFIRMED",
+  "qualification": "Static, bounded existing TAX owner-local recovery defect, known pending PR1211; no full downstream/runtime/production claim.",
+  "findings": [
+    {
+      "title": "Veřejná recovery uloženého final Order Tax je po oprávněné deaktivaci TAX blokovaná jako ordinary read",
+      "summary": "Durable canonical final pro exact submission je na pinned main dosažitelný přes existující veřejný lookup s access=read. Po legálním active→inactive Core tento lookup zamítne ještě před stored-final handlerem, ačkoli recovery původního final je explicitní #944 owner-local kontrakt. Řádek se neztrácí a finální výpočet se nepřepočítá; blokována je jeho veřejná obnova.",
+      "type": "implementace versus doložený owner-local recovery a Core module-access kontrakt",
+      "domains": [
+        "TAX",
+        "Core module state",
+        "Core governed Read",
+        "Commerce final handoff"
+      ],
+      "issues": [
+        907,
+        913,
+        944,
+        945,
+        964,
+        374
+      ],
+      "flow": "public governed FinalizeOrderTax → committed immutable final R pro submission S/T → authorized Core state change active→inactive → fresh current authorized final-order-tax read → Core module deny před persisted lookup",
+      "history": "#944 F10/F11 požaduje one immutable recoverable final i po ztrátě odpovědi před Bundle. Lokální PO comment 6112403969 zachovává durable submission identity/T, single final a idempotentní recovery; nerozšiřuje PARK Commerce. ADR-0027 a Tax context zachovávají exact frozen result. #945 F8 a PO patch 6112412440 oddělují historickou Tax evidenci od Current sources a Order/Billing copies. #964 F110–116 zachovává historii při deactivation a zakazuje nové unsupported Current success, nikoli lookup existujícího final. Core current MODULE_ENTRYPOINTS je jediná state/access matrix; completed universal gate spec je pouze provenance vysvětlující company-memory účel. Relevantní PO Q01–Q13 pouze scoped supersedují seller/source/Shipping/Billing otázky, nikoli final recovery nebo Core matrix. #374 a jeho comment řeší deployment composition, ne zrušení TAX recovery.",
+      "conflicting_assertions": [
+        "#944 F10: durably established final is immutable and recoverable even response lost or Bundle persistence incomplete; PO patch tuto owner-local povinnost zachovává.",
+        "TAX finalOrderTaxRead descriptor: tenant entrypoint, access read, required seller scope, public read by submissionRef; handler slouží přesně lost-response recovery.",
+        "Core matrix: inactive read deny, historical_read allow; next independent request se zastaví před serviceFactory/handler."
+      ],
+      "evidence": [
+        {
+          "kind": "normative_current",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+          "symbol": null,
+          "lines": [
+            24,
+            35
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MODULE_ENTRYPOINTS.md#L24-L35",
+          "quote": "| Tenant state  | `read` | `historical_read` | `write` | `background` |\n| ------------- | -----: | ----------------: | ------: | -----------: |\n| `active`      |  allow |             allow |   allow |        allow |\n| `read_only`   |  allow |             allow |    deny |         deny |\n| `deprecated`  |  allow |             allow |    deny |         deny |\n| `inactive`    |   deny |             allow |    deny |         deny |\n| `suspended`   |   deny |             allow |    deny |         deny |\n| `quarantined` |   deny |              deny |    deny |         deny |\n| `archived`    |   deny |             allow |    deny |         deny |\n| missing row   |   deny |              deny |    deny |         deny |\n\nThis is the only matrix. Runtime adapters call the Core decision function instead of maintaining local state lists. `historical_read` is explicit and never a fallback from a denied normal read. Normal Shell navigation includes installed, authorized `active`, `read_only`, and `deprecated` modules. The latter two remain readable and visibly non-writable. Definite permission denial omits normal navigation; authorization uncertainty preserves an otherwise eligible item as disabled."
+        },
+        {
+          "kind": "historical_provenance_not_current_authority",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/specs/feature-universal-module-state-gate.md",
+          "symbol": null,
+          "lines": [
+            355,
+            358
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-universal-module-state-gate.md#L355-L358",
+          "quote": "- This plan is based solely on local `develop` at commit `cc4fefea4940a1dab097148a93ce65199fddd957`; the worktree was clean and `develop` was two commits ahead of `origin/develop` when planning began.\n- The complete OntOS Module Manifest is not a prerequisite. The structured entrypoint value and private registration slots must be designed so a later manifest can embed/reuse them without changing gate semantics.\n- `deprecated` is intentionally read-only, per the developer decision on 2026-08-06. Exceptional compatibility writes require a later explicit architecture decision and must not be expressible through a local module override.\n- Explicit historical access is allowed for inactive, suspended, and archived states to preserve company memory, subject to later SpiceDB/Policy checks. It is never ordinary navigation and is denied during quarantine."
+        },
+        {
+          "kind": "normative_context",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "docs/contexts/tax/CONTEXT.md",
+          "symbol": null,
+          "lines": [
+            23,
+            32
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/tax/CONTEXT.md#L23-L32",
+          "quote": "Declaration covering activation; legal, Billing and Catalog prerequisites are activation items owned\noutside TAX.\n_Avoid_: legacy feature breadth as Launch scope, implicit domestic fallback, future regime enabled\nby data presence.\n\n**Tax Decision** — Tax-owned purchase-scoped determination of tax applicability, Tax Jurisdiction,\nTax Treatment, rate or exemption, and taxable-basis interpretation for exact inputs and one exact\nTax-Relevant Time, preserving the exact Taxable Supply Units and their unit-specific meanings. A\nprospective (preview) evaluation carries its own Tax-Relevant Time and is Current only under its\nCurrentness contract. For Launch final Order commitment, TAX establishes one immutable, recoverable"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/944",
+          "section_lines": [
+            60,
+            65
+          ],
+          "updated_at": "2026-10-11T19:38:05Z",
+          "snapshot": "tax-recovery-independent-sources/issue-944.json",
+          "quote": "\n8. TAX requires complete material fact and applicable-rule evidence under #942. If unavailable, stale, incomplete or indeterminate, it does not publish guessed successful Decision/Result.\n9. Material changes discovered at the required validation boundary inside that evaluation discard its obsolete candidate. Internal bounded retries may establish coherent inputs; old/new evidence is not mixed.\n10. Once the final successful result is durably established for this submission, it is immutable and recoverable even if the response is lost or Bundle persistence has not completed. Ordinary later source/rule changes do not replace that finalized result.\n11. The API/recovery contract provides at most one canonical successful final Decision/Result for the exact submission/evaluation identity and frozen intent. Concurrent exact requests converge; a changed intent under that identity is a conflict.\n12. This is one business finalization, not a promise that CPU arithmetic physically executes exactly once. Proven non-finalization may safely execute again for the same candidate/T; unknown finalization outcome must be resolved before another publication. Use existing owner-local transaction/idempotency patterns, not a distributed exactly-once framework."
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/964",
+          "section_lines": [
+            293,
+            302
+          ],
+          "updated_at": "2026-10-11T20:28:29Z",
+          "snapshot": "tax-recovery-independent-sources/issue-964.json",
+          "quote": "### Deactivation / authority rollback\n\n110. TAX-scope deactivation does not rewrite Accepted Tax Terms.\n111. Deactivation does not create a second concurrent Current authority.\n112. After safe deactivation, affected scope does not continue issuing new successful Current Tax outcomes without a valid authority/configuration path.\n113. Restoring a legacy/source system does not automatically restore its business authority.\n114. Any authority rollback has an explicit fact-level authority boundary.\n115. Unknown authority/cutover state fails closed and requires Reconciliation.\n116. Historical references/provenance survive deactivation.\n117. Global production rollback/cutover execution remains P6-owned."
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/api/final-order-tax.read.ts",
+          "symbol": "finalOrderTaxEntrypoint/readFinalOrderTax",
+          "lines": [
+            21,
+            34
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/final-order-tax.read.ts#L21-L34",
+          "quote": "const finalOrderTaxEntrypoint = defineTenantModuleEntrypoint({\n  access: 'read',\n  authorization: { kind: 'context_permission', permission: 'tax.governed.read' },\n  entrypointKey: 'commerce.tax.api.final-order-tax',\n  moduleKey: MODULE_KEY,\n  role: 'api',\n});\n\n/** Lost-response recovery of the durable final by submission identity, without re-sending the candidate (#944 F10). */\nexport const readFinalOrderTax = (\n  input: FinalOrderTaxRequest,\n  context: ReadHandlerContext<FinalOrderTaxServices>,\n): Effect.Effect<ReadHandlerResult<FinalOrderTaxResponse>, ReadHandlerNotFound | ReadHandlerUnavailable> =>\n  context.services.finalizations.finalOrderTax(input).pipe("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/api/final-order-tax.read.ts",
+          "symbol": "finalOrderTaxRead",
+          "lines": [
+            57,
+            76
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/final-order-tax.read.ts#L57-L76",
+          "quote": "export const finalOrderTaxRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: finalOrderTaxEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.tax.api.final-order-tax.evidence.v1',\n    },\n    inputSchema: FinalOrderTaxRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'module',\n    policies: [],\n    readKey: 'commerce.tax.api.final-order-tax',\n    resultSchema: FinalOrderTaxResponseSchema,\n    schemaVersion: '1',\n  },\n  readFinalOrderTax,\n  (transaction, scope) => Effect.succeed({ finalizations: orderTaxFinalizationsForScope(transaction, scope) }),\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/module-state-gate.ts",
+          "symbol": "decideModuleStateAccess",
+          "lines": [
+            27,
+            40
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-state-gate.ts#L27-L40",
+          "quote": "const allowedAccessByState: Readonly<Record<TenantModuleState, ReadonlySet<ModuleEntrypointAccess>>> = Object.freeze({\n  active: new Set<ModuleEntrypointAccess>(['background', 'historical_read', 'read', 'write']),\n  archived: new Set<ModuleEntrypointAccess>(['historical_read']),\n  deprecated: new Set<ModuleEntrypointAccess>(['historical_read', 'read']),\n  inactive: new Set<ModuleEntrypointAccess>(['historical_read']),\n  quarantined: new Set<ModuleEntrypointAccess>(),\n  read_only: new Set<ModuleEntrypointAccess>(['historical_read', 'read']),\n  suspended: new Set<ModuleEntrypointAccess>(['historical_read']),\n});\n\nexport const decideModuleStateAccess = (\n  state: TenantModuleState | null,\n  access: ModuleEntrypointAccess,\n): ModuleStateDecision => (state !== null && allowedAccessByState[state].has(access) ? 'allow' : 'deny');"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/module-state-gate.ts",
+          "symbol": "checkModuleEntrypoint",
+          "lines": [
+            224,
+            225
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-state-gate.ts#L224-L225",
+          "quote": "  const outcome = decideModuleStateAccess(data.states.get(entrypoint.moduleKey) ?? null, entrypoint.access);\n  return (outcome === 'allow' ? Effect.void : Effect.fail(denied())).pipe("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "executeTrustedRead",
+          "lines": [
+            1247,
+            1257
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1247-L1257",
+          "quote": "      const permissionTargetMetadata = targetMetadata(permissionTarget, scope);\n      const snapshot = yield* gateway.prepareSnapshot(scope, [input.registration.descriptor.entrypoint]);\n      yield* gateway.check(snapshot, input.registration.descriptor.entrypoint);\n      stage('module_state_checked');\n\n      const permissionDecision = yield* checkPermissionTarget(\n        contextAccess,\n        scope,\n        permissionTarget,\n        input.registration.descriptor.legalEntityScope === 'forbidden',\n      );"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/reads/runtime.ts",
+          "symbol": "readTransactionBody",
+          "lines": [
+            1428,
+            1437
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1428-L1437",
+          "quote": "            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>\n              getReadHandler(input.registration)(\n                decodedInput,\n                Object.freeze({\n                  readKey: input.registration.descriptor.readKey,\n                  scope,\n                  services,\n                }),\n              ),"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/http/governed-read.ts",
+          "symbol": "classifyReadCoreError",
+          "lines": [
+            153,
+            169
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/governed-read.ts#L153-L169",
+          "quote": "  const readPolicyDenied = (denial: Extract<ReadCoreError, { _tag: 'ReadPolicyDenied' }>) =>\n    denial.httpStatus === 409 ? problems.policyConflict() : problems.policyIneligible();\n  return Match.value(error).pipe(\n    Match.tags({\n      ModuleStateCheckUnavailableError: problems.unavailable,\n      ModuleStateDeniedError: problems.forbidden,\n      OperationAuthenticationRequired: problems.authentication,\n      OperationContextDenied: problems.forbidden,\n      OperationContextInvalid: problems.forbidden,\n      OperationContextUnavailable: problems.unavailable,\n      ReadEvidencePersistenceError: problems.unavailable,\n      ReadEvidenceValidationError: problems.internal,\n      ReadHandlerExecutionError: problems.internal,\n      ReadHandlerNotFound: problems.notFound,\n      ReadHandlerUnavailable: problems.unavailable,\n      ReadInputValidationError: problems.invalid,\n      ReadPermissionDenied: problems.forbidden,"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/actions/finalize-order-tax.action.ts",
+          "symbol": "finalizeOrderTaxAction",
+          "lines": [
+            59,
+            87
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/actions/finalize-order-tax.action.ts#L59-L87",
+          "quote": "export const finalizeOrderTaxAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.tax.finalize-order-tax.access.v1',\n    },\n    actionKey: 'commerce.tax.finalize-order-tax',\n    auditEvidenceSchema: TaxGovernanceAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    domainErrorSchema: ActionErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.tax.finalize-order-tax',\n      moduleKey: 'commerce.tax',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'commerce.tax',\n    payloadSchema: FinalizeOrderTaxPayloadSchema,\n    policies: [],\n    resultSchema: FinalizeOrderTaxResultSchema,\n    schemaVersion: '1',\n  },\n  handleFinalizeOrderTax,\n  orderTaxFinalizationServiceFactory,\n);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/services/tax-evaluation.service.ts",
+          "symbol": "evaluateEffect",
+          "lines": [
+            149,
+            188
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-evaluation.service.ts#L149-L188",
+          "quote": "  const evaluate: TaxEvaluations['evaluate'] = Effect.fn('taxEvaluations.evaluate')(function* evaluateEffect(request) {\n    if (!visibleInScope(scope, request)) {\n      return Option.none();\n    }\n    // Trusted server operation time; the caller never supplies Tax Evaluation Time (#941 F1, F3).\n    const taxEvaluationTime = TaxEvaluationTimeSchema.make(yield* DateTime.now);\n    // A future Tax-Relevant Time has no complete authoritative rule state yet (#942 F22).\n    const rejections: readonly TaxEvaluationRequestRejectionReason[] = [\n      ...taxEvaluationRequestRejections(request),\n      ...(DateTime.isGreaterThan(request.taxRelevantTime, taxEvaluationTime)\n        ? (['FUTURE_TAX_RELEVANT_TIME'] as const)\n        : []),\n    ];\n    const [firstRejection, ...otherRejections] = rejections;\n    if (firstRejection !== undefined) {\n      return Option.some({\n        _tag: 'TAX_EVALUATION_REQUEST_REJECTED' as const,\n        reasons: [firstRejection, ...otherRejections],\n      });\n    }\n    const codes = requiredTaxClassificationCodes(request);\n    // Seller VAT Regime at the Tax-Relevant Time, read first; rule meaning at Tax-Relevant Time, read only for a\n    // DECLARED VAT_PAYER seller. A NON_PAYER or NOT_DECLARED seller makes no rule reads (Unit 10 C; #942 F21).\n    const observe = Effect.gen(function* observeTaxState() {\n      const sellerOption = yield* declarations.atInstant({ instant: request.taxRelevantTime });\n      const seller = yield* Effect.fromOption(sellerOption, unavailable);\n      const ruleSets = isDeclaredVatPayer(seller)\n        ? new Map(yield* Effect.forEach(codes, (code) => ruleSetFor(code, request), { concurrency: 1 }))\n        : new Map<string, ApplicableTaxRuleSetResponse>();\n      return { ruleSets, seller };\n    });\n    const run = yield* evaluateWithBoundedRetry({\n      evaluate: (state: ObservedTaxState): TaxEvaluationVerdict =>\n        evaluateProspectiveLaunchTax(request, ownStateOf(state), {\n          fingerprint: taxMeaningFingerprint,\n          taxEvaluationTime,\n        }),\n      observe,\n      tokensOf,\n    });"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+          "symbol": "storeFinal",
+          "lines": [
+            185,
+            219
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/order-tax-finalization.service.ts#L185-L219",
+          "quote": "  const storeFinal = Effect.fn('orderTaxFinalization.storeFinal')(function* storeFinalEffect(\n    input: Invocation<FinalizeOrderTaxPayload>,\n    intentFingerprint: string,\n    success: TaxOutcomeSuccess,\n    evidence: typeof TaxEvaluationEvidenceSchema.Type,\n  ) {\n    const inserted = yield* mutation(\n      transaction\n        .insert(taxOrderTaxFinalizations)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          decisionId: success.decision.decisionId,\n          decompositionNeed: input.candidate.decompositionNeed,\n          evidence: yield* encodeEvidence(evidence).pipe(Effect.mapError(unavailable)),\n          governingRuleRevisions: governingRuleRevisions(success),\n          idempotencyKey: input.actionInvocationId,\n          intentFingerprint,\n          legalEntityId: input.legalEntityId,\n          orderCommitmentTime: DateTime.toDateUtc(input.orderCommitmentTime),\n          outcome: yield* encodeOutcome(success).pipe(Effect.mapError(unavailable)),\n          provenanceRef: input.provenanceRef,\n          reason: input.reason,\n          submissionRef: input.submissionRef,\n          taxEvaluationTime: DateTime.toDateUtc(evidence.taxEvaluationTime),\n          tenantId: input.tenantId,\n        })\n        .returning(),\n    );\n    if ('kind' in inserted) {\n      return inserted;\n    }\n    const [row] = inserted;\n    return row === undefined ? yield* unavailable() : yield* finalized(row, true);\n  });"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+          "symbol": "finalize",
+          "lines": [
+            250,
+            288
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/order-tax-finalization.service.ts#L250-L288",
+          "quote": "  const finalize: OrderTaxFinalizations['finalize'] = Effect.fn('orderTaxFinalization.finalize')(\n    function* finalizeEffect(input) {\n      if (!trustedInvocation(scope, input, [])) {\n        return yield* unavailable();\n      }\n      // A candidate of another Tenant or Selling Legal Entity is invisible before any lock or read (#950 F24).\n      if (!visibleInScope(scope, input.candidate)) {\n        return notFound;\n      }\n      const intentFingerprint = orderTaxIntentFingerprint(\n        input.candidate,\n        input.orderCommitmentTime,\n        taxMeaningFingerprint,\n      );\n      // Core-invocation replay: the identical attribution and intent echoes the original (#955 G).\n      const [byInvocation] = yield* finalByInvocation(input);\n      if (byInvocation !== undefined) {\n        const matches =\n          sameAttribution(byInvocation, input) &&\n          byInvocation.submissionRef === input.submissionRef &&\n          byInvocation.intentFingerprint === intentFingerprint;\n        return matches ? yield* finalized(byInvocation, false) : conflict('IDEMPOTENCY_REUSED');\n      }\n      // Concurrent requests for one submission converge on one canonical final (#944 F11).\n      yield* lockTaxScopeKey(transaction, input, `ORDER_TAX_FINALIZATION:${input.submissionRef}`, 'exclusive');\n      const [existing] = yield* finalBySubmission(input.submissionRef);\n      // The same frozen intent recovers the original without any rule or source read; a different intent conflicts;\n      // only a submission without a final is evaluated (#944 F10-F12, #942 H). The seller lock is taken only on the\n      // evaluating path, so same-submission recovery stays free of reads (Unit 10 C).\n      return yield* Option.match(Option.fromUndefinedOr(existing), {\n        onNone: () =>\n          lockTaxScopeKey(transaction, input, 'SELLER_VAT_REGIME_DECLARATION', 'shared').pipe(\n            Effect.flatMap(() => finalizeNew(input, intentFingerprint)),\n          ),\n        onSome: (row) =>\n          row.intentFingerprint === intentFingerprint\n            ? finalized(row, false)\n            : Effect.succeed(conflict('SUBMISSION_INTENT_CHANGED')),\n      });"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+          "symbol": "finalOrderTax",
+          "lines": [
+            296,
+            333
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/order-tax-finalization.service.ts#L296-L333",
+          "quote": "  const finalOrderTax: OrderTaxFinalizations['finalOrderTax'] = Effect.fn('orderTaxFinalization.finalOrderTax')(\n    function* finalOrderTaxEffect(request) {\n      if (scope.legalEntityId === undefined) {\n        return Option.none();\n      }\n      const rows = yield* query(\n        transaction\n          .select({ correction: taxRuleCorrections, final: taxOrderTaxFinalizations, revision: taxRuleRevisions })\n          .from(taxOrderTaxFinalizations)\n          .leftJoin(\n            taxRuleRevisions,\n            and(\n              eq(taxRuleRevisions.tenantId, taxOrderTaxFinalizations.tenantId),\n              eq(taxRuleRevisions.legalEntityId, taxOrderTaxFinalizations.legalEntityId),\n              sql`${taxOrderTaxFinalizations.governingRuleRevisions} @> jsonb_build_array(jsonb_build_object('taxRuleId', ${taxRuleRevisions.taxRuleId}::text, 'revision', ${taxRuleRevisions.revisionNumber}))`,\n            ),\n          )\n          .leftJoin(\n            taxRuleCorrections,\n            and(\n              eq(taxRuleCorrections.tenantId, taxRuleRevisions.tenantId),\n              eq(taxRuleCorrections.legalEntityId, taxRuleRevisions.legalEntityId),\n              eq(taxRuleCorrections.wrongRevisionId, taxRuleRevisions.taxRuleRevisionId),\n            ),\n          )\n          .where(\n            and(\n              eq(taxOrderTaxFinalizations.tenantId, tenantId),\n              eq(taxOrderTaxFinalizations.legalEntityId, legalEntityId),\n              eq(taxOrderTaxFinalizations.submissionRef, request.submissionRef),\n            ),\n          ),\n      );\n      const [first] = rows;\n      if (first === undefined) {\n        return Option.none();\n      }\n      const final = yield* storedFinal(first.final);"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "executeTransaction",
+          "lines": [
+            1821,
+            1847
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1821-L1847",
+          "quote": "          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "executeTransactionAndHandleExit",
+          "lines": [
+            1982,
+            2023
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2023",
+          "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/repository.ts",
+          "symbol": "flushSuccess",
+          "lines": [
+            906,
+            923
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L906-L923",
+          "quote": "      const completedAt = yield* DateTime.nowAsDate;\n      const succeeded = yield* transaction\n        .update(actionInvocations)\n        .set({\n          completedAt,\n          status: 'succeeded',\n        })\n        .where(\n          and(\n            eq(actionInvocations.actionInvocationId, input.actionInvocationId),\n            eq(actionInvocations.status, 'running'),\n          ),\n        )\n        .returning({ actionInvocationId: actionInvocations.actionInvocationId })\n        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));\n\n      if (succeeded.length !== 1) {\n        return yield* transactionFailure("
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts",
+          "symbol": "changeTenantModuleStateAction",
+          "lines": [
+            123,
+            155
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts#L123-L155",
+          "quote": "export const changeTenantModuleStateAction = defineAction(\n  {\n    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'core.modules.change-tenant-module-state.access.v1',\n    },\n    actionKey: 'core.modules.change-tenant-module-state',\n    auditProfile: 'sensitive',\n    domainErrorSchema: ChangeTenantModuleStateError,\n    domainEvents: {},\n    entrypoint: defineSystemModuleEntrypoint({\n      access: 'write',\n      authorization: {\n        kind: 'action_execution',\n        provisioning: 'tenant_membership_default',\n      },\n      entrypointKey: 'core.modules.change-tenant-module-state',\n      moduleKey: 'core.modules',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'forbidden',\n    owningModuleKey: 'core.modules',\n    payloadSchema: ChangeTenantModuleStatePayloadSchema,\n    policies: [],\n    resultSchema: ChangeTenantModuleStateResultSchema,\n    schemaVersion: '1',\n  },\n  handleChangeTenantModuleState,\n  (transaction) =>\n    Effect.succeed({\n      persist: (input) => persistTenantModuleStateChange(transaction, input),\n    }),"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+          "symbol": "validateTenantModuleStateTransition",
+          "lines": [
+            60,
+            86
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/tenant-module-state-service.ts#L60-L86",
+          "quote": "export const validateTenantModuleStateTransition = (\n  catalog: InstalledModuleCatalog,\n  moduleKey: OntosModuleId,\n  newState: TenantModuleState,\n): Effect.Effect<void, TenantModuleStateUnknownModuleError | TenantModuleStateUnsupportedStateError> => {\n  if (newState === 'inactive') {\n    return Effect.void;\n  }\n  const contract = catalog.getByModuleId(moduleKey);\n  if (contract === undefined) {\n    return Effect.fail(\n      new TenantModuleStateUnknownModuleError({\n        code: 'tenant_module_state_module_unknown',\n        reason: 'The requested OntOS module is not installed',\n      }),\n    );\n  }\n  if (!contract.manifest.activation.supportedStates.includes(newState)) {\n    return Effect.fail(\n      new TenantModuleStateUnsupportedStateError({\n        code: 'tenant_module_state_unsupported',\n        reason: 'The requested state is not supported by the installed module',\n      }),\n    );\n  }\n  return Effect.void;\n};"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+          "symbol": "persistTenantModuleStateChange",
+          "lines": [
+            333,
+            354
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/tenant-module-state-service.ts#L333-L354",
+          "quote": "    } else {\n      const updated = yield* transaction\n        .update(tenantModuleStates)\n        .set({\n          lastChangeId: history.moduleStateChangeId,\n          state: input.newState,\n          updatedAt: changedAt,\n        })\n        .where(eq(tenantModuleStates.tenantModuleStateId, current.tenantModuleStateId))\n        .returning({\n          tenantModuleStateId: tenantModuleStates.tenantModuleStateId,\n        })\n        .pipe(Effect.mapError(persistenceUnavailable));\n      if (updated[0] === undefined) {\n        return yield* persistenceUnavailable();\n      }\n    }\n\n    return {\n      moduleKey: input.moduleKey,\n      newState: input.newState,\n      previousState,"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/database/schema.ts",
+          "symbol": "taxOrderTaxFinalizations",
+          "lines": [
+            285,
+            324
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/database/schema.ts#L285-L324",
+          "quote": "/**\n * One durable, immutable final Launch Order Tax per submission (#944 F10-F13, #941 F9): the Decision with its Result\n * fixed at Order Commitment Time T, the evidence of the evaluation that produced it and the frozen intent it\n * answers. Only successful finals are stored; a proven non-finalization may run again (#944 F12). Append-only: a\n * later rule change or correction never refreshes it (#930 F10-F11, J3).\n */\nexport const taxOrderTaxFinalizations = taxSchema.table.withRLS(\n  'tax_order_tax_finalizations',\n  {\n    taxOrderTaxFinalizationId: uuid('tax_order_tax_finalization_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    decisionId: text('decision_id').notNull(),\n    decompositionNeed: text('decomposition_need').notNull(),\n    evidence: jsonb('evidence').$type<typeof TaxEvaluationEvidenceSchema.Encoded>().notNull(),\n    governingRuleRevisions: jsonb('governing_rule_revisions').$type<readonly GoverningTaxRuleRevision[]>().notNull(),\n    intentFingerprint: text('intent_fingerprint').notNull(),\n    orderCommitmentTime: timestamp('order_commitment_time', { withTimezone: true }).notNull(),\n    outcome: jsonb('outcome').$type<typeof TaxOutcomeSuccessSchema.Encoded>().notNull(),\n    submissionRef: text('submission_ref').notNull(),\n    taxEvaluationTime: timestamp('tax_evaluation_time', { withTimezone: true }).notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('tax_order_tax_finalizations_scope_id_uk', table, table.taxOrderTaxFinalizationId),\n    unique('tax_order_tax_finalizations_submission_uk').on(table.tenantId, table.legalEntityId, table.submissionRef),\n    unique('tax_order_tax_finalizations_idempotency_uk').on(table.tenantId, table.idempotencyKey),\n    ownerReference('tax_order_tax_finalizations_submission_ck', table.submissionRef),\n    ownerReference('tax_order_tax_finalizations_decision_ck', table.decisionId),\n    fingerprint('tax_order_tax_finalizations_intent_ck', table.intentFingerprint),\n    check(\n      'tax_order_tax_finalizations_decomposition_ck',\n      sql`${table.decompositionNeed} in ('NOT_NEEDED', 'PER_TAXABLE_SUPPLY_UNIT')`,\n    ),\n    check('tax_order_tax_finalizations_outcome_ck', sql`jsonb_typeof(${table.outcome}) = 'object'`),\n    check('tax_order_tax_finalizations_evidence_ck', sql`jsonb_typeof(${table.evidence}) = 'object'`),\n    check('tax_order_tax_finalizations_governing_ck', sql`jsonb_typeof(${table.governingRuleRevisions}) = 'array'`),\n    check('tax_order_tax_finalizations_times_ck', sql`${table.orderCommitmentTime} <= ${table.taxEvaluationTime}`),\n    trimmed('tax_order_tax_finalizations_provenance_ck', table.provenanceRef),\n    ...scopedPolicies('tax_order_tax_finalizations_scope', table),\n  ],"
+        },
+        {
+          "kind": "existing_test_source_not_executed",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+          "symbol": null,
+          "lines": [
+            490,
+            537
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts#L490-L537",
+          "quote": "it.live(\n  '#963 §3.3 a crash after the final insert and before commit leaves no final; the exact retry finalizes once at T',\n  () =>\n    Effect.scoped(\n      Effect.gen(function* crashBeforeDurableFinal() {\n        const { adminClient, runtime } = yield* acquireDatabases;\n        const subject = seller(runtime);\n        yield* subject.setUp;\n        yield* subject.launchRules;\n        const submission = `submission-${randomUUID()}`;\n        const invocationId = randomUUID();\n        const payload = subject.payload(submission);\n        // A raw read past RLS and the owner service: every stored final of the submission, and whether it is at T.\n        const storedFinals = adminClient.unsafe<{ at_t: boolean }>(\n          `select order_commitment_time = $3::timestamptz as at_t\n         from tax.tax_order_tax_finalizations\n         where tenant_id = $1 and submission_ref = $2`,\n          [tenantId, submission, T],\n        );\n\n        // The real finalization service succeeds inside the owner transaction, which then crashes before commit.\n        const crash = yield* runScoped(runtime, subject.scope, (transaction) =>\n          Effect.gen(function* finalizeThenCrash() {\n            const finals = orderTaxFinalizationsForScope(transaction, subject.scope);\n            const inserted = finalizedOf(\n              yield* finals.finalize({ ...payload, ...invocation(subject.scope, invocationId) }),\n            );\n            expect(inserted.created).toBe(true);\n            const visible = yield* finals.finalOrderTax({ submissionRef: OrderSubmissionRefSchema.make(submission) });\n            expect(Option.isSome(visible)).toBe(true);\n            return yield* new CrashBeforeCommit({ reason: 'controlled crash before commit' });\n          }),\n        ).pipe(Effect.flip);\n        expect(crash).toBeInstanceOf(CrashBeforeCommit);\n\n        // Nothing became durable: neither recovery nor a raw read finds a final.\n        expect(Option.isNone(yield* subject.finalOrderTax(submission))).toBe(true);\n        expect(yield* storedFinals).toEqual([]);\n\n        // The exact retry (same submission, frozen payload, T and invocation identity) finalizes exactly once at T.\n        const retried = finalizedOf(yield* subject.finalize(payload, invocationId));\n        expect(retried.created).toBe(true);\n        expect(yield* storedFinals).toEqual([{ at_t: true }]);\n        const recovered = Option.getOrThrow(yield* subject.finalOrderTax(submission));\n        expect(recovered.handoff.outcome.decision.decisionId).toBe(retried.handoff.outcome.decision.decisionId);\n        expect(DateTime.formatIso(recovered.handoff.orderCommitmentTime)).toBe(T);\n        expect(DateTime.formatIso(recovered.handoff.outcome.decision.taxRelevantTime)).toBe(T);\n      }),"
+        },
+        {
+          "kind": "existing_test_source_bypasses_Core_not_executed",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+          "symbol": null,
+          "lines": [
+            903,
+            951
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts#L903-L951",
+          "quote": "it.live('#961 scenario 9: the finalize Action and final read handlers persist, recover and hand off the final', () =>\n  Effect.scoped(\n    Effect.gen(function* publicFinalizeScenario() {\n      const { runtime } = yield* acquireDatabases;\n      const subject = seller(runtime);\n      yield* subject.setUp;\n      yield* subject.launchRules;\n\n      const submission = `submission-${randomUUID()}`;\n      // The wire payload decodes through the public `FinalizeOrderTaxPayloadSchema` (inside `subject.payload`).\n      const payload = subject.payload(submission);\n      const audit: unknown[] = [];\n      const invocationId = randomUUID();\n      const finalizeThroughHandler = (actionInvocationId: string) =>\n        runScoped(runtime, subject.scope, (transaction) =>\n          handleFinalizeOrderTax(\n            payload,\n            actionContext(\n              subject.scope,\n              orderTaxFinalizationsForScope(transaction, subject.scope),\n              audit,\n              actionInvocationId,\n            ),\n          ),\n        ).pipe(\n          Effect.flatMap((result) => Schema.encodeEffect(FinalizeOrderTaxResultSchema)(result)),\n          Effect.flatMap(Schema.decodeUnknownEffect(FinalizedSchema)),\n        );\n\n      const first = yield* finalizeThroughHandler(invocationId);\n      expect(first.created).toBe(true);\n      // One audit record is captured for the created final (#950 F45-F47).\n      expect(yield* Schema.decodeUnknownEffect(Schema.Array(TaxGovernanceAuditEvidenceSchema))(audit)).toHaveLength(1);\n\n      // A retry of the same submission under a new Core invocation recovers the stored final (#944 F10).\n      const retry = yield* finalizeThroughHandler(randomUUID());\n      expect(retry.created).toBe(false);\n      expect(retry.handoff.outcome.decision.decisionId).toBe(first.handoff.outcome.decision.decisionId);\n\n      // Lost-response recovery through the public read handler and its wire schemas.\n      const request = yield* Schema.decodeEffect(FinalOrderTaxRequestSchema)({ submissionRef: submission });\n      const recovered = yield* runScoped(runtime, subject.scope, (transaction) =>\n        readFinalOrderTax(request, {\n          readKey: 'commerce.tax.api.final-order-tax',\n          scope: subject.scope,\n          services: { finalizations: orderTaxFinalizationsForScope(transaction, subject.scope) },\n        }),\n      ).pipe(\n        Effect.flatMap(({ result }) => Schema.encodeEffect(FinalOrderTaxResponseSchema)(result)),"
+        },
+        {
+          "kind": "normative_scoped_po_comment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/944#issuecomment-6112403969",
+          "updated_at": "2026-10-11T19:38:05Z",
+          "quote": "<!-- tax-907-po-post-dev-20261011:issue-944 -->\n## Závazný PO patch — finalizace s deklarovaným režimem\n\nŘídicí registr: [nový komentář #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638), **907-Q01/Q02/Q03/Q04** a retained D1/D6. Jeden komentář série, dál update.\n\nFinální Decision/Result nese seller režim a přesnou declaration revision pro Commerce-owned **T**. Launch seller evidence není externí registration authority contract. `NON_PAYER` je podporovaný úspěšný treatment; nepokrytý režim není úspěšný final ani Bundle-ready nákup.\n\nZachovat durable submission identity/T, single final, idempotentní recovery, immutable původní výsledek, pre-Bundle customer/approval compatibility a oddělení jiných owner proofs. Změna deklarace během evaluation je race pod #942/#955; obyčejná pozdější změna nepřepočítává stejný final. Žádné Tax TTL/renewal/recheck při Order persistence. Úzká #930 výjimka zůstává, deklarace sama ji automaticky nevyvolá.\n\n<!-- tax-907-downstream-handoff:start -->\n### Roadmap #253 — přesný TAX final versus skutečný Order commit\n\n**TAX owner krok 12 nyní:** finální Decision/Result pro jeden trusted Order Commitment Time T, deterministická recovery bez TTL a immutable evidenční kontrakt. Ani reálný TAX final ještě nevytváří Order nebo Billing Document.\n\n**Krok 31 Order:** Accepted purchase model a public snapshot/read kontrakty; **krok 33 Checkout:** customer-confirmed submission a případná rekonfirmace ceny/Tax/payable; **krok 34 #329–#331:** skutečný Order Acceptance Bundle, Attempt a commit/recovery, kdy se finální TAX používá bez přepočítání. **Krok 39 Billing Documents** převezme historická data pro skutečné doklady. Post-order Shipping refund a Order-owned return autorizace čekají na **kroky 39/41/42** a navazující Q11.2; nejde o požadavek na druhou finalizaci TAX při Order acceptance.\n\nTento zápis neaktivuje `status:park` Order Commitment ani neoslabuje TAX owner-local acceptance. [Roadmap #253](https://github.com/TechsioCZ/ontos/issues/253#issuecomment-5661414584) · [PO #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638).\n\n<!-- tax-907-downstream-handoff:end -->\n\nAkceptace: concurrent declaration/finalization, lost-response recovery, stejné T/revision lineage, no successful final undeclared. Testy cizího Bundle/Attempt s doubles nejsou real Commerce E2E. Vazby #922 #925 #938 #941 #942 #943 #945 #955 #963. Labels/state/body beze změny.",
+          "snapshot": "tax-recovery-independent-sources/comments-944.json"
+        },
+        {
+          "kind": "normative_scoped_po_comment",
+          "url": "https://github.com/TechsioCZ/ontos/issues/945#issuecomment-6112412440",
+          "updated_at": "2026-10-11T19:36:54Z",
+          "quote": "<!-- tax-907-po-post-dev-20261011:issue-945 -->\n## Závazný PO patch — Accepted Tax Terms a historická autorita\n\nZdroj: [nový PO registr #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638), **907-Q01/Q02/Q11.2/Q13.2**, retained D2/H10. Jeden komentář, dále update.\n\nAccepted Tax Terms zachovají původní final Decision/Result, T, seller režim a konkrétní declaration revision včetně explicitního non-payer treatmentu. Pozdější deklarace ani změny cen/pravidel historii nepřepisují.\n\nSuperseduje alternativu completed/invoiced B2C Order-only baseline: **pro již vyfakturované plnění je autoritativní původní accepted Billing Document** a accepted correction history. Order zůstává vlastníkem své objednávky a obchodní autorizace vratky; jeho snapshot není náhradou chybějící/nejasné faktury. Před-dokladová hranice není univerzální fallback a nesmí obejít čekající Q11.2 matici.\n\nTAX nevytváří druhou Order/invoice kopii. Billing a Order uchovávají své skutečné immutable snapshoty; TAX vlastní daňové kontrakty/vlastní final evidenci. <!-- tax-907-downstream-handoff:start -->\n### Roadmap #253 — kdy historické záznamy skutečně vzniknou\n\n**TAX krok 12:** definovat minimální final Tax Decision/Result, režim a revizi deklarace, částky/báze a bezpečnou historickou evidenci. Není zde druhý Order ani invoice snapshot store. Historický Tax Result neprokazuje existenci již vydané faktury nebo schválené vratky.\n\n**Order krok 31** definuje immutable Accepted snapshot a read/lineage; **Order Commitment krok 34** realizuje skutečný commit exact #330 Bundle. **Billing Documents krok 39** vytvoří vlastní accepted doklad, originál pro opravy a accepted correction history. Pozdější vratky organizují **kroky 41 Claim a 42 Aftercare** s Order-owned autorizací; skutečná logistika je **krok 36 Fulfillment**, finanční refund zůstává Payment-owned.\n\nU `NON_PAYER` zachovat explicitní Tax `0.00` a neměnit historický prodej. Zda Shipping-only refund vyžaduje opravný Billing doklad nebo TAX zero-tax preview, se určí **v kroku 39 + 41/42**, po relevantním Q11.2, ne jako implicitní povinnost TAX #945 nyní. [Roadmap #253](https://github.com/TechsioCZ/ontos/issues/253#issuecomment-5661414584) · [PO #907](https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638) · #946/#948.\n\n<!-- tax-907-downstream-handoff:end -->\n\nAkceptace: regime/revision lineage, invoice baseline u invoiced sale, žádná rekonstrukce z masters, oddělené lifecycle. Vazby #936 #937 #944 #946 #947 #948 #956 #963. Labels/state/body neměněny.",
+          "snapshot": "tax-recovery-independent-sources/comments-945.json"
+        },
+        {
+          "kind": "open_unmerged_repair",
+          "url": "https://github.com/TechsioCZ/ontos/pull/1211",
+          "updated_at": "2026-10-13T23:00:20Z",
+          "base_sha": "de3e8ca20e618d9bded8825e18c44a7ebf99e584",
+          "head_sha": "2596f33761870fe7dfbff5d4965e3d463b2b95e4",
+          "state": "open",
+          "draft": true,
+          "merged_at": null,
+          "quote": "Final TAX records must remain recoverable after module deactivation under current permissions, with executable proof of persisted import, native authorization and compatible TLS.",
+          "patch": "@@ -19,7 +19,7 @@ interface FinalOrderTaxServices {\n }\n \n const finalOrderTaxEntrypoint = defineTenantModuleEntrypoint({\n-  access: 'read',\n+  access: 'historical_read',\n   authorization: { kind: 'context_permission', permission: 'tax.governed.read' },\n   entrypointKey: 'commerce.tax.api.final-order-tax',\n   moduleKey: MODULE_KEY,"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "symbol": "resolveActionCommit",
+          "lines": [
+            2081,
+            2121
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2081-L2121",
+          "quote": "  )(function* resolveActionCommitEffect(input: ResolveActionCommitInput) {\n    const principal = yield* validatePrincipal(input.principal);\n    const invocationId = yield* validateInvocationId(input.invocationId);\n    const invocation = yield* repository\n      .resolveInvocation(database.executor, {\n        invocationId,\n        principal,\n      })\n      .pipe(\n        Effect.tapError((error) =>\n          Schema.is(ActionInvocationPersistenceError)(error)\n            ? logInvocationPersistenceFailure(error, {\n                invocationId,\n                principalId: principal.principalId,\n                tenantId: principal.tenantId,\n              })\n            : Effect.void,\n        ),\n        Effect.mapError((error) =>\n          Schema.is(ActionInvocationPersistenceError)(error)\n            ? new ActionCommitIndeterminate({\n                code: 'action_commit_indeterminate',\n                invocationId,\n                reason: 'The database cannot confirm the Action commit state yet',\n              })\n            : error,\n        ),\n      );\n\n    if (invocation.status === 'succeeded') {\n      return yield* alreadyCommitted(invocation.actionInvocationId);\n    }\n    if (\n      (invocation.status === 'received' || invocation.status === 'running' || invocation.status === 'indeterminate') &&\n      invocation.completedAt === null\n    ) {\n      return Object.freeze({\n        _tag: 'ActionCommitOpen',\n        invocationId,\n      }) satisfies ActionCommitOpen;\n    }"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/services/tax-privacy-coverage.service.ts",
+          "symbol": "taxPrivacyContentRef",
+          "lines": [
+            95,
+            98
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-privacy-coverage.service.ts#L95-L98",
+          "quote": "  `commerce.tax.${contentKind}:${recordId}`;\n\n/** Owner-local Privacy coverage read, bound to one scoped transaction. */\nexport interface TaxPrivacyCoverage {"
+        },
+        {
+          "kind": "code",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/tax/src/api/tax-correction-preview.read.ts",
+          "symbol": "readTaxCorrectionPreview",
+          "lines": [
+            35,
+            44
+          ],
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/tax-correction-preview.read.ts#L35-L44",
+          "quote": " * Interprets one declared use of Accepted Tax Terms handed over by their owner (Order or Billing). An original record\n * the owner cannot establish is the explicit unresolved historical-input outcome and discloses nothing; an established\n * record must belong to the trusted Tenant and Selling Legal Entity, anything else is not visible. A visible record\n * whose Tax Result does not follow from its Tax Decision is inconsistent historical input, never a guessed baseline.\n * The original record of a correction is the accepted Billing Document; the decode rejects a declared `CORRECTION`\n * over an Order Snapshot as 400 Invalid, like an unsupported `REFUND` change (H10).\n * A record owner that states it is only temporarily unavailable (`HISTORY_OWNER_UNAVAILABLE`) answers\n * `TAX_DEPENDENCY_UNAVAILABLE` for every declared purpose, before the tenant check: a typed 200 result, not the\n * retryable 503 problem reserved for TAX's own runtime unavailability (D4, #938 F22-F26).\n * The preview reads and writes no TAX state, keeps no copy of the record and consumes no Accepted correction state"
+        }
+      ],
+      "expected_behavior": "Existující durable final R pro S/T musí být přes owner-local recovery dohledatelný bez nové Current evaluace, při zachování současného oprávnění a exact Tenant/Selling Legal Entity scope. Nejde o nárok obejít quarantined/missing state, odebraný release/module nebo revokované právo. Uchování reference samo není důkaz univerzální dostupnosti; zde je navíc výslovný recovery kontrakt a existující přesná veřejná operace.",
+      "scenario": {
+        "preconditions": [
+          "Nainstalovaný TAX zůstává součástí aktivní Application Composition a receiving release je připuštěný.",
+          "Trusted session Principal/Tenant/Legal Entity jsou validní; všechny Core context, SpiceDB executor a relevantní owner authorization checks dovolí operaci.",
+          "commerce.tax je active při finalizaci; platná merchant deklarace VAT_PAYER pokrývá T; complete applicable Tax Rule state odpovídá podporovanému obyčejnému CZK/CZ_DOMESTIC nákupu.",
+          "Frozen candidate obsahuje přesně bound Pricing/Catalog/place a případně Shipping evidence; foreignEvidenceOrigin zůstává CALLER_SUPPLIED_UNVERIFIED podle schváleného mezistupně #892. Scénář nepoužívá unsupported ani sporné non-payer input větve."
+        ],
+        "steps": [
+          "Pro podporovaný ordinary CZK purchase autorizovaný caller vyvolá skutečnou veřejnou FinalizeOrderTax ve stavu active; Core native transaction s platnou deklarací VAT_PAYER a complete applicable rules úspěšně commitne final R a succeeded invocation.",
+          "Odpověď se ztratí po commit; Bundle ještě není uložen (pro projev není potřeba implementovat PARK Checkout/Order).",
+          "Oprávněný session operator v Core Actions legálně provede active→inactive, přičemž TAX zůstává instalovaný a v aktivní composition. Změna commitne samostatnou state/history transakci.",
+          "Stejný oprávněný caller s validním trusted tenant/seller context v nové request pošle submissionRef S do /reads/final-order-tax.",
+          "Core snapshot obsahuje inactive. Descriptor read je denied a HTTP mapping vrátí 403; owner finalBySubmission query ani serviceFactory se nespustí."
+        ]
+      },
+      "actual_behavior": "ODVOZENO Z KÓDU. Jde o predikci skutečné live registration→Core runtime cesty bez vykonaného requestu: ModuleStateDeniedError / 403 před module permission/owner transaction/handler. Persistovaný R zůstává unchanged. Současné služby nemají dohledanou veřejnou historickou alternativu vracející exact final podle S. Netvrdí se runtime incident ani passing/failing test.",
+      "verification_type": "STATIC_ONLY / ODVOZENO Z KÓDU; native public execution path inspected, tests not run",
+      "normal_producer": {
+        "classification": "ODVOZENO Z KÓDU; žádný test ani public HTTP request nebyl spuštěn",
+        "preconditions": [
+          "Nainstalovaný TAX zůstává součástí aktivní Application Composition a receiving release je připuštěný.",
+          "Trusted session Principal/Tenant/Legal Entity jsou validní; všechny Core context, SpiceDB executor a relevantní owner authorization checks dovolí operaci.",
+          "commerce.tax je active při finalizaci; platná merchant deklarace VAT_PAYER pokrývá T; complete applicable Tax Rule state odpovídá podporovanému obyčejnému CZK/CZ_DOMESTIC nákupu.",
+          "Frozen candidate obsahuje přesně bound Pricing/Catalog/place a případně Shipping evidence; foreignEvidenceOrigin zůstává CALLER_SUPPLIED_UNVERIFIED podle schváleného mezistupně #892. Scénář nepoužívá unsupported ani sporné non-payer input větve."
+        ],
+        "public_path": [
+          "taxApi FinalizeOrderTaxActionApi + api/index.ts live mount → api/finalize-order-tax-action-server.ts decodes public payload and sends registration to generated Action runner.",
+          "finalizeOrderTaxAction: tenant write, explicit Action executor, required Legal Entity, required idempotency; Core early module gate a actual-time permission/Policy precede private handler.",
+          "Core native transaction: lock composition/invocation, install scope, authoritative module write recheck, owner authorization, serviceFactory(scopedTransaction), handler.",
+          "orderTaxFinalizationsForScope.finalize: scope checks → canonical frozen intent fingerprint → per-submission xact lock → seller shared xact lock on new-evaluation path → taxEvaluationForScope.",
+          "evaluate: persisted seller declarations at T → persisted complete applicable rules for VAT_PAYER → bounded retry/completeness/currentness tokens → TAX_DETERMINED only on success.",
+          "storeFinal inserts tax_order_tax_finalizations containing exact outcome/evidence/T/submission; no fake fixture-produced FINALIZED row is required.",
+          "Core validates handler result/audit, flushSuccess writes succeeded invocation inside same transaction, database.executor.transaction acknowledges commit; only this durable-success branch is used."
+        ],
+        "native_transaction": {
+          "provider": "CoreDatabase @effect/sql-pg PgClient + drizzle-orm/effect-postgres makeWithDefaults; no test-double transaction assumed.",
+          "durability_boundary": "TAX final row and Core flushSuccess succeeded marker share the same native transaction (actions/runtime.ts 1784–2023; actions/repository.ts 906–923).",
+          "rollback_counterevidence": "Handler/schema/evidence failure or definitely rolled-back transaction leaves no durable final. Existing test source 490–537 tests controlled crash after insert before owner commit, but was not run; it bypasses full Core and is not proof of an executed public runtime.",
+          "exclusion": "An in-memory FINALIZED before commit is not enough. Scenario requires confirmed committed final R, or final later proven durable after commit uncertainty; subsequent deactivation cannot roll back a separate prior committed transaction."
+        },
+        "authorized_deactivation": {
+          "path": "Core public changeTenantModuleStateAction has explicit system write entrypoint, Action executor provisioning and legalEntityScope forbidden. With legitimate session auth, valid tenant, expectedState active, moduleKey commerce.tax and newState inactive, validation explicitly permits inactive. Core runs ordinary Action authorization and transaction, persists history plus state update; it does not delete TAX rows or alter composition.",
+          "evidence": [
+            "change-tenant-module-state.action.ts 76–107,123–155",
+            "tenant-module-state-service.ts 60–86,88–104,230–281,333–354"
+          ],
+          "same_runtime_condition": "On next independent read the new snapshot observes inactive; no stale same-request snapshot or old browser document is relied upon. Composition module/release and current permission/seller scope remain unchanged."
+        }
+      },
+      "impact": "Po běžné deaktivaci nelze přes existující veřejný TAX lookup obnovit již committed finální výsledek po ztracené odpovědi. Scope je owner-local historical/final recovery, ne nové Current Tax outcomes. Nejde o fyzickou ztrátu dat, zdanění jinou sazbou, duplicate Order ani oprávnění automaticky pokračovat Order commit po deaktivaci.",
+      "interstage_importance": "Další Checkout/Bundle/Order recovery staví na tom, že jednou finalizované TAX se dohledá a nenahradí novým výpočtem. Owner-local kontrakt musí být čitelný před jejich integrací; skutečná downstream implementace i plné Commerce E2E zůstávají PARK/future a jejich absence není nález.",
+      "severity": {
+        "level": "medium",
+        "rationale": "Blokuje specifikovanou obnovu již úspěšného owner-local účinku po legitimní změně lifecycle. Uložení zůstává zachované, current writes správně stojí a nyní není doložen produkční E2E incident; proto ne critical/launch blocker."
+      },
+      "confidence": {
+        "level": "high",
+        "runtime_claim": "statická predikce; žádné vykonané testy",
+        "normative_limit": "Core explicit historical matrix + exact #944 recovery jsou opora; #964 preservation samo by nestačilo. Autor repair PR potvrzuje intenci, ale není nadřazená autorita."
+      },
+      "remediation": {
+        "existing_pr": 1211,
+        "url": "https://github.com/TechsioCZ/ontos/pull/1211",
+        "state": "open",
+        "draft": true,
+        "merged": false,
+        "updated_at": "2026-10-13T23:00:20Z",
+        "base_sha": "de3e8ca20e618d9bded8825e18c44a7ebf99e584",
+        "head_sha": "2596f33761870fe7dfbff5d4965e3d463b2b95e4",
+        "status": "Známá rozpracovaná náprava mimo pinned main; bez návrhu opravy v auditu. PR includes #1210 prerequisite, proto všechny změny head nejsou samostatně tento mechanismus."
+      },
+      "counterevidence": [
+        "Core gate funguje podle svého kontraktu. Není tvrzeno, že normální read má obecně obejít inactive; rozpor je konkrétní descriptor již explicitně recovery/history operace versus #944 recoverability a Core historická třída.",
+        "#964 F116 historical references/provenance survive deactivation samo vyžaduje uchování, nikoli univerzální neomezené read API. Samostatně by neprokázalo mandated reachability. Závěr stojí na #944 F10/F11 + jeho PO potvrzení owner-local recovery a explicitním Core historical_read mechanismu. #945 historical explanation je podpůrné, neboť Accepted Order/Billing API zůstávají mimo jeho scope.",
+        "#374 se týká explicitního publikování/rollback immutable compositions. Jeho komentář požaduje binding canonical bytes a executable releases; nepovoluje Current recomputation ani nepřepisuje TAX lost-response recovery. Odebrání TAX z composition není analyzovaný stav.",
+        "Same-submission finalize service skutečně umí vrátit uložený původní final bez live seller/rule evaluation (250–288), ale veřejný FinalizeOrderTax je tenant write a v inactive je zamítnut dříve. Přímé volání privátní owner service z testu není náhradní public path.",
+        "Core resolveActionCommit umí zjistit succeeded a vrací alreadyCommitted marker, nikoli původní Tax Decision/Result/T. Není exact submission→stored-final recovery; navíc API přijímá invocation ID, ne submissionRef.",
+        "tax-rule-history a seller-vat-regime-history vrací jiný objekt a mají také ordinary read; neobnovují konkrétní finální výsledek submission. tax-correction-preview musí dostat již dodané Accepted Tax Terms a výslovně nečte TAX state. Privacy coverage enumeruje opaque content refs a nevrací final outcome. V prohledaném veřejném TAX API surface nebyla jiná exact submission recovery nalezena.",
+        "Přímé /reads/final-order-tax HTTP, public API contract, live registration i generated client jsou přítomné; nejedná se o absent future API. Current trusted context, module authorization, seller isolation a RLS nadále platí. Žádná permission revocation není použitá jako údajná chyba.",
+        "read_only a deprecated ordinary read dovolují: tento mechanismus tam závadu nedokládá. quarantined a missing-state musí deny i historical_read; nejsou součástí nálezu. Suspended/archived mají stejný static matrix efekt, ale plný scénář je doložen pro active→inactive.",
+        "Původní PostgreSQL testy přímo volají privátní služby nebo handler a wire schemas; nepouštějí Core state gate. Jejich assertions nejsou vyvrácení denied veřejné cesty ani důkaz passing běhu. Testy nebyly spuštěny.",
+        "PR1211 draft/open/unmerged rozpoznává stejný mechanismus a mění access class. Je známou rozpracovanou nápravou, nikoli opraveným pinned main ani novou produktovou autoritou. Tvrzené testy autora/remote CI nejsou testy tohoto auditu."
+      ],
+      "limitations": [
+        "Bez DB/provider/live requestů/deploymentu; žádná instalace, nové testy, PoC ani změna produktu.",
+        "Předpoklad splněných současných context/permission/composition gates je explicitní; nekonstruuje se bypass. Chybějící soukromý reálný aktivovaný production dataset není defekt.",
+        "Dostupnost native driver runtime ani skutečné passing acceptance nebyly ověřeny. Čerstvý checkout nemá node_modules; nebyla provedena instalace. Native rollback/commit závěr je odečten z produkčního wrapperu a podporován pouze neprovedeným existujícím test source.",
+        "Nebyl zaváděn nový požadavek na veřejnou historii všech TAX entit. Další ordinary history reads jsou pouze vyloučené alternativy pro exact final recovery.",
+        "Current permission class descriptoru tax.governed.read a skutečný Core module permission target nejsou v tomto nálezu přehodnoceny; případný jiný problém s účinností permission metadata tento mechanismus nepotvrzuje ani nevyvrací."
+      ],
+      "independent_review": {
+        "verdict": "CONFIRMED",
+        "qualified": true,
+        "qualification": "Potvrzen úzký static owner-local recovery mechanismus active→inactive. Žádné tvrzení o obecné dostupnosti historie, živém Commerce incidentu nebo výsledku testu.",
+        "independent_of": "Samostatně načtené code/normative sources a alternate paths před čtením primary fullcandidate; primary fullcandidate přečten až při final fan-in."
+      },
+      "dedup": "Jde o stejný mechanismus jako primary TAX-C7-HISTORICAL-RECOVERY, nikoli druhý nález. V canonical 50 findings žádný exact final-order-tax/inactive recovery nález nenalezen. Dřívější continuation-3 Tax coverage prověřila service-level recovery, nikoli tuto entrypoint lifecycle vazbu; její no-finding závěr o immutability/recovery service se nepovažuje za public inactive reachability důkaz."
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "TAX ↔ Core",
+      "contract": "Durable final Order Tax submission recovery po governed active→inactive transition",
+      "issue_branches": [
+        "907→913→944",
+        "907→914→945",
+        "907→917→964",
+        "368→374"
+      ],
+      "status": "prověřeno",
+      "provider": "TAX public FinalizeOrderTax/native scoped persistence + Core changeTenantModuleStateAction",
+      "consumer": "TAX public finalOrderTaxRead + Core governed Read module-state gate + HTTP error mapping",
+      "verification": {
+        "method": "statická nezávislá provider→consumer kontrola + source supersession + existující test source",
+        "result": "CONFIRMED, static-qualified exact existing public recovery mechanism",
+        "closure_category": "aktuální kontraktní nález se známým open/draft/unmerged PR1211"
+      },
+      "limits": [
+        "Runtime nebyl vykonán; současné permission/composition/seller gates podmínkou.",
+        "Exact bounded scope je committed ordinary supported final, active→inactive; quarantined/missing/removedcomposition a budoucí Order/Billing orchestrace vyloučeny."
+      ],
+      "examined_files": [
+        "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+        "app/specs/feature-universal-module-state-gate.md",
+        "docs/contexts/tax/CONTEXT.md",
+        "app/verticals/tax/src/api/final-order-tax.read.ts",
+        "app/verticals/tax/src/api/final-order-tax.read.ts",
+        "app/packages/core-runtime/src/modules/module-state-gate.ts",
+        "app/packages/core-runtime/src/modules/module-state-gate.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/src/reads/runtime.ts",
+        "app/packages/core-runtime/src/http/governed-read.ts",
+        "app/verticals/tax/src/actions/finalize-order-tax.action.ts",
+        "app/verticals/tax/src/services/tax-evaluation.service.ts",
+        "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+        "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+        "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/actions/repository.ts",
+        "app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts",
+        "app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+        "app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+        "app/verticals/tax/src/database/schema.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/verticals/tax/src/services/tax-privacy-coverage.service.ts",
+        "app/verticals/tax/src/api/tax-correction-preview.read.ts"
+      ]
+    },
+    {
+      "domain": "TAX ↔ Core",
+      "contract": "Public exact submission recovery alternatives a native rollback contraevidence",
+      "issue_branches": [
+        "907→913→944",
+        "907→915→955",
+        "907→917→963",
+        "907→914→945"
+      ],
+      "status": "prověřeno",
+      "provider": "Native Action transaction + succeeded commit marker; finalization row/schema/migration; public TAX API inventory",
+      "consumer": "Read by submission; same-submission FinalizeOrderTax service; Core commit resolution; history/correction/privacy public APIs",
+      "verification": {
+        "method": "bounded source references scan app first-party .ts excluding tooling/node_modules; detailed alternate public read examination",
+        "result": "rollback před commit není ztracený durable final; po potvrzeném commit neexistuje dohledaná alternate public exact recovery při inactive",
+        "closure_category": "contraevidence checked; no additional finding"
+      },
+      "limits": [
+        "Neprovedený PostgreSQL test source není runtime proof; driver library internals nejsou přítomny v native checkout node_modules.",
+        "Core commit resolution marker není Tax result; žádný nárok na automatický Order commit po deaktivaci."
+      ],
+      "examined_files": [
+        "app/packages/core-runtime/src/actions/runtime.ts",
+        "app/packages/core-runtime/src/actions/repository.ts",
+        "app/packages/core-runtime/src/db/client.ts",
+        "app/packages/core-runtime/src/db/types.ts",
+        "app/verticals/tax/shared/api.ts",
+        "app/verticals/tax/vertical.manifest.ts",
+        "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+        "app/verticals/tax/src/services/tax-privacy-coverage.service.ts",
+        "app/verticals/tax/src/api/tax-correction-preview.read.ts",
+        "app/verticals/tax/src/api/tax-rule-history.read.ts",
+        "app/verticals/tax/src/api/seller-vat-regime-history.read.ts",
+        "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+        "app/verticals/tax/drizzle/20261009072529_order-tax-finalization/migration.sql"
+      ]
+    },
+    {
+      "domain": "TAX ↔ source authority / release history",
+      "contract": "Current scoped supersession a existující PR1211 repair",
+      "issue_branches": [
+        "907 PO register 6112360638 Q01–Q13",
+        "913/914/917 parents +944/945/964",
+        "374 publication requirements",
+        "PR1211→PR1210 prerequisite"
+      ],
+      "status": "částečně prověřeno",
+      "provider": "fresh GitHub issue bodies/comments/parents/subissues + current architecture/context/ADRs",
+      "consumer": "Pinned main finding qualifications + open PR1211 metadata/files/comments/reviews",
+      "verification": {
+        "method": "gh read-only fresh raw snapshots; initial vs end body/comment comparison; pinned git HEAD check; primary external CI metadata fan-in not rerun",
+        "result": "No read source change in decisive initial/end 944/945/964/374/907 comments; current bodies match start registry; PR1211 remains open draft unmerged and exact access-class patch is pending",
+        "closure_category": "remote metadata covered, native runtime validation not performed"
+      },
+      "limits": [
+        "All issue tree data fetched for scope only; branch implementation completeness/production activation not assessed.",
+        "PR author validation/CI17success13skipped are external head evidence from primary worker, not audit test results or pinned repair."
+      ],
+      "examined_files": [
+        "AGENTS.md",
+        "app/AGENTS.md",
+        "app/README.md",
+        "docs/README.md",
+        "CONTEXT-MAP.md",
+        "docs/contexts/ontos/CONTEXT.md",
+        "docs/contexts/tax/CONTEXT.md",
+        "docs/adr/README.md",
+        "docs/adr/0008-module-activation-state-model.md",
+        "docs/adr/0016-independently-deployable-microverticals.md",
+        "docs/adr/0020-governed-application-composition.md",
+        "docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md",
+        "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+        "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+        "app/docs/architecture/ACTIONS.md",
+        "app/docs/architecture/DATA_ACCESS.md",
+        "app/specs/feature-universal-module-state-gate.md"
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "kind": "verification_limit",
+      "question": "Nebyl vykonán native HTTP/Core/PostgreSQL/SpiceDB recovery request, takže runtime výsledek není TESTEM REPRODUKOVÁNO.",
+      "closure": "static finding retained with explicit runtime limitation"
+    },
+    {
+      "kind": "normative_bound",
+      "question": "#964 reference preservation není samo univerzální reachability mandate; exact recovery final je samostatně #944.",
+      "closure": "no general history accessibility finding; only exact final recovery"
+    }
+  ],
+  "source_records": [
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/374/comments",
+      "retrieved_at": "2026-10-14T10:19:13.277680+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/374#issuecomment-5547535341",
+          "updated_at": "2026-09-04T23:16:15Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-374-end.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/374/comments",
+      "retrieved_at": "2026-10-14T10:15:03.902406+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/374#issuecomment-5547535341",
+          "updated_at": "2026-09-04T23:16:15Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-374.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/907/comments",
+      "retrieved_at": "2026-10-14T10:19:13.328348+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-5868746344",
+          "updated_at": "2026-09-28T11:45:02Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6055172256",
+          "updated_at": "2026-10-08T17:37:49Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6062681515",
+          "updated_at": "2026-10-09T16:43:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6084611784",
+          "updated_at": "2026-10-09T16:06:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6085477375",
+          "updated_at": "2026-10-09T17:00:36Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6087942276",
+          "updated_at": "2026-10-09T19:37:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6111731445",
+          "updated_at": "2026-10-11T17:31:06Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638",
+          "updated_at": "2026-10-11T20:33:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6114946566",
+          "updated_at": "2026-10-11T23:10:20Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-907-end.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/907/comments",
+      "retrieved_at": "2026-10-14T10:17:55.947397+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-5868746344",
+          "updated_at": "2026-09-28T11:45:02Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6055172256",
+          "updated_at": "2026-10-08T17:37:49Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6062681515",
+          "updated_at": "2026-10-09T16:43:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6084611784",
+          "updated_at": "2026-10-09T16:06:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6085477375",
+          "updated_at": "2026-10-09T17:00:36Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6087942276",
+          "updated_at": "2026-10-09T19:37:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6111731445",
+          "updated_at": "2026-10-11T17:31:06Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638",
+          "updated_at": "2026-10-11T20:33:23Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6114946566",
+          "updated_at": "2026-10-11T23:10:20Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-907.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/913/comments",
+      "retrieved_at": "2026-10-14T10:17:55.784341+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/913#issuecomment-5859405994",
+          "updated_at": "2026-09-28T11:45:38Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/913#issuecomment-6112462732",
+          "updated_at": "2026-10-11T18:50:45Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-913.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/914/comments",
+      "retrieved_at": "2026-10-14T10:17:55.771188+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/914#issuecomment-5868122636",
+          "updated_at": "2026-09-28T11:45:43Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/914#issuecomment-6112464281",
+          "updated_at": "2026-10-11T19:36:01Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-914.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/917/comments",
+      "retrieved_at": "2026-10-14T10:17:55.849149+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/917#issuecomment-5868643694",
+          "updated_at": "2026-09-28T11:46:10Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/917#issuecomment-6112469324",
+          "updated_at": "2026-10-11T19:08:06Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-917.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/944/comments",
+      "retrieved_at": "2026-10-14T10:19:13.212335+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/944#issuecomment-5859306985",
+          "updated_at": "2026-09-28T11:49:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/944#issuecomment-6112403969",
+          "updated_at": "2026-10-11T19:38:05Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-944-end.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/944/comments",
+      "retrieved_at": "2026-10-14T10:15:03.922488+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/944#issuecomment-5859306985",
+          "updated_at": "2026-09-28T11:49:15Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/944#issuecomment-6112403969",
+          "updated_at": "2026-10-11T19:38:05Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-944.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/945/comments",
+      "retrieved_at": "2026-10-14T10:19:13.206855+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/945#issuecomment-5868017475",
+          "updated_at": "2026-09-28T11:49:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/945#issuecomment-6112412440",
+          "updated_at": "2026-10-11T19:36:54Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-945-end.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/945/comments",
+      "retrieved_at": "2026-10-14T10:15:03.895471+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/945#issuecomment-5868017475",
+          "updated_at": "2026-09-28T11:49:20Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/945#issuecomment-6112412440",
+          "updated_at": "2026-10-11T19:36:54Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-945.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/964/comments",
+      "retrieved_at": "2026-10-14T10:19:13.294681+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/964#issuecomment-5868569348",
+          "updated_at": "2026-09-28T11:51:07Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/964#issuecomment-6112446567",
+          "updated_at": "2026-10-11T20:28:29Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-964-end.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/964/comments",
+      "retrieved_at": "2026-10-14T10:15:03.893320+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/964#issuecomment-5868569348",
+          "updated_at": "2026-09-28T11:51:07Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/964#issuecomment-6112446567",
+          "updated_at": "2026-10-11T20:28:29Z"
+        }
+      ],
+      "snapshot": "tax-recovery-independent-sources/comments-964.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/374",
+      "retrieved_at": "2026-10-14T10:15:03.351345+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-09-04T23:16:15Z",
+      "snapshot": "tax-recovery-independent-sources/issue-374-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/374",
+      "retrieved_at": "2026-10-14T10:16:25.978397+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-09-04T23:16:15Z",
+      "snapshot": "tax-recovery-independent-sources/issue-374.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/907",
+      "retrieved_at": "2026-10-14T10:15:03.352809+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T23:10:21Z",
+      "snapshot": "tax-recovery-independent-sources/issue-907-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/907",
+      "retrieved_at": "2026-10-14T10:16:26.035958+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T23:10:21Z",
+      "snapshot": "tax-recovery-independent-sources/issue-907.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/913",
+      "retrieved_at": "2026-10-14T10:16:26.012912+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T18:50:45Z",
+      "snapshot": "tax-recovery-independent-sources/issue-913.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/914",
+      "retrieved_at": "2026-10-14T10:16:26.036151+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:36:01Z",
+      "snapshot": "tax-recovery-independent-sources/issue-914.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/917",
+      "retrieved_at": "2026-10-14T10:16:26.035340+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:08:06Z",
+      "snapshot": "tax-recovery-independent-sources/issue-917.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/930",
+      "retrieved_at": "2026-10-14T10:15:03.353549+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T18:45:10Z",
+      "snapshot": "tax-recovery-independent-sources/issue-930-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/944",
+      "retrieved_at": "2026-10-14T10:15:03.342990+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:38:05Z",
+      "snapshot": "tax-recovery-independent-sources/issue-944-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/944",
+      "retrieved_at": "2026-10-14T10:16:26.074586+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:38:05Z",
+      "snapshot": "tax-recovery-independent-sources/issue-944.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/945",
+      "retrieved_at": "2026-10-14T10:15:03.345825+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:36:54Z",
+      "snapshot": "tax-recovery-independent-sources/issue-945-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/945",
+      "retrieved_at": "2026-10-14T10:16:25.988941+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:36:54Z",
+      "snapshot": "tax-recovery-independent-sources/issue-945.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/964",
+      "retrieved_at": "2026-10-14T10:15:03.348236+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T20:28:29Z",
+      "snapshot": "tax-recovery-independent-sources/issue-964-initial.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/964",
+      "retrieved_at": "2026-10-14T10:16:26.045709+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T20:28:29Z",
+      "snapshot": "tax-recovery-independent-sources/issue-964.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/907#issuecomment-6112360638",
+      "retrieved_at": "2026-10-14T10:17:15.642494+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T20:33:23Z",
+      "snapshot": "tax-recovery-independent-sources/po-907-register.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/1211/comments",
+      "retrieved_at": "2026-10-14T10:16:26.027562+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-13T23:00:20Z",
+      "snapshot": "tax-recovery-independent-sources/pr-1211-comments.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1211/files",
+      "retrieved_at": "2026-10-14T10:16:26.485978+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-13T23:00:20Z",
+      "snapshot": "tax-recovery-independent-sources/pr-1211-files.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1211/reviews",
+      "retrieved_at": "2026-10-14T10:16:26.022848+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-13T23:00:20Z",
+      "snapshot": "tax-recovery-independent-sources/pr-1211-reviews.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/1211",
+      "retrieved_at": "2026-10-14T10:16:26.395916+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": "2026-10-13T23:00:20Z",
+      "snapshot": "tax-recovery-independent-sources/pr-1211.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/913/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:56.177512+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-913.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/914/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:55.998782+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-914.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/917/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:56.203517+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-917.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/944/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:55.710821+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-944.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/945/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:55.726577+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-945.json"
+    },
+    {
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/964/sub_issues",
+      "retrieved_at": "2026-10-14T10:17:55.733582+00:00",
+      "retrieval_time_basis": "local raw snapshot completion timestamp",
+      "updated_at": null,
+      "snapshot": "tax-recovery-independent-sources/subissues-964.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/944",
+      "retrieved_at": "2026-10-14T10:20:30.140372+00:00",
+      "retrieval_time_basis": "raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:38:05Z",
+      "snapshot": "tax-recovery-independent-sources/issue-944-end.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/945",
+      "retrieved_at": "2026-10-14T10:20:30.140385+00:00",
+      "retrieval_time_basis": "raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T19:36:54Z",
+      "snapshot": "tax-recovery-independent-sources/issue-945-end.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/issues/964",
+      "retrieved_at": "2026-10-14T10:20:30.221184+00:00",
+      "retrieval_time_basis": "raw snapshot completion timestamp",
+      "updated_at": "2026-10-11T20:28:29Z",
+      "snapshot": "tax-recovery-independent-sources/issue-964-end.json"
+    },
+    {
+      "url": "https://github.com/TechsioCZ/ontos/pull/1211",
+      "retrieved_at": "2026-10-14T10:20:30.569698+00:00",
+      "retrieval_time_basis": "raw snapshot completion timestamp",
+      "updated_at": "2026-10-13T23:00:20Z",
+      "snapshot": "tax-recovery-independent-sources/pr-1211-end.json"
+    },
+    {
+      "path": "AGENTS.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/AGENTS.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/AGENTS.md"
+    },
+    {
+      "path": "app/AGENTS.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/AGENTS.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/AGENTS.md"
+    },
+    {
+      "path": "app/README.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/README.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/README.md"
+    },
+    {
+      "path": "docs/README.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/README.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/README.md"
+    },
+    {
+      "path": "CONTEXT-MAP.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/CONTEXT-MAP.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/CONTEXT-MAP.md"
+    },
+    {
+      "path": "docs/contexts/tax/CONTEXT.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/tax/CONTEXT.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/contexts/tax/CONTEXT.md"
+    },
+    {
+      "path": "docs/adr/README.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/README.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/README.md"
+    },
+    {
+      "path": "app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/MODULE_ENTRYPOINTS.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/docs/architecture/MODULE_ENTRYPOINTS.md"
+    },
+    {
+      "path": "app/docs/architecture/ACTIONS.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ACTIONS.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/docs/architecture/ACTIONS.md"
+    },
+    {
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/contexts/ontos/CONTEXT.md"
+    },
+    {
+      "path": "docs/adr/0008-module-activation-state-model.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0008-module-activation-state-model.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0008-module-activation-state-model.md"
+    },
+    {
+      "path": "docs/adr/0016-independently-deployable-microverticals.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0016-independently-deployable-microverticals.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0016-independently-deployable-microverticals.md"
+    },
+    {
+      "path": "docs/adr/0020-governed-application-composition.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0020-governed-application-composition.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0020-governed-application-composition.md"
+    },
+    {
+      "path": "docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0027-launch-order-tax-fixed-at-commitment-time.md"
+    },
+    {
+      "path": "docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0029-tax-launch-seller-regime-and-shipping-basis.md"
+    },
+    {
+      "path": "app/verticals/tax/shared/apis/final-order-tax.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/apis/final-order-tax.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/shared/apis/final-order-tax.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/final-order-tax.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/final-order-tax.read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/final-order-tax.read.ts"
+    },
+    {
+      "path": "app/verticals/tax/api/final-order-tax-read-server.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/api/final-order-tax-read-server.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/api/final-order-tax-read-server.ts"
+    },
+    {
+      "path": "app/verticals/tax/shared/actions/finalize-order-tax.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/actions/finalize-order-tax.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/shared/actions/finalize-order-tax.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/actions/finalize-order-tax.action.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/actions/finalize-order-tax.action.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/actions/finalize-order-tax.action.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/modules/actions/change-tenant-module-state.action.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/tenant-module-state-service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/modules/tenant-module-state-service.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/services/order-tax-finalization.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/order-tax-finalization.service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/order-tax-finalization.service.ts"
+    },
+    {
+      "path": "app/verticals/tax/shared/actions/order-tax-finalization.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/actions/order-tax-finalization.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/shared/actions/order-tax-finalization.ts"
+    },
+    {
+      "path": "app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/shared/domain/order-tax-finalization-contracts.ts"
+    },
+    {
+      "path": "app/verticals/tax/shared/api.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/shared/api.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/shared/api.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/reads/runtime.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/module-entrypoint.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-entrypoint.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/modules/module-entrypoint.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/module-entrypoint-gateway.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-entrypoint-gateway.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/modules/module-entrypoint-gateway.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/modules/module-state-gate.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/module-state-gate.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/modules/module-state-gate.ts"
+    },
+    {
+      "path": "app/verticals/tax/vertical.manifest.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/vertical.manifest.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/vertical.manifest.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/services/tax-evaluation.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-evaluation.service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/tax-evaluation.service.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/http/governed-read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/governed-read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/http/governed-read.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/domain/tax-evaluation.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-evaluation.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/domain/tax-evaluation.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/domain/tax-evaluation-request.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/tax-evaluation-request.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/domain/tax-evaluation-request.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/domain/order-tax-finalization.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/domain/order-tax-finalization.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/domain/order-tax-finalization.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/db/types.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/types.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/db/types.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/db/database-runtime.node.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/database-runtime.node.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/db/database-runtime.node.ts"
+    },
+    {
+      "path": "app/verticals/tax/api/finalize-order-tax-action-server.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/api/finalize-order-tax-action-server.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/api/finalize-order-tax-action-server.ts"
+    },
+    {
+      "path": "app/verticals/tax/api/index.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/api/index.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/api/index.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/db/client.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/db/client.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/actions/repository.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/tax-rule-history.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/tax-rule-history.read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/tax-rule-history.read.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/seller-vat-regime-history.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/seller-vat-regime-history.read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/seller-vat-regime-history.read.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/tax-correction-preview.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/tax-correction-preview.read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/tax-correction-preview.read.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/database/schema.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/database/schema.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/database/schema.ts"
+    },
+    {
+      "path": "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+    },
+    {
+      "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/services/tax-governance-persistence.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-governance-persistence.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/tax-governance-persistence.ts"
+    },
+    {
+      "path": "app/patches/drizzle-orm-rc5-declarations.patch",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/patches/drizzle-orm-rc5-declarations.patch",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/patches/drizzle-orm-rc5-declarations.patch"
+    },
+    {
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/docs/architecture/DATA_ACCESS.md"
+    },
+    {
+      "path": "docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0003-action-driven-core-evented-side-effects.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0003-action-driven-core-evented-side-effects.md"
+    },
+    {
+      "path": "docs/adr/0019-explicit-action-authorization.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/adr/0019-explicit-action-authorization.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/docs/adr/0019-explicit-action-authorization.md"
+    },
+    {
+      "path": "app/verticals/tax/src/services/seller-vat-regime-declaration.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/seller-vat-regime-declaration.service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/seller-vat-regime-declaration.service.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/services/tax-governed-read.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-governed-read.service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/tax-governed-read.service.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/actions/declare-seller-vat-regime.action.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/actions/declare-seller-vat-regime.action.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/actions/declare-seller-vat-regime.action.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/actions/create-tax-rule.action.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/actions/create-tax-rule.action.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/actions/create-tax-rule.action.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/final-order-tax-client.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/final-order-tax-client.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/final-order-tax-client.ts"
+    },
+    {
+      "path": "app/verticals/tax/api/auth/action-principal.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/api/auth/action-principal.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/api/auth/action-principal.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/api/tax-privacy-owner-coverage.read.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/api/tax-privacy-owner-coverage.read.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/api/tax-privacy-owner-coverage.read.ts"
+    },
+    {
+      "path": "app/verticals/tax/src/services/tax-privacy-coverage.service.ts",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/src/services/tax-privacy-coverage.service.ts",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/src/services/tax-privacy-coverage.service.ts"
+    },
+    {
+      "path": "app/verticals/tax/drizzle/20261009072529_order-tax-finalization/migration.sql",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/drizzle/20261009072529_order-tax-finalization/migration.sql",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/verticals/tax/drizzle/20261009072529_order-tax-finalization/migration.sql"
+    },
+    {
+      "path": "app/specs/feature-universal-module-state-gate.md",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/specs/feature-universal-module-state-gate.md",
+      "snapshot": "tax-recovery-independent-sources/pinned-code/app/specs/feature-universal-module-state-gate.md"
+    }
+  ],
+  "tests": {
+    "executed": [],
+    "reason": "Read-only task explicitly no runtime tests; no DB/provider/live services. Existing test setup includes admin/runtime PG cleanup and replica-mode deletes; not run.",
+    "inspected_not_run": [
+      "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts"
+    ],
+    "external_claim_not_audit_execution": {
+      "pr": 1211,
+      "head_sha": "2596f33761870fe7dfbff5d4965e3d463b2b95e4",
+      "author": "524 unit /85 PostgreSQL/8 TLS + full pnpm check and TAX Node build; not rerun",
+      "remote_CI_fan_in": "primary review-staging.json reports 17 success /13 skipped; not pinned-main test execution"
+    }
+  },
+  "limits": [
+    "Bez DB/provider/live requestů/deploymentu; žádná instalace, nové testy, PoC ani změna produktu.",
+    "Předpoklad splněných současných context/permission/composition gates je explicitní; nekonstruuje se bypass. Chybějící soukromý reálný aktivovaný production dataset není defekt.",
+    "Dostupnost native driver runtime ani skutečné passing acceptance nebyly ověřeny. Čerstvý checkout nemá node_modules; nebyla provedena instalace. Native rollback/commit závěr je odečten z produkčního wrapperu a podporován pouze neprovedeným existujícím test source.",
+    "Nebyl zaváděn nový požadavek na veřejnou historii všech TAX entit. Další ordinary history reads jsou pouze vyloučené alternativy pro exact final recovery.",
+    "Current permission class descriptoru tax.governed.read a skutečný Core module permission target nejsou v tomto nálezu přehodnoceny; případný jiný problém s účinností permission metadata tento mechanismus nepotvrzuje ani nevyvrací."
+  ],
+  "source_recheck": {
+    "completed_at": "2026-10-14T10:23:46.921959+00:00",
+    "comments": [
+      {
+        "issue": 944,
+        "same_id_updated_at_body": true
+      },
+      {
+        "issue": 945,
+        "same_id_updated_at_body": true
+      },
+      {
+        "issue": 964,
+        "same_id_updated_at_body": true
+      },
+      {
+        "issue": 374,
+        "same_id_updated_at_body": true
+      },
+      {
+        "issue": 907,
+        "same_id_updated_at_body": true
+      }
+    ],
+    "bodies": [
+      {
+        "issue": 944,
+        "body_same": true,
+        "updated_at_same": true
+      },
+      {
+        "issue": 945,
+        "body_same": true,
+        "updated_at_same": true
+      },
+      {
+        "issue": 964,
+        "body_same": true,
+        "updated_at_same": true
+      }
+    ],
+    "pr_unchanged": true,
+    "pr_state": "open",
+    "pr_draft": true,
+    "pr_merged_at": null
+  },
+  "dedup": "Jde o stejný mechanismus jako primary TAX-C7-HISTORICAL-RECOVERY, nikoli druhý nález. V canonical 50 findings žádný exact final-order-tax/inactive recovery nález nenalezen. Dřívější continuation-3 Tax coverage prověřila service-level recovery, nikoli tuto entrypoint lifecycle vazbu; její no-finding závěr o immutability/recovery service se nepovažuje za public inactive reachability důkaz.",
+  "constants_changed": [],
+  "assumptions": [
+    "Nainstalovaný TAX zůstává součástí aktivní Application Composition a receiving release je připuštěný.",
+    "Trusted session Principal/Tenant/Legal Entity jsou validní; všechny Core context, SpiceDB executor a relevantní owner authorization checks dovolí operaci.",
+    "commerce.tax je active při finalizaci; platná merchant deklarace VAT_PAYER pokrývá T; complete applicable Tax Rule state odpovídá podporovanému obyčejnému CZK/CZ_DOMESTIC nákupu.",
+    "Frozen candidate obsahuje přesně bound Pricing/Catalog/place a případně Shipping evidence; foreignEvidenceOrigin zůstává CALLER_SUPPLIED_UNVERIFIED podle schváleného mezistupně #892. Scénář nepoužívá unsupported ani sporné non-payer input větve."
+  ],
+  "product_changes": [],
+  "github_mutations": [],
+  "evidence_artifacts": [
+    "tax-recovery-independent-sources/reference-search.json",
+    "tax-recovery-independent-sources/source-recheck.json",
+    "tax-recovery-independent-sources/pinned-code"
+  ],
+  "primary_reviewed_at_final_fanin": "continuation-7/tax-pr1211/review-staging.json candidate is the same root mechanism; IDs not assigned by independent worker."
+}

@@ -1,0 +1,60 @@
+99:   const result = yield* context.services.claim({
+100:     actionInvocationId: context.actionInvocationId,
+101:     actor,
+102:     claimant: payload.claimant,
+103:     claimProofReference: payload.claimProofReference,
+104:     counterpartyRef: payload.counterpartyRef,
+105:     expectedRevision: payload.expectedRevision,
+106:     invitationRef: payload.invitationRef,
+107:     legalEntityId,
+108:     scope: payload.scope,
+109:   });
+110:   const { invitation } = result;
+111:   yield* recordAccessRead(context, invitation.counterpartyRef, 'counterparty-access-invitation-claim');
+112:   yield* context.recordAuditEvidence(
+113:     auditEvidence({
+114:       actor,
+115:       claimAttestationReference:
+116:         result.outcome === 'CLAIMED' || result.outcome === 'RECONCILIATION_REQUIRED'
+117:           ? result.attestation.attestationReference
+118:           : undefined,
+119:       counterpartyRef: invitation.counterpartyRef,
+120:       invitationRef: invitation.invitationRef,
+121:       outcome: result.outcome,
+122:       scope: invitation.scope,
+123:       target: payload.claimant,
+124:     }),
+125:   );
+126:   if (result.outcome === 'REJECTED') {
+127:     return commitActionThenReject(claimRejection(result.rejection));
+128:   }
+129:   if (result.outcome === 'RECONCILIATION_REQUIRED' && result.reconciliation.staged) {
+130:     const eventPayload = {
+131:       catalogVersion: invitation.catalogVersion,
+132:       counterpartyRef: invitation.counterpartyRef,
+133:       invitationRef: invitation.invitationRef,
+134:       legalEntityId,
+135:       mutationId: result.reconciliation.mutationId,
+136:       operation: result.reconciliation.operation,
+137:       permissionMutations: result.reconciliation.permissionMutations.map(
+138:         ({ grantRef, mutationId, operation, permission }) => ({
+139:           grantRef,
+140:           mutationId,
+141:           operation,
+142:           permission,
+143:         }),
+144:       ),
+145:       schemaVersion: '1' as const,
+146:       scope: invitation.scope,
+147:     };
+148:     const event = yield* context.addDomainEvent({
+149:       eventType: 'commerce.customer-context.counterparty-access-invitation-claim-authorization-mutation-requested.v1',
+150:       payloadJson: eventPayload,
+151:       producerModuleKey: invitation.invitationRef.moduleId,
+152:       subjectModuleKey: invitation.invitationRef.moduleId,
+153:       subjectResourceId: invitation.invitationRef.resourceId,
+154:       subjectResourceType: invitation.invitationRef.resourceType,
+155:     });
+156:     yield* context.addOutboxMessage(event, createAuthorizationMutationRequestedOutboxMessage(eventPayload));
+157:   }
+158:   return result;

@@ -1,0 +1,564 @@
+{
+  "code": [
+    {
+      "key": "BINDING_TARGET",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/policy-administration-support.ts",
+      "lines": [
+        183,
+        215
+      ],
+      "quote": "export const replaceBindingPermissionTargets = (\n  payload: ReplaceApplicabilityBindingPayload,\n  scope: OperationalScope,\n) => {\n  assertTrustedRefs(scope, [\n    payload.existingBindingRef,\n    payload.proposedRuleRevisionRef.sourceRef,\n    ...refsForAudience(payload.proposedAudience),\n    ...refsForScope(payload.proposedCommercialScope),\n  ]);\n  if (scope.legalEntityId !== payload.proposedCommercialScope.sellingLegalEntityRef.resourceId) {\n    throw new AssortmentPolicyTargetInvariant({ reason: 'Assortment permission target Legal Entity mismatch' });\n  }\n  return [\n    {\n      binding: toResourceAccessTarget(payload.existingBindingRef),\n      kind: 'assortment_binding' as const,\n      mode: 'end' as const,\n      permission: 'assortment.binding.end' as const,\n    },\n    createBindingPermissionTarget(\n      {\n        audience: payload.proposedAudience,\n        commercialScope: payload.proposedCommercialScope,\n        effectiveFrom: payload.proposedEffectiveFrom,\n        provenanceRef: payload.provenanceRef,\n        reason: payload.reason,\n        ruleRevisionRef: payload.proposedRuleRevisionRef,\n      },\n      scope,\n    ),\n  ] as const;\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/policy-administration-support.ts#L183-L215",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/actions/policy-administration-support.ts"
+    },
+    {
+      "key": "BOUNDARY_TARGET",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/boundary-administration-support.ts",
+      "lines": [
+        142,
+        213
+      ],
+      "quote": "export const createBoundaryPermissionTarget = (\n  payload: CreateClosedAssortmentBoundaryPayload,\n  scope: OperationalScope,\n) => {\n  assertRefs(\n    scope,\n    [\n      ...refsForScope(payload.commercialScope),\n      ...refsForSubject(payload.subject),\n      ...refsForAdmissionSet(payload.admissionSet),\n    ],\n    payload.commercialScope.sellingLegalEntityRef,\n  );\n  const evidence = boundaryAdmissionEvidence(payload);\n  const entries = payload.admissionSet.entries\n    .map(admissionSelectorTarget)\n    .toSorted((left, right) => admissionTargetKey(left).localeCompare(admissionTargetKey(right), 'en'));\n  const admissionSet =\n    evidence.setKind === 'EMPTY'\n      ? {\n          contentHash: evidence.contentHash,\n          entries: [] as const,\n          memberCount: 0 as const,\n          setKind: 'EMPTY' as const,\n        }\n      : {\n          contentHash: evidence.contentHash,\n          entries,\n          memberCount: payload.admissionSet.entries.length,\n          setKind: 'ENTRIES' as const,\n        };\n  return {\n    admissionSet,\n    commercialScope: scopeTarget(payload.commercialScope),\n    effectiveFrom: DateTime.formatIso(payload.effectiveFrom),\n    kind: 'assortment_boundary' as const,\n    mode: 'create' as const,\n    permission: 'assortment.boundary.create' as const,\n    purpose: payload.decisionPurpose,\n    subject: subjectTarget(payload.subject),\n  };\n};\n\nexport const endBoundaryPermissionTarget = (payload: { boundaryRef: TenantRef }, scope: OperationalScope) => {\n  assertRefs(scope, [payload.boundaryRef]);\n  return {\n    boundary: target(payload.boundaryRef),\n    kind: 'assortment_boundary' as const,\n    mode: 'end' as const,\n    permission: 'assortment.boundary.end' as const,\n  };\n};\n\nexport const replaceBoundaryPermissionTargets = (\n  payload: ReplaceClosedAssortmentBoundaryPayload,\n  scope: OperationalScope,\n) =>\n  [\n    endBoundaryPermissionTarget({ boundaryRef: payload.existingBoundaryRef }, scope),\n    createBoundaryPermissionTarget(\n      {\n        admissionSet: payload.proposedAdmissionSet,\n        commercialScope: payload.proposedCommercialScope,\n        decisionPurpose: payload.proposedDecisionPurpose,\n        effectiveFrom: payload.proposedEffectiveFrom,\n        provenanceRef: payload.provenanceRef,\n        reason: payload.reason,\n        subject: payload.proposedSubject,\n      },\n      scope,\n    ),\n  ] as const;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/boundary-administration-support.ts#L142-L213",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/actions/boundary-administration-support.ts"
+    },
+    {
+      "key": "BINDING_GUARD",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+      "lines": [
+        543,
+        557
+      ],
+      "quote": "const trustedReplacementInput = (\n  scope: OperationalScope,\n  input: ReplaceApplicabilityBindingPayload & Readonly<{ legalEntityId: string; tenantId: string }>,\n): boolean =>\n  trustedTenant(scope, input.tenantId, [\n    input.existingBindingRef.tenantId,\n    input.proposedRuleRevisionRef.sourceRef.tenantId,\n    input.proposedCommercialScope.channelRef.tenantId,\n    input.proposedCommercialScope.sellingLegalEntityRef.tenantId,\n    input.proposedCommercialScope.commerceMarketRef?.tenantId,\n    input.proposedCommercialScope.storefrontRef?.tenantId,\n    audienceTenantId(input.proposedAudience),\n  ]) &&\n  scope.legalEntityId === input.legalEntityId &&\n  input.proposedCommercialScope.sellingLegalEntityRef.resourceId === input.legalEntityId;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L543-L557",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/policy-administration.service.ts"
+    },
+    {
+      "key": "BINDING_OLD",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+      "lines": [
+        1143,
+        1194
+      ],
+      "quote": "    const existing = yield* query(\n      transaction\n        .select()\n        .from(applicabilityBindings)\n        .where(\n          and(\n            eq(applicabilityBindings.tenantId, input.tenantId),\n            eq(applicabilityBindings.legalEntityId, legalEntityId),\n            eq(applicabilityBindings.applicabilityBindingId, input.existingBindingRef.resourceId),\n          ),\n        )\n        .for('update')\n        .limit(1),\n    );\n    const [old] = existing;\n    if (old === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    if (input.expectedExistingBasisFingerprint !== bindingFingerprint(old)) {\n      return { kind: 'stale_basis' as const };\n    }\n    const existingEnd = yield* query(\n      transaction\n        .select({ id: applicabilityBindingEndFacts.applicabilityBindingEndFactId })\n        .from(applicabilityBindingEndFacts)\n        .where(\n          and(\n            eq(applicabilityBindingEndFacts.tenantId, input.tenantId),\n            eq(applicabilityBindingEndFacts.legalEntityId, legalEntityId),\n            eq(applicabilityBindingEndFacts.applicabilityBindingId, input.existingBindingRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (existingEnd[0] !== undefined) {\n      return { kind: 'lifecycle_conflict' as const };\n    }\n    const revision = yield* query(\n      transaction\n        .select({ id: ruleRevisions.ruleRevisionId, stableRuleId: ruleRevisions.stableRuleId })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.ruleRevisionId, input.proposedRuleRevisionRef.sourceRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (revision[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L1143-L1194",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/policy-administration.service.ts"
+    },
+    {
+      "key": "BINDING_NATIVE_WRITES",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+      "lines": [
+        1221,
+        1268
+      ],
+      "quote": "    const insertedEnd = yield* mutation(\n      transaction.insert(applicabilityBindingEndFacts).values({\n        actionInvocationId: input.actionInvocationId,\n        actorPrincipalId: input.actorPrincipalId,\n        applicabilityBindingId: old.applicabilityBindingId,\n        effectiveAt: DateTime.toDateUtc(input.effectiveAt),\n        idempotencyKey: input.actionInvocationId,\n        legalEntityId,\n        provenanceRef: input.provenanceRef,\n        reason: input.reason,\n        tenantId: input.tenantId,\n      }),\n    );\n    if ('kind' in insertedEnd) {\n      return insertedEnd;\n    }\n    const audience = audienceColumns(input.proposedAudience);\n    const rows = yield* mutation(\n      transaction\n        .insert(applicabilityBindings)\n        .values({\n          ...audience,\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.proposedCommercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.proposedEffectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId,\n          marketResourceId: input.proposedCommercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          reason: input.reason,\n          ruleRevisionId: input.proposedRuleRevisionRef.sourceRef.resourceId,\n          storefrontResourceId: input.proposedCommercialScope.storefrontRef?.resourceId ?? null,\n          tenantId: input.tenantId,\n        })\n        .returning({ applicabilityBindingId: applicabilityBindings.applicabilityBindingId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [created] = rows;\n    return created === undefined\n      ? yield* unavailable()\n      : {\n          createdBindingId: created.applicabilityBindingId,\n          endedBindingId: old.applicabilityBindingId,\n          replaced: true,\n        };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L1221-L1268",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/policy-administration.service.ts"
+    },
+    {
+      "key": "BOUNDARY_OLD",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+      "lines": [
+        410,
+        439
+      ],
+      "quote": "    return rows.map((row): BoundaryStateRow => {\n      const effectiveTo = ends.get(row.boundaryId);\n      return effectiveTo === undefined ? row : { ...row, effectiveTo };\n    });\n  },\n);\n\nconst loadBoundary = (tx: ScopedTransaction, input: Common, boundaryId: string) =>\n  db(\n    tx\n      .select({\n        boundaryId: closedBoundaries.closedBoundaryId,\n        channel: closedBoundaries.channelResourceId,\n        effectiveFrom: closedBoundaries.effectiveFrom,\n        marketResourceId: closedBoundaries.marketResourceId,\n        purpose: closedBoundaries.purpose,\n        semanticFingerprint: closedBoundaries.semanticFingerprint,\n        storefrontResourceId: closedBoundaries.storefrontResourceId,\n        subjectKind: closedBoundaries.subjectKind,\n        subjectResourceId: closedBoundaries.subjectResourceId,\n      })\n      .from(closedBoundaries)\n      .where(\n        and(\n          eq(closedBoundaries.tenantId, input.tenantId),\n          eq(closedBoundaries.legalEntityId, input.legalEntityId),\n          eq(closedBoundaries.closedBoundaryId, boundaryId),\n        ),\n      )\n      .limit(1),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L410-L439",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/boundary-administration.service.ts"
+    },
+    {
+      "key": "BOUNDARY_REPLACE",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+      "lines": [
+        723,
+        787
+      ],
+      "quote": "  const replace: BoundaryAdministrationService['replace'] = Effect.fn('boundaryAdministration.replace')(\n    function* replace(input) {\n      const proposed = {\n        ...input,\n        admissionSet: input.proposedAdmissionSet,\n        commercialScope: input.proposedCommercialScope,\n        decisionPurpose: input.proposedDecisionPurpose,\n        effectiveFrom: input.proposedEffectiveFrom,\n        subject: input.proposedSubject,\n      };\n      const replay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(replay)) {\n        return replay.value;\n      }\n      const [old] = yield* loadBoundary(tx, input, input.existingBoundaryRef.resourceId);\n      if (old === undefined) {\n        return notFound();\n      }\n      if (old.semanticFingerprint !== input.expectedExistingBasisFingerprint) {\n        return { kind: 'stale_basis' };\n      }\n      const oldGroup = groupForBoundary(old);\n      const newGroup = groupForCreate(proposed);\n      const groups = sameGroup(oldGroup, newGroup) ? [oldGroup] : [oldGroup, newGroup].toSorted(compareGroups);\n      yield* Effect.forEach(groups, (group) => lock(tx, group), { concurrency: 1, discard: true });\n      const completedReplay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(completedReplay)) {\n        return completedReplay.value;\n      }\n      const at = DateTime.toDateUtc(input.effectiveAt);\n      const candidate = proposedRow(proposed);\n      const states = yield* Effect.forEach(\n        groups,\n        (group) => loadBoundaryGroup(tx, input, group).pipe(Effect.map((existing) => ({ existing, group }))),\n        { concurrency: 1 },\n      );\n      if (states.some(({ existing }) => !stateIsVerifiable(existing))) {\n        return yield* unavailable();\n      }\n      for (const { existing, group } of states) {\n        const isOldGroup = sameGroup(group, oldGroup);\n        const isNewGroup = sameGroup(group, newGroup);\n        const current = isOldGroup ? existing.find((row) => row.boundaryId === old.boundaryId) : undefined;\n        if (isOldGroup && current === undefined) {\n          return notFound();\n        }\n        if (current?.effectiveTo !== undefined) {\n          return { conflict: 'LIFECYCLE', kind: 'conflict' };\n        }\n        const projected = isOldGroup ? endProjection(existing, old.boundaryId, at) : existing;\n        const resulting = isNewGroup ? [...projected, candidate] : projected;\n        const affected = [...(current === undefined ? [] : [current]), ...(isNewGroup ? [candidate] : [])];\n        if (boundaryResultingStateConflict(resulting, affected, at.getTime())) {\n          return overlapOutcome();\n        }\n      }\n      yield* persistBoundaryEnd(tx, {\n        ...input,\n        boundaryRef: input.existingBoundaryRef,\n        expectedBasisFingerprint: input.expectedExistingBasisFingerprint,\n      });\n      const created = yield* persistCreatedBoundary(tx, proposed, boundaryAdmissionEvidence(proposed));\n      return { createdBoundaryId: created.boundaryId, replaced: true };\n    },\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L723-L787",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/boundary-administration.service.ts"
+    },
+    {
+      "key": "BOUNDARY_AGGREGATE",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+      "lines": [
+        489,
+        593
+      ],
+      "quote": "const persistCreatedBoundary = Effect.fn('BoundaryAdministrationService.persistCreatedBoundary')(\n  function* persistCreatedBoundaryEffect(\n    tx: ScopedTransaction,\n    input: CreateClosedAssortmentBoundaryPayload & Common,\n    evidence: BoundaryAdmissionEvidence,\n  ) {\n    const subject = subjectKey(input);\n    const rows = yield* db(\n      tx\n        .insert(closedBoundaries)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.commercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          semanticFingerprint: boundaryMeaningFingerprint(input),\n          storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n          subjectKind: subject.kind,\n          subjectResourceId: subject.id,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: closedBoundaries.closedBoundaryId }),\n    );\n    const boundaryId = rows[0]?.id;\n    if (boundaryId === undefined) {\n      return yield* unavailable();\n    }\n    const revisionRows = yield* db(\n      tx\n        .insert(collectionRevisions)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          aggregateId: boundaryId,\n          collectionKind: 'CLOSED_BOUNDARY_ADMISSION_SET',\n          completeness: 'COMPLETE',\n          contentHash: evidence.contentHash,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          memberCount: evidence.memberCount,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          revision: 1,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: collectionRevisions.collectionRevisionId }),\n    );\n    const collectionRevisionId = revisionRows[0]?.id;\n    if (collectionRevisionId === undefined) {\n      return yield* unavailable();\n    }\n    const setRows = yield* db(\n      tx\n        .insert(admissionSets)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          closedBoundaryId: boundaryId,\n          collectionRevisionId,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          setKind: evidence.setKind,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: admissionSets.admissionSetId }),\n    );\n    const setId = setRows[0]?.id;\n    if (setId === undefined) {\n      return yield* unavailable();\n    }\n    if (input.admissionSet.entries.length > 0) {\n      yield* db(\n        tx.insert(admissionSetEntries).values(\n          input.admissionSet.entries.map((entry, ordinal) => {\n            const target = entryTarget(entry);\n            return {\n              actionInvocationId: input.actionInvocationId,\n              actorPrincipalId: input.actorPrincipalId,\n              admissionSetId: setId,\n              coverageKind: entry.kind,\n              idempotencyKey: input.actionInvocationId,\n              legalEntityId: input.legalEntityId,\n              ordinal,\n              provenanceRef: input.provenanceRef,\n              reason: input.reason,\n              targetOwnerModuleId: target.moduleId,\n              targetResourceId: target.id,\n              targetResourceType: target.type,\n              tenantId: input.tenantId,\n            };\n          }),\n        ),\n      );\n    }\n    return {",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L489-L593",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/boundary-administration.service.ts"
+    },
+    {
+      "key": "OWNER_CURRENT_CREATE",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+      "lines": [
+        172,
+        219
+      ],
+      "quote": "const bindingCreateCurrentness = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n  target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding'; readonly mode: 'create' }>,\n): Effect.Effect<AssortmentAuthorizationCurrentResult> =>\n  readConfiguration(transaction, scope, target.ruleRevision).pipe(\n    Effect.map((configuration) =>\n      configuration.kind === 'REVISION' ? foreignCurrentnessUnavailable() : localCurrentnessUnavailable(),\n    ),\n    Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n  );\n\n/**\n * Reads only Assortment-owned Current meaning inside Core's operation transaction. Temporal facts\n * are evaluated against Core's trusted transaction start instant. A CURRENT result is limited to\n * targets with no unverified foreign references; other live local records remain unavailable\n * until their referenced owners publish matching Current contracts.\n */\nexport const assortmentAuthorizationCurrentForTransaction = (\n  transaction: ScopedTransactionExecutor,\n): AssortmentAuthorizationCurrentService => ({\n  assess: ({ operationAt, scope, target }) => {\n    if (transaction.scope.tenantId !== scope.tenantId || transaction.scope.legalEntityId !== scope.legalEntityId) {\n      return Effect.succeed(localCurrentnessUnavailable());\n    }\n    if (scope.legalEntityId === undefined && target.kind !== 'assortment_rule') {\n      return Effect.succeed(localCurrentnessUnavailable());\n    }\n    if (target.kind === 'assortment_rule') {\n      return ruleTargetCurrentness(transaction, scope, operationAt, target);\n    }\n    if (target.kind === 'assortment_binding' && target.mode === 'create') {\n      return bindingCreateCurrentness(transaction, scope, target);\n    }\n    const resource = resourceTarget(target);\n    if (resource === null) {\n      return Effect.succeed(foreignCurrentnessUnavailable());\n    }\n    return readConfiguration(transaction, scope, resource).pipe(\n      Effect.map((configuration) => {\n        const foreignDependenciesPresent =\n          configuration.kind === 'BOUNDARY' ||\n          configuration.kind === 'BINDING' ||\n          (configuration.kind === 'REVISION' && configuration.value.selector.kind !== 'ALL');\n        return currentnessForConfiguration(configuration, foreignDependenciesPresent, operationAt);\n      }),\n      Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L172-L219",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/owner-authorization-current.ts"
+    },
+    {
+      "key": "OWNER_CONJUNCTION",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+      "lines": [
+        227,
+        259
+      ],
+      "quote": "export const assortmentOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = {\n  authorize: (transaction, input) => {\n    if (input.targets.some((target) => target.kind === 'business_permission')) {\n      return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);\n    }\n    const targets = input.targets.filter(\n      (target): target is Extract<OwnerAuthorizationTarget, { readonly kind: 'assortment_permission' }> =>\n        target.kind === 'assortment_permission',\n    );\n    if (targets.length === 0) {\n      return failClosedOwnerAuthorizationOverlay.authorize(transaction, input);\n    }\n    if (\n      input.owningModuleKey !== 'commerce.assortment' ||\n      transaction.scope.tenantId !== input.scope.tenantId ||\n      transaction.scope.legalEntityId !== input.scope.legalEntityId\n    ) {\n      return Effect.succeed('unavailable' as const);\n    }\n    const currentService = assortmentAuthorizationCurrentForTransaction(transaction);\n    return Effect.forEach(\n      targets,\n      (target) => currentService.assess({ operationAt: input.operationAt, scope: input.scope, target: target.target }),\n      { concurrency: 1 },\n    ).pipe(\n      Effect.map((results) => {\n        if (results.some((result) => result.status === 'UNAVAILABLE')) {\n          return 'unavailable' as const;\n        }\n        return results.every((result) => result.status === 'CURRENT') ? ('allowed' as const) : ('denied' as const);\n      }),\n    );\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L227-L259",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/owner-authorization-current.ts"
+    },
+    {
+      "key": "OWNER_CURRENT_END",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+      "lines": [
+        90,
+        115
+      ],
+      "quote": "const currentnessForConfiguration = (\n  configuration: Configuration,\n  foreignDependenciesPresent: boolean,\n  operationAt: DateTime.Utc,\n): AssortmentAuthorizationCurrentResult => {\n  if (configuration.kind === 'BOUNDARY' || configuration.kind === 'BINDING') {\n    const operationEpoch = DateTime.toEpochMillis(operationAt);\n    if (DateTime.toEpochMillis(configuration.value.effectiveFrom) > operationEpoch) {\n      return resourceNotYetEffective();\n    }\n    if (\n      configuration.value.effectiveTo !== undefined &&\n      DateTime.toEpochMillis(configuration.value.effectiveTo) <= operationEpoch\n    ) {\n      return resourceEnded();\n    }\n  }\n  if (\n    configuration.kind === 'RULE' &&\n    configuration.value.retiredAt !== undefined &&\n    DateTime.toEpochMillis(configuration.value.retiredAt) <= DateTime.toEpochMillis(operationAt)\n  ) {\n    return ruleRetired();\n  }\n  return foreignDependenciesPresent ? foreignCurrentnessUnavailable() : current(configuration);\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L90-L115",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/owner-authorization-current.ts"
+    },
+    {
+      "key": "RUNTIME_OVERLAY",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/api/index.ts",
+      "lines": [
+        105,
+        135
+      ],
+      "quote": "/** Installs owner Current checks without replacing Core's separate exact Permission checks. */\nexport const withAssortmentOwnerAuthorizationOverlay = Layer.provide(assortmentOwnerAuthorizationOverlayLive);\n\nconst productionReadRuntimeLive = withAssortmentOwnerAuthorizationOverlay(ReadRuntimeLive).pipe(\n  Layer.provide(readRuntimeDependenciesLive),\n  Layer.provide(DatabaseConfigLive),\n);\nconst actionAuthorizationPreflightDatabaseLive = ActionAuthorizationPreflightDatabaseLive.pipe(\n  Layer.provideMerge(CorePersistenceLive),\n);\nconst actionRuntimeDependenciesLive = Layer.mergeAll(\n  CorePersistenceLive,\n  ActionRepositoryLive,\n  ActionPermissionLive,\n  ContextAccessLive,\n  moduleStateGateLive,\n  moduleEntrypointGatewayLive,\n  operationalScopeResolverLive,\n);\nconst actionRuntimeCoreLive = withAssortmentOwnerAuthorizationOverlay(\n  makeActionRuntimeLive(ultramodernDeliveryUnit),\n).pipe(\n  Layer.provide(\n    Layer.mergeAll(\n      actionAuthorizationPreflightDatabaseLive,\n      actionRuntimeDependenciesLive,\n      ActiveApplicationCompositionConfigLive.pipe(Layer.provide(compositionSourceLive)),\n    ),\n  ),\n);\nconst productionActionRuntimeLive = actionRuntimeCoreLive.pipe(Layer.provide(DatabaseConfigLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/api/index.ts#L105-L135",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/api/index.ts"
+    },
+    {
+      "key": "CORE_CONJUNCTION",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1115,
+        1159
+      ],
+      "quote": "  const checkActionAssortmentPermissions = (\n    scope: OperationalScope,\n    assortmentTargets: readonly ActionAssortmentPermissionTarget[],\n  ): Effect.Effect<'allowed' | 'denied', ActionPermissionCheckError> => {\n    if (assortmentTargets.length === 0) {\n      return Effect.succeed('allowed');\n    }\n    if (\n      contextAccess?.assortmentPermissions === undefined ||\n      assortmentTargets.some((target) => !isAssortmentPermissionTargetValid(target)) ||\n      (scope.legalEntityId === undefined && assortmentTargets.some(assortmentPermissionTargetRequiresLegalEntity))\n    ) {\n      return Effect.fail(permissionUnavailable());\n    }\n    const { legalEntityId } = scope;\n    const checkInputBase = {\n      principal: { principalId: scope.principalId, tenantId: scope.tenantId },\n      targets: assortmentTargets.map((entry) => ({ target: entry })),\n    };\n    const checkInputWithStorefront =\n      scope.trustedStorefrontId === undefined\n        ? checkInputBase\n        : { ...checkInputBase, trustedStorefrontId: scope.trustedStorefrontId };\n    const checkInput =\n      legalEntityId === undefined ? checkInputWithStorefront : { ...checkInputWithStorefront, legalEntityId };\n    return contextAccess.assortmentPermissions(checkInput).pipe(\n      Effect.flatMap((decisions) => {\n        if (\n          decisions.length !== assortmentTargets.length ||\n          decisions.some(\n            (decision, index) =>\n              decision.key !==\n                (assortmentTargets[index] === undefined\n                  ? undefined\n                  : toAssortmentPermissionAccessKey(scope.tenantId, legalEntityId, assortmentTargets[index])) ||\n              decision.decision === 'unavailable',\n          )\n        ) {\n          return Effect.fail(permissionUnavailable());\n        }\n        return decisions.some(({ decision }) => decision === 'denied')\n          ? Effect.succeed('denied' as const)\n          : Effect.succeed('allowed' as const);\n      }),\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1115-L1159",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "key": "CORE_SCOPE_OVERLAY",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1821,
+        1866
+      ],
+      "quote": "          const scopedTransaction = yield* installScope(drizzleTransaction, scope);\n          notifyStage('database_scope_installed');\n\n          const actionEntrypoint = input.registration.descriptor.entrypoint;\n          if (actionEntrypoint.scope === 'tenant') {\n            const tenantEntrypoint = Object.freeze({\n              ...actionEntrypoint,\n              scope: 'tenant' as const,\n            }) satisfies TenantModuleEntrypoint<'action', 'write', Owner>;\n            yield* moduleStateGate.recheckWrite(drizzleTransaction, scope.tenantId, tenantEntrypoint);\n          }\n          notifyStage('module_state_rechecked');\n          const operationAt = yield* trustedTransactionTime(drizzleTransaction);\n          const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n            scopedTransaction,\n            Object.freeze({\n              operation: 'action' as const,\n              operationAt,\n              operationKey: input.registration.descriptor.actionKey,\n              owningModuleKey: input.registration.descriptor.owningModuleKey,\n              scope,\n              targets: frozenOwnerAuthorizationTargets,\n            }),\n          );\n          if (ownerAuthorizationDecision !== 'allowed') {\n            return yield* ownerAuthorizationFailure(ownerAuthorizationDecision);\n          }\n          const runningInvocation = yield* repository\n            .transitionInvocationToRunning(scopedTransaction, invocation.actionInvocationId)\n            .pipe(\n              Effect.tapError((error) =>\n                logInvocationPersistenceFailure(error, {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          yield* verifyInvocation(\n            runningInvocation,\n            requestHash,\n            repository.loadRecordedRejection(scopedTransaction, runningInvocation.actionInvocationId),\n          );\n          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1821-L1866",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "key": "CORE_FAILURE",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1885,
+        1903
+      ],
+      "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1903",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "key": "CORE_FLUSH_TX",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1981,
+        2023
+      ],
+      "quote": "          }\n          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1981-L2023",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "key": "CORE_NATIVE_DRIVER",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/client.ts",
+      "lines": [
+        1,
+        52
+      ],
+      "quote": "import { PgClient } from '@effect/sql-pg';\nimport { makeWithDefaults } from 'drizzle-orm/effect-postgres';\nimport type { Scope } from 'effect';\nimport { Context, Effect, Layer, Redacted } from 'effect';\nimport { Reactivity } from 'effect/unstable/reactivity';\n\nimport type { DatabaseConfigValue } from './config.ts';\nimport { DatabaseConfig } from './config.ts';\nimport { DatabaseConnectionError } from './connection-error.ts';\nimport type { DatabasePoolDeadlines } from './pool-configuration.ts';\nimport { configureDatabasePool } from './pool-configuration.ts';\nimport { coreRelations } from './schema.ts';\nimport type { CoreDatabaseExecutor } from './types.ts';\n\nexport { DatabaseConnectionError } from './connection-error.ts';\nexport type { DatabasePoolDeadlines } from './pool-configuration.ts';\n\nexport class CoreDatabase extends Context.Service<\n  CoreDatabase,\n  {\n    readonly executor: CoreDatabaseExecutor;\n  }\n>()('@app/core-runtime/db/client/CoreDatabase') {}\n\nexport const makeCoreDatabase = Effect.fn('Client.makeCoreDatabase')(function* makeDatabase(\n  configuration: DatabaseConfigValue & {\n    readonly maxConnections?: number;\n    readonly poolDeadlines?: Partial<DatabasePoolDeadlines>;\n  },\n): Effect.fn.Return<(typeof CoreDatabase)['Service'], DatabaseConnectionError, Scope.Scope> {\n  const poolConfiguration = yield* configureDatabasePool(\n    Redacted.make(configuration.connectionString),\n    configuration.poolDeadlines,\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});\n\nexport const CoreDatabaseLive = Layer.effect(\n  CoreDatabase,\n  Effect.gen(function* makeCoreDatabaseService() {\n    const configuration = yield* DatabaseConfig;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L1-L52",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/db/client.ts"
+    },
+    {
+      "key": "CORE_SCOPE_RLS",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/scoped-transaction.ts",
+      "lines": [
+        160,
+        171
+      ],
+      "quote": "export const tenantRlsPolicies = (prefix: string, tenantColumn: AnyPgColumn) => {\n  const predicate = sql`${tenantColumn} = nullif(current_setting('ontos.tenant_id', true), '')::uuid`;\n  return operationalRlsPolicies(prefix, predicate);\n};\n\nexport const tenantLegalEntityRlsPolicies = (\n  prefix: string,\n  tenantColumn: AnyPgColumn,\n  legalEntityColumn: AnyPgColumn,\n) => {\n  const predicate = sql`${tenantColumn} = nullif(current_setting('ontos.tenant_id', true), '')::uuid and ${legalEntityColumn} = nullif(current_setting('ontos.legal_entity_id', true), '')::uuid`;\n  return operationalRlsPolicies(prefix, predicate);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-transaction.ts#L160-L171",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/db/scoped-transaction.ts"
+    },
+    {
+      "key": "SCOPE_INSTALL",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/scoped-transaction.ts",
+      "lines": [
+        62,
+        121
+      ],
+      "quote": "const operationalScopeTransactionFromCoreTransaction = (\n  transaction: OperationalScopeRawTransaction,\n): OperationalScopeTransactionService => ({\n  delete: transaction.delete.bind(transaction),\n  insert: transaction.insert.bind(transaction),\n  install: (scope) =>\n    transaction\n      .execute(\n        sql`select set_config('ontos.tenant_id', ${scope.tenantId}, true), set_config('ontos.legal_entity_id', ${scope.legalEntityId ?? ''}, true)`,\n        'objects',\n      )\n      .pipe(Effect.mapError(operationContextUnavailable), Effect.asVoid),\n  scopedRoutineInvoker: (scope) =>\n    scopedRoutineInvokerFromTransaction(\n      (statement) => transaction.execute<ScopedRoutineRawRow>(statement, 'objects'),\n      scope,\n    ),\n  select: transaction.select.bind(transaction),\n  update: transaction.update.bind(transaction),\n  verify: transaction\n    .execute<SettingRow>(\n      sql`\n      select\n        current_setting('ontos.tenant_id', true) as tenant_id,\n        current_setting('ontos.legal_entity_id', true) as legal_entity_id\n    `,\n      'objects',\n    )\n    .pipe(\n      Effect.mapError(operationContextUnavailable),\n      Effect.map((verified) => Option.fromUndefinedOr(verified[0])),\n    ),\n});\n\nexport const installOperationalScopeFromTransactionService = Effect.fn('installOperationalScopeFromTransactionService')(\n  function* installOperationalScopeFromTransactionServiceEffect(scope: OperationalScope) {\n    const transaction = yield* OperationalScopeTransaction;\n    yield* transaction.install(scope);\n    const setting = yield* transaction.verify;\n    if (\n      Option.isNone(setting) ||\n      setting.value.tenant_id !== scope.tenantId ||\n      setting.value.legal_entity_id !== (scope.legalEntityId ?? '')\n    ) {\n      return yield* operationContextUnavailable();\n    }\n    const routineInvoker = transaction.scopedRoutineInvoker(scope);\n    return Object.freeze({\n      delete: transaction.delete.bind(transaction),\n      insert: transaction.insert.bind(transaction),\n      invoke: routineInvoker.invoke,\n      scope: Object.freeze(\n        scope.legalEntityId === undefined\n          ? { tenantId: scope.tenantId }\n          : { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n      ),\n      [scopedTransaction]: true as const,\n      select: transaction.select.bind(transaction),\n      update: transaction.update.bind(transaction),\n    });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-transaction.ts#L62-L121",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/db/scoped-transaction.ts"
+    },
+    {
+      "key": "TARGET_LE_KEY",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        593,
+        620
+      ],
+      "quote": "const assortmentScopeIdentity = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: AssortmentPermissionAccessTarget,\n): readonly string[] | undefined => {\n  if (tenantId.length === 0) {\n    return undefined;\n  }\n  if (assortmentPermissionTargetRequiresLegalEntity(target)) {\n    return legalEntityId === undefined || legalEntityId.length === 0\n      ? undefined\n      : [tenantId, 'legal_entity', legalEntityId];\n  }\n  return [tenantId, 'tenant'];\n};\n\nexport const toAssortmentPermissionAccessKey = (\n  tenantId: string,\n  legalEntityId: string | undefined,\n  target: AssortmentPermissionAccessTarget,\n): string | undefined => {\n  if (!isAssortmentPermissionTargetValid(target)) {\n    return undefined;\n  }\n  const scopeIdentity = assortmentScopeIdentity(tenantId, legalEntityId, target);\n  return scopeIdentity === undefined\n    ? undefined\n    : [...scopeIdentity, target.permission, ...assortmentTargetParts(target)].join(':');",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L593-L620",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/permissions/context-access.ts"
+    },
+    {
+      "key": "READ_BINDING",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+      "lines": [
+        180,
+        211
+      ],
+      "quote": "    }\n    const { legalEntityId } = scope;\n    if (legalEntityId === undefined) {\n      return Effect.fail(unavailable());\n    }\n    if (resource.resourceType === resourceTypes.binding) {\n      return Effect.gen(function* readBinding() {\n        const rows = yield* transaction\n          .select()\n          .from(applicabilityBindings)\n          .where(\n            and(\n              eq(applicabilityBindings.tenantId, tenant),\n              eq(applicabilityBindings.legalEntityId, legalEntityId),\n              eq(applicabilityBindings.applicabilityBindingId, resource.resourceId),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => unavailable(cause)));\n        const [row] = rows;\n        if (row === undefined) {\n          return yield* unavailable();\n        }\n        const revisions = yield* transaction\n          .select()\n          .from(ruleRevisions)\n          .where(and(eq(ruleRevisions.tenantId, tenant), eq(ruleRevisions.ruleRevisionId, row.ruleRevisionId)))\n          .limit(1)\n          .pipe(Effect.mapError((cause) => unavailable(cause)));\n        const [revision] = revisions;\n        if (revision === undefined) {\n          return yield* unavailable();",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L180-L211",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/governed-configuration-read.service.ts"
+    },
+    {
+      "key": "READ_BINDING_MEANING",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+      "lines": [
+        253,
+        295
+      ],
+      "quote": "        const commercialScope = {\n          channelRef: ref('commerce.channel.channel', row.channelResourceId, tenant, 'commerce.channel'),\n          sellingLegalEntityRef: ref('party.registry.legal-entity', legalEntityId, tenant, PARTY_REGISTRY_MODULE_ID),\n          ...(row.marketResourceId !== null && {\n            commerceMarketRef: ref('commerce.market.market', row.marketResourceId, tenant, 'commerce.market'),\n          }),\n          ...(row.storefrontResourceId !== null && {\n            storefrontRef: ref(\n              'commerce.storefront.storefront',\n              row.storefrontResourceId,\n              tenant,\n              'commerce.storefront',\n            ),\n          }),\n        };\n        const ends = yield* transaction\n          .select({ effectiveTo: applicabilityBindingEndFacts.effectiveAt })\n          .from(applicabilityBindingEndFacts)\n          .where(\n            and(\n              eq(applicabilityBindingEndFacts.tenantId, tenant),\n              eq(applicabilityBindingEndFacts.legalEntityId, legalEntityId),\n              eq(applicabilityBindingEndFacts.applicabilityBindingId, row.applicabilityBindingId),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => unavailable(cause)));\n        return yield* decodeConfiguration({\n          configuration: {\n            kind: 'BINDING',\n            value: {\n              audience,\n              bindingRef: ref(resourceTypes.binding, row.applicabilityBindingId, tenant),\n              commercialScope,\n              effectiveFrom: instant(row.effectiveFrom),\n              ...(ends[0] !== undefined && { effectiveTo: instant(ends[0].effectiveTo) }),\n              ruleRevision: {\n                ownerModuleId: MODULE_ID,\n                revision: String(revision.revisionNumber),\n                sourceRef: ref(resourceTypes.revision, revision.ruleRevisionId, tenant),\n              },\n            },\n          },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L253-L295",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/services/governed-configuration-read.service.ts"
+    },
+    {
+      "key": "BINDING_HANDLER_AUDIT",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/replace-applicability-binding.action.ts",
+      "lines": [
+        41,
+        121
+      ],
+      "quote": "export const handleReplaceApplicabilityBinding = Effect.fn('ReplaceApplicabilityBindingAction.handle')(\n  function* replaceBinding(\n    payload: ReplaceApplicabilityBindingPayload,\n    context: ActionHandlerContext<typeof domainEvents, AssortmentPolicyPersistence>,\n  ) {\n    const { legalEntityId } = context.scope;\n    if (legalEntityId === undefined) {\n      return yield* new AssortmentPolicyPersistenceUnavailable({\n        code: 'assortment_policy_persistence_unavailable',\n        reason: 'A trusted Legal Entity is required to replace a Binding',\n      });\n    }\n    const outcome = yield* context.services.replaceBinding({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId,\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'not_found') {\n        return yield* new AssortmentPolicyNotFound({\n          code: 'assortment_policy_not_found',\n          reason: 'The existing or proposed Applicability Binding target does not exist',\n        });\n      }\n      if (outcome.kind === 'stale_basis') {\n        return yield* new AssortmentPolicyStaleBasis({\n          code: 'assortment_policy_stale_basis',\n          reason: 'The existing Applicability Binding basis is stale',\n        });\n      }\n      if (outcome.kind === 'lifecycle_conflict') {\n        return yield* new AssortmentPolicyLifecycleConflict({\n          code: 'assortment_policy_lifecycle_conflict',\n          reason: 'The existing Applicability Binding has already ended',\n        });\n      }\n      return yield* new AssortmentPolicyConflict({\n        code: 'assortment_policy_conflict',\n        conflict: outcome.conflict,\n        reason: 'The Applicability Binding replacement conflicts with durable state',\n      });\n    }\n    const created = bindingRef(context.scope.tenantId, outcome.createdBindingId);\n    yield* context.recordAuditEvidence({\n      action: 'REPLACE_APPLICABILITY_BINDING',\n      changed: outcome.replaced,\n      meaningFingerprint: payload.expectedExistingBasisFingerprint,\n      operation: 'REPLACE',\n      resourceId: created.resourceId,\n      resourceType: created.resourceType,\n    });\n    if (outcome.replaced) {\n      const eventPayload = yield* Schema.encodeEffect(\n        ReplaceApplicabilityBindingCommerceAssortmentBindingReplacedV1OutboxPayloadSchema,\n      )({\n        change: 'BINDING_REPLACED' as const,\n        kind: 'ASSORTMENT_DISCOVERY_PROJECTION_INVALIDATION' as const,\n        slice: {\n          createdBindingRef: created,\n          endedBindingRef: payload.existingBindingRef,\n          proposedAudience: payload.proposedAudience,\n          proposedCommercialScope: payload.proposedCommercialScope,\n          proposedRuleRevisionRef: payload.proposedRuleRevisionRef,\n        },\n      }).pipe(Effect.orDie);\n      const event = yield* context.addDomainEvent({\n        eventType: 'commerce.assortment.binding-replaced.v1',\n        payloadJson: eventPayload,\n        producerModuleKey: created.moduleId,\n        subjectModuleKey: created.moduleId,\n        subjectResourceId: created.resourceId,\n        subjectResourceType: created.resourceType,\n      });\n      yield* context.addOutboxMessage(\n        event,\n        createReplaceApplicabilityBindingCommerceAssortmentBindingReplacedV1OutboxMessage(eventPayload),\n      );\n    }\n    return { createdBindingRef: created, endedBindingRef: payload.existingBindingRef, replaced: outcome.replaced };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-applicability-binding.action.ts#L41-L121",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/actions/replace-applicability-binding.action.ts"
+    },
+    {
+      "key": "BOUNDARY_HANDLER_AUDIT",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+      "lines": [
+        38,
+        110
+      ],
+      "quote": "export const handleReplaceClosedAssortmentBoundary = Effect.fn('ReplaceClosedAssortmentBoundaryAction.handle')(\n  function* replace(\n    payload: ReplaceClosedAssortmentBoundaryPayload,\n    context: ActionHandlerContext<typeof domainEvents, BoundaryAdministrationService>,\n  ) {\n    const outcome = yield* context.services.replace({\n      ...payload,\n      actionInvocationId: context.actionInvocationId,\n      actorPrincipalId: context.scope.principalId,\n      legalEntityId: context.scope.legalEntityId ?? '',\n      tenantId: context.scope.tenantId,\n    });\n    if ('kind' in outcome) {\n      if (outcome.kind === 'conflict') {\n        return yield* new AssortmentPolicyConflict({\n          code: 'assortment_policy_conflict',\n          conflict: outcome.conflict,\n          reason: 'Boundary replacement conflicts with durable state',\n        });\n      }\n      if (outcome.kind === 'not_found') {\n        return yield* new AssortmentPolicyNotFound({\n          code: 'assortment_policy_not_found',\n          reason: 'Boundary does not exist',\n        });\n      }\n      return yield* new AssortmentPolicyStaleBasis({\n        code: 'assortment_policy_stale_basis',\n        reason: 'Boundary basis is stale',\n      });\n    }\n    yield* context.recordAuditEvidence({\n      action: 'REPLACE_CLOSED_ASSORTMENT_BOUNDARY',\n      changed: outcome.replaced,\n      meaningFingerprint: payload.expectedExistingBasisFingerprint,\n      operation: 'REPLACE',\n      resourceId: outcome.createdBoundaryId,\n      resourceType: 'commerce.assortment.closed-assortment-boundary',\n    });\n    const createdBoundaryRef = { ...payload.existingBoundaryRef, resourceId: outcome.createdBoundaryId };\n    if (outcome.replaced) {\n      const eventPayload = yield* Schema.encodeEffect(\n        ReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxPayloadSchema,\n      )({\n        change: 'BOUNDARY_REPLACED' as const,\n        kind: 'ASSORTMENT_DISCOVERY_PROJECTION_INVALIDATION' as const,\n        slice: {\n          createdBoundaryRef,\n          endedBoundaryRef: payload.existingBoundaryRef,\n          proposedAdmissionSet: payload.proposedAdmissionSet,\n          proposedCommercialScope: payload.proposedCommercialScope,\n          proposedDecisionPurpose: payload.proposedDecisionPurpose,\n          proposedSubject: payload.proposedSubject,\n        },\n      }).pipe(Effect.orDie);\n      const event = yield* context.addDomainEvent({\n        eventType: 'commerce.assortment.boundary-replaced.v1',\n        payloadJson: eventPayload,\n        producerModuleKey: createdBoundaryRef.moduleId,\n        subjectModuleKey: createdBoundaryRef.moduleId,\n        subjectResourceId: createdBoundaryRef.resourceId,\n        subjectResourceType: createdBoundaryRef.resourceType,\n      });\n      yield* context.addOutboxMessage(\n        event,\n        createReplaceClosedAssortmentBoundaryCommerceAssortmentBoundaryReplacedV1OutboxMessage(eventPayload),\n      );\n    }\n    return {\n      createdBoundaryRef,\n      endedBoundaryRef: payload.existingBoundaryRef,\n      replaced: outcome.replaced,\n    };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts#L38-L110",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts"
+    },
+    {
+      "key": "CORE_AUDIT",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "lines": [
+        771,
+        796
+      ],
+      "quote": "      yield* transaction\n        .insert(auditEvents)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          auditProfile: input.auditProfile,\n          authBindingId: input.principal.authBindingId,\n          authContextRef: input.principal.authContextRef,\n          authMethod: input.principal.authMethod,\n          eventType: 'action.executed',\n          evidenceJson: {\n            ...input.evidence.auditEvidence,\n            actionKey: input.actionKey,\n            resultHash: input.resultHash,\n          },\n          impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n          legalEntityId: input.principal.legalEntityId,\n          outcome: 'succeeded',\n          outcomeCode: 'action_executed',\n          outcomeStage: 'execution',\n          principalId: input.principal.principalId,\n          targetModuleKey: input.transport.targetModuleKey,\n          targetResourceId: input.transport.targetResourceId,\n          targetResourceType: input.transport.targetResourceType,\n          tenantId: input.principal.tenantId,\n        })\n        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L771-L796",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/src/actions/repository.ts"
+    },
+    {
+      "key": "BINDING_SQL",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/database/schema.ts",
+      "lines": [
+        174,
+        245
+      ],
+      "quote": "/** Immutable ordinary applicability fact. Its period ends only through an End fact. */\nexport const applicabilityBindings = assortmentSchema.table.withRLS(\n  'assortment_applicability_bindings',\n  {\n    applicabilityBindingId: uuid('applicability_binding_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    ruleRevisionId: uuid('rule_revision_id').notNull(),\n    bindingKind: text('binding_kind').notNull(),\n    customerGroupResourceId: text('customer_group_resource_id'),\n    subjectKind: text('subject_kind'),\n    subjectResourceId: text('subject_resource_id'),\n    channelResourceId: text('channel_resource_id').notNull(),\n    marketResourceId: text('market_resource_id'),\n    storefrontResourceId: text('storefront_resource_id'),\n    effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('assortment_bindings_scope_id_uk', table, table.applicabilityBindingId),\n    unique('assortment_bindings_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),\n    foreignKey({\n      columns: [table.tenantId, table.ruleRevisionId],\n      foreignColumns: [ruleRevisions.tenantId, ruleRevisions.ruleRevisionId],\n      name: 'assortment_bindings_rule_revision_fk',\n    }).onDelete('restrict'),\n    index('assortment_bindings_current_idx').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.bindingKind,\n      table.channelResourceId,\n      table.marketResourceId,\n      table.storefrontResourceId,\n      table.effectiveFrom,\n    ),\n    check('assortment_bindings_kind_ck', sql`${table.bindingKind} in ('SHARED', 'COMMERCE_CUSTOMER_GROUP', 'SUBJECT')`),\n    check(\n      'assortment_bindings_audience_ck',\n      sql`(${table.bindingKind} = 'SHARED' and ${table.customerGroupResourceId} is null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'COMMERCE_CUSTOMER_GROUP' and ${table.customerGroupResourceId} is not null and ${table.subjectKind} is null and ${table.subjectResourceId} is null) or (${table.bindingKind} = 'SUBJECT' and ${table.customerGroupResourceId} is null and ${table.subjectKind} in ('RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY') and ${table.subjectResourceId} is not null)`,\n    ),\n    trimmed('assortment_bindings_channel_ck', table.channelResourceId),\n    ...scopedPolicies('assortment_bindings_scope', table),\n  ],\n);\n\nexport const applicabilityBindingEndFacts = assortmentSchema.table.withRLS(\n  'assortment_applicability_binding_end_facts',\n  {\n    applicabilityBindingEndFactId: uuid('applicability_binding_end_fact_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    applicabilityBindingId: uuid('applicability_binding_id').notNull(),\n    effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('assortment_binding_end_facts_scope_id_uk', table, table.applicabilityBindingEndFactId),\n    unique('assortment_binding_end_facts_binding_uk').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.applicabilityBindingId,\n    ),\n    unique('assortment_binding_end_facts_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId, table.applicabilityBindingId],\n      foreignColumns: [\n        applicabilityBindings.tenantId,\n        applicabilityBindings.legalEntityId,\n        applicabilityBindings.applicabilityBindingId,\n      ],\n      name: 'assortment_binding_end_facts_binding_fk',\n    }).onDelete('restrict'),\n    ...scopedPolicies('assortment_binding_end_facts_scope', table),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/database/schema.ts#L174-L245",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/database/schema.ts"
+    },
+    {
+      "key": "BOUNDARY_SQL",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/src/database/schema.ts",
+      "lines": [
+        248,
+        311
+      ],
+      "quote": "export const closedBoundaries = assortmentSchema.table.withRLS(\n  'assortment_closed_boundaries',\n  {\n    closedBoundaryId: uuid('closed_boundary_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    subjectKind: text('subject_kind').notNull(),\n    subjectResourceId: text('subject_resource_id').notNull(),\n    purpose: text('purpose').notNull(),\n    channelResourceId: text('channel_resource_id').notNull(),\n    marketResourceId: text('market_resource_id'),\n    storefrontResourceId: text('storefront_resource_id'),\n    effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),\n    semanticFingerprint: text('semantic_fingerprint').notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('assortment_closed_boundaries_scope_id_uk', table, table.closedBoundaryId),\n    unique('assortment_closed_boundaries_idempotency_uk').on(table.tenantId, table.legalEntityId, table.idempotencyKey),\n    index('assortment_closed_boundaries_current_idx').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.subjectKind,\n      table.subjectResourceId,\n      table.purpose,\n      table.channelResourceId,\n      table.marketResourceId,\n      table.storefrontResourceId,\n      table.effectiveFrom,\n    ),\n    check(\n      'assortment_closed_boundaries_subject_ck',\n      sql`${table.subjectKind} in ('RETAIL_CUSTOMER_PROFILE', 'COUNTERPARTY') and ${table.subjectResourceId} = btrim(${table.subjectResourceId}) and length(${table.subjectResourceId}) > 0`,\n    ),\n    check('assortment_closed_boundaries_purpose_ck', sql`${table.purpose} in ('VISIBILITY', 'PURCHASE')`),\n    trimmed('assortment_closed_boundaries_channel_ck', table.channelResourceId),\n    ...scopedPolicies('assortment_closed_boundaries_scope', table),\n  ],\n);\n\nexport const closedBoundaryEndFacts = assortmentSchema.table.withRLS(\n  'assortment_closed_boundary_end_facts',\n  {\n    closedBoundaryEndFactId: uuid('closed_boundary_end_fact_id').defaultRandom().primaryKey(),\n    ...scopeColumns(),\n    closedBoundaryId: uuid('closed_boundary_id').notNull(),\n    effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),\n    basisFingerprint: text('basis_fingerprint').notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    scopeIdentity('assortment_boundary_end_facts_scope_id_uk', table, table.closedBoundaryEndFactId),\n    unique('assortment_boundary_end_facts_boundary_uk').on(table.tenantId, table.legalEntityId, table.closedBoundaryId),\n    unique('assortment_boundary_end_facts_idempotency_uk').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.idempotencyKey,\n    ),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId, table.closedBoundaryId],\n      foreignColumns: [closedBoundaries.tenantId, closedBoundaries.legalEntityId, closedBoundaries.closedBoundaryId],\n      name: 'assortment_boundary_end_facts_boundary_fk',\n    }).onDelete('restrict'),\n    ...scopedPolicies('assortment_boundary_end_facts_scope', table),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/database/schema.ts#L248-L311",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/src/database/schema.ts"
+    },
+    {
+      "key": "BINDING_TIME",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/shared/actions/policy-administration.ts",
+      "lines": [
+        107,
+        124
+      ],
+      "quote": "export const ReplaceApplicabilityBindingPayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  existingBindingRef: AssortmentApplicabilityBindingRefSchema,\n  expectedExistingBasisFingerprint: FingerprintSchema,\n  proposedAudience: AssortmentBindingAudienceSchema,\n  proposedCommercialScope: AssortmentCommercialScopeSchema,\n  proposedEffectiveFrom: InstantSchema,\n  proposedRuleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n}).check(\n  Schema.makeFilter((payload) =>\n    DateTime.formatIso(payload.effectiveAt) === DateTime.formatIso(payload.proposedEffectiveFrom)\n      ? undefined\n      : 'A Binding replacement must end and create at one trusted effective time',\n  ),\n);\nexport type ReplaceApplicabilityBindingPayload = typeof ReplaceApplicabilityBindingPayloadSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/policy-administration.ts#L107-L124",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/shared/actions/policy-administration.ts"
+    },
+    {
+      "key": "BOUNDARY_TIME",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/shared/actions/boundary-administration.ts",
+      "lines": [
+        67,
+        85
+      ],
+      "quote": "export const ReplaceClosedAssortmentBoundaryPayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  existingBoundaryRef: AssortmentClosedBoundaryRefSchema,\n  expectedExistingBasisFingerprint: FingerprintSchema,\n  proposedAdmissionSet: AssortmentAdmissionSetInputSchema,\n  proposedCommercialScope: AssortmentCommercialScopeSchema,\n  proposedDecisionPurpose: AssortmentDecisionPurposeSchema,\n  proposedEffectiveFrom: InstantSchema,\n  proposedSubject: AssortmentPurchasingSubjectSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n}).check(\n  Schema.makeFilter((payload) =>\n    DateTime.formatIso(payload.effectiveAt) === DateTime.formatIso(payload.proposedEffectiveFrom)\n      ? undefined\n      : 'a boundary replacement must end and create at one trusted effective time',\n  ),\n);\nexport type ReplaceClosedAssortmentBoundaryPayload = typeof ReplaceClosedAssortmentBoundaryPayloadSchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/boundary-administration.ts#L67-L85",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/shared/actions/boundary-administration.ts"
+    },
+    {
+      "key": "BOUNDARY_TEST_STATIC",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts",
+      "lines": [
+        441,
+        484
+      ],
+      "quote": "it.live(\n  'locks both subject groups in one order and rolls back an End when replacement storage fails',\n  () =>\n    withFixture((fixture) =>\n      Effect.gen(function* orderedLocksAndRollback() {\n        const leftInput = payload(fixture, 'cz', 'x', t0, 'left-profile');\n        const rightInput = payload(fixture, 'sk', 'y', t0, 'right-profile');\n        const left = yield* created(fixture, leftInput);\n        const right = yield* created(fixture, rightInput);\n        const moves = yield* Effect.all(\n          [\n            replace(\n              fixture,\n              replacement(fixture, left.boundaryId, leftInput, payload(fixture, 'cz', 'x', t1, 'right-profile')),\n            ),\n            replace(\n              fixture,\n              replacement(fixture, right.boundaryId, rightInput, payload(fixture, 'sk', 'y', t1, 'left-profile')),\n            ),\n          ],\n          { concurrency: 2 },\n        );\n        expect(moves.every((result) => 'replaced' in result && result.replaced)).toBe(true);\n        const rollbackInput = payload(fixture, null, null, t0, 'rollback-profile');\n        const rollback = yield* created(fixture, rollbackInput);\n        const valid = replacement(\n          fixture,\n          rollback.boundaryId,\n          rollbackInput,\n          payload(fixture, null, null, t1, 'rollback-profile'),\n        );\n        const invalidChannel = { ...valid.proposedCommercialScope.channelRef };\n        Object.defineProperty(invalidChannel, 'resourceId', { value: ' invalid-padding ' });\n        const failure = yield* Effect.exit(\n          replace(fixture, {\n            ...valid,\n            proposedCommercialScope: { ...valid.proposedCommercialScope, channelRef: invalidChannel },\n          }),\n        );\n        expect(Exit.isFailure(failure)).toBe(true);\n        const ends = yield* endsFor(fixture);\n        expect(ends.some((row) => row.closedBoundaryId === rollback.boundaryId)).toBe(false);\n        expect(yield* replace(fixture, valid)).toMatchObject({ replaced: true });\n      }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts#L441-L484",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts"
+    },
+    {
+      "key": "POLICY_TEST_STATIC",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/tests/integration/policy-administration-persistence-postgres.test.ts",
+      "lines": [
+        122,
+        132
+      ],
+      "quote": "it.live(\n  'persists the complete Assortment policy lifecycle with replay, stale-basis, conflict, and atomicity proof',\n  () =>\n    Effect.scoped(\n      Effect.gen(function* policyAdministrationPersistenceAcceptance() {\n        const { admin: adminClient } = yield* testDatabaseClients;\n        const admin = yield* makeTestDatabaseFromClient(adminClient, assortmentRelations);\n        // The owner service is exercised through an administrative test connection because\n        // this lane verifies the owner transaction's persistence semantics. Runtime-role\n        // capabilities remain covered by the owner database-security verifier.\n        const ownerDatabase = yield* makeTestDatabaseFromClient(adminClient, coreRelations);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/tests/integration/policy-administration-persistence-postgres.test.ts#L122-L132",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/tests/integration/policy-administration-persistence-postgres.test.ts"
+    },
+    {
+      "key": "NATIVE_ROLLBACK_TEST_STATIC",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+      "lines": [
+        63,
+        79
+      ],
+      "quote": "for (const [name, cause] of [\n  ['typed failure', Cause.fail({ _tag: 'ExpectedFailure', identity: {} })],\n  ['defect', Cause.die(new Error('body defect'))],\n] as const) {\n  it.effect(`native ${name} rolls back with the original cause`, () =>\n    Effect.gen(function* rollbackOriginalCause() {\n      const h = yield* harness();\n      const exit = yield* Effect.exit(h.executor.transaction(() => Effect.failCause(cause)));\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause).toEqual(cause);\n      expect(h.events).toEqual(['BEGIN', 'ROLLBACK']);\n    }),\n  );\n}",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L63-L79",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+    },
+    {
+      "key": "REGISTER",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/assortment/vertical.registration.ts",
+      "lines": [
+        11,
+        32
+      ],
+      "quote": "import { endApplicabilityBindingAction } from './src/actions/end-applicability-binding.action.ts';\nimport { endClosedAssortmentBoundaryAction } from './src/actions/end-closed-assortment-boundary.action.ts';\nimport { issueAssortmentCommitmentConfirmationAction } from './src/actions/issue-assortment-commitment-confirmation.action.ts';\nimport { replaceApplicabilityBindingAction } from './src/actions/replace-applicability-binding.action.ts';\nimport { replaceClosedAssortmentBoundaryAction } from './src/actions/replace-closed-assortment-boundary.action.ts';\nimport { retireRuleAction } from './src/actions/retire-rule.action.ts';\n// </generated-module-registration-imports>\n\nexport const assortmentRegistration = defineVerticalRuntimeRegistration({\n  actions: [\n    // <generated-module-registration-actions>\n    createApplicabilityBindingAction,\n    createClosedAssortmentBoundaryAction,\n    createRuleAction,\n    createRuleRevisionAction,\n    endApplicabilityBindingAction,\n    endClosedAssortmentBoundaryAction,\n    issueAssortmentCommitmentConfirmationAction,\n    replaceApplicabilityBindingAction,\n    replaceClosedAssortmentBoundaryAction,\n    retireRuleAction,\n    // </generated-module-registration-actions>",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/vertical.registration.ts#L11-L32",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/verticals/assortment/vertical.registration.ts"
+    },
+    {
+      "key": "DOC_NATIVE_TX",
+      "kind": "repository_contract",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/DATABASE.md",
+      "lines": [
+        39,
+        39
+      ],
+      "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L39",
+      "artifact": "assort-cross-seller-replace-evidence/code/app/docs/architecture/DATABASE.md"
+    },
+    {
+      "key": "DOC_ATOMIC_BIND",
+      "kind": "repository_contract",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/assortment/CONTEXT.md",
+      "lines": [
+        80,
+        80
+      ],
+      "quote": "One atomic business transition that ends an existing Binding and creates its replacement at the same intended Effective boundary. The old Binding is never retargeted or edited in place.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L80-L80",
+      "artifact": "assort-cross-seller-replace-evidence/code/docs/contexts/assortment/CONTEXT.md"
+    },
+    {
+      "key": "DOC_ATOMIC_BOUND",
+      "kind": "repository_contract",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/assortment/CONTEXT.md",
+      "lines": [
+        84,
+        84
+      ],
+      "quote": "One atomic business transition `End(old Boundary, T) + Create(new Boundary, T)` used for any material Boundary-meaning change, including subject, purpose, Commercial Scope, or complete Admission Set. Both facts commit or neither; historical Boundary meaning is never edited in place.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L84-L84",
+      "artifact": "assort-cross-seller-replace-evidence/code/docs/contexts/assortment/CONTEXT.md"
+    }
+  ],
+  "normative": [
+    {
+      "key": "N650_REPLACE",
+      "kind": "issue_body",
+      "issue": 650,
+      "url": "https://github.com/TechsioCZ/ontos/issues/650",
+      "retrieved_at": "2026-10-14T15:18:40.261328+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-10-01T08:27:24Z",
+      "lines": [
+        28,
+        30
+      ],
+      "quote": "10. Změna SLE ordinary applicability znamená `Replace Applicability Binding`.\n11. Změna SLE closed-assortment applicability znamená `Replace Closed Assortment Boundary` s celým immutable Boundary meaningem včetně complete Admission Setu.\n12. Ani jedna scope změna nevytváří novou Rule Revision.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-650-start.json"
+    },
+    {
+      "key": "N714_COMPOSE",
+      "kind": "issue_body",
+      "issue": 714,
+      "url": "https://github.com/TechsioCZ/ontos/issues/714",
+      "retrieved_at": "2026-10-14T15:18:40.227171+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-10-01T08:31:41Z",
+      "lines": [
+        34,
+        36
+      ],
+      "quote": "`Replace Applicability Binding` has no separate Permission: exact `binding.end(old)` + `binding.create(new)` must both succeed.\n\n`Replace Closed Assortment Boundary` likewise has no separate Permission: exact `boundary.end(old)` + `boundary.create(new)` must both succeed and the transition commits atomically.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-714-start.json"
+    },
+    {
+      "key": "N712_ATOMIC",
+      "kind": "issue_body",
+      "issue": 712,
+      "url": "https://github.com/TechsioCZ/ontos/issues/712",
+      "retrieved_at": "2026-10-14T15:18:40.244072+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-10-01T08:31:34Z",
+      "lines": [
+        50,
+        50
+      ],
+      "quote": "Replace is one atomic business intent. Partial End/Create publication is forbidden.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-712-start.json"
+    },
+    {
+      "key": "N975_REMAIN",
+      "kind": "issue_body",
+      "issue": 975,
+      "url": "https://github.com/TechsioCZ/ontos/pull/975",
+      "retrieved_at": "2026-10-14T15:20:09.822001+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-09-30T09:02:17Z",
+      "lines": [
+        13,
+        13
+      ],
+      "quote": "The production Assortment decision source and positive owner-authorization overlay remain unavailable/fail-closed. This PR does not claim #620 cutover.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-975-start.json"
+    },
+    {
+      "key": "N1095_REMAIN",
+      "kind": "issue_body",
+      "issue": 1095,
+      "url": "https://github.com/TechsioCZ/ontos/pull/1095",
+      "retrieved_at": "2026-10-14T15:20:09.825593+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-10-07T19:41:33Z",
+      "lines": [
+        7,
+        7
+      ],
+      "quote": "Authenticated production owner clients, purchasing provenance, Attempt/Bundle authority, positive grant journeys, source-owner attestations, migration rehearsal and cutover acceptance remain separate requirements.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-1095-start.json"
+    },
+    {
+      "key": "N893_GATE",
+      "kind": "issue_body",
+      "issue": 893,
+      "url": "https://github.com/TechsioCZ/ontos/issues/893",
+      "retrieved_at": "2026-10-14T15:20:09.629273+00:00",
+      "retrieval_clock": "file completion observed mtime",
+      "updated_at": "2026-10-07T08:44:37Z",
+      "lines": [
+        8,
+        8
+      ],
+      "quote": "**NOW — #253 / step 14 — External Business System integration foundation is explicitly activated.** The current `status:now` label is authoritative.",
+      "artifact": "assort-cross-seller-replace-evidence/issue-893-start.json"
+    }
+  ]
+}

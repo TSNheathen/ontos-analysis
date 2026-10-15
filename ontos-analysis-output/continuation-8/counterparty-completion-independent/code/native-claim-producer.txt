@@ -1,0 +1,68 @@
+1430:     claimInvitation: (input: ClaimCounterpartyAccessInvitationInput) => {
+1431:       if (
+1432:         !exactScope(dependencies.scope, {
+1433:           counterpartyRef: input.counterpartyRef,
+1434:           legalEntityId: input.legalEntityId,
+1435:           principalRefs: [input.actor, input.claimant],
+1436:         }) ||
+1437:         !isTrustedPermissionScope(dependencies, input.scope) ||
+1438:         input.invitationRef.tenantId !== dependencies.scope.tenantId
+1439:       ) {
+1440:         return Effect.fail(violation('invitation_claimant_mismatch', 'The claimant is outside the trusted scope'));
+1441:       }
+1442:       return Effect.gen(function* persistInvitationClaim() {
+1443:         yield* requireEligible(dependencies.eligibility, input.claimant);
+1444:         const [row] = yield* beginInvitationClaim(dependencies, input);
+1445:         if (row === undefined) {
+1446:           return yield* violation('invitation_invalid', invitationUnavailableReason);
+1447:         }
+1448:         const start = prepareInvitationClaimStart(dependencies, input, row);
+1449:         if (start.kind === 'VIOLATION') {
+1450:           return yield* violation(start.code, start.reason);
+1451:         }
+1452:         if (start.kind === 'UNAVAILABLE') {
+1453:           return yield* accessUnavailable();
+1454:         }
+1455:         if (start.kind === 'ALREADY_CLAIMED') {
+1456:           return { invitation: start.invitation, outcome: 'ALREADY_CLAIMED' as const };
+1457:         }
+1458:         const { claimReconciliation, inviter } = start;
+1459:         const verification = yield* verifyOrPersistClaimRejection(dependencies, input, row, inviter);
+1460:         if (!verification.verified) {
+1461:           return {
+1462:             invitation: verification.invitation,
+1463:             outcome: 'REJECTED' as const,
+1464:             rejection: verification.rejection,
+1465:           };
+1466:         }
+1467:         const { attestation } = verification;
+1468:         if (!attestationMatchesClaim(attestation, input, inviter)) {
+1469:           return yield* violation(
+1470:             'invitation_claim_proof_invalid',
+1471:             'The verified claim attestation does not match this invitation claim',
+1472:           );
+1473:         }
+1474:         const grants = yield* grantInvitationClaimPermissions(dependencies, input, row, inviter);
+1475:         const permissionMutations = grants.flatMap((result) =>
+1476:           result.outcome === 'RECONCILIATION_REQUIRED'
+1477:             ? [
+1478:                 {
+1479:                   grantRef: result.grant.grantRef,
+1480:                   mutationId: result.reconciliation.mutationId,
+1481:                   operation: 'grant' as const,
+1482:                   permission: result.grant.permission,
+1483:                   staged: result.reconciliation.staged,
+1484:                 },
+1485:               ]
+1486:             : [],
+1487:         );
+1488:         return yield* finishInvitationClaim(
+1489:           dependencies,
+1490:           input,
+1491:           row,
+1492:           attestation,
+1493:           claimReconciliation,
+1494:           claimFinishOperation(grants),
+1495:           permissionMutations,
+1496:         );
+1497:       });

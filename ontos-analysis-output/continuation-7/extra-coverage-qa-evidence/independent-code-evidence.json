@@ -1,0 +1,223 @@
+[
+  {
+    "id": "QA-I01",
+    "path": "app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      301,
+      324
+    ],
+    "quote": "  const saveRevision: StockSharingEligibilityPersistence['saveRevision'] = Effect.fn(\n    'StockSharingEligibilityPersistence.saveRevision',\n  )(function* saveEligibilityRevision({ current, next }) {\n    yield* requireTenant(current.ref.tenantId, current.ref);\n    const [row] = yield* transaction\n      .update(inventoryStockSharingEligibilities)\n      .set(valuesFor(next))\n      .where(\n        and(\n          eq(inventoryStockSharingEligibilities.tenantId, operationScope.tenantId),\n          eq(inventoryStockSharingEligibilities.eligibilityId, current.ref.resourceId),\n          eq(inventoryStockSharingEligibilities.currentRevision, current.revision),\n        ),\n      )\n      .returning()\n      .pipe(Effect.mapError(mapStockSharingEligibilityWriteError));\n    if (row === undefined) {\n      return yield* reject('REVISION_CONFLICT', current.ref);\n    }\n    const persisted = yield* decodeRow(row);\n    const transitionAt = persisted.effectivePeriod.to ?? persisted.effectivePeriod.from;\n    yield* appendHistory(persisted, transitionAt);\n    return persisted;\n  });",
+    "purpose": "Revision CAS and history same scoped transaction",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/persistence/stock-sharing-eligibility-repository.ts#L301-L324",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I02",
+    "path": "app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      556,
+      575
+    ],
+    "quote": "        Match.tag('EFFECT_OUTCOME', (request) =>\n          dependencies.effects.read(request.effectId).pipe(\n            Effect.mapError(unavailable),\n            Effect.map(\n              Option.filter(\n                (record) =>\n                  record.tenantId === scope.tenantId &&\n                  effectLegalEntityId(record) === scope.legalEntityId &&\n                  exactResource(effectOwner(record), request.ownerRef),\n              ),\n            ),\n            Effect.map(\n              Option.map((record) => ({\n                _tag: 'EFFECT_OUTCOME' as const,\n                ownerRef: request.ownerRef,\n                record,\n              })),\n            ),\n          ),\n        ),",
+    "purpose": "Exact Tenant/seller/owner EFFECT_OUTCOME filter",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/inventory-reconciliation-evidence.service.ts#L556-L575",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I03",
+    "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      122,
+      140
+    ],
+    "quote": "    const { observedAt: statementTime, ...materialObservation } = observation;\n    if (statementTime === undefined) {\n      return unproven('OWNER_SCOPE_UNVERIFIABLE');\n    }\n    const observedAt = DateTime.makeUnsafe(statementTime);\n    const requested = input.scope;\n    if (!ownerScopeProven(requested, observation, scope)) {\n      return unproven('OWNER_SCOPE_UNVERIFIABLE');\n    }\n    const commerce =\n      input.mode === 'EXACT_COMMERCE_SCOPE' ? input.commerceVerificationRequest?.purchasingContext : undefined;\n    const now = DateTime.toEpochMillis(observedAt);\n    const sharing = relevantSharingRows(observation, requested, scope, commerce);\n    const applicable = sharing.filter(\n      (row) =>\n        row.lifecycleState === 'CURRENT' &&\n        row.effectiveFrom.getTime() <= now &&\n        (row.effectiveTo === null || row.effectiveTo.getTime() > now),\n    );",
+    "purpose": "Alternate Current Position-set filters effective interval at statement observation time",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts#L122-L140",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I04",
+    "path": "app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      98,
+      111
+    ],
+    "quote": "const nextSharingBoundary = (\n  sharing: RelevantStockPositionSetObservation['sharing'],\n  now: number,\n): number | undefined => {\n  let next: number | undefined;\n  for (const row of sharing) {\n    for (const boundary of [row.effectiveFrom.getTime(), row.effectiveTo?.getTime() ?? 0]) {\n      if (boundary > now && (next === undefined || boundary < next)) {\n        next = boundary;\n      }\n    }\n  }\n  return next;\n};",
+    "purpose": "Alternate Current Position-set tracks next effective boundary",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/services/current-relevant-stock-position-set.service.ts#L98-L111",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I05",
+    "path": "app/verticals/inventory/api/index.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      111,
+      131
+    ],
+    "quote": "const inventoryActionRuntimeLive = makeActionRuntimeLive(ultramodernDeliveryUnit).pipe(\n  Layer.provide(\n    Layer.mergeAll(\n      ActiveApplicationCompositionConfigLive.pipe(Layer.provide(compositionSourceLive)),\n      CorePersistenceLive,\n      ActionRepositoryLive,\n      ActionPermissionLive,\n      ContextAccessLive,\n      moduleStateGateLive,\n      moduleEntrypointGatewayLive,\n      operationalScopeResolverLive,\n    ),\n  ),\n  Layer.provide(DatabaseConfigLive),\n);\nconst inventoryReadRuntimeLive = ReadRuntimeLive.pipe(\n  Layer.provide(\n    Layer.mergeAll(CorePersistenceLive, ContextAccessLive, moduleEntrypointGatewayLive, operationalScopeResolverLive),\n  ),\n  Layer.provide(DatabaseConfigLive),\n);",
+    "purpose": "Default native runtime composition does not supply owner overlay",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/api/index.ts#L111-L131",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I06",
+    "path": "app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      102,
+      115
+    ],
+    "quote": "\nexport const failClosedOwnerAuthorizationDecision = (input: OwnerAuthorizationInput): OwnerAuthorizationDecision =>\n  input.targets.some(\n    (target) =>\n      target.kind === 'assortment_permission' ||\n      (target.kind === 'business_permission' && !isCoreDecidedBusinessTarget(target, input.scope)),\n  )\n    ? 'unavailable'\n    : 'allowed';\n\nexport const failClosedOwnerAuthorizationOverlay: OwnerAuthorizationOverlayService = Object.freeze({\n  authorize: (_transaction: ScopedTransactionExecutor, input: OwnerAuthorizationInput) =>\n    Effect.succeed(failClosedOwnerAuthorizationDecision(input)),\n});",
+    "purpose": "No owner adapter: Inventory business target unavailable",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/owner-authorization-overlay.ts#L102-L115",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I07",
+    "path": "app/packages/core-runtime/src/reads/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      1404,
+      1429
+    ],
+    "quote": "            const operationAt = yield* trustedTransactionTime(transaction);\n            const ownerAuthorizationDecision = yield* ownerAuthorizationOverlay.authorize(\n              scoped,\n              Object.freeze({\n                operation: 'read' as const,\n                operationAt,\n                operationKey: input.registration.descriptor.readKey,\n                owningModuleKey: input.registration.descriptor.owningModuleKey,\n                scope,\n                targets: ownerAuthorizationTargets,\n              }),\n            );\n            if (ownerAuthorizationDecision === 'denied') {\n              return yield* new ReadPermissionDenied({\n                code: 'read_permission_denied',\n                reason: 'The owner-local authorization state denies this Read',\n              });\n            }\n            if (ownerAuthorizationDecision === 'unavailable') {\n              return yield* new ReadPermissionUnavailable({\n                code: 'read_permission_unavailable',\n                reason: 'Owner-local Read authorization is temporarily unavailable',\n              });\n            }\n            const services = yield* getReadServiceFactory(input.registration)(scoped, scope, compositionRevision);\n            const handlerResult = yield* Effect.suspend(() =>",
+    "purpose": "Overlay decision fails before service factory and handler",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1404-L1429",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-I08",
+    "path": "app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      84,
+      103
+    ],
+    "quote": "  (\n    input: StockSharingEligibilityResolutionRequest,\n    context: ReadHandlerContext<StockSharingEligibilityResolutionService>,\n  ) => {\n    if (\n      input.scope.positionRef.tenantId !== context.scope.tenantId ||\n      (Schema.is(TrustedCurrentCommercePurchasingContextSchema)(input.commerceContextEvidence) &&\n        input.commerceContextEvidence.sellingLegalEntityRef.resourceId !== context.scope.legalEntityId)\n    ) {\n      return Effect.fail(scopeMismatch());\n    }\n    return context.services\n      .evaluate({ context: input.commerceContextEvidence, scope: input.scope })\n      .pipe(Effect.map((decision) => ({ evidence: { resultCount: 1 }, result: { decision } })));\n  },\n  (transaction, scope) =>\n    Effect.succeed(\n      makeStockSharingEligibilityEvaluator(stockSharingEligibilityPersistenceForScope(transaction, scope)),\n    ),\n  stockSharingEligibilityResolutionPermissionTarget,",
+    "purpose": "Read claimed Current input is not itself verified by handler",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/inventory/src/api/stock-sharing-eligibility-resolution.read.ts#L84-L103",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-P01",
+    "path": "app/verticals/party-registry/src/services/privacy-measure-execution.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      59,
+      79
+    ],
+    "quote": "const makeOutcome = ({ handoff, now, reason }: MakeOutcomeInput): OwnerExecutionOutcome => {\n  const outcomeId = randomUUID();\n  const instant = DateTime.formatIso(DateTime.makeUnsafe(now));\n  return {\n    attempt: 1,\n    evidenceRefs: [`party.registry.privacy-measure-execution:${outcomeId}`],\n    idempotencyKey: handoff.idempotencyKey,\n    includedResourceRefs: [],\n    measureId: handoff.measureId,\n    occurredAt: instant,\n    outcomeId,\n    owningCapability: OWNER,\n    reason,\n    recordedAt: instant,\n    remainingResourceRefs: [...handoff.resourceRefs],\n    sourceDecisionRef: handoff.sourceDecisionRef,\n    sourceDecisionRevision: handoff.sourceDecisionRevision,\n    status: 'BUSINESS_REJECTED',\n    taskId: handoff.taskId,\n  };\n};",
+    "purpose": "Native owner outcome is rejection only, included empty",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/privacy-measure-execution.service.ts#L59-L79",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-P02",
+    "path": "app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      99,
+      119
+    ],
+    "quote": "const makeOutcome = ({ handoff, now, reason }: MakeOutcomeInput): OwnerExecutionOutcome => {\n  const outcomeId = randomUUID();\n  const instant = DateTime.formatIso(DateTime.makeUnsafe(now));\n  return {\n    attempt: 1,\n    evidenceRefs: [`commerce.customer-context.privacy-measure-execution:${outcomeId}`],\n    idempotencyKey: handoff.idempotencyKey,\n    includedResourceRefs: [],\n    measureId: handoff.measureId,\n    occurredAt: instant,\n    outcomeId,\n    owningCapability: OWNER,\n    reason,\n    recordedAt: instant,\n    remainingResourceRefs: [...handoff.resourceRefs],\n    sourceDecisionRef: handoff.sourceDecisionRef,\n    sourceDecisionRevision: handoff.sourceDecisionRevision,\n    status: 'BUSINESS_REJECTED',\n    taskId: handoff.taskId,\n  };\n};",
+    "purpose": "Native owner outcome is rejection only, included empty",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/services/privacy-measure-execution.service.ts#L99-L119",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-P03",
+    "path": "app/verticals/privacy/api/index.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      161,
+      179
+    ],
+    "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,\n);",
+    "purpose": "Native Privacy authority composition unavailable; no actual enforcement proof",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L179",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-P04",
+    "path": "app/verticals/privacy/src/actions/privacy-owner-execution-authority.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      34,
+      47
+    ],
+    "quote": "export const ownerExecutionAuthorityUnavailable = Object.freeze({\n  resolve: () =>\n    Effect.fail(\n      new PrivacyOperationPersistenceError({\n        code: 'privacy_operation_persistence_unavailable',\n        reason: 'Owner execution authority is not configured',\n      }),\n    ),\n}) satisfies OwnerExecutionAuthorityService;\n\nexport const OwnerExecutionAuthorityUnavailableLive = Layer.succeed(\n  OwnerExecutionAuthority,\n  ownerExecutionAuthorityUnavailable,\n);",
+    "purpose": "Outcome authority fail-closed",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-owner-execution-authority.ts#L34-L47",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-P05",
+    "path": "app/verticals/privacy/src/actions/privacy-anti-resurrection-enforcement-authority.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      36,
+      47
+    ],
+    "quote": "    Effect.fail(\n      new PrivacyOperationPersistenceError({\n        code: 'privacy_operation_persistence_unavailable',\n        reason: 'Owner-local anti-resurrection enforcement authority is not configured',\n      }),\n    ),\n}) satisfies AntiResurrectionEnforcementAuthorityService;\n\nexport const AntiResurrectionEnforcementAuthorityUnavailableLive = Layer.succeed(\n  AntiResurrectionEnforcementAuthority,\n  antiResurrectionEnforcementAuthorityUnavailable,\n);",
+    "purpose": "Four-gate authority fail-closed",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/privacy-anti-resurrection-enforcement-authority.ts#L36-L47",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-A01",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      384,
+      398
+    ],
+    "quote": "/**\n * Applies the migration safety default: an incomplete or unproven record can\n * only remain UNRESOLVED, regardless of a caller-supplied proposed verdict.\n */\nexport const normalizeAssortmentMigrationEvidenceRecord = (\n  record: AssortmentMigrationEvidenceRecord,\n): AssortmentMigrationEvidenceRecord => {\n  const gaps = missingMigrationGaps(record);\n  const disposition = gaps.length === 0 ? record.classification.disposition : 'UNRESOLVED';\n  return {\n    ...record,\n    classification: { ...record.classification, disposition },\n    gaps,\n  };\n};",
+    "purpose": "Normalizer only demotes gaps, not qualified source producer",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L384-L398",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-A02",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      279,
+      283
+    ],
+    "quote": "export const assortmentDecisionEvaluationForScope = (transaction: ScopedTransactionExecutor, scope: OperationalScope) =>\n  makeAssortmentDecisionEvaluation({\n    evidenceStore: assortmentDecisionEvidenceRepositoryForScope(transaction, scope),\n    source: makeUnavailableAssortmentDecisionSource(),\n  });",
+    "purpose": "Native Current evaluation source unavailable",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L279-L283",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-T01",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      2014,
+      2035
+    ],
+    "quote": "              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(",
+    "purpose": "Native transactionProgram is database.executor.transaction body; failure not partial committed state",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2014-L2035",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  },
+  {
+    "id": "QA-T02",
+    "path": "app/packages/core-runtime/src/db/client.ts",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "lines": [
+      36,
+      47
+    ],
+    "quote": "  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});",
+    "purpose": "Native Core executor uses PgClient+makeWithDefaults, not mocked manual writes",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L36-L47",
+    "verification": "ODVOZENO Z KÓDU; bez runtime"
+  }
+]

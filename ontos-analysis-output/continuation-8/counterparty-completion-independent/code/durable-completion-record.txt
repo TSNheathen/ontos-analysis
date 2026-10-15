@@ -1,0 +1,39 @@
+280: /**
+281:  * Record one final owner outcome.  The Attempt is read, its immutable subject re-checked, the new
+282:  * state derived from the journey and the journal, and only then is the durable routine entered.
+283:  */
+284: const recordDecodedOutcome = (
+285:   persistence: CommerceEnrollmentAttemptPersistence,
+286:   completion: CommerceEnrollmentAttemptCompletionAuthority,
+287:   attempt: EnrollmentAttemptSnapshot,
+288:   decodedInput: RecordEnrollmentOutcomeInput,
+289: ): Effect.Effect<AttemptRecordResult, CommerceEnrollmentAttemptError> =>
+290:   ensureSubjectConsistent(attempt, decodedInput.accountSubject).pipe(
+291:     Effect.flatMap(() => derivedStateFor(completion, attempt, pendingOutcome(decodedInput))),
+292:     Effect.flatMap((derivedState) => persistence.record(decodedInput, derivedState)),
+293:   );
+294: 
+295: const recordOutcomeForInput = (
+296:   persistence: CommerceEnrollmentAttemptPersistence,
+297:   completion: CommerceEnrollmentAttemptCompletionAuthority,
+298:   decodedInput: RecordEnrollmentOutcomeInput,
+299: ): Effect.Effect<AttemptRecordResult, CommerceEnrollmentAttemptError> =>
+300:   persistence
+301:     .read({
+302:       portalEnrollmentAttemptId: decodedInput.portalEnrollmentAttemptId,
+303:       tenantId: decodedInput.tenantId,
+304:     })
+305:     .pipe(
+306:       Effect.flatMap((attempt) =>
+307:         isEnrollmentAttemptTerminal(attempt.state)
+308:           ? Effect.fail(
+309:               new CommerceEnrollmentAttemptRejected({
+310:                 attemptId: attempt.portalEnrollmentAttemptId,
+311:                 code: 'attempt_terminal',
+312:                 reason: 'A terminal Enrollment Attempt cannot record a new owner outcome',
+313:                 retryable: false,
+314:               }),
+315:             )
+316:           : recordDecodedOutcome(persistence, completion, attempt, decodedInput),
+317:       ),
+318:     );

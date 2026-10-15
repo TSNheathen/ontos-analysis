@@ -1,0 +1,405 @@
+{
+  "code": {
+    "selection": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/shared/domain/catalog-selection-evidence.ts",
+      "lines": [
+        75,
+        116
+      ],
+      "quote": "/** A configuration is a complete value for one exact target, not a Configuration Resource. */\nexport const ProductConfigurationSelectionSchema = Schema.Struct({\n  choices: Schema.Array(\n    Schema.Struct({\n      /** Only present when this choice independently depends on an Attribute Definition. */\n      attributeDefinition: Schema.optionalKey(AttributeDefinitionSelectionRevisionSchema),\n      choiceKey: choiceKeySchema,\n      unit: Schema.optionalKey(ConfigurationUnitSelectionRevisionSchema),\n      value: nonEmptyText,\n    }),\n  ),\n  definition: ConfigurationDefinitionSelectionRevisionSchema,\n  productRef: ProductRefSchema,\n  variantRef: VariantRefSchema,\n}).check(\n  Schema.makeFilter(({ choices }) =>\n    new Set(choices.map(({ choiceKey }) => choiceKey)).size === choices.length\n      ? undefined\n      : 'Configuration choice keys must be unique',\n  ),\n);\n\n/** Package quantity remains distinct from purchase-line Quantity. */\nconst CatalogPackageOptionSelectionSchema = Schema.Struct({\n  contentRevision: PackageDefinitionSelectionRevisionSchema,\n  optionRef: CatalogResourceRefSchema,\n}).check(\n  Schema.makeFilter(({ contentRevision, optionRef }) =>\n    optionRef.resourceType === 'commerce.catalog.package-definition' &&\n    sameResource(optionRef, contentRevision.resourceRef)\n      ? undefined\n      : 'Package Option must identify its exact Package Definition content revision',\n  ),\n);\n\n/** Immutable requested product meaning. Parentage and completeness still require owner validation. */\nexport const CatalogSelectionSchema = Schema.Struct({\n  configuration: Schema.optionalKey(ProductConfigurationSelectionSchema),\n  packageOption: Schema.optionalKey(CatalogPackageOptionSelectionSchema),\n  productRef: ProductRefSchema,\n  setComposition: Schema.optionalKey(SetCompositionSelectionRevisionSchema),\n  variantRef: VariantRefSchema,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/domain/catalog-selection-evidence.ts#L75-L116",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/shared/domain/catalog-selection-evidence.ts"
+    },
+    "catalog_producer": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/src/persistence/product-configuration-persistence.ts",
+      "lines": [
+        829,
+        869
+      ],
+      "quote": "      yield* transaction\n        .insert(productConfigurationDefinitionRevisions)\n        .values({\n          actingPrincipalId: scope.principalId,\n          actionInvocationId: input.actionInvocationId,\n          definitionId: input.definitionId,\n          effectiveFrom: input.effectiveFrom,\n          effectiveTo: null,\n          evidenceRefs: [...input.evidenceRefs],\n          productId: input.productId,\n          reason: input.reason,\n          revision,\n          state: 'ACTIVE',\n          tenantId,\n        })\n        .pipe(Effect.mapError(unavailable));\n      yield* transaction\n        .insert(productConfigurationRevisionActivations)\n        .values({\n          actingPrincipalId: scope.principalId,\n          actionInvocationId: input.actionInvocationId,\n          definitionId: input.definitionId,\n          effectiveAt: input.effectiveFrom,\n          evidenceRefs: [...input.evidenceRefs],\n          reason: input.reason,\n          revision,\n          supersededRevision: last?.revision ?? null,\n          tenantId,\n        })\n        .pipe(Effect.mapError(unavailable));\n      yield* Effect.forEach(\n        input.choices,\n        (choice) =>\n          persistChoice(\n            transaction,\n            tenantId,\n            input.definitionId,\n            revision,\n            choice,\n            unitRevisions.get(choice.choiceKey),\n          ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/product-configuration-persistence.ts#L829-L869",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/src/persistence/product-configuration-persistence.ts"
+    },
+    "catalog_attestation": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts",
+      "lines": [
+        252,
+        319
+      ],
+      "quote": "  const at = input.effectiveFrom;\n  const sideInput: CurrentConfigurationAssessmentInput = { at, target, values: configurationValues(selection) };\n  const committed = yield* persistence\n    .readCurrent({ at, definitionId: input.definitionId, productId: input.productId })\n    .pipe(Effect.orElseSucceed(() => Option.none()));\n  if (Option.isNone(committed) || committed.value.revision !== configuration.definition.revision) {\n    return false;\n  }\n  const earlierAssessment = yield* evaluateCurrentProductConfiguration(revisionReader(committed.value), sideInput);\n  const earlierDefinition = definitionFromRevision(committed.value, selection, configuration.definition);\n  const proposed = proposedCurrentRevision(committed.value, input);\n  const proposedDefinition = definitionFromRevision(proposed, selection, proposedReference);\n  if (earlierAssessment.status !== 'VALID' || earlierDefinition === undefined || proposedDefinition === undefined) {\n    return false;\n  }\n  const currentAssessment = yield* evaluateCurrentProductConfiguration(revisionReader(proposed), sideInput);\n  const earlier: ProductConfigurationAssessmentSide = {\n    assessment: earlierAssessment,\n    definition: earlierDefinition,\n    input: sideInput,\n  };\n  const current: ProductConfigurationAssessmentSide = {\n    assessment: currentAssessment,\n    definition: proposedDefinition,\n    input: sideInput,\n  };\n  const proposedSelection = reexpressSelection(configuration, proposedDefinition.reference);\n  const attestation = productConfigurationRevisionEquivalenceAttestationFor({\n    attestationId: [\n      'commerce.catalog',\n      'configuration-equivalence',\n      input.tenantId,\n      input.definitionId,\n      String(input.previousRevision),\n      String(input.proposedRevision),\n      population.revisionToken,\n      reference.selectionId,\n    ].join(':'),\n    left: { ...earlier, selection: configuration },\n    right: { ...current, selection: proposedSelection },\n  });\n  const result = reassessProductConfigurationChange(\n    attestation === undefined\n      ? {\n          authority: {\n            complete: true,\n            observedAt: DateTime.toDateUtc(populationObservedAt.value),\n            revisionToken: population.revisionToken,\n            selectionId: reference.selectionId,\n          },\n          current,\n          earlier,\n          selection: configuration,\n        }\n      : {\n          attestation,\n          authority: {\n            complete: true,\n            observedAt: DateTime.toDateUtc(populationObservedAt.value),\n            revisionToken: population.revisionToken,\n            selectionId: reference.selectionId,\n          },\n          current,\n          earlier,\n          selection: configuration,\n        },\n  );\n  return result.status === 'CURRENT';",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts#L252-L319",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/src/persistence/catalog-selection-change-impact.ts"
+    },
+    "attestation_rules": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/src/domain/product-configuration-equivalence.ts",
+      "lines": [
+        501,
+        545
+      ],
+      "quote": "/**\n * Mint #460 evidence only from the two exact Catalog-owner Current assessments. The caller chooses\n * an identity for this assessment, but cannot assert its result: this issuer derives the complete\n * rule bases and returns no attestation unless the existing equivalence gate proves the claim.\n */\nexport const productConfigurationRevisionEquivalenceAttestationFor = (\n  input: ProductConfigurationEquivalenceAttestationInput,\n): ProductConfigurationRevisionEquivalenceAttestation | undefined => {\n  if (input.attestationId.trim().length === 0 || input.attestationId !== input.attestationId.trim()) {\n    return undefined;\n  }\n  const leftRuleRevisions = attestedRuleRevisions(input.left);\n  const rightRuleRevisions = attestedRuleRevisions(input.right);\n  if (leftRuleRevisions === undefined || rightRuleRevisions === undefined) {\n    return undefined;\n  }\n  const attestation: ProductConfigurationRevisionEquivalenceAttestation = {\n    admissibility: {\n      completeCurrentRuleBasis: true,\n      left: 'ADMISSIBLE',\n      leftRuleRevisions,\n      right: 'ADMISSIBLE',\n      rightRuleRevisions,\n    },\n    attestationId: input.attestationId,\n    leftSelection: structuredClone(input.left.selection),\n    meaning: { choicesAndValues: 'SAME', units: 'SAME' },\n    ownerModuleId: catalogOwner,\n    rightSelection: structuredClone(input.right.selection),\n    source: 'CATALOG_OWNER_EQUIVALENCE_ASSESSMENT',\n    status: 'CONFIRMED',\n  };\n  const proof = assessProductConfigurationEquivalence(\n    input.left.selection,\n    input.left.definition,\n    input.left.input,\n    input.left.assessment,\n    input.right.selection,\n    input.right.definition,\n    input.right.input,\n    input.right.assessment,\n    attestation,\n    input.unitConversionEvidence ?? [],\n  );\n  return proof.status === 'VALID' && proof.same === true ? attestation : undefined;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/domain/product-configuration-equivalence.ts#L501-L545",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/src/domain/product-configuration-equivalence.ts"
+    },
+    "quantity_mapping": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts",
+      "lines": [
+        391,
+        424
+      ],
+      "quote": "const selectionIdentity = (selection: CatalogSelection): string =>\n  encodeIdentity({\n    configuration:\n      selection.configuration === undefined\n        ? null\n        : {\n            choices: [...selection.configuration.choices]\n              .map((choice) => ({\n                attributeDefinition:\n                  choice.attributeDefinition === undefined\n                    ? null\n                    : [resourceIdentity(choice.attributeDefinition.resourceRef), choice.attributeDefinition.revision],\n                choiceKey: choice.choiceKey,\n                unit:\n                  choice.unit === undefined ? null : [resourceIdentity(choice.unit.resourceRef), choice.unit.revision],\n                value: choice.value,\n              }))\n              .toSorted((left, right) => left.choiceKey.localeCompare(right.choiceKey)),\n            definition: [\n              resourceIdentity(selection.configuration.definition.resourceRef),\n              selection.configuration.definition.revision,\n            ],\n          },\n    packageOption:\n      selection.packageOption === undefined\n        ? null\n        : [resourceIdentity(selection.packageOption.optionRef), selection.packageOption.contentRevision.revision],\n    product: resourceIdentity(selection.productRef),\n    setComposition:\n      selection.setComposition === undefined\n        ? null\n        : [resourceIdentity(selection.setComposition.resourceRef), selection.setComposition.revision],\n    variant: resourceIdentity(selection.variantRef),\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts#L391-L424",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/catalog/shared/domain/catalog-quantity-handoff.ts"
+    },
+    "identity": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/pricing-contracts/src/domain/price-definition.ts",
+      "lines": [
+        60,
+        78
+      ],
+      "quote": "export const PriceIdentityKeySchema = Schema.Struct({\n  catalogSelection: CatalogSelectionSchema,\n  commercialScope: PriceCommercialScopeSchema,\n  currencyCode: PricingCurrencyCodeSchema,\n  priceGroupSelector: PriceGroupSelectorSchema,\n  unitBasis: PriceUnitBasisSchema,\n}).check(\n  Schema.makeFilter((key) => {\n    const { catalogSelection, priceGroupSelector, unitBasis } = key;\n    const { tenantId } = catalogSelection.productRef;\n    if (unitBasis.unitRef.tenantId !== tenantId) {\n      return 'Price Unit and Catalog Selection must belong to the same Tenant';\n    }\n    return priceGroupSelector.kind === 'PRICE_GROUP' && priceGroupSelector.priceGroupRef.tenantId !== tenantId\n      ? 'Price Group and Catalog Selection must belong to the same Tenant'\n      : undefined;\n  }),\n);\nexport type PriceIdentityKey = typeof PriceIdentityKeySchema.Type;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/pricing-contracts/src/domain/price-definition.ts#L60-L78",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/packages/pricing-contracts/src/domain/price-definition.ts"
+    },
+    "exact_sql": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql",
+      "lines": [
+        181,
+        192
+      ],
+      "quote": "  WITH exact_prices AS (\n    SELECT price.price_id\n      FROM pricing.prices AS price\n     WHERE price.tenant_id = p_tenant_id\n       AND price.legal_entity_id = p_legal_entity_id\n       AND price.catalog_selection = v_key -> 'catalogSelection'\n       AND price.channel_id = v_key #>> '{commercialScope,channelId}'\n       AND price.market_id = v_key #>> '{commercialScope,marketId}'\n       AND price.currency_code = v_currency_code\n       AND price.unit_ref = v_key #> '{unitBasis,unitRef}'\n       AND price.basis_quantity = v_basis_quantity\n       AND price.price_group_selector = v_key -> 'priceGroupSelector'",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql#L181-L192",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927203135_pricing_exact_price_lookup_v1/migration.sql"
+    },
+    "whole_key": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "lines": [
+        148,
+        165
+      ],
+      "quote": "const identityBasis = (\n  request: CurrentPricingDecisionRequest,\n  line: CurrentPricingDecisionRequest['decision']['lines'][number],\n) => ({\n  catalogSelection: line.catalog.selection,\n  commercialScope: request.decision.commercialScope,\n  currencyCode: request.decision.currencyCode,\n  unitBasis: line.pricingBasis,\n});\n\nconst fallbackInput = Effect.fn('CurrentPricingDecisionAdapters.fallbackInput')(function* fallbackInputProgram(\n  request: CurrentPricingDecisionRequest,\n  line: CurrentPricingDecisionRequest['decision']['lines'][number],\n  interpreter: PriceGroupInterpretationPort,\n) {\n  const basis = identityBasis(request, line);\n  if (request.subject.kind === 'GUEST') {\n    return { _tag: 'GUEST' as const, basis, effectiveAt: request.decision.operationTime };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L148-L165",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+    },
+    "define": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/actions/define-price.action.ts",
+      "lines": [
+        213,
+        259
+      ],
+      "quote": "  const readiness = yield* services.assessExternalPriceInput({\n    actingPrincipalId: trusted.actingPrincipalId,\n    effectiveFrom: payload.effectiveFrom,\n    identityKey: payload.identityKey,\n    monetaryAmount: payload.monetaryAmount,\n    sourceAssertion: payload.sourceAssertion,\n    tenantId: trusted.tenantId,\n    trustedOperationAt: trusted.trustedOperationAt,\n  });\n  if (readiness.outcome !== 'READY_FOR_CANONICAL_WRITE') {\n    return readiness;\n  }\n  const currencySupportFailure = yield* requireSupportedCurrency(payload, trusted, services.loadCurrencySupport);\n  if (currencySupportFailure !== undefined) {\n    return currencySupportFailure;\n  }\n  const catalogFailure = yield* requireValidCatalogSelection(\n    payload.identityKey.catalogSelection,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCatalogSelection,\n  );\n  if (catalogFailure !== undefined) {\n    return catalogFailure;\n  }\n  const commercialContextFailure = yield* requireValidCommercialContext(\n    payload,\n    trusted,\n    payload.sourceAssertion.sourceAssertionId,\n    services.assessCommercialContext,\n  );\n  if (commercialContextFailure !== undefined) {\n    return commercialContextFailure;\n  }\n\n  const persisted = yield* services\n    .define({\n      actingPrincipalId: trusted.actingPrincipalId,\n      actionInvocationId: trusted.actionInvocationId,\n      effectiveFrom: payload.effectiveFrom,\n      identityKey: payload.identityKey,\n      monetaryAmount: payload.monetaryAmount,\n      priceRef: payload.priceRef,\n      reason: payload.reason,\n      requestCorrelationId: trusted.requestCorrelationId,\n      sourceEvidence: readiness.evidence,\n      trustedOperationAt: trusted.trustedOperationAt,\n    })",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/define-price.action.ts#L213-L259",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/actions/define-price.action.ts"
+    },
+    "key_rebind": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+      "lines": [
+        674,
+        711
+      ],
+      "quote": "  v_lock_a := pg_catalog.hashtextextended(p_tenant_id::text || ':price:' || v_price_id::text, 0);\n  v_lock_b := pg_catalog.hashtextextended(\n    p_tenant_id::text || ':identity:' || jsonb_build_array(\n      v_catalog, p_legal_entity_id, v_channel, v_market, v_currency, v_unit, v_basis, v_group\n    )::text, 0\n  );\n  PERFORM pg_catalog.pg_advisory_xact_lock(lock_key)\n    FROM unnest(ARRAY[v_lock_a, v_lock_b]) AS lock_key ORDER BY lock_key;\n\n  SELECT price.price_id INTO v_existing_price_id\n    FROM pricing.prices AS price\n   WHERE price.tenant_id = p_tenant_id\n     AND price.legal_entity_id = p_legal_entity_id\n     AND price.price_id = v_requested_price_id;\n  IF FOUND AND NOT EXISTS (\n    SELECT 1 FROM pricing.prices AS price\n     WHERE price.tenant_id = p_tenant_id AND price.legal_entity_id = p_legal_entity_id\n       AND price.price_id = v_requested_price_id\n       AND price.catalog_selection = v_catalog AND price.channel_id = v_channel\n       AND price.market_id = v_market AND price.currency_code = v_currency\n       AND price.unit_ref = v_unit AND price.basis_quantity = v_basis\n       AND price.price_group_selector = v_group\n  ) THEN\n    RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'PRICE_RESOURCE_ALREADY_BOUND');\n    RETURN;\n  END IF;\n\n  SELECT price.price_id INTO v_existing_price_id\n    FROM pricing.prices AS price\n   WHERE price.tenant_id = p_tenant_id\n     AND price.legal_entity_id = p_legal_entity_id\n     AND price.catalog_selection = v_catalog\n     AND price.channel_id = v_channel\n     AND price.market_id = v_market\n     AND price.currency_code = v_currency\n     AND price.unit_ref = v_unit\n     AND price.basis_quantity = v_basis\n     AND price.price_group_selector = v_group;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L674-L711",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+    },
+    "revise_source": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/actions/revise-price.action.ts",
+      "lines": [
+        154,
+        213
+      ],
+      "quote": "const samePriceIdentity = Schema.toEquivalence(PriceIdentityKeySchema);\n\nconst resolveRevisionSourceTarget = Effect.fn('RevisePriceAction.resolveSourceTarget')(function* resolveSourceTarget(\n  payload: Exclude<RevisePricePayload, { readonly intent: 'RETIRE_CURRENT' }>,\n  trustedOperationAt: Date,\n  readSchedule: RevisePriceActionServices['readSchedule'],\n) {\n  const scheduleResult = yield* readSchedule(payload.priceRef, trustedOperationAt);\n  if (scheduleResult.outcome === 'PRICE_SCHEDULE_ABSENT') {\n    return yield* new RevisePriceRejected({\n      code: 'price_schedule_absent',\n      reason: 'The exact Price does not exist',\n    });\n  }\n  if (scheduleResult.outcome === 'PRICE_SCHEDULE_CONFLICT') {\n    return yield* new PricePersistenceUnavailable({\n      reason: 'Pricing Price source identity could not be resolved from a conflicting schedule',\n    });\n  }\n  const { revisions } = scheduleResult.schedule;\n  const [firstRevision] = revisions;\n  if (\n    firstRevision === undefined ||\n    revisions.some(({ definition }) => !samePriceIdentity(definition.identityKey, firstRevision.definition.identityKey))\n  ) {\n    return yield* new PricePersistenceUnavailable({\n      reason: 'Pricing Price schedule returned inconsistent source identities',\n    });\n  }\n  if (payload.intent === 'VALUE_ONLY_CURRENT') {\n    const { current } = scheduleResult.schedule;\n    if (current === undefined || current.definition.revision.revisionId !== payload.expectedCurrent.revisionId) {\n      return yield* new RevisePriceConflict({\n        code: 'revise_price_conflict',\n        reason: 'EXPECTED_CURRENT_MISMATCH',\n      });\n    }\n    const effectiveFrom = sourceEffectiveFromFor(payload, trustedOperationAt);\n    if (effectiveFrom === undefined) {\n      return yield* new PricePersistenceUnavailable({ reason: 'Pricing Price source effective time is unavailable' });\n    }\n    return { effectiveFrom, identityKey: current.definition.identityKey } as const;\n  }\n  if (payload.intent === 'CORRECT_REVISION') {\n    const target = revisions.find(({ definition }) => definition.revision.revisionId === payload.targetRevisionId);\n    if (target === undefined) {\n      return yield* new RevisePriceConflict({\n        code: 'revise_price_conflict',\n        reason: 'TARGET_REVISION_NOT_FOUND',\n      });\n    }\n    return {\n      effectiveFrom: target.definition.revision.effectiveFrom,\n      identityKey: target.definition.identityKey,\n    } as const;\n  }\n  return {\n    effectiveFrom: payload.effectivePeriod.effectiveFrom,\n    identityKey: firstRevision.definition.identityKey,\n  } as const;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/actions/revise-price.action.ts#L154-L213",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/actions/revise-price.action.ts"
+    },
+    "native_correction": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql",
+      "lines": [
+        1182,
+        1226
+      ],
+      "quote": "  ELSIF v_intent = 'CORRECT_REVISION' THEN\n    BEGIN\n      v_target_revision_id := (p_input ->> 'targetRevisionId')::uuid;\n    EXCEPTION WHEN invalid_text_representation THEN\n      RAISE EXCEPTION 'Pricing Price revision input is invalid' USING ERRCODE = '22023';\n    END;\n    SELECT count(*)::integer, min(entry.effective_from), min(entry.effective_to)\n      INTO v_target_count, v_target_from, v_target_to\n      FROM pricing.price_schedule_entries AS entry\n     WHERE entry.tenant_id = p_tenant_id AND entry.legal_entity_id = p_legal_entity_id\n       AND entry.price_id = v_price_id AND entry.price_schedule_revision_id = v_head_id\n       AND entry.price_revision_id = v_target_revision_id;\n    IF v_target_count <> 1 THEN\n      RETURN QUERY SELECT jsonb_build_object('outcome', 'CONFLICT', 'reason', 'TARGET_REVISION_NOT_FOUND');\n      RETURN;\n    END IF;\n    v_new_from := v_target_from;\n    v_new_to := v_target_to;\n    v_previous_revision_id := v_target_revision_id;\n    v_transition := 'CORRECTION';\n  ELSIF v_intent = 'VALUE_ONLY_CURRENT' THEN\n    v_new_to := v_target_to;\n    v_previous_revision_id := v_target_revision_id;\n    v_transition := 'VALUE_ONLY_CURRENT';\n  ELSE\n    v_new_to := v_new_from;\n    v_previous_revision_id := v_target_revision_id;\n    v_transition := 'RETIREMENT';\n  END IF;\n\n  SELECT coalesce(max(revision.revision_number), 0) + 1 INTO v_new_revision_number\n    FROM pricing.price_revisions AS revision\n   WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n     AND revision.price_id = v_price_id;\n\n  INSERT INTO pricing.price_revisions (\n    price_revision_id, tenant_id, legal_entity_id, price_id, revision_number, amount,\n    currency_code, monetary_boundary, effective_from, effective_to, previous_revision_id,\n    corrected_revision_id, transition_kind, action_invocation_id, acting_principal_id, reason\n  ) VALUES (\n    v_new_revision_id, p_tenant_id, p_legal_entity_id, v_price_id, v_new_revision_number, v_amount,\n    v_currency, 'PRE_TAX', CASE WHEN v_intent = 'RETIRE_CURRENT' THEN v_target_from ELSE v_new_from END,\n    CASE WHEN v_intent = 'RETIRE_CURRENT' THEN v_new_from ELSE v_new_to END,\n    v_previous_revision_id, CASE WHEN v_intent = 'CORRECT_REVISION' THEN v_target_revision_id ELSE NULL END,\n    v_transition, v_action_invocation_id, v_acting_principal_id, v_reason",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql#L1182-L1226",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927162957_pricing-price-schedule-runtime-v1/migration.sql"
+    },
+    "cross_identity": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql",
+      "lines": [
+        121,
+        155
+      ],
+      "quote": "  -- The first revision of a replacement exact Price is canonically INITIAL, while its source\n  -- fact may still correct or supersede a source fact attached to the previous Price identity.\n  IF (v_canonical.transition_kind = 'CORRECTION' AND v_trusted_lineage ->> 'kind' <> 'CORRECTION')\n    OR (v_canonical.transition_kind NOT IN ('INITIAL', 'CORRECTION')\n        AND v_trusted_lineage ->> 'kind' <> 'SUPERSESSION')\n  THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');\n  END IF;\n  IF v_trusted_lineage ->> 'kind' = 'CORRECTION' AND NOT EXISTS (\n    SELECT 1 FROM pricing.price_source_assertions AS predecessor\n     WHERE predecessor.tenant_id = p_tenant_id AND predecessor.legal_entity_id = p_legal_entity_id\n       AND predecessor.source_assertion_id = (v_trusted_lineage ->> 'correctedSourceAssertionId')::uuid\n       AND (\n         v_canonical.transition_kind = 'INITIAL'\n         OR (\n           predecessor.price_id = p_price_id\n           AND predecessor.price_revision_id = v_canonical.corrected_revision_id\n         )\n       )\n  ) THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');\n  END IF;\n  IF v_trusted_lineage ->> 'kind' = 'SUPERSESSION' AND NOT EXISTS (\n    SELECT 1 FROM pricing.price_source_assertions AS predecessor\n     WHERE predecessor.tenant_id = p_tenant_id AND predecessor.legal_entity_id = p_legal_entity_id\n       AND predecessor.source_assertion_id = (v_trusted_lineage ->> 'supersededSourceAssertionId')::uuid\n       AND (\n         v_canonical.transition_kind = 'INITIAL'\n         OR (\n           predecessor.price_id = p_price_id\n           AND predecessor.price_revision_id = v_canonical.previous_revision_id\n         )\n       )\n  ) THEN\n    RETURN pg_catalog.jsonb_build_object('outcome', 'CONFLICT', 'reason', 'SOURCE_LINEAGE_INVALID');",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql#L121-L155",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20261001180435_pricing-price-source-cross-identity-lineage-runtime-v1/migration.sql"
+    },
+    "rollback_source": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql",
+      "lines": [
+        371,
+        433
+      ],
+      "quote": "BEGIN\n  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.define_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('CREATED', 'REUSED') THEN\n      v_price_id := (v_result #>> '{definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{definition,revision,revisionId}')::uuid;\n      v_binding := pricing.bind_price_source_provenance_v1(\n        p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n      );\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;\nEND;\n$function$;\n\nCREATE FUNCTION pricing.revise_price_v2(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n) RETURNS TABLE(payload jsonb)\nLANGUAGE plpgsql\nVOLATILE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nAS $function$\nDECLARE\n  v_binding jsonb;\n  v_failure jsonb;\n  v_price_id uuid;\n  v_price_revision_id uuid;\n  v_result jsonb;\nBEGIN\n  BEGIN\n    SELECT legacy.payload INTO v_result\n      FROM pricing.revise_price_v1(p_tenant_id, p_legal_entity_id, p_input) AS legacy;\n    IF v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED') THEN\n      v_price_id := (v_result #>> '{revision,definition,priceRef,resourceId}')::uuid;\n      v_price_revision_id := (v_result #>> '{revision,definition,revision,revisionId}')::uuid;\n      v_binding := CASE WHEN p_input ->> 'intent' = 'RETIRE_CURRENT'\n        THEN pricing.bind_price_retirement_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        )\n        ELSE pricing.bind_price_source_provenance_v1(\n          p_tenant_id, p_legal_entity_id, v_price_id, v_price_revision_id, p_input\n        ) END;\n      IF v_binding ->> 'outcome' NOT IN ('RECORDED', 'REUSED') THEN\n        v_failure := v_binding;\n        RAISE EXCEPTION 'Pricing source provenance rejected' USING ERRCODE = 'P7601';\n      END IF;\n      v_result := v_result || pg_catalog.jsonb_build_object('provenance', v_binding -> 'provenance');\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7601' THEN\n    v_result := v_failure;\n  END;\n  RETURN QUERY SELECT v_result;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql#L371-L433",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260927190759_pricing-price-source-runtime-v2/migration.sql"
+    },
+    "rollback_action": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+      "lines": [
+        268,
+        318
+      ],
+      "quote": "    CASE p_action_kind\n      WHEN 'DEFINE_PRICE' THEN\n        SELECT result.payload INTO v_result FROM pricing.define_price_unwrapped_v2(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'REVISE_PRICE' THEN\n        SELECT result.payload INTO v_result FROM pricing.revise_price_unwrapped_v2(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'DEFINE_COMMERCIAL_FEE' THEN\n        SELECT result.payload INTO v_result FROM pricing.define_commercial_fee_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'REVISE_COMMERCIAL_FEE' THEN\n        SELECT result.payload INTO v_result FROM pricing.revise_commercial_fee_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n      WHEN 'MANAGE_COMMERCIAL_FEE_REVISION' THEN\n        SELECT result.payload INTO v_result FROM pricing.manage_commercial_fee_revision_unwrapped_v1(\n          p_tenant_id, p_legal_entity_id, p_input) AS result;\n    END CASE;\n    IF v_result IS NULL OR jsonb_typeof(v_result) <> 'object' THEN\n      RAISE EXCEPTION 'Pricing Action returned no result' USING ERRCODE = 'P7602';\n    END IF;\n    IF (p_action_kind = 'DEFINE_PRICE' AND v_result ->> 'outcome' IN ('CREATED', 'REUSED'))\n      OR (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' IN ('REVISED', 'UNCHANGED'))\n      OR (p_action_kind = 'DEFINE_COMMERCIAL_FEE'\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_CREATED', 'COMMERCIAL_FEE_REUSED'))\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' IN ('COMMERCIAL_FEE_REVISED', 'COMMERCIAL_FEE_UNCHANGED'))\n    THEN\n      INSERT INTO pricing.price_fee_action_result_receipts (\n        tenant_id, legal_entity_id, action_invocation_id, acting_principal_id,\n        action_kind, request_payload, result_payload\n      ) VALUES (\n        p_tenant_id, p_legal_entity_id, v_invocation_id, v_principal_id,\n        p_action_kind, v_canonical_input, v_result\n      );\n    ELSIF (p_action_kind = 'REVISE_PRICE' AND v_result ->> 'outcome' = 'ACKNOWLEDGEMENT_REQUIRED')\n      OR (p_action_kind IN ('REVISE_COMMERCIAL_FEE', 'MANAGE_COMMERCIAL_FEE_REVISION')\n        AND v_result ->> 'outcome' = 'COMMERCIAL_FEE_ACKNOWLEDGEMENT_REQUIRED')\n    THEN\n      -- Keep the invocation claim and the owner-issued acknowledgement ledger.\n      -- A later attempt may add that exact acknowledgement while retaining the\n      -- same canonical business command and invocation.\n      NULL;\n    ELSE\n      -- Roll the pre-mutation claim back for a rejected/no-result command while\n      -- preserving its typed result in the local variable for the caller.\n      RAISE EXCEPTION 'Pricing Action did not commit' USING ERRCODE = 'P7603';\n    END IF;\n  EXCEPTION WHEN SQLSTATE 'P7603' THEN\n    NULL;\n  END;\n  RETURN QUERY SELECT v_result;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L268-L318",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql"
+    },
+    "terminal_wrapper": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql",
+      "lines": [
+        112,
+        143
+      ],
+      "quote": "CREATE OR REPLACE FUNCTION pricing.define_price_v3(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n)\nRETURNS TABLE(payload jsonb)\nLANGUAGE sql\nVOLATILE\nSECURITY DEFINER\nSET search_path = pg_catalog, pg_temp\nAS $function$\n  SELECT result.payload\n    FROM pricing.execute_price_action_with_terminal_result_v1(\n      p_tenant_id, p_legal_entity_id, p_input, 'DEFINE_PRICE'\n    ) AS result;\n$function$;\n\nCREATE OR REPLACE FUNCTION pricing.revise_price_v3(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_input jsonb\n)\nRETURNS TABLE(payload jsonb)\nLANGUAGE sql\nVOLATILE\nSECURITY DEFINER\nSET search_path = pg_catalog, pg_temp\nAS $function$\n  SELECT result.payload\n    FROM pricing.execute_price_action_with_terminal_result_v1(\n      p_tenant_id, p_legal_entity_id, p_input, 'REVISE_PRICE'\n    ) AS result;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql#L112-L143",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/drizzle/20261001192424_pricing-price-terminal-conflict-receipts-runtime-v1/migration.sql"
+    },
+    "public": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/api/exact-price-resolution.read.ts",
+      "lines": [
+        155,
+        213
+      ],
+      "quote": "const exactPriceResolutionServiceForScope = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n  compositionRevision: string | undefined,\n) => {\n  const { legalEntityId } = scope;\n  if (legalEntityId === undefined) {\n    return Effect.fail(\n      new OperationContextUnavailable({\n        code: 'operation_context_unavailable',\n        reason: 'Exact Price Resolution requires a trusted Legal Entity scope',\n      }),\n    );\n  }\n  return brokenExplicitInputObservationPortForScope(transaction, scope, compositionRevision).pipe(\n    Effect.map((observations): ExactPriceResolutionReadServices => ({\n      acquire: observations.acquire,\n      legalEntityId,\n      tenantId: scope.tenantId,\n    })),\n  );\n};\n\nexport const exactPriceResolutionRead = defineRead(\n  {\n    accessKind: 'detail',\n    entrypoint: exactPriceResolutionEntrypoint,\n    evidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.pricing.api.exact-price-resolution.evidence.v1',\n    },\n    inputSchema: ExactPriceResolutionRequestSchema,\n    legalEntityScope: 'required',\n    owningModuleKey: MODULE_KEY,\n    permissionTarget: 'module',\n    policies: [],\n    readKey: 'commerce.pricing.api.exact-price-resolution',\n    resultSchema: ExactPriceResolutionResponseSchema,\n    schemaVersion: '1',\n  },\n  (input, context: ReadHandlerContext<ExactPriceResolutionReadServices>) =>\n    DateTime.now.pipe(\n      Effect.flatMap((trustedOperationAt) =>\n        context.services\n          .acquire(input, {\n            legalEntityId: context.services.legalEntityId,\n            tenantId: context.services.tenantId,\n            trustedOperationAt,\n          })\n          .pipe(Effect.map(evaluatePricingExplicitInput)),\n      ),\n      Effect.map((result) => ({\n        evidence: { resultCount: 1 },\n        result: toExactPriceResolutionResponse(input, result),\n      })),\n    ),\n  exactPriceResolutionServiceForScope,\n  () => ({ kind: 'module', moduleId: MODULE_KEY }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/exact-price-resolution.read.ts#L155-L213",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/api/exact-price-resolution.read.ts"
+    },
+    "safe_projection": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/api/exact-price-resolution.read.ts",
+      "lines": [
+        81,
+        107
+      ],
+      "quote": "/**\n * Rebuilds the public response from bounded values only. Owner evidence, conflict claimants,\n * source assessments, stale proof, dependency attempts, and READY resolution input stay private.\n */\nexport const toExactPriceResolutionResponse = (\n  context: ExactPriceResolutionRequest,\n  result: PricingExplicitInputEvaluationResult,\n): ExactPriceResolutionResponse => {\n  if (!contextMatches(context, result)) {\n    return bindingMismatch(context);\n  }\n\n  return Match.value(result).pipe(\n    Match.tag('READY', () => ({\n      _tag: 'READY' as const,\n      context,\n      outcome: 'INPUTS_VERIFIED' as const,\n      retryable: false as const,\n    })),\n    Match.tag('KNOWN_INVALID', ({ outcome, reason, retryable, subject }) => ({\n      _tag: 'KNOWN_INVALID' as const,\n      context,\n      outcome,\n      reason,\n      retryable,\n      subject,\n    })),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/api/exact-price-resolution.read.ts#L81-L107",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/api/exact-price-resolution.read.ts"
+    },
+    "missing_ports": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+      "lines": [
+        186,
+        200
+      ],
+      "quote": "/**\n * Production owner-local composition for #765. Currency Support is available from Pricing's scoped\n * transaction today. Candidate-only observations remain absent until the trusted whole-candidate\n * read provides their non-public identifiers; the runtime therefore fails closed.\n */\nexport const brokenExplicitInputObservationPortForScope: ReadServiceFactory<BrokenExplicitInputObservationPort> = (\n  transaction,\n  scope,\n  compositionRevision,\n) =>\n  currencySupportPersistenceForScope(transaction, scope, compositionRevision).pipe(\n    Effect.map((currencySupport) =>\n      makeBrokenExplicitInputObservationPort({ loadCurrencySupport: currencySupport.loadCurrent }),\n    ),\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts#L186-L200",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts"
+    },
+    "default_time": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts",
+      "lines": [
+        66,
+        83
+      ],
+      "quote": "const trustedScopeMatches = (\n  context: PricingExplicitInputContext,\n  trusted: BrokenExplicitInputTrustedContext,\n): boolean => {\n  if (\n    context.tenantId !== trusted.tenantId ||\n    DateTime.toEpochMillis(DateTime.makeUnsafe(context.effectiveAt)) !==\n      DateTime.toEpochMillis(trusted.trustedOperationAt)\n  ) {\n    return false;\n  }\n  const { exactKey } = context;\n  return (\n    exactKey === undefined ||\n    (exactKey.catalogSelection.productRef.tenantId === trusted.tenantId &&\n      exactKey.commercialScope.sellingLegalEntityId === trusted.legalEntityId)\n  );\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts#L66-L83",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/broken-explicit-input-observation.ts"
+    },
+    "pure_classifier": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "lines": [
+        603,
+        661
+      ],
+      "quote": "/** Pure owner-local classification. It never performs lookup, fallback, conversion, or recovery mutation. */\nexport const evaluatePricingExplicitInput = (\n  request: PricingExplicitInputEvaluationRequest,\n): PricingExplicitInputEvaluationResult => {\n  const hasCurrencyConflict = Match.value(request.currencySupport).pipe(\n    Match.when(\n      { code: 'pricing_currency_support_revision_conflict', outcome: 'SUPPORTED_CURRENCIES_INVALID' },\n      () => true,\n    ),\n    Match.orElse(() => false),\n  );\n  if (hasCurrencyConflict) {\n    const terminal = classifyNonCurrentCurrencySupport(request);\n    return terminal === undefined\n      ? indeterminate(request.context, 'CURRENCY_SUPPORT', 'SET_COMPLETENESS_UNVERIFIABLE', [\n          'PRICING_CURRENCY_SUPPORT',\n        ])\n      : terminal.result;\n  }\n  const groupTerminal = Match.value(request.priceGroupResolutionInput).pipe(\n    Match.tag('BLOCKED', (input) => classifyBlockedGroup(request, input)),\n    Match.orElse(() => null),\n  );\n  if (groupTerminal !== null) {\n    return groupTerminal;\n  }\n  if (request.sourceAssessment !== undefined) {\n    const sourceTerminal = classifySource(request.context, request.sourceAssessment);\n    if (sourceTerminal.kind === 'RESULT') {\n      return sourceTerminal.result;\n    }\n  }\n  if (request.quantityBasis !== undefined) {\n    const quantityTerminal = classifyQuantityBasis(request.context, request.quantityBasis);\n    if (quantityTerminal.kind === 'RESULT') {\n      return quantityTerminal.result;\n    }\n  }\n  const currencyTerminal = classifyNonCurrentCurrencySupport(request);\n  if (currencyTerminal !== undefined) {\n    return currencyTerminal.result;\n  }\n  const currencySupport = classifyCurrencySupport(request);\n  if (currencySupport.kind === 'RESULT') {\n    return currencySupport.result;\n  }\n  const priceGroup = classifyPriceGroup(request);\n  if (priceGroup.kind === 'RESULT') {\n    return priceGroup.result;\n  }\n  const quantityBasis = classifyQuantityBasis(request.context, request.quantityBasis);\n  if (quantityBasis.kind === 'RESULT') {\n    return quantityBasis.result;\n  }\n  const source = classifySource(request.context, request.sourceAssessment);\n  if (source.kind === 'RESULT') {\n    return source.result;\n  }\n  return ready(request.context, currencySupport.value, priceGroup.value);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/broken-explicit-input.service.ts#L603-L661",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/services/broken-explicit-input.service.ts"
+    },
+    "known_group": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "lines": [
+        307,
+        353
+      ],
+      "quote": "const classifyBlockedGroup = (\n  request: PricingExplicitInputEvaluationRequest,\n  input: Extract<PriceGroupFallbackResolutionInput, { readonly _tag: 'BLOCKED' }>,\n): PricingExplicitInputEvaluationResult =>\n  Match.value(input.interpretation).pipe(\n    Match.tag('BROKEN', ({ assignmentResolution }) =>\n      knownInvalid(request.context, 'PRICE_GROUP_ASSIGNMENT', 'BROKEN_PRICE_GROUP_ASSIGNMENT', [\n        assignmentResolution.assignmentRef.resourceId,\n        assignmentResolution.priceGroupRef.resourceId,\n      ]),\n    ),\n    Match.tag('INCONSISTENT', () => {\n      const refs = request.priceGroupConflictRefs;\n      return refs === undefined\n        ? indeterminate(request.context, 'PRICE_GROUP_ASSIGNMENT', 'SET_COMPLETENESS_UNVERIFIABLE', [\n            'COMMERCE_CUSTOMER_CONTEXT',\n          ])\n        : {\n            _tag: 'CONFLICT' as const,\n            context: request.context,\n            currentTruthRefs: refs,\n            outcome: 'PRICING_CONFLICT' as const,\n            reason: 'INCONSISTENT_PRICE_GROUP_ASSIGNMENT' as const,\n            retryable: false as const,\n            subject: 'PRICE_GROUP_ASSIGNMENT' as const,\n          };\n    }),\n    Match.tag('UNAVAILABLE', ({ owner }) =>\n      indeterminate(\n        request.context,\n        owner === 'COMMERCE_ASSIGNMENT' ? 'PRICE_GROUP_ASSIGNMENT' : 'PRICE_GROUP_DEFINITION',\n        'PRICE_GROUP_OWNER_UNAVAILABLE',\n        [owner === 'COMMERCE_ASSIGNMENT' ? 'COMMERCE_CUSTOMER_CONTEXT' : 'PRICE_GROUP_CATALOG'],\n        [],\n      ),\n    ),\n    Match.tag('UNVERIFIABLE', ({ owner }) =>\n      indeterminate(\n        request.context,\n        owner === 'COMMERCE_ASSIGNMENT' ? 'PRICE_GROUP_ASSIGNMENT' : 'PRICE_GROUP_DEFINITION',\n        'PRICE_GROUP_OWNER_UNVERIFIABLE',\n        [owner === 'COMMERCE_ASSIGNMENT' ? 'COMMERCE_CUSTOMER_CONTEXT' : 'PRICE_GROUP_CATALOG'],\n        [],\n      ),\n    ),\n    Match.exhaustive,\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/broken-explicit-input.service.ts#L307-L353",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/services/broken-explicit-input.service.ts"
+    },
+    "source_classifier": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/services/broken-explicit-input.service.ts",
+      "lines": [
+        546,
+        583
+      ],
+      "quote": "const classifySource = (\n  context: PricingExplicitInputContext,\n  assessment: PriceSourceAssertionAssessment | undefined,\n): Checked<PriceSourceAssertionAssessment> => {\n  if (assessment === undefined) {\n    return checkedResult(\n      indeterminate(context, 'SOURCE_ASSERTION', 'EXACT_PRICE_STATE_UNVERIFIABLE', ['PRICING_SOURCE_PROVENANCE']),\n    );\n  }\n  if (assessment.outcome === 'PRICE_SOURCE_ASSERTION_UNRESOLVED_HELD') {\n    return checkedResult({\n      _tag: 'NON_CANONICAL_ASSERTION_HELD',\n      assessment,\n      context,\n      outcome: 'PRICING_INDETERMINATE',\n      reason: assessment.reason,\n      retryable: true,\n      subject: 'SOURCE_ASSERTION',\n    });\n  }\n  if (assessment.outcome === 'PRICE_SOURCE_ASSERTION_KNOWN_INVALID') {\n    const [subject, reason] = sourceInvalidReason(assessment);\n    return checkedResult(knownInvalid(context, subject, reason, [assessment.sourceAssertionId]));\n  }\n  if (assessment.outcome === 'PRICE_SOURCE_ASSERTION_DEPENDENCY_UNAVAILABLE') {\n    const [subject, reason, owner] = sourceDependency(assessment);\n    return checkedResult(indeterminate(context, subject, reason, [owner], [assessment.sourceAssertionId]));\n  }\n  return context.exactKey !== undefined &&\n    exactKeyEquivalence(context.exactKey, assessment.provenance.canonicalLink.identityKey)\n    ? checkedValue(assessment)\n    : checkedResult(\n        knownInvalid(context, 'SOURCE_ASSERTION', 'INVALID_CANONICAL_CONFIGURATION', [\n          assessment.provenance.provenanceRef,\n          assessment.provenance.evidence.sourceAssertion.sourceAssertionId,\n        ]),\n      );\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/broken-explicit-input.service.ts#L546-L583",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/services/broken-explicit-input.service.ts"
+    },
+    "native_lookup": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/services/exact-price-resolution.service.ts",
+      "lines": [
+        239,
+        275
+      ],
+      "quote": "    const resolver = makePriceGroupFallbackResolver({\n      lookup: (request) => {\n        if (supportFailure !== undefined) {\n          return Effect.succeed(terminalLookup(request, supportFailure));\n        }\n        return dependencies.lookupExact(request).pipe(\n          Effect.map((result) => decodedLookup(request, classifyExactPriceOwnerLookup(request, result).lookup)),\n          Effect.catchTag('PricePersistenceUnavailable', () =>\n            Effect.succeed({ _tag: 'UNAVAILABLE', reason: 'EXACT_LOOKUP_UNAVAILABLE', request } as const),\n          ),\n        );\n      },\n    });\n    const path = yield* resolver.resolve(input.resolutionInput);\n    return wrapResolution(input.currencySupport, path);\n  }),\n});\n\n/** Owner-local governed-read composition; Core retains transaction and trusted-scope ownership. */\nexport const exactPriceResolutionServiceForScope: ReadServiceFactory<ExactPriceResolutionService> = (\n  transaction,\n  scope,\n  compositionRevision,\n) =>\n  Effect.all(\n    {\n      currencySupport: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n      price: pricePersistenceForScope(transaction, scope),\n    },\n    { concurrency: 2 },\n  ).pipe(\n    Effect.map(({ currencySupport, price }) =>\n      makeExactPriceResolutionService({\n        loadCurrencySupport: currencySupport.loadCurrent,\n        lookupExact: price.exactLookup,\n      }),\n    ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/services/exact-price-resolution.service.ts#L239-L275",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/services/exact-price-resolution.service.ts"
+    },
+    "native_consumer": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "lines": [
+        418,
+        430
+      ],
+      "quote": "    const trustedOperationAt = DateTime.makeUnsafe(request.decision.operationTime);\n    const buildSourceLine = Effect.fn('CurrentPricingDecisionAttemptSource.buildSourceLine')(\n      function* buildSourceLineProgram(line: (typeof request.decision.lines)[number]) {\n        const resolutionInput = yield* fallbackInput(request, line, ports.interpreter);\n        const exactPriceInput = { currencySupport: support, resolutionInput };\n        const exactPriceTrustedContext = {\n          legalEntityId: trusted.sellingLegalEntityId,\n          tenantId: trusted.tenantId,\n          trustedOperationAt,\n        };\n        const exactPrice = yield* ports.exactPrice.resolve(exactPriceInput, exactPriceTrustedContext);\n        const priceAuthorities = yield* priceCandidateSetAuthorities(exactPrice, ports.priceCandidateSets);\n        if (!Schema.is(ExactPriceFoundResolutionSchema)(exactPrice)) {",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L418-L430",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+    },
+    "known0057": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "lines": [
+        340,
+        377
+      ],
+      "quote": "const priceCandidateSetAuthorities = (\n  resolution: ExactPriceResolution,\n  persistence: Pick<ExactPriceCandidateSetPersistence, 'readExactCandidateSet'>,\n): Effect.Effect<readonly PricingExactPriceOwnerReadReceipt[], CurrentPricingDecisionOwnerReadFailure> =>\n  Effect.forEach(\n    priceLookups(resolution),\n    (lookup) => {\n      if (\n        Schema.is(ExactPriceLookupInvalidSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnavailableSchema)(lookup) ||\n        Schema.is(ExactPriceLookupUnverifiableSchema)(lookup)\n      ) {\n        return Effect.succeed<Option.Option<PricingExactPriceOwnerReadReceipt>>(Option.none());\n      }\n      return persistence\n        .readExactCandidateSet({ effectiveAt: lookup.request.effectiveAt, exactKey: lookup.request.exactKey })\n        .pipe(\n          Effect.mapError(unavailable(EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unavailable')),\n          Effect.flatMap((outcome) => {\n            if (outcome.outcome === 'EXACT_PRICE_CANDIDATE_SET_UNVERIFIABLE') {\n              return Effect.fail(\n                failure('UNVERIFIABLE', EXACT_PRICE_OWNER_REF, 'Exact Price candidate-set authority is unverifiable'),\n              );\n            }\n            const reread = publicLookup(ownerLookupFromCandidateSet(lookup.request, outcome));\n            return sameLookup(reread, lookup)\n              ? Effect.succeedSome({\n                  authority: outcome.authority,\n                  factProofs: 'factProofs' in outcome ? outcome.factProofs : [],\n                })\n              : Effect.fail(\n                  failure(\n                    'UNVERIFIABLE',\n                    EXACT_PRICE_OWNER_REF,\n                    'Exact Price resolution does not match its transaction-scoped candidate-set authority',\n                  ),\n                );\n          }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L340-L377",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+    },
+    "production_factory": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts",
+      "lines": [
+        2421,
+        2438
+      ],
+      "quote": "  return Effect.all(\n    {\n      catalogEquivalence: catalogPricingPurposeEquivalencePortFromEnvironment(environment),\n      catalogQuantity: catalogQuantityBasisCompatibilityPortFromEnvironment(environment),\n      commercePriceGroup: commercePriceGroupResolutionPortFromEnvironment(environment),\n      currency: currencySupportPersistenceForScope(transaction, scope, compositionRevision),\n      discount: contractualDiscountPersistenceForScope(transaction, scope),\n      exactPrice: exactPriceResolutionServiceForScope(transaction, scope, compositionRevision),\n      externalOwnerEvidence: currentPricingDecisionExternalOwnerEvidencePortFromEnvironment(environment),\n      fee: commercialFeePersistenceForScope(transaction, scope),\n      floor: zeroFloorAuthorizationPersistenceForScope(transaction, scope),\n      price: pricePersistenceForScope(transaction, scope),\n      priceGroupCompatibility: priceGroupCompatibilityPortFromEnvironment({\n        compositionRevision,\n        requestCorrelation: scope.correlationId,\n        tenantId: scope.tenantId,\n      }),\n      tier: quantityTierPersistenceForScope(transaction, scope),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts#L2421-L2438",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/src/integrations/current-pricing-decision-whole-evaluation-adapters.ts"
+    },
+    "safe_schema": {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/shared/apis/exact-price-resolution.ts",
+      "lines": [
+        15,
+        26
+      ],
+      "quote": "/**\n * The public transport accepts only caller-safe identity context. Trusted owner observations are\n * acquired by Pricing behind the governed-read boundary and must never be caller-controlled.\n */\nexport const ExactPriceResolutionRequestSchema = PricingExplicitInputContextSchema;\nexport type ExactPriceResolutionRequest = typeof ExactPriceResolutionRequestSchema.Type;\n\nexport const ExactPriceResolutionReadyResponseSchema = Schema.TaggedStruct('READY', {\n  context: PricingExplicitInputContextSchema,\n  outcome: Schema.Literal('INPUTS_VERIFIED'),\n  retryable: Schema.Literal(false),\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/shared/apis/exact-price-resolution.ts#L15-L26",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/code/app/verticals/pricing/shared/apis/exact-price-resolution.ts"
+    }
+  },
+  "normative": {
+    "alias": {
+      "kind": "issue",
+      "issue": 755,
+      "url": "https://github.com/TechsioCZ/ontos/issues/755",
+      "retrieved_at": "2026-10-14T15:18:29.064672+00:00",
+      "updated_at": "2026-10-02T16:20:49Z",
+      "quote": "Meaning-preserving Catalog Revision může zachovat Price identity jen s owner evidence; materially changed meaning nikoli. Equal JSON/labels/amounts nejsou proof.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-755-start.json"
+    },
+    "correction": {
+      "kind": "issue",
+      "issue": 755,
+      "url": "https://github.com/TechsioCZ/ontos/issues/755",
+      "retrieved_at": "2026-10-14T15:18:29.064672+00:00",
+      "updated_at": "2026-10-02T16:20:49Z",
+      "quote": "Chybná identity dimension se opraví použitím správné identity s explicitní correction/supersession lineage; nepřepisuje Accepted history.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-755-start.json"
+    },
+    "exact": {
+      "kind": "issue",
+      "issue": 763,
+      "url": "https://github.com/TechsioCZ/ontos/issues/763",
+      "retrieved_at": "2026-10-14T15:18:29.086457+00:00",
+      "updated_at": "2026-10-02T16:21:49Z",
+      "quote": "known invalid input → PRICING_CONFIGURATION_ERROR\nrequired state nelze prokázat → PRICING_INDETERMINATE",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-763-start.json"
+    },
+    "broken": {
+      "kind": "issue",
+      "issue": 765,
+      "url": "https://github.com/TechsioCZ/ontos/issues/765",
+      "retrieved_at": "2026-10-14T15:18:29.049800+00:00",
+      "updated_at": "2026-10-02T16:22:08Z",
+      "quote": "Known invalid/broken explicit Pricing input není legitimate absence. Unavailable nebo unverifiable owner state není důkaz, že input je broken nebo absent.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-765-start.json"
+    },
+    "latency": {
+      "kind": "issue",
+      "issue": 765,
+      "url": "https://github.com/TechsioCZ/ontos/issues/765",
+      "retrieved_at": "2026-10-14T15:18:29.049800+00:00",
+      "updated_at": "2026-10-02T16:22:08Z",
+      "quote": "Časový contract #786/#787 nesmí označit request jako stale jen proto, že validní owner observation přišla po běžné síťové latenci; současně nesmí falšovat timestamps ani obejít skutečnou Currentness.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-765-start.json"
+    },
+    "config_owner": {
+      "kind": "issue",
+      "issue": 460,
+      "url": "https://github.com/TechsioCZ/ontos/issues/460",
+      "retrieved_at": "2026-10-14T15:21:38.045206+00:00",
+      "updated_at": "2026-10-02T14:21:39Z",
+      "quote": "Nová Definition Revision sama nemusí změnit fyzický význam zákaznického výběru. Ekvivalenci pro další použití ale potvrdí Catalog pouze při doloženě stejném cíli, významu voleb/hodnot/jednotek a stejné přípustnosti konkrétního zadání.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-460-start.json"
+    },
+    "purpose": {
+      "kind": "issue",
+      "issue": 479,
+      "url": "https://github.com/TechsioCZ/ontos/issues/479",
+      "retrieved_at": "2026-10-14T15:21:38.062766+00:00",
+      "updated_at": "2026-10-02T14:21:06Z",
+      "quote": "Pouhý display-only rename nebo media ordering není automaticky jiným výběrem. Ekvivalenci přes revize však pro daný účel potvrzuje Catalog, ne spotřebitel podle shody názvu či SKU.",
+      "artifact": "continuation-9/pricing-semantic-revision-evidence/issue-479-start.json"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+633: const ownerAccessDecisionFromRows = (
+634:   rows: readonly AccessGrantRow[],
+635:   input: CurrentOwnerAccessDecisionInput,
+636: ): CurrentOwnerAccessDecision => {
+637:   const relevant = rows.filter(
+638:     (row) => row.permission_code === input.permission && ownerGrantMatchesScope(row, input.scope),
+639:   );
+640:   // A broad ACTIVE owner grant is authoritative for a narrower requested scope. A
+641:   // stale/revoked row for that narrower scope must not shadow the active grant; only
+642:   // when no active grant covers the request do pending/reconciliation states decide it.
+643:   if (relevant.some(({ state }) => state === 'ACTIVE')) {
+644:     return 'ALLOWED';
+645:   }
+646:   if (relevant.some(({ state }) => state === 'RECONCILIATION_REQUIRED')) {
+647:     return 'UNAVAILABLE';
+648:   }
+649:   if (relevant.some(({ state }) => state === 'PENDING_REVOKE' || state === 'PENDING_GRANT' || state === 'REVOKED')) {
+650:     return 'DENIED';
+651:   }
+652:   return 'DENIED';
+653: };
+654: 
+655: const ownerAccessDecisionFromResult =
+656:   (input: CurrentOwnerAccessDecisionInput) =>
+657:   (result: OwnerGrantReadResult): CurrentOwnerAccessDecision =>
+658:     Result.match(result, {
+659:       onFailure: () => 'UNAVAILABLE' as const,
+660:       onSuccess: (rows) => ownerAccessDecisionFromRows(rows, input),

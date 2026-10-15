@@ -1,0 +1,365 @@
+{
+  "candidate_key": "CCC_LAST_ADMIN_INACTIVE_PRINCIPAL",
+  "title": "Guard posledního Counterparty admina započítá ACTIVE grant neaktivního Principal",
+  "summary": "begin_access_revoke počítá jiný ACTIVE grant bez Core Principal eligibility. Native Core umožní vytvořit ne-human Principal, Commerce mu při active status explicitně grantne admin permission a Core jej následně disable. Grant zůstane ACTIVE; zákaz self-revoke posledního aktuálně způsobilého admina tedy lze obejít bez injected future mock.",
+  "type": "implementace vs specifikace — Current administrator guard / Core lifecycle",
+  "domains": [
+    "Commerce Customer Context",
+    "Core Principal lifecycle"
+  ],
+  "issues": [
+    298,
+    299,
+    300,
+    301,
+    262
+  ],
+  "flow": "Core create nonhuman Principal → explicit Current admin grant → Core disable Principal → customer self-revoke another admin → remaining ACTIVE grant count succeeds → last eligible authority removed",
+  "history": "#298/#262 potvrzují globální per-Counterparty alespoň jednoho aktivního admina a #301 pravidla9–10 vážou self-revoke na jiného aktivního admina. Per-Storefront coverage je výslovně nepotřebná; tento kandidát ji nepožaduje. Active Principle eligibility je již Core-owned native služba, ne budoucí support. Closed/status nejsou runtime důkaz; relevantní current bodies/comments a PR618/872/883 nevysvětlují inactive Principal jako usable administrator.",
+  "conflicting_assertions": [
+    "4. Customer-side changes must leave at least one active Access Administrator for the Counterparty.",
+    "5. An administrator may remove their own admin permission only if another active Counterparty Access Administrator remains after the change.",
+    "begin_access_revoke: EXISTS other_admin.lifecycle=ACTIVE; žádný eligibility/principal status predicate",
+    "Core Current opération odmítá principalStatus!=active; eligibility.resolve vrací ineligible pro disabled/archived."
+  ],
+  "evidence": [
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/298",
+      "retrieved_at": "2026-10-14T15:18:29.712517+00:00",
+      "updated_at": "2026-10-01T08:19:37Z",
+      "artifact": "ccc-access-history-evidence/issue-298-body-start.json",
+      "quote": "4. Customer-side changes must leave at least one active Access Administrator for the Counterparty."
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/298",
+      "retrieved_at": "2026-10-14T15:18:29.712517+00:00",
+      "updated_at": "2026-10-01T08:19:37Z",
+      "artifact": "ccc-access-history-evidence/issue-298-body-start.json",
+      "quote": "5. An administrator may remove their own admin permission only if another active Counterparty Access Administrator remains after the change."
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql",
+      "lines": [
+        188,
+        255
+      ],
+      "quote": "BEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid THEN\n    RAISE EXCEPTION 'verified operation scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  SELECT profile.counterparty_purchasing_profile_id INTO v_profile_id\n  FROM commerce_customer_context.counterparty_purchasing_profiles AS profile\n  WHERE profile.tenant_id = p_tenant_id AND profile.legal_entity_id = p_legal_entity_id\n    AND profile.counterparty_resource_id = p_counterparty_resource_id\n  FOR UPDATE;\n  IF v_profile_id IS NULL THEN\n    RAISE EXCEPTION 'counterparty profile is unavailable in scope' USING ERRCODE = 'P0002';\n  END IF;\n\n  IF p_grant_id IS NOT NULL THEN\n    SELECT grant_row.counterparty_commerce_access_grant_id, grant_row.lifecycle\n      INTO v_grant_id, v_state\n    FROM commerce_customer_context.counterparty_commerce_access_grants AS grant_row\n    WHERE grant_row.tenant_id = p_tenant_id AND grant_row.legal_entity_id = p_legal_entity_id\n      AND grant_row.counterparty_commerce_access_grant_id = p_grant_id\n      AND grant_row.counterparty_purchasing_profile_id = v_profile_id\n    FOR UPDATE;\n  ELSE\n    SELECT grant_row.counterparty_commerce_access_grant_id, grant_row.lifecycle\n      INTO v_grant_id, v_state\n    FROM commerce_customer_context.counterparty_commerce_access_grants AS grant_row\n    WHERE grant_row.tenant_id = p_tenant_id AND grant_row.legal_entity_id = p_legal_entity_id\n      AND grant_row.counterparty_purchasing_profile_id = v_profile_id\n      AND grant_row.principal_id = p_principal_id\n      AND grant_row.permission_code = p_permission_code\n      AND grant_row.storefront_resource_id IS NOT DISTINCT FROM p_storefront_resource_id\n    ORDER BY (grant_row.lifecycle = 'REVOKED'), grant_row.recorded_at DESC\n    LIMIT 1 FOR UPDATE;\n  END IF;\n  IF v_grant_id IS NULL THEN\n    RAISE EXCEPTION 'access grant is unavailable in scope' USING ERRCODE = 'P0002';\n  END IF;\n\n  IF NOT EXISTS (\n    SELECT 1 FROM commerce_customer_context.counterparty_commerce_access_grants AS exact_grant\n    WHERE exact_grant.tenant_id = p_tenant_id\n      AND exact_grant.legal_entity_id = p_legal_entity_id\n      AND exact_grant.counterparty_commerce_access_grant_id = v_grant_id\n      AND exact_grant.counterparty_purchasing_profile_id = v_profile_id\n      AND exact_grant.principal_id = p_principal_id\n      AND exact_grant.permission_code = p_permission_code\n      AND exact_grant.storefront_resource_id IS NOT DISTINCT FROM p_storefront_resource_id\n  ) THEN\n    v_outcome := 'SCOPE_MISMATCH';\n  ELSIF v_state = 'REVOKED' THEN\n    v_outcome := 'ALREADY_REVOKED';\n  ELSIF p_permission_code = 'counterparty.access.manage' AND NOT EXISTS (\n    SELECT 1 FROM commerce_customer_context.counterparty_commerce_access_grants AS other_admin\n    WHERE other_admin.tenant_id = p_tenant_id\n      AND other_admin.legal_entity_id = p_legal_entity_id\n      AND other_admin.counterparty_purchasing_profile_id = v_profile_id\n      AND other_admin.counterparty_commerce_access_grant_id <> v_grant_id\n      AND other_admin.permission_code = 'counterparty.access.manage'\n      AND other_admin.lifecycle = 'ACTIVE'\n  ) THEN\n    v_outcome := 'LAST_ADMIN_PROTECTED';\n  ELSE\n    UPDATE commerce_customer_context.counterparty_commerce_access_grants\n      SET lifecycle = 'PENDING_REVOKE', revision = revision + 1\n    WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n      AND counterparty_commerce_access_grant_id = v_grant_id\n      AND lifecycle IS DISTINCT FROM 'PENDING_REVOKE';\n    v_outcome := 'PENDING_REVOKE';",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql#L188-L255",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "last-admin-native-guard"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+      "lines": [
+        1016,
+        1070
+      ],
+      "quote": "const revokeAccess = (\n  dependencies: CounterpartyAccessPersistenceContext,\n  input: RevokeCounterpartyAccessInput,\n): ReturnType<CounterpartyAccessPortService['revoke']> => {\n  if (\n    !exactScope(dependencies.scope, {\n      counterpartyRef: input.counterpartyRef,\n      legalEntityId: input.legalEntityId,\n      principalRefs: [input.actor, input.recipient],\n    }) ||\n    !isTrustedPermissionScope(dependencies, input.scope) ||\n    (input.grantRef !== undefined && input.grantRef.tenantId !== dependencies.scope.tenantId)\n  ) {\n    return Effect.fail(\n      violation('counterparty_scope_mismatch', 'The revoke does not match the verified operation scope'),\n    );\n  }\n  return Effect.gen(function* persistAccessRevoke() {\n    const rows = yield* dependencies.transaction\n      .invoke(beginAccessRevokeRoutine, [\n        input.counterpartyRef.resourceId,\n        input.grantRef?.resourceId ?? null,\n        input.recipient.principalId,\n        input.permission,\n        scopeStorefront(input.scope),\n        input.actor.principalId,\n        input.actionInvocationId,\n        input.reason ?? null,\n      ])\n      .pipe(Effect.mapError(accessUnavailable));\n    const row = yield* firstGrant(rows);\n    const grant = grantFromRow(dependencies.scope.tenantId, row);\n    if (row.operation_outcome === 'LAST_ADMIN_PROTECTED') {\n      return { grant, outcome: 'LAST_ADMIN_PROTECTED' as const };\n    }\n    if (row.operation_outcome === 'SCOPE_MISMATCH' || row.operation_outcome === 'PROFILE_NOT_FOUND') {\n      return { grant, outcome: 'SCOPE_MISMATCH' as const };\n    }\n    if (row.operation_outcome === 'ALREADY_REVOKED') {\n      return { grant, outcome: 'ALREADY_REVOKED' as const };\n    }\n    const reconciliation = yield* requireMutationIntent(row, 'revoke');\n    const completed = yield* transitionGrant(\n      dependencies,\n      row.grant_id,\n      reconciliation.mutationId,\n      'revoke',\n      'RECONCILIATION_REQUIRED',\n    );\n    return {\n      grant: grantFromRow(dependencies.scope.tenantId, completed),\n      outcome: 'RECONCILIATION_REQUIRED' as const,\n      reconciliation,\n    };\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/access-persistence.ts#L1016-L1070",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "revoke-native-port"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/modules/actions/create-non-human-principal.action.ts",
+      "lines": [
+        16,
+        39
+      ],
+      "quote": "const CreateNonHumanPrincipalPayloadSchema = Schema.Struct({\n  displayName,\n  kind: Schema.Literals(['service', 'integration', 'system']),\n});\nexport type CreateNonHumanPrincipalPayload = Schema.Schema.Type<typeof CreateNonHumanPrincipalPayloadSchema>;\nconst CreateNonHumanPrincipalResultSchema = Schema.Struct({\n  principalId: PrincipalIdSchema,\n  status: Schema.Literal('active'),\n});\n\nconst handle = (\n  payload: CreateNonHumanPrincipalPayload,\n  context: ActionHandlerContext<\n    Readonly<Record<never, never>>,\n    {\n      readonly create: PrincipalManagementRepositoryService['createNonHumanPrincipal'];\n    }\n  >,\n) =>\n  context.services.create({ ...payload, tenantId: context.scope.tenantId }).pipe(\n    Effect.map((result) => ({\n      ...result,\n      principalId: PrincipalIdSchema.make(result.principalId),\n    })),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/create-non-human-principal.action.ts#L16-L39",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "principal-native-create"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/modules/actions/change-principal-status.action.ts",
+      "lines": [
+        16,
+        47
+      ],
+      "quote": "const ChangePrincipalStatusPayloadSchema = Schema.Union([\n  Schema.Struct({\n    expectedStatus: status,\n    newStatus: Schema.Literal('active'),\n    principalId: PrincipalIdSchema,\n    reason: Schema.optionalKey(reason),\n  }),\n  Schema.Struct({\n    expectedStatus: status,\n    newStatus: Schema.Literals(['disabled', 'archived']),\n    principalId: PrincipalIdSchema,\n    reason,\n  }),\n]);\nexport type ChangePrincipalStatusPayload = Schema.Schema.Type<typeof ChangePrincipalStatusPayloadSchema>;\nconst ChangePrincipalStatusResultSchema = Schema.Struct({\n  previousStatus: status,\n  status,\n});\nconst handle = Effect.fn('ChangePrincipalStatusAction.handle')(function* changePrincipalStatusActionHandle(\n  payload: ChangePrincipalStatusPayload,\n  context: ActionHandlerContext<\n    Readonly<Record<never, never>>,\n    {\n      readonly change: PrincipalManagementRepositoryService['changePrincipalStatus'];\n    }\n  >,\n) {\n  const result = yield* context.services.change({\n    ...payload,\n    tenantId: context.scope.tenantId,\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/change-principal-status.action.ts#L16-L47",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "principal-native-status"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/auth/principal-management.ts",
+      "lines": [
+        272,
+        290
+      ],
+      "quote": "  updatePrincipalStatus: (input) =>\n    transaction\n      .update(principals)\n      .set({\n        disabledAt: input.newStatus === 'disabled' ? DateTime.toDateUtc(DateTime.nowUnsafe()) : null,\n        status: input.newStatus,\n      })\n      .where(\n        and(\n          eq(principals.tenantId, input.tenantId),\n          eq(principals.principalId, input.principalId),\n          eq(principals.status, input.expectedStatus),\n        ),\n      )\n      .returning({ status: principals.status })\n      .pipe(\n        Effect.mapError(persistenceFailure),\n        Effect.map(([updated]) => Option.fromNullishOr(updated)),\n      ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/principal-management.ts#L272-L290",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "principal-disable-provider"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/auth/principal-management.ts",
+      "lines": [
+        313,
+        354
+      ],
+      "quote": "export interface ChangePrincipalStatusInput {\n  readonly expectedStatus: PrincipalStatus;\n  readonly newStatus: PrincipalStatus;\n  readonly principalId: string;\n  readonly reason?: string;\n  readonly tenantId: string;\n}\n\nconst hasStatusChangeReason = (reason: string | undefined): boolean => reason !== undefined && reason.trim().length > 0;\n\nconst principalTransitionAllowed = (current: PrincipalStatus, next: PrincipalStatus): boolean =>\n  (current === 'active' && ['disabled', 'archived'].includes(next)) ||\n  (current === 'disabled' && ['active', 'archived'].includes(next));\n\nconst bindingTransitionAllowed = (current: BindingStatus, next: BindingStatus): boolean =>\n  (current === 'active' && ['disabled', 'revoked'].includes(next)) ||\n  (current === 'disabled' && ['active', 'revoked'].includes(next));\n\nconst changePrincipalStatusFor = (persistence: PrincipalManagementPersistence) =>\n  Effect.fn('PrincipalManagement.changePrincipalStatus')(function* changeStatus(input: ChangePrincipalStatusInput) {\n    const target = yield* persistence.loadPrincipal(input.tenantId, input.principalId);\n    if (Option.isNone(target) || target.value.kind === 'human') {\n      return yield* invalid('The target is not a tenant-local non-human principal');\n    }\n    if (target.value.status !== input.expectedStatus) {\n      return yield* conflict('The principal status changed concurrently');\n    }\n    if (!principalTransitionAllowed(target.value.status, input.newStatus)) {\n      return yield* conflict('The principal status transition is not allowed');\n    }\n    if (input.newStatus !== 'active' && !hasStatusChangeReason(input.reason)) {\n      return yield* invalid('A reason is required for disable or archive');\n    }\n    const updated = yield* persistence.updatePrincipalStatus(input);\n    if (Option.isNone(updated)) {\n      return yield* conflict('The principal status changed concurrently');\n    }\n    return {\n      previousStatus: input.expectedStatus,\n      status: updated.value.status,\n    };\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/principal-management.ts#L313-L354",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "principal-disable-validation"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/principal-eligibility.ts",
+      "lines": [
+        23,
+        58
+      ],
+      "quote": "export const makePrincipalEligibility = <PersistenceError>(\n  persistence: PrincipalEligibilityPersistence<PersistenceError>,\n): PrincipalEligibilityService =>\n  Object.freeze({\n    resolve: Effect.fn('PrincipalEligibility.resolve')(function* resolvePrincipalEligibility(principal: PrincipalRef) {\n      const rowsOption = yield* persistence.loadPrincipal(principal).pipe(Effect.option);\n      if (Option.isNone(rowsOption)) {\n        return { decision: 'unavailable', principal, reason: 'indeterminate' } as const;\n      }\n      const [row] = rowsOption.value;\n      if (row === undefined) {\n        return { decision: 'ineligible', principal, reason: 'missing' } as const;\n      }\n      if (rowsOption.value.length !== 1 || row.tenantId !== principal.tenantId) {\n        return { decision: 'ineligible', principal, reason: 'tenant_mismatch' } as const;\n      }\n      return row.status === 'active'\n        ? ({ decision: 'eligible', principal, reason: 'active' } as const)\n        : ({ decision: 'ineligible', principal, reason: 'inactive' } as const);\n    }),\n  });\n\n/**\n * Core-owned Principal eligibility adapter for an already scoped operation transaction.\n * Owner factories receive only the typed result service; Principal storage remains Core-private.\n */\nexport const principalEligibilityForTransaction = (\n  transaction: Pick<ScopedTransactionExecutor, 'select'>,\n): PrincipalEligibilityService =>\n  makePrincipalEligibility({\n    loadPrincipal: (principal) =>\n      transaction\n        .select({ status: principals.status, tenantId: principals.tenantId })\n        .from(principals)\n        .where(and(eq(principals.tenantId, principal.tenantId), eq(principals.principalId, principal.principalId)))\n        .limit(2),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/principal-eligibility.ts#L23-L58",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "principal-eligibility"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/operations/context.ts",
+      "lines": [
+        234,
+        253
+      ],
+      "quote": "const validatePersistedPrincipal = (\n  principal: TrustedPrincipalContext,\n  persisted: PersistedScopeRecord,\n  supportRecovery: boolean,\n): OperationContextError | undefined => {\n  if (\n    persisted.principalTenantId !== principal.tenantId ||\n    persisted.tenantStatus === null ||\n    (!supportRecovery && (persisted.tenantStatus !== 'active' || persisted.principalStatus !== 'active'))\n  ) {\n    return new OperationContextDenied({\n      code: 'operation_context_denied',\n      reason: 'The tenant or principal is not active in this operation scope',\n    });\n  }\n  if (principal.authBindingId !== undefined && hasInvalidPersistedBinding(principal, persisted, supportRecovery)) {\n    return new OperationAuthenticationRequired({\n      code: 'operation_authentication_required',\n      reason: 'The authenticated principal binding is no longer valid',\n    });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/operations/context.ts#L234-L253",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "inactive-operation-denial"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+      "lines": [
+        958,
+        988
+      ],
+      "quote": "const grantAccess = (\n  dependencies: CounterpartyAccessPersistenceContext,\n  input: GrantCounterpartyAccessInput,\n  bootstrap: boolean,\n): ReturnType<CounterpartyAccessPortService['grant']> => {\n  if (\n    !exactScope(dependencies.scope, {\n      counterpartyRef: input.counterpartyRef,\n      legalEntityId: input.legalEntityId,\n      principalRefs: [input.actor, input.recipient],\n    }) ||\n    !isTrustedPermissionScope(dependencies, input.scope)\n  ) {\n    return Effect.fail(\n      violation('counterparty_scope_mismatch', 'The grant does not match the verified operation scope'),\n    );\n  }\n  return Effect.gen(function* persistAccessGrant() {\n    yield* requireEligible(dependencies.eligibility, input.recipient);\n    const rows = yield* dependencies.transaction\n      .invoke(beginAccessGrantRoutine, [\n        input.counterpartyRef.resourceId,\n        input.recipient.principalId,\n        input.permission,\n        scopeStorefront(input.scope),\n        input.actor.principalId,\n        input.actionInvocationId,\n        input.reason ?? null,\n        bootstrap,\n      ])\n      .pipe(Effect.mapError(accessUnavailable));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/access-persistence.ts#L958-L988",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-grant-eligibility"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/shared/domain/access-contract.ts",
+      "lines": [
+        1,
+        65
+      ],
+      "quote": "import { AuthorizationMutationStateSchema, PrincipalRefSchema as CorePrincipalRefSchema } from '@app/core-runtime';\nimport type { PrincipalRef as CorePrincipalRef } from '@app/core-runtime';\nimport { CounterpartyRefSchema as PartyCounterpartyRefSchema } from '@app/party-registry/resources/counterparty';\nimport type { CounterpartyRef as PartyCounterpartyRef } from '@app/party-registry/resources/counterparty';\nimport { DateTime, Option, Schema, SchemaGetter } from 'effect';\nimport { CounterpartyPermissionCodeSchema } from './permission-catalog.ts';\nimport { CounterpartyCommerceAccessGrantRefSchema } from '../resources/counterparty-commerce-access-grant.ts';\n\nconst uuid = Schema.String.check(Schema.isUUID()).pipe(\n  Schema.brand('CounterpartyAccessAuditPrincipalId'),\n  Schema.decodeTo(Schema.String),\n);\nconst boundedText = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500));\nconst resourceId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).pipe(\n  Schema.brand('CounterpartyAccessAuditResourceId'),\n  Schema.decodeTo(Schema.String),\n);\nconst storefrontKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).pipe(\n  Schema.brand('CounterpartyPermissionStorefrontKey'),\n  Schema.decodeTo(Schema.String),\n);\n\nconst AccessInstantDecodedSchema = Schema.String.check(\n  Schema.makeFilter((value) => {\n    const parsed = DateTime.make(value);\n    return Option.isSome(parsed) && DateTime.formatIso(parsed.value) === value\n      ? undefined\n      : 'must be one canonical UTC instant with millisecond precision';\n  }),\n).pipe(\n  Schema.decodeTo(Schema.toType(Schema.DateTimeUtc), {\n    decode: SchemaGetter.transform(DateTime.makeUnsafe),\n    encode: SchemaGetter.transform(DateTime.formatIso),\n  }),\n);\nexport const AccessInstantSchema = Schema.toEncoded(AccessInstantDecodedSchema);\nexport type AccessInstant = typeof AccessInstantSchema.Type;\n\nexport const CounterpartyRefSchema = PartyCounterpartyRefSchema;\nexport type CounterpartyRef = PartyCounterpartyRef;\n\nexport const PrincipalRefSchema = CorePrincipalRefSchema;\nexport type PrincipalRef = CorePrincipalRef;\n\nexport const CounterpartyPermissionScopeSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('counterparty') }),\n  Schema.Struct({\n    kind: Schema.Literal('storefront'),\n    storefrontKey,\n  }),\n]);\nexport type CounterpartyPermissionScope = typeof CounterpartyPermissionScopeSchema.Type;\n\nconst CounterpartyAccessJournalStateSchema = AuthorizationMutationStateSchema;\n\nexport const CounterpartyAccessGrantSchema = Schema.Struct({\n  catalogVersion: Schema.Literal('1'),\n  counterpartyRef: CounterpartyRefSchema,\n  grantedAt: AccessInstantSchema,\n  grantedBy: PrincipalRefSchema,\n  grantRef: CounterpartyCommerceAccessGrantRefSchema,\n  permission: CounterpartyPermissionCodeSchema,\n  reason: Schema.optionalKey(boundedText),\n  recipient: PrincipalRefSchema,\n  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/access-contract.ts#L1-L65",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "grant-principal-ref"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/apps/shell-super-app/api/auth/identity-lifecycle.ts",
+      "lines": [
+        321,
+        333
+      ],
+      "quote": "  return Object.freeze({\n    changePrincipalStatus: (\n      input: RequestIdentity & {\n        readonly payload: unknown;\n        readonly principal: TrustedPrincipalContext;\n      },\n    ) =>\n      actionRuntime.runAction({\n        payload: input.payload,\n        principal: input.principal,\n        registration: changePrincipalStatusAction,\n        transport: transport(input),\n      }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/identity-lifecycle.ts#L321-L333",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "shell-principal-status-native"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/workers/access-authorization-mutation-reconciliation-live.ts",
+      "lines": [
+        9,
+        20
+      ],
+      "quote": "/** Production owner-local adapter over Core-attested permission capabilities. */\nexport const AccessAuthorizationMutationReconciliationLive = Layer.effect(\n  AccessAuthorizationMutationReconciliation,\n  Effect.gen(function* makeAccessAuthorizationMutationReconciliationLive() {\n    const contextAccess = yield* ContextAccess;\n    const relationshipMutation = yield* BusinessPermissionRelationshipMutation;\n    return accessAuthorizationMutationReconciliationForWorker(\n      contextAccess,\n      relationshipMutation,\n      lockingCurrentOwnerAccessForTransaction,\n    );\n  }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/workers/access-authorization-mutation-reconciliation-live.ts#L9-L20",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "grant-worker-live"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+      "lines": [
+        1680,
+        1807
+      ],
+      "quote": "  row: typeof ReconciliationRowSchema.Type,\n) => {\n  const entry = reconciliationEntry(dependencies, row);\n  return reconcileCommittedAuthorizationMutation(entry, mutation, {\n    finalize: ({ mutationId, to }) =>\n      transitionGrant(dependencies, row.grant_id, mutationId, row.recovery_operation, to).pipe(\n        Effect.map((completed) => ({ ...entry, state: completed.state })),\n        Effect.mapError((cause) =>\n          Object.defineProperty(\n            new AuthorizationMutationSagaError({\n              code: 'authorization_mutation_finalization_indeterminate',\n              externalMutationMayHaveSucceeded: true,\n              reason: 'The access grant finalization remains indeterminate',\n              retryable: true,\n            }),\n            'cause',\n            { enumerable: false, value: cause },\n          ),\n        ),\n      ),\n  });\n};\n\nconst reconcileAccessRow = (\n  dependencies: AccessAuthorizationReconciliationContext,\n  mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n  row: typeof ReconciliationRowSchema.Type,\n) =>\n  reconcileAccessEntry(dependencies, mutation, row).pipe(\n    Effect.as(true),\n    Effect.orElseSucceed(() => false),\n  );\n\nconst finalizedAccessMutationResult = (\n  dependencies: AccessAuthorizationReconciliationContext,\n  mutationId: string,\n  operation: AccessMutationOperation,\n  outcome: 'ALREADY_FINAL' | 'FINALIZED',\n) =>\n  dependencies.transaction.invoke(readAccessReconciliationRoutine, [mutationId]).pipe(\n    Effect.flatMap(([finalized]) => {\n      if (finalized === undefined) {\n        return Effect.fail(reconciliationFailure('Finalized access evidence is unavailable'));\n      }\n      const terminalInstant = operation === 'grant' ? finalized.granted_at : finalized.revoked_at;\n      return terminalInstant === null\n        ? Effect.fail(reconciliationFailure('Terminal access mutation time is unavailable'))\n        : Effect.succeed({\n            grant: grantFromRow(dependencies.scope.tenantId, finalized),\n            mutationId,\n            occurredAt: DateTime.toDateUtc(DateTime.makeUnsafe(terminalInstant)),\n            operation,\n            outcome,\n            sourceActionInvocationId: finalized.action_invocation_id,\n          });\n    }),\n  );\n\nexport const accessAuthorizationMutationReconciliationForTransaction = (\n  dependencies: AccessAuthorizationReconciliationContext,\n  mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n) =>\n  Object.freeze({\n    reconcileOne: ({\n      counterpartyResourceId,\n      grantId,\n      mutationId,\n      operation,\n    }: {\n      readonly counterpartyResourceId: string;\n      readonly grantId: string;\n      readonly mutationId: string;\n      readonly operation: AccessMutationOperation;\n    }) =>\n      dependencies.transaction.invoke(readAccessReconciliationRoutine, [mutationId]).pipe(\n        Effect.mapError((cause) => reconciliationFailure('Access reconciliation storage is unavailable', cause)),\n        Effect.flatMap(([row]) => {\n          if (\n            row === undefined ||\n            row.recovery_operation !== operation ||\n            row.counterparty_resource_id !== counterpartyResourceId ||\n            row.grant_id !== grantId\n          ) {\n            return Effect.fail(reconciliationFailure('The access mutation is unavailable or no longer current'));\n          }\n          const grant = grantFromRow(dependencies.scope.tenantId, row);\n          return reconcileAccessEntry(dependencies, mutation, row).pipe(\n            Effect.flatMap((result) =>\n              finalizedAccessMutationResult(dependencies, mutationId, operation, result.outcome),\n            ),\n            Effect.orElseSucceed(() => ({\n              grant,\n              mutationId,\n              occurredAt: DateTime.toDateUtc(\n                DateTime.makeUnsafe(operation === 'grant' ? row.granted_at : (row.revoked_at ?? row.granted_at)),\n              ),\n              operation,\n              outcome: 'INDETERMINATE' as const,\n              sourceActionInvocationId: row.action_invocation_id,\n            })),\n          );\n        }),\n      ),\n  });\n\n/**\n * Worker-facing binding over the verified legal-entity fan-out scope. It exposes only the\n * routine invoker already scoped by Core and never asks the worker to construct Action services.\n */\nconst accessAuthorizationMutationReconciliationForScopedWorker = (\n  scope: OutboxWorkerLegalEntityScope,\n  mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n) =>\n  accessAuthorizationMutationReconciliationForTransaction(\n    {\n      scope: { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n      transaction: scope.routineInvoker,\n    },\n    mutation,\n  );\n\nconst workerRejected = (\n  code: 'RECONCILIATION_INDETERMINATE' | 'RECONCILIATION_UNAVAILABLE',\n  reason: string,\n  cause?: unknown,\n) => {\n  const failure = new AccessAuthorizationMutationWorkerRejected({ code, reason });\n  return cause === undefined ? failure : Object.defineProperty(failure, 'cause', { enumerable: false, value: cause });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/access-persistence.ts#L1680-L1807",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "grant-native-finalize"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql",
+      "lines": [
+        311,
+        365
+      ],
+      "quote": "BEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid\n    OR p_expected_operation NOT IN ('grant', 'revoke') THEN\n    RAISE EXCEPTION 'verified operation scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  SELECT lifecycle INTO v_current_state\n  FROM commerce_customer_context.counterparty_commerce_access_grants\n  WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n    AND counterparty_commerce_access_grant_id = p_grant_id\n  FOR UPDATE;\n  IF v_current_state IS NULL THEN\n    RAISE EXCEPTION 'access grant is unavailable in scope' USING ERRCODE = 'P0002';\n  END IF;\n  SELECT journal.access_mutation_id, journal.mutation_kind, journal.action_invocation_id\n    INTO v_latest_mutation_id, v_latest_mutation_kind, v_action_invocation_id\n  FROM commerce_customer_context.access_mutation_journal AS journal\n  WHERE journal.tenant_id = p_tenant_id\n    AND journal.legal_entity_id = p_legal_entity_id\n    AND journal.resource_id = p_grant_id\n  ORDER BY journal.recorded_at DESC, journal.access_mutation_id DESC\n  LIMIT 1;\n  v_operation := CASE WHEN v_latest_mutation_kind = 'REVOKE' THEN 'revoke' ELSE 'grant' END;\n  IF v_latest_mutation_id IS DISTINCT FROM p_mutation_id\n    OR v_operation IS DISTINCT FROM p_expected_operation THEN\n    RAISE EXCEPTION 'access mutation intent is stale or mismatched' USING ERRCODE = '40001';\n  END IF;\n  IF p_target_state <> 'RECONCILIATION_REQUIRED'\n    AND ((p_expected_operation = 'grant' AND p_target_state <> 'ACTIVE')\n      OR (p_expected_operation = 'revoke' AND p_target_state <> 'REVOKED')) THEN\n    RAISE EXCEPTION 'access mutation target conflicts with its operation' USING ERRCODE = '23514';\n  END IF;\n  IF NOT (\n    p_target_state = v_current_state\n    OR (p_target_state = 'ACTIVE' AND v_current_state IN ('PENDING_GRANT', 'RECONCILIATION_REQUIRED'))\n    OR (p_target_state = 'REVOKED' AND v_current_state IN ('PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))\n    OR (p_target_state = 'RECONCILIATION_REQUIRED' AND v_current_state IN ('PENDING_GRANT', 'PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))\n  ) THEN\n    RAISE EXCEPTION 'invalid access grant transition' USING ERRCODE = '23514';\n  END IF;\n  UPDATE commerce_customer_context.counterparty_commerce_access_grants\n  SET lifecycle = p_target_state,\n      revision = revision + CASE WHEN lifecycle = p_target_state THEN 0 ELSE 1 END,\n      recorded_at = CASE\n        WHEN p_target_state = 'ACTIVE' AND lifecycle <> 'ACTIVE' THEN statement_timestamp()\n        ELSE recorded_at\n      END,\n      revoked_at = CASE WHEN p_target_state = 'REVOKED' THEN coalesce(revoked_at, statement_timestamp()) ELSE NULL END\n  WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id\n    AND counterparty_commerce_access_grant_id = p_grant_id;\n  RETURN QUERY SELECT projection.*, v_action_invocation_id, p_mutation_id,\n    p_expected_operation, false\n  FROM commerce_customer_context.access_grant_row(\n    p_tenant_id, p_legal_entity_id, p_grant_id, NULL\n  ) AS projection;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260921001000_access-routine-column-ambiguity/migration.sql#L311-L365",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-finalize-sql"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+      "lines": [
+        633,
+        653
+      ],
+      "quote": "const ownerAccessDecisionFromRows = (\n  rows: readonly AccessGrantRow[],\n  input: CurrentOwnerAccessDecisionInput,\n): CurrentOwnerAccessDecision => {\n  const relevant = rows.filter(\n    (row) => row.permission_code === input.permission && ownerGrantMatchesScope(row, input.scope),\n  );\n  // A broad ACTIVE owner grant is authoritative for a narrower requested scope. A\n  // stale/revoked row for that narrower scope must not shadow the active grant; only\n  // when no active grant covers the request do pending/reconciliation states decide it.\n  if (relevant.some(({ state }) => state === 'ACTIVE')) {\n    return 'ALLOWED';\n  }\n  if (relevant.some(({ state }) => state === 'RECONCILIATION_REQUIRED')) {\n    return 'UNAVAILABLE';\n  }\n  if (relevant.some(({ state }) => state === 'PENDING_REVOKE' || state === 'PENDING_GRANT' || state === 'REVOKED')) {\n    return 'DENIED';\n  }\n  return 'DENIED';\n};",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/access-persistence.ts#L633-L653",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "owner-not-allowed-pending"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/persistence/access-persistence.ts",
+      "lines": [
+        1652,
+        1688
+      ],
+      "quote": "const reconciliationEntry = (\n  dependencies: AccessAuthorizationReconciliationContext,\n  row: typeof ReconciliationRowSchema.Type,\n): AuthorizationMutationJournalEntry => {\n  const permissionScope: CounterpartyPermissionScope =\n    row.storefront_resource_id === null\n      ? { kind: 'counterparty' }\n      : { kind: 'storefront', storefrontKey: row.storefront_resource_id };\n  return {\n    attemptCount: 0,\n    businessTarget: businessTarget(dependencies.scope, row.counterparty_resource_id, permissionScope),\n    correlationId: row.action_invocation_id,\n    mutationId: row.mutation_id,\n    operation: row.recovery_operation,\n    permission: row.permission_code,\n    principal: { principalId: row.principal_id, tenantId: dependencies.scope.tenantId },\n    state: row.state,\n  };\n};\n\nconst reconciliationFailure = (reason: string, cause?: unknown) => {\n  const failure = new AuthorizationMutationReconciliationUnavailable({ reason });\n  return cause === undefined ? failure : Object.defineProperty(failure, 'cause', { enumerable: false, value: cause });\n};\n\nconst reconcileAccessEntry = (\n  dependencies: AccessAuthorizationReconciliationContext,\n  mutation: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n  row: typeof ReconciliationRowSchema.Type,\n) => {\n  const entry = reconciliationEntry(dependencies, row);\n  return reconcileCommittedAuthorizationMutation(entry, mutation, {\n    finalize: ({ mutationId, to }) =>\n      transitionGrant(dependencies, row.grant_id, mutationId, row.recovery_operation, to).pipe(\n        Effect.map((completed) => ({ ...entry, state: completed.state })),\n        Effect.mapError((cause) =>\n          Object.defineProperty(",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/persistence/access-persistence.ts#L1652-L1688",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-entry-id-prepare"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        846,
+        899
+      ],
+      "quote": "    businessPermissions: ({ principal, targets, trustedStorefrontId }) => {\n      const alternatives = targets.map((target) => {\n        const hasTrustedTenant = target.target.tenantId === principal.tenantId;\n        const hasCompatibleTarget =\n          isBusinessPermissionTargetCompatible(target) &&\n          hasCanonicalPricingAuthorizationTargetIds(target.target) &&\n          hasCanonicalInventoryAuthorizationTarget(target.target);\n        const hasTrustedStorefront =\n          target.target.kind !== 'counterparty_storefront' ||\n          (trustedStorefrontId !== undefined && trustedStorefrontId === target.target.storefrontId);\n        const requestedKey = toBusinessPermissionAccessKey(target);\n        if (!hasTrustedTenant || !hasCompatibleTarget || !hasTrustedStorefront) {\n          const noItems: readonly BatchItem[] = [];\n          return { items: noItems, requestedKey };\n        }\n        const exactItem: BatchItem = {\n          key: requestedKey,\n          permission: 'use',\n          resourceId: toBusinessPermissionAccessObjectId(target.permission, target.target) ?? '',\n          resourceType: 'business_permission',\n        };\n        if (target.target.kind !== 'counterparty_storefront') {\n          return { items: [exactItem], requestedKey };\n        }\n        const counterpartyTarget: BusinessPermissionAccessTarget = {\n          permission: target.permission,\n          target: {\n            counterpartyId: target.target.counterpartyId,\n            kind: 'counterparty',\n            legalEntityId: target.target.legalEntityId,\n            tenantId: target.target.tenantId,\n          },\n        };\n        const counterpartyKey = toBusinessPermissionAccessKey(counterpartyTarget);\n        return {\n          items: [\n            exactItem,\n            {\n              key: counterpartyKey,\n              permission: 'use',\n              resourceId:\n                toBusinessPermissionAccessObjectId(counterpartyTarget.permission, counterpartyTarget.target) ?? '',\n              resourceType: 'business_permission',\n            },\n          ],\n          requestedKey,\n        };\n      });\n      if (alternatives.some(({ items }) => items.length === 0)) {\n        return Effect.succeed(unavailable(alternatives.map(({ requestedKey }) => requestedKey)));\n      }\n      const batchItems = alternatives.flatMap(({ items: alternativeItems }) => alternativeItems);\n      const uniqueBatchItems = [...new Map(batchItems.map((item) => [item.key, item])).values()];\n      return checkBatch(uniqueBatchItems, principal.principalId).pipe(",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L846-L899",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-provider-business-check"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/context-access.ts",
+      "lines": [
+        979,
+        1016
+      ],
+      "quote": "const unavailableContextAccess = (): ContextAccessService => {\n  const service: ContextAccessService = {\n    assortmentPermissions: ({ targets }) =>\n      Effect.succeed(unavailable(targets.map(({ target }) => `${target.permission}:${target.kind}`))),\n    businessPermissions: ({ targets }) => Effect.succeed(unavailable(targets.map(toBusinessPermissionAccessKey))),\n    contextPermissions: ({ targets }) => Effect.succeed(unavailable(targets.map(toContextPermissionAccessKey))),\n    identityNamespaces: ({ authenticationNamespaceIds }) => Effect.succeed(unavailable(authenticationNamespaceIds)),\n    legalEntities: ({ legalEntityIds }) => Effect.succeed(unavailable(legalEntityIds)),\n    modules: ({ moduleIds }) => Effect.succeed(unavailable(moduleIds)),\n    resources: ({ resources }) =>\n      Effect.succeed(\n        unavailable(\n          resources.map(({ moduleId, resourceId, resourceType }) => `${moduleId}:${resourceType}:${resourceId}`),\n        ),\n      ),\n    tenants: ({ tenantIds }) => Effect.succeed(unavailable(tenantIds)),\n  };\n  return Object.freeze(service);\n};\n\nexport const makeContextAccessLive = (\n  clientFactory: ContextAccessClientFactory = createSpiceDbPermissionClient,\n  loadConfiguration: () => Effect.Effect<SpiceDbConfigValue, SpiceDbConfigError> = loadSpiceDbConfig,\n): Effect.Effect<ContextAccessService, never, Scope.Scope> =>\n  loadConfiguration().pipe(\n    Effect.flatMap((configuration) =>\n      acquireSpiceDbClientResource(\n        () => clientFactory(configuration, SPICEDB_CHECK_TIMEOUT_MS),\n        spiceDbPermissionClientError,\n      ).pipe(\n        Effect.map(makeContextAccess),\n        Effect.catchTag('SpiceDbPermissionClientError', () => Effect.succeed(unavailableContextAccess())),\n      ),\n    ),\n    Effect.catchTag('SpiceDbConfigError', () => Effect.succeed(unavailableContextAccess())),\n  );\n\nexport const ContextAccessLive = Layer.effect(ContextAccess, makeContextAccessLive());",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/context-access.ts#L979-L1016",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-provider-current-config"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/business-permission-mutation.ts",
+      "lines": [
+        45,
+        150
+      ],
+      "quote": "export interface BusinessPermissionRelationshipMutationService {\n  readonly mutate: (\n    input: BusinessPermissionRelationshipMutationInput,\n  ) => Effect.Effect<void, BusinessPermissionMutationUnavailable>;\n}\n\nexport class BusinessPermissionRelationshipMutation extends Context.Service<\n  BusinessPermissionRelationshipMutation,\n  BusinessPermissionRelationshipMutationService\n>()('@app/core-runtime/permissions/business-permission-mutation/BusinessPermissionRelationshipMutation') {}\n\n/** Private test seam. Actions and owner modules depend only on the typed mutation service. */\nexport interface BusinessPermissionRelationshipMutationClient {\n  readonly close: () => void;\n  readonly writeRelationships: (\n    request: v1.WriteRelationshipsRequest,\n  ) => Effect.Effect<v1.WriteRelationshipsResponse, BusinessPermissionMutationUnavailable>;\n}\n\nexport const createBusinessPermissionRelationshipMutationClient = (\n  configuration: SpiceDbConfigValue,\n  timeoutMilliseconds = SPICEDB_CHECK_TIMEOUT_MS,\n): BusinessPermissionRelationshipMutationClient =>\n  createPermissionRelationshipMutationClient(configuration, timeoutMilliseconds, unavailable);\n\nconst prepare = (\n  input: BusinessPermissionRelationshipMutationInput,\n): PermissionRelationshipMutationPreparation | undefined => {\n  const targetRequiresLegalEntity =\n    input.target.kind === 'retail_profile' ||\n    input.target.kind === 'counterparty' ||\n    input.target.kind === 'counterparty_storefront' ||\n    input.target.kind === 'tax_selling_legal_entity';\n  const invalidScope =\n    !isBusinessPermissionTargetCompatible({ permission: input.permission, target: input.target }) ||\n    !hasCanonicalPricingAuthorizationTargetIds(input.target) ||\n    !hasCanonicalInventoryAuthorizationTarget(input.target) ||\n    input.principal.tenantId !== input.target.tenantId ||\n    input.principal.principalId.length === 0 ||\n    (targetRequiresLegalEntity && input.target.legalEntityId.length === 0) ||\n    (input.target.kind === 'counterparty_storefront' &&\n      (input.trustedStorefrontId === undefined || input.trustedStorefrontId !== input.target.storefrontId));\n  if (invalidScope) {\n    return undefined;\n  }\n  const resourceId = toBusinessPermissionAccessObjectId(input.permission, input.target);\n  if (resourceId === undefined) {\n    return undefined;\n  }\n  const scopeRelationships: PermissionRelationshipMutationPreparation['scopeRelationships'] = targetRequiresLegalEntity\n    ? [\n        {\n          relation: 'legal_entity',\n          subjectId: toLegalEntityAccessObjectId(input.target.tenantId, input.target.legalEntityId) ?? '',\n          subjectType: 'legal_entity',\n        },\n      ]\n    : [\n        {\n          relation: 'tenant',\n          subjectId: input.target.tenantId,\n          subjectType: 'tenant',\n        },\n      ];\n  if (scopeRelationships.some(({ subjectId }) => subjectId.length === 0)) {\n    return undefined;\n  }\n  return {\n    granteeId: input.principal.principalId,\n    resourceId,\n    scopeRelationships,\n  };\n};\n\nexport const makeBusinessPermissionRelationshipMutation = (\n  client: Pick<BusinessPermissionRelationshipMutationClient, 'writeRelationships'>,\n): BusinessPermissionRelationshipMutationService =>\n  makePermissionRelationshipMutation(client, {\n    mutationName: 'BusinessPermissionRelationshipMutation.mutate',\n    prepare,\n    resourceType: 'business_permission',\n    unavailable,\n  });\n\nconst unavailableService = (cause?: unknown): BusinessPermissionRelationshipMutationService =>\n  Object.freeze({ mutate: () => Effect.fail(unavailable(cause)) });\n\nexport const makeBusinessPermissionRelationshipMutationLive = (\n  clientFactory: (\n    configuration: SpiceDbConfigValue,\n    timeoutMilliseconds: number,\n  ) => BusinessPermissionRelationshipMutationClient = createBusinessPermissionRelationshipMutationClient,\n  loadConfiguration: () => Effect.Effect<SpiceDbConfigValue, SpiceDbConfigError> = loadSpiceDbConfig,\n): Effect.Effect<BusinessPermissionRelationshipMutationService, never, Scope.Scope> =>\n  makePermissionRelationshipMutationLive({\n    clientFactory,\n    loadConfiguration,\n    makeService: makeBusinessPermissionRelationshipMutation,\n    unavailable,\n    unavailableService,\n  });\n\nexport const BusinessPermissionRelationshipMutationLive = Layer.effect(\n  BusinessPermissionRelationshipMutation,\n  makeBusinessPermissionRelationshipMutationLive(),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/business-permission-mutation.ts#L45-L150",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-provider-mutation"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/permissions/authorization-mutation-saga.ts",
+      "lines": [
+        169,
+        245
+      ],
+      "quote": "const relationshipInput = (entry: AuthorizationMutationJournalEntry): BusinessPermissionRelationshipMutationInput => {\n  const input: BusinessPermissionRelationshipMutationInput = {\n    operation: entry.operation,\n    permission: entry.permission,\n    principal: entry.principal,\n    target: entry.businessTarget,\n  };\n  return entry.businessTarget.kind === 'counterparty_storefront'\n    ? { ...input, trustedStorefrontId: entry.businessTarget.storefrontId }\n    : input;\n};\n\n/**\n * Reconciles one independently committed authorization intent.\n *\n * The owner must call this only after the Action transaction that created the intent has\n * committed. The relationship write is deliberately idempotent. If it succeeds or has an\n * ambiguous acknowledgement and durable finalization then fails, the original intent remains the\n * recovery anchor and a retry safely repeats the exact relationship write.\n */\nexport const reconcileCommittedAuthorizationMutation = Effect.fn('AuthorizationMutationSaga.reconcileCommitted')(\n  function* reconcileCommittedAuthorizationMutationEffect(\n    entry: AuthorizationMutationJournalEntry,\n    relationship: Pick<BusinessPermissionRelationshipMutationService, 'mutate'>,\n    finalizer: AuthorizationMutationSagaFinalizer,\n  ): Effect.fn.Return<AuthorizationMutationSagaResult, AuthorizationMutationSagaError> {\n    const terminal = desiredState(entry.operation);\n    if (!validIntentScope(entry) || !validReconciliableState(entry)) {\n      return yield* failure(\n        'authorization_mutation_intent_invalid',\n        'The durable authorization mutation intent is invalid or conflicts with its operation',\n        false,\n      );\n    }\n    if (entry.state === terminal) {\n      return { entry, outcome: 'ALREADY_FINAL' };\n    }\n    if (!canTransitionAuthorizationMutation(entry.state, terminal)) {\n      return yield* failure(\n        'authorization_mutation_intent_invalid',\n        'The durable authorization mutation intent cannot enter its requested terminal state',\n        false,\n      );\n    }\n\n    yield* relationship\n      .mutate(relationshipInput(entry))\n      .pipe(\n        Effect.mapError((cause) =>\n          failure(\n            'authorization_mutation_relationship_indeterminate',\n            'The authorization relationship mutation remains indeterminate and must be retried',\n            true,\n            cause,\n          ),\n        ),\n      );\n\n    const finalized = yield* finalizer\n      .finalize({ mutationId: entry.mutationId, to: terminal })\n      .pipe(\n        Effect.mapError((cause) =>\n          failure(\n            'authorization_mutation_finalization_indeterminate',\n            'The relationship may be current but durable authorization finalization is indeterminate',\n            true,\n            cause,\n          ),\n        ),\n      );\n    if (!sameIntent(entry, finalized, terminal)) {\n      return yield* failure(\n        'authorization_mutation_final_state_invalid',\n        'Durable authorization finalization returned a different mutation or state',\n        true,\n      );\n    }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/permissions/authorization-mutation-saga.ts#L169-L245",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-grant-saga"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "lines": [
+        402,
+        414
+      ],
+      "quote": "const tenantModuleStateServiceLive = TenantModuleStateServiceLive.pipe(Layer.provide(CorePersistenceLive));\nconst moduleStateGateLive = ModuleStateGateLive.pipe(Layer.provide(tenantModuleStateServiceLive));\nconst operationalScopeResolverLive = OperationalScopeResolverLive.pipe(\n  Layer.provide(Layer.mergeAll(CorePersistenceLive, ContextAccessLive)),\n);\nconst moduleEntrypointGatewayLive = ModuleEntrypointGatewayLive.pipe(Layer.provide(moduleStateGateLive));\nconst productionOwnerRuntimeServicesLive = commerceCustomerContextOwnerRuntimeServicesLive.pipe(\n  Layer.provide(Layer.mergeAll(CorePersistenceLive, ContextAccessLive)),\n  Layer.provide(profileReconfirmationPolicyUnavailableLive),\n);\nconst productionOwnerAuthorizationOverlayLive = commerceCustomerContextOwnerAuthorizationOverlayLive.pipe(\n  Layer.provide(productionOwnerRuntimeServicesLive),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L402-L414",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-root-provider"
+    },
+    {
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/actions/bootstrap-counterparty-access-administrator.action.ts",
+      "lines": [
+        47,
+        85
+      ],
+      "quote": "const handle = Effect.fn('BootstrapCounterpartyAccessAdministrator.handle')(function* handleBootstrap(\n  payload: BootstrapCounterpartyAccessAdministratorPayload,\n  context: ActionHandlerContext<typeof domainEvents, Services>,\n) {\n  // Bootstrap is an operator/internal seam, not a normal explicit Action grant. Require the\n  // non-forgeable provenance marker produced by Core's system resolver or a redeemed,\n  // audience-bound internal gateway assertion. Checking authMethod (or explicit provisioning)\n  // alone would let a caller submit a system/api-key-shaped context and self-bootstrap.\n  const trustedBootstrapActor =\n    isTrustedSystemPrincipalContext(context.scope) ||\n    (context.scope.authMethod === 'api_key' && isVerifiedGatewayPrincipalContext(context.scope));\n  if (!trustedBootstrapActor) {\n    return yield* new CounterpartyAccessContractViolation({\n      code: 'bootstrap_required',\n      reason: 'Counterparty administrator bootstrap requires trusted internal actor provenance',\n    });\n  }\n  const actor = principalRefFromContext(context.scope);\n  const legalEntityId = yield* requireAccessLegalEntity(context.scope);\n  const scope = { kind: 'counterparty' as const };\n  yield* requireAccessScope({\n    counterpartyRef: payload.counterpartyRef,\n    permission: accessManagementPermission,\n    principalRefs: [actor, payload.recipient],\n    reason: payload.reason,\n    requireCustomerDelegable: false,\n    scope,\n    tenantId: context.scope.tenantId,\n  });\n  const result = yield* context.services.bootstrap({\n    actionInvocationId: context.actionInvocationId,\n    actor,\n    counterpartyRef: payload.counterpartyRef,\n    legalEntityId,\n    permission: accessManagementPermission,\n    reason: payload.reason,\n    recipient: payload.recipient,\n    scope,\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/bootstrap-counterparty-access-administrator.action.ts#L47-L85",
+      "artifact": "ccc-access-history-evidence/bounded-code-evidence.json",
+      "key": "native-bootstrap-producer"
+    }
+  ],
+  "expected_behavior": "Customer-side odebrání poslední způsobilé Current admin authority se nesmí povolit jen proto, že zůstal owner ACTIVE grant Principalovi, který native Core nemůže vykonat novou operaci. Požadavek je global Counterparty, nikoliv jednotlivé Storefronty.",
+  "scenario": {
+    "preconditions": "Counterparty má human admin A a normal explicitně granted service/integration admin B. A je oprávněn current scope spravovat; internal actor má běžné existující Core manage_identity/executor pro vytvoření a disable B. Není tvrzen nový emergency capability ani produkční deployment.",
+    "input": "Core change-principal-status(B,expectedStatus=active,newStatus=disabled,reason); po commit zákaznický A explicitně revoke vlastní counterparty.access.manage.",
+    "steps": [
+      "Core create-non-human-principal(B) vrátí status active; PrincipalRef/grant žádné human-only omezení nemá.",
+      "Grant recipient eligibility active uspěje; existující staged native mutation worker finalizuje grant ACTIVE (externí projekce dostupná, ne live proof).",
+      "Core changePrincipalStatusFor povolí active→disabled pro nonhuman B; CAS updatuje Core pouze, owner grants nemění.",
+      "A self-revoke jde přes scoped native SQL; EXISTS jiného admin ACTIVE B uspěje i když B disabled.",
+      "A grant přejde RECONCILIATION_REQUIRED/pending revoke, což current owner reader nepovolí; B nemůže nový operation context."
+    ]
+  },
+  "actual_behavior": {
+    "classification": "ODVOZENO Z KÓDU — static conditional admission/projection availability",
+    "detail": "Customer self-revoke je povolen guardem a žádná zbývající admin authority není Current-executable. Count schema ACTIVE nenahrazuje Principal eligibility. Nemusí se čekat na revoke projection finalization, owner pending/reconciliation již nevydá allowed."
+  },
+  "impact": "Za přesně popsaného native Core disable a poté zákaznického self-revoke může Counterparty ztratit posledního způsobilého customer admina; nález neslibuje či navrhuje support recovery.",
+  "stage_importance": "Budoucí Commerce operations/account flows nesmějí zaměnit owner grant lifecycle za Current Principal authority při převzetí správy.",
+  "severity": {
+    "level": "medium",
+    "rationale": "Podmíněné administrativní uzamčení po samostatném povoleném Core lifecycle změně a zákaznickém self-revoke; ne permission escalation."
+  },
+  "confidence": {
+    "level": "medium-high",
+    "rationale": "Staticky doložen native nonhuman producer, eligibility, disable/CAS i SQL consumer; runtime/projection dostupnost netestována. Human disable path není vymyšlen."
+  },
+  "existing_remediation": "Scoped current #298/#299/#300/#301/#328 comments, PR618/872/883 a canonical58: specifické provázání last admin count/Principal status nenalezeno; search last administrator prázdný.",
+  "counterevidence_and_limits": [
+    "Customer concurrent begin grants/revokes se serializují profile FOR UPDATE; to chrání COUNT proti dvěma paralelním customer revokes, nikoliv proti Core status změně bez této profile lock.",
+    "Core native changePrincipalStatus odmítá human target: proto scénář používá výslovně podporovaný nonhuman Principal, ne smyšlenou human disable cestu.",
+    "Při absence eligibility je grant fail-closed, při disable po grant eligibility se nedělá nový grant.",
+    "Jen zákaznický revoke zde porušuje explicitní no-lockout guard; samotná interní disable operace není klasifikována jako porušení zákaznického invariantu.",
+    "Default CCC HTTP je masked ONT-AUD-0009; native Action path po admission/projection availability je podmíněná a není deployment proof.",
+    "Bez DB/live/testů. ID nepřiděleno; nezávislá triage vyžadována.",
+    "Default current HTTP fails before native Action handler via GatewayAssertionRedemptionLive ONT-AUD-0009. Independently ContextAccessLive is native SpiceDB adapter but absent config/client fail closed; no provider called/config read and no evidence live grants deployed."
+  ]
+}

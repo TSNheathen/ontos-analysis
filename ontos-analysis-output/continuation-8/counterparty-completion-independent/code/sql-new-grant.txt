@@ -1,0 +1,46 @@
+114:   ELSE
+115:     INSERT INTO commerce_customer_context.counterparty_commerce_access_grants (
+116:       tenant_id, legal_entity_id, counterparty_purchasing_profile_id, principal_id,
+117:       permission_code, storefront_resource_id, lifecycle, revision, actor_principal_id,
+118:       action_invocation_id, reason
+119:     ) VALUES (
+120:       p_tenant_id, p_legal_entity_id, v_profile_id, p_principal_id,
+121:       p_permission_code, p_storefront_resource_id, 'PENDING_GRANT', 1,
+122:       p_actor_principal_id, p_action_invocation_id, p_reason
+123:     ) RETURNING counterparty_commerce_access_grant_id INTO v_grant_id;
+124:     v_outcome := 'PENDING_GRANT';
+125:   END IF;
+126: 
+127:   IF v_outcome = 'PENDING_GRANT' THEN
+128:     INSERT INTO commerce_customer_context.access_mutation_journal (
+129:       tenant_id, legal_entity_id, counterparty_purchasing_profile_id, subject_principal_id,
+130:       mutation_kind, resource_id, revision, safe_facts, actor_principal_id,
+131:       action_invocation_id, reason
+132:     ) VALUES (
+133:       p_tenant_id, p_legal_entity_id, v_profile_id, p_principal_id,
+134:       CASE WHEN p_bootstrap THEN 'BOOTSTRAP_ADMIN' ELSE 'GRANT' END,
+135:       v_grant_id, 1,
+136:       jsonb_build_object('requestedState', 'PENDING_GRANT', 'permissionCode', p_permission_code,
+137:         'storefrontScoped', p_storefront_resource_id IS NOT NULL),
+138:       p_actor_principal_id, p_action_invocation_id, p_reason
+139:     ) ON CONFLICT (tenant_id, action_invocation_id, mutation_kind, resource_id) DO NOTHING
+140:     RETURNING access_mutation_id INTO v_mutation_id;
+141:     v_mutation_staged := v_mutation_id IS NOT NULL;
+142:     IF v_mutation_id IS NULL THEN
+143:       SELECT journal.access_mutation_id INTO v_mutation_id
+144:       FROM commerce_customer_context.access_mutation_journal AS journal
+145:       WHERE journal.tenant_id = p_tenant_id
+146:         AND journal.legal_entity_id = p_legal_entity_id
+147:         AND journal.action_invocation_id = p_action_invocation_id
+148:         AND journal.mutation_kind = CASE WHEN p_bootstrap THEN 'BOOTSTRAP_ADMIN' ELSE 'GRANT' END
+149:         AND journal.resource_id = v_grant_id;
+150:     END IF;
+151:   END IF;
+152:   RETURN QUERY SELECT projection.*,
+153:     CASE WHEN v_mutation_id IS NULL THEN NULL::uuid ELSE p_action_invocation_id END,
+154:     v_mutation_id,
+155:     CASE WHEN v_mutation_id IS NULL THEN NULL::text ELSE 'grant'::text END,
+156:     CASE WHEN v_mutation_id IS NULL THEN NULL::boolean ELSE v_mutation_staged END
+157:   FROM commerce_customer_context.access_grant_row(
+158:     p_tenant_id, p_legal_entity_id, v_grant_id, v_outcome
+159:   ) AS projection;

@@ -1,0 +1,950 @@
+import { createHash, randomUUID } from 'node:crypto';
+
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import type { Cause } from 'effect';
+import { Context, DateTime, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
+import { isSqlError } from 'effect/unstable/sql/SqlError';
+
+import type { ActionInvocationStatus } from '../db/schema.ts';
+import {
+  actionInvocations,
+  auditEvents,
+  dataAccessEvents,
+  domainEvents,
+  outboxMessages,
+  tenants,
+} from '../db/schema.ts';
+import type { CoreDatabaseExecutor, CoreTransaction } from '../db/types.ts';
+import type { ActionTransportMetadata, TrustedPrincipalContext } from './context.ts';
+import type { ActionAuditProfile } from './definition.ts';
+import type { ActionInvocationPersistenceError, ActionTransactionError } from './errors.ts';
+import {
+  ActionInvocationNotFound,
+  ActionInvocationStateError,
+  createActionInvocationPersistenceErrorWithCause,
+  getActionInvocationPersistenceErrorCause,
+} from './errors.ts';
+import type { ActionEvidenceSnapshot } from './events.ts';
+import { createActionTransactionErrorWithCause, getActionTransactionErrorCause } from './transaction-error.ts';
+
+const withOptionalProperty = <Base extends object, Key extends PropertyKey, Value, Trailing extends object>(
+  base: Base,
+  condition: boolean,
+  key: Key,
+  value: Value,
+  trailing: Trailing,
+) => (condition ? { ...base, [key]: value, ...trailing } : { ...base, ...trailing });
+
+export interface ActionRequestHashInput {
+  readonly actionKey: string;
+  readonly normalizedPayload: unknown;
+  readonly owningModuleKey: string;
+  readonly principal: TrustedPrincipalContext;
+  readonly schemaVersion: string;
+  readonly target: Pick<ActionTransportMetadata, 'targetModuleKey' | 'targetResourceId' | 'targetResourceType'>;
+}
+
+type CanonicalValue =
+  | readonly ['array', readonly CanonicalValue[]]
+  | readonly ['bigint', string]
+  | readonly ['boolean', boolean]
+  | readonly ['date', string]
+  | readonly ['null']
+  | readonly ['number', string]
+  | readonly ['object', readonly (readonly [string, CanonicalValue])[]]
+  | readonly ['string', string]
+  | readonly ['undefined'];
+
+const CanonicalValueError = Schema.TaggedError<unknown>()('CanonicalValueError', {
+  reason: Schema.String,
+});
+
+const RepositoryInvariantError = Schema.TaggedError<unknown>()('RepositoryInvariantError', {
+  reason: Schema.String,
+});
+
+const canonicalValueCodec = Schema.fromJsonString(Schema.Any);
+
+const encodeCanonicalValue = (value: CanonicalValue): string =>
+  Result.getOrThrow(Schema.encodeResult(canonicalValueCodec)(value));
+
+const compareCodeUnits = (left: string, right: string): number => {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+};
+
+const normalizeObjectForHash = <Value extends object>(
+  value: Value,
+  seen: WeakSet<object>,
+  normalize: <Item>(value: Item, seen: WeakSet<object>) => CanonicalValue,
+): CanonicalValue => {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new CanonicalValueError({
+        reason: 'Action payloads must not contain cyclic values',
+      });
+    }
+    seen.add(value);
+    const normalized = value.map((item) => normalize(item, seen));
+    seen.delete(value);
+    return ['array', normalized];
+  }
+  if (seen.has(value)) {
+    throw new CanonicalValueError({
+      reason: 'Action payloads must not contain cyclic values',
+    });
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new CanonicalValueError({
+      reason: 'Action payloads must contain only canonical data values',
+    });
+  }
+  seen.add(value);
+  const entries = Object.entries(value)
+    .toSorted(([left], [right]) => compareCodeUnits(left, right))
+    .map(([key, item]) => [key, normalize(item, seen)] as const);
+  seen.delete(value);
+  return ['object', entries];
+};
+
+const normalizeNumberForHash = (value: number): CanonicalValue => [
+  'number',
+  Object.is(value, -0) ? '-0' : String(value),
+];
+
+const normalizeForHash = <Value>(value: Value, seen: WeakSet<object>): CanonicalValue => {
+  if (value === undefined) {
+    return ['undefined'];
+  }
+  if (value === null) {
+    return ['null'];
+  }
+  if (Predicate.isBoolean(value)) {
+    return ['boolean', value];
+  }
+  if (Predicate.isString(value)) {
+    return ['string', value];
+  }
+  if (Predicate.isNumber(value)) {
+    return normalizeNumberForHash(value);
+  }
+  if (Predicate.isBigInt(value)) {
+    return ['bigint', value.toString(10)];
+  }
+  if (Predicate.isDate(value)) {
+    return ['date', value.toISOString()];
+  }
+  if (Predicate.isObjectKeyword(value)) {
+    return normalizeObjectForHash(value, seen, normalizeForHash);
+  }
+  const unsupportedKind = Predicate.isFunction(value) ? 'function' : 'symbol';
+  throw new CanonicalValueError({
+    reason: `Action payloads cannot contain ${unsupportedKind} values`,
+  });
+};
+
+const markInvocationRejected = Effect.fnUntraced(function* markInvocationRejected(
+  transaction: CoreTransaction,
+  actionInvocationId: string,
+) {
+  const completedAt = yield* DateTime.nowAsDate;
+  const rejected = yield* transaction
+    .update(actionInvocations)
+    .set({ completedAt, status: 'rejected' })
+    .where(
+      and(
+        eq(actionInvocations.actionInvocationId, actionInvocationId),
+        eq(actionInvocations.status, 'received'),
+        isNull(actionInvocations.completedAt),
+      ),
+    )
+    .returning({ actionInvocationId: actionInvocations.actionInvocationId });
+  if (rejected.length !== 1) {
+    return yield* new RepositoryInvariantError({
+      reason: 'The Action invocation could not be marked rejected',
+    });
+  }
+  return yield* Effect.void;
+});
+
+export const computeActionRequestHash = (input: ActionRequestHashInput): string => {
+  const canonicalEnvelope = normalizeForHash(
+    {
+      actionKey: input.actionKey,
+      normalizedPayload: input.normalizedPayload,
+      owningModuleKey: input.owningModuleKey,
+      principal: {
+        legalEntityId: input.principal.legalEntityId,
+        principalId: input.principal.principalId,
+        tenantId: input.principal.tenantId,
+      },
+      schemaVersion: input.schemaVersion,
+      target: input.target,
+    },
+    new WeakSet(),
+  );
+
+  return createHash('sha256').update(encodeCanonicalValue(canonicalEnvelope)).digest('hex');
+};
+
+export const computeCanonicalValueHash = <Value>(value?: Value): string =>
+  createHash('sha256')
+    .update(encodeCanonicalValue(normalizeForHash(value, new WeakSet())))
+    .digest('hex');
+
+export interface PrepareActionInvocationInput {
+  readonly actionKey: string;
+  readonly idempotencyKey: string | undefined;
+  readonly principal: TrustedPrincipalContext;
+  readonly requestHash: string;
+  readonly transport: ActionTransportMetadata;
+}
+
+interface ResolveActionInvocationInput {
+  readonly invocationId: string;
+  readonly principal: TrustedPrincipalContext;
+}
+
+export interface ActionInvocationRecord {
+  readonly actionInvocationId: string;
+  readonly completedAt: Date | null;
+  readonly requestHash: string;
+  readonly status: ActionInvocationStatus;
+}
+
+/** The recorded reason a terminal `rejected` invocation was refused. */
+export type ActionRecordedRejection =
+  | { readonly stage: 'authz' }
+  | { readonly policyReasonCode: string; readonly stage: 'policy' };
+
+export interface ActionPolicyEvidence {
+  readonly owningModuleKey?: string;
+  readonly policyKey: string;
+  readonly scope: 'global' | 'microvertical';
+}
+
+export interface FinalizeActionPolicyDenialInput {
+  readonly actionInvocationId: string;
+  readonly actionKey: string;
+  readonly auditProfile: ActionAuditProfile;
+  readonly deniedAuditEvidence?: Readonly<Record<string, Schema.Schema.Type<typeof Schema.Json>>>;
+  readonly policy: ActionPolicyEvidence;
+  readonly principal: TrustedPrincipalContext;
+  readonly reasonCode: string;
+  readonly transport: ActionTransportMetadata;
+}
+
+export interface FlushActionSuccessInput {
+  readonly actionInvocationId: string;
+  readonly actionKey: string;
+  readonly allowedPolicies: readonly ActionPolicyEvidence[];
+  readonly auditProfile: ActionAuditProfile;
+  readonly evidence: ActionEvidenceSnapshot;
+  readonly principal: TrustedPrincipalContext;
+  readonly resultHash: string;
+  readonly transport: ActionTransportMetadata;
+}
+
+export interface RejectPermissionDeniedInput {
+  readonly actionInvocationId: string;
+  readonly actionKey: string;
+  readonly auditProfile: ActionAuditProfile;
+  readonly deniedAuditEvidence?: Readonly<Record<string, Schema.Schema.Type<typeof Schema.Json>>>;
+  readonly principal: TrustedPrincipalContext;
+  readonly transport: ActionTransportMetadata;
+}
+
+type ActionInvocationStateExecutor = Pick<CoreDatabaseExecutor, 'select' | 'update'>;
+
+export interface ActionRepositoryService {
+  readonly createOrResolveInvocation: (
+    executor: CoreDatabaseExecutor,
+    input: PrepareActionInvocationInput,
+  ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+  readonly finalizePolicyDenial: (
+    executor: CoreDatabaseExecutor,
+    input: FinalizeActionPolicyDenialInput,
+  ) => Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>;
+  readonly flushSuccess: (
+    transaction: CoreTransaction,
+    input: FlushActionSuccessInput,
+  ) => Effect.Effect<void, ActionTransactionError>;
+  readonly loadRecordedRejection: (
+    executor: Pick<CoreDatabaseExecutor, 'select'>,
+    invocationId: string,
+  ) => Effect.Effect<Option.Option<ActionRecordedRejection>, ActionInvocationPersistenceError>;
+  readonly lockInvocation: (
+    transaction: CoreTransaction,
+    invocationId: string,
+  ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+  readonly rejectPermissionDenied: (
+    executor: CoreDatabaseExecutor,
+    input: RejectPermissionDeniedInput,
+  ) => Effect.Effect<
+    Option.Option<ActionRecordedRejection>,
+    ActionInvocationPersistenceError | ActionInvocationStateError | ActionTransactionError
+  >;
+  readonly resolveInvocation: (
+    executor: CoreDatabaseExecutor,
+    input: ResolveActionInvocationInput,
+  ) => Effect.Effect<ActionInvocationRecord, ActionInvocationNotFound | ActionInvocationPersistenceError>;
+  readonly transitionInvocationToRunning: (
+    executor: ActionInvocationStateExecutor,
+    invocationId: string,
+  ) => Effect.Effect<ActionInvocationRecord, ActionInvocationPersistenceError>;
+}
+
+const invocationSelection = {
+  actionInvocationId: actionInvocations.actionInvocationId,
+  completedAt: actionInvocations.completedAt,
+  requestHash: actionInvocations.requestHash,
+  status: actionInvocations.status,
+} as const;
+
+const persistenceFailure = <FailureCause>(reason: string, cause?: FailureCause) => {
+  const failure = createActionInvocationPersistenceErrorWithCause(
+    {
+      code: 'action_invocation_persistence_failed',
+      reason,
+    },
+    cause,
+  );
+  return failure;
+};
+
+/**
+ * Bridge used by the transaction boundary to preserve the original defect.
+ *
+ * @internal
+ */
+export const getActionInvocationPersistenceFailureCause = (
+  failure: ActionInvocationPersistenceError,
+): Cause.Cause<never> | undefined => getActionInvocationPersistenceErrorCause(failure);
+
+/**
+ * Logs the privately retained persistence defect.
+ *
+ * @internal
+ */
+export const logActionInvocationPersistenceFailureCause = (
+  failure: ActionInvocationPersistenceError,
+  annotations: Readonly<Record<string, string>>,
+): Effect.Effect<void> => {
+  const cause = getActionInvocationPersistenceErrorCause(failure);
+  return cause === undefined
+    ? Effect.void
+    : Effect.annotateLogs(Effect.logError('Unexpected Action invocation persistence failure', cause), annotations);
+};
+
+const transactionFailure = <FailureCause>(reason: string, cause?: FailureCause) => {
+  const failure = createActionTransactionErrorWithCause(
+    {
+      code: 'action_transaction_failed',
+      reason,
+    },
+    cause,
+  );
+  return failure;
+};
+
+/**
+ * Bridge used by the transaction boundary to preserve the original defect.
+ *
+ * @internal
+ */
+export const getActionTransactionFailureCause = (failure: ActionTransactionError): Cause.Cause<never> | undefined =>
+  getActionTransactionErrorCause(failure);
+
+/**
+ * Logs the privately retained transaction defect.
+ *
+ * @internal
+ */
+export const logActionTransactionFailureCause = (
+  failure: ActionTransactionError,
+  message: string,
+  annotations: Readonly<Record<string, string>>,
+): Effect.Effect<void> => {
+  const cause = getActionTransactionErrorCause(failure);
+  return cause === undefined ? Effect.void : Effect.annotateLogs(Effect.logError(message, cause), annotations);
+};
+
+export const makeActionRepository = (): ActionRepositoryService => {
+  const createOrResolveInvocation: ActionRepositoryService['createOrResolveInvocation'] = Effect.fn(
+    'makeActionRepository.createOrResolveInvocation',
+  )(function* createOrResolveInvocationEffect(executor: CoreDatabaseExecutor, input: PrepareActionInvocationInput) {
+    const failureReason = 'Unable to create or resolve the Action invocation';
+    const resolveExisting = (idempotencyKey: string) =>
+      executor
+        .select(invocationSelection)
+        .from(actionInvocations)
+        .where(
+          and(
+            eq(actionInvocations.tenantId, input.principal.tenantId),
+            eq(actionInvocations.actionKey, input.actionKey),
+            eq(actionInvocations.principalId, input.principal.principalId),
+            eq(actionInvocations.idempotencyKey, idempotencyKey),
+          ),
+        )
+        .limit(1)
+        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+    const { idempotencyKey } = input;
+    if (idempotencyKey !== undefined) {
+      const [existing] = yield* resolveExisting(idempotencyKey);
+      if (existing !== undefined) {
+        return existing;
+      }
+    }
+
+    const inserted = yield* executor
+      .insert(actionInvocations)
+      .values({
+        actionKey: input.actionKey,
+        authBindingId: input.principal.authBindingId,
+        authContextRef: input.principal.authContextRef,
+        authMethod: input.principal.authMethod,
+        correlationId: input.transport.correlationId,
+        idempotencyKey: input.idempotencyKey,
+        impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+        legalEntityId: input.principal.legalEntityId,
+        principalId: input.principal.principalId,
+        requestHash: input.requestHash,
+        status: 'received',
+        targetModuleKey: input.transport.targetModuleKey,
+        targetResourceId: input.transport.targetResourceId,
+        targetResourceType: input.transport.targetResourceType,
+        tenantId: input.principal.tenantId,
+        traceId: input.transport.traceId,
+      })
+      .onConflictDoNothing()
+      .returning(invocationSelection)
+      .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+
+    const [created] = inserted;
+    if (created !== undefined) {
+      return created;
+    }
+
+    if (idempotencyKey === undefined) {
+      return yield* persistenceFailure(
+        failureReason,
+        new RepositoryInvariantError({
+          reason: 'A non-idempotent invocation insert unexpectedly conflicted',
+        }),
+      );
+    }
+
+    const existing = yield* resolveExisting(idempotencyKey);
+
+    const [resolved] = existing;
+    if (resolved === undefined) {
+      return yield* persistenceFailure(
+        failureReason,
+        new RepositoryInvariantError({
+          reason: 'The conflicting Action invocation could not be resolved',
+        }),
+      );
+    }
+    return resolved;
+  });
+
+  const lockInvocation: ActionRepositoryService['lockInvocation'] = Effect.fn('makeActionRepository.lockInvocation')(
+    function* lockInvocationEffect(transaction: CoreTransaction, invocationId: string) {
+      const failureReason = 'Unable to lock the Action invocation';
+      const rows = yield* transaction
+        .select(invocationSelection)
+        .from(actionInvocations)
+        .where(eq(actionInvocations.actionInvocationId, invocationId))
+        .for('update')
+        .limit(1)
+        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+      const [invocation] = rows;
+      if (invocation === undefined) {
+        return yield* persistenceFailure(
+          failureReason,
+          new RepositoryInvariantError({
+            reason: 'The Action invocation no longer exists',
+          }),
+        );
+      }
+      return invocation;
+    },
+  );
+
+  // The `action.rejected` Audit Event commits atomically with the `rejected` status, so any reader
+  // that observed that status can read the recorded rejection reason without another lock.
+  const loadRecordedRejection: ActionRepositoryService['loadRecordedRejection'] = Effect.fn(
+    'makeActionRepository.loadRecordedRejection',
+  )(function* loadRecordedRejectionEffect(executor: Pick<CoreDatabaseExecutor, 'select'>, invocationId: string) {
+    const rows = yield* executor
+      .select({ outcomeCode: auditEvents.outcomeCode, outcomeStage: auditEvents.outcomeStage })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.actionInvocationId, invocationId), eq(auditEvents.eventType, 'action.rejected')))
+      .limit(1)
+      .pipe(Effect.mapError((cause) => persistenceFailure('Unable to load the recorded Action rejection', cause)));
+    const [rejection] = rows;
+    if (rejection?.outcomeStage === 'authz') {
+      return Option.some<ActionRecordedRejection>({ stage: 'authz' });
+    }
+    if (rejection?.outcomeStage === 'policy') {
+      return Option.some<ActionRecordedRejection>({ policyReasonCode: rejection.outcomeCode, stage: 'policy' });
+    }
+    return Option.none();
+  });
+
+  // A denial finalizer that finds the invocation already rejected reports the rejection that won,
+  // so a concurrent loser returns the durable outcome rather than its own decision.
+  const earlierRejection = (transaction: CoreTransaction, invocationId: string) =>
+    loadRecordedRejection(transaction, invocationId).pipe(
+      Effect.filterOrFail(Option.isSome, () =>
+        persistenceFailure(
+          'The rejected Action invocation has no recorded rejection',
+          new RepositoryInvariantError({ reason: 'The action.rejected Audit Event is missing' }),
+        ),
+      ),
+    );
+
+  const resolveInvocation: ActionRepositoryService['resolveInvocation'] = (executor, input) =>
+    executor
+      .select(invocationSelection)
+      .from(actionInvocations)
+      .where(
+        and(
+          eq(actionInvocations.actionInvocationId, input.invocationId),
+          eq(actionInvocations.tenantId, input.principal.tenantId),
+          eq(actionInvocations.principalId, input.principal.principalId),
+        ),
+      )
+      .for('update')
+      .limit(1)
+      .pipe(
+        Effect.mapError((cause) => persistenceFailure('Unable to resolve the Action invocation commit state', cause)),
+        Effect.flatMap(([invocation]) =>
+          invocation === undefined
+            ? Effect.fail(
+                new ActionInvocationNotFound({
+                  code: 'action_invocation_not_found',
+                  reason: 'The Action invocation does not exist in this principal scope',
+                }),
+              )
+            : Effect.succeed(invocation),
+        ),
+      );
+
+  const transitionInvocationToRunning: ActionRepositoryService['transitionInvocationToRunning'] = Effect.fn(
+    'makeActionRepository.transitionInvocationToRunning',
+  )(function* transitionInvocationToRunningEffect(executor: ActionInvocationStateExecutor, invocationId: string) {
+    const failureReason = 'Unable to transition the Action invocation to running';
+    const transitioned = yield* executor
+      .update(actionInvocations)
+      .set({ status: 'running' })
+      .where(
+        and(
+          eq(actionInvocations.actionInvocationId, invocationId),
+          inArray(actionInvocations.status, ['received', 'running']),
+          isNull(actionInvocations.completedAt),
+        ),
+      )
+      .returning(invocationSelection)
+      .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+    const [invocation] = transitioned;
+    if (invocation !== undefined) {
+      return invocation;
+    }
+    const current = yield* executor
+      .select(invocationSelection)
+      .from(actionInvocations)
+      .where(eq(actionInvocations.actionInvocationId, invocationId))
+      .limit(1)
+      .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+    const [resolved] = current;
+    if (resolved === undefined) {
+      return yield* persistenceFailure(
+        failureReason,
+        new RepositoryInvariantError({ reason: 'The Action invocation no longer exists' }),
+      );
+    }
+    return resolved;
+  });
+
+  const rejectPermissionDenied: ActionRepositoryService['rejectPermissionDenied'] = Effect.fn(
+    'makeActionRepository.rejectPermissionDenied',
+  )(function* rejectPermissionDeniedEffect(executor: CoreDatabaseExecutor, input: RejectPermissionDeniedInput) {
+    const failureReason = 'Unable to persist Action permission denial evidence';
+    const transactionBody = Effect.fn('rejectPermissionDenied.transactionBody')(
+      function* rejectPermissionDeniedTransaction(transaction: CoreTransaction) {
+        const rows = yield* transaction
+          .select(invocationSelection)
+          .from(actionInvocations)
+          .where(
+            and(
+              eq(actionInvocations.actionInvocationId, input.actionInvocationId),
+              eq(actionInvocations.actionKey, input.actionKey),
+              eq(actionInvocations.principalId, input.principal.principalId),
+              eq(actionInvocations.tenantId, input.principal.tenantId),
+            ),
+          )
+          .for('update')
+          .limit(1)
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+        const [invocation] = rows;
+        if (invocation === undefined) {
+          return yield* persistenceFailure('The denied Action invocation no longer exists');
+        }
+
+        if (invocation.status === 'rejected' && invocation.completedAt !== null) {
+          return yield* earlierRejection(transaction, input.actionInvocationId);
+        }
+        if (invocation.status !== 'received' || invocation.completedAt !== null) {
+          return yield* new ActionInvocationStateError({
+            code: 'action_invocation_state_invalid',
+            reason: 'The Action invocation cannot be rejected from its current state',
+          });
+        }
+
+        yield* transaction
+          .insert(auditEvents)
+          .values({
+            actionInvocationId: input.actionInvocationId,
+            auditProfile: input.auditProfile,
+            authBindingId: input.principal.authBindingId,
+            authContextRef: input.principal.authContextRef,
+            authMethod: input.principal.authMethod,
+            eventType: 'action.rejected',
+            evidenceJson: { ...input.deniedAuditEvidence, actionKey: input.actionKey },
+            impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+            legalEntityId: input.principal.legalEntityId,
+            outcome: 'denied',
+            outcomeCode: 'spicedb_permission_denied',
+            outcomeStage: 'authz',
+            principalId: input.principal.principalId,
+            targetModuleKey: input.transport.targetModuleKey,
+            targetResourceId: input.transport.targetResourceId,
+            targetResourceType: input.transport.targetResourceType,
+            tenantId: input.principal.tenantId,
+          })
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+
+        yield* markInvocationRejected(transaction, input.actionInvocationId).pipe(
+          Effect.mapError((cause) => transactionFailure(failureReason, cause)),
+        );
+        return Option.none<ActionRecordedRejection>();
+      },
+    );
+
+    return yield* executor.transaction(transactionBody).pipe(
+      Effect.catchTag('SqlError', (failure) => Effect.fail(transactionFailure(failureReason, failure))),
+      Effect.catchDefect((defect) =>
+        isSqlError(defect) ? Effect.fail(transactionFailure(failureReason, defect)) : Effect.die(defect),
+      ),
+    );
+  });
+
+  const finalizePolicyDenial: ActionRepositoryService['finalizePolicyDenial'] = Effect.fn(
+    'makeActionRepository.finalizePolicyDenial',
+  )(function* finalizePolicyDenialEffect(executor: CoreDatabaseExecutor, input: FinalizeActionPolicyDenialInput) {
+    const failureReason = 'Unable to persist the rejected Action invocation';
+    const transactionBody = Effect.fn('finalizePolicyDenial.transactionBody')(function* finalizePolicyDenialTransaction(
+      transaction: CoreTransaction,
+    ) {
+      const rows = yield* transaction
+        .select(invocationSelection)
+        .from(actionInvocations)
+        .where(eq(actionInvocations.actionInvocationId, input.actionInvocationId))
+        .for('update')
+        .limit(1)
+        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+      const [invocation] = rows;
+      if (invocation === undefined) {
+        return yield* persistenceFailure(
+          failureReason,
+          new RepositoryInvariantError({
+            reason: 'The Action invocation no longer exists',
+          }),
+        );
+      }
+      if (invocation.status === 'rejected' && invocation.completedAt !== null) {
+        return yield* earlierRejection(transaction, input.actionInvocationId);
+      }
+      if (invocation.status !== 'received' || invocation.completedAt !== null) {
+        return yield* persistenceFailure(
+          failureReason,
+          new RepositoryInvariantError({
+            reason: 'The Action invocation is no longer open for Policy rejection',
+          }),
+        );
+      }
+
+      const policyEvidence = withOptionalProperty(
+        { ...input.deniedAuditEvidence, actionKey: input.actionKey },
+        input.policy.owningModuleKey !== undefined,
+        'owningModuleKey',
+        input.policy.owningModuleKey,
+        { policyKey: input.policy.policyKey, policyScope: input.policy.scope },
+      );
+      yield* transaction
+        .insert(auditEvents)
+        .values(
+          ['action.policy_checked', 'action.rejected'].map((eventType) => ({
+            actionInvocationId: input.actionInvocationId,
+            auditProfile: input.auditProfile,
+            authBindingId: input.principal.authBindingId,
+            authContextRef: input.principal.authContextRef,
+            authMethod: input.principal.authMethod,
+            eventType,
+            evidenceJson: policyEvidence,
+            impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+            legalEntityId: input.principal.legalEntityId,
+            outcome: 'denied',
+            outcomeCode: input.reasonCode,
+            outcomeStage: 'policy',
+            principalId: input.principal.principalId,
+            targetModuleKey: input.transport.targetModuleKey,
+            targetResourceId: input.transport.targetResourceId,
+            targetResourceType: input.transport.targetResourceType,
+            tenantId: input.principal.tenantId,
+          })),
+        )
+        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));
+
+      yield* markInvocationRejected(transaction, input.actionInvocationId).pipe(
+        Effect.mapError((cause) => persistenceFailure(failureReason, cause)),
+      );
+      return Option.none<ActionRecordedRejection>();
+    });
+
+    return yield* executor.transaction(transactionBody).pipe(
+      Effect.catchTag('SqlError', (failure) => Effect.fail(persistenceFailure(failureReason, failure))),
+      Effect.catchDefect((defect) =>
+        isSqlError(defect) ? Effect.fail(persistenceFailure(failureReason, defect)) : Effect.die(defect),
+      ),
+    );
+  });
+
+  const flushSuccess: ActionRepositoryService['flushSuccess'] = Effect.fn('makeActionRepository.flushSuccess')(
+    function* flushSuccessEffect(transaction: CoreTransaction, input: FlushActionSuccessInput) {
+      const failureReason = 'Unable to persist successful Action evidence';
+      if (input.allowedPolicies.length > 0) {
+        yield* transaction
+          .insert(auditEvents)
+          .values(
+            input.allowedPolicies.map((policy) => ({
+              actionInvocationId: input.actionInvocationId,
+              auditProfile: input.auditProfile,
+              authBindingId: input.principal.authBindingId,
+              authContextRef: input.principal.authContextRef,
+              authMethod: input.principal.authMethod,
+              eventType: 'action.policy_checked',
+              evidenceJson: withOptionalProperty(
+                {
+                  actionKey: input.actionKey,
+                },
+                policy.owningModuleKey !== undefined,
+                'owningModuleKey',
+                policy.owningModuleKey,
+                {
+                  policyKey: policy.policyKey,
+                  policyScope: policy.scope,
+                },
+              ),
+              impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+              legalEntityId: input.principal.legalEntityId,
+              outcome: 'allowed',
+              outcomeCode: 'policy_allowed',
+              outcomeStage: 'policy',
+              principalId: input.principal.principalId,
+              targetModuleKey: input.transport.targetModuleKey,
+              targetResourceId: input.transport.targetResourceId,
+              targetResourceType: input.transport.targetResourceType,
+              tenantId: input.principal.tenantId,
+            })),
+          )
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+      }
+
+      yield* transaction
+        .insert(auditEvents)
+        .values({
+          actionInvocationId: input.actionInvocationId,
+          auditProfile: input.auditProfile,
+          authBindingId: input.principal.authBindingId,
+          authContextRef: input.principal.authContextRef,
+          authMethod: input.principal.authMethod,
+          eventType: 'action.executed',
+          evidenceJson: {
+            ...input.evidence.auditEvidence,
+            actionKey: input.actionKey,
+            resultHash: input.resultHash,
+          },
+          impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+          legalEntityId: input.principal.legalEntityId,
+          outcome: 'succeeded',
+          outcomeCode: 'action_executed',
+          outcomeStage: 'execution',
+          principalId: input.principal.principalId,
+          targetModuleKey: input.transport.targetModuleKey,
+          targetResourceId: input.transport.targetResourceId,
+          targetResourceType: input.transport.targetResourceType,
+          tenantId: input.principal.tenantId,
+        })
+        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+
+      if (input.evidence.dataAccessEvents.length > 0) {
+        yield* transaction
+          .insert(dataAccessEvents)
+          .values(
+            input.evidence.dataAccessEvents.map((event) => ({
+              accessKind: event.accessKind,
+              actionInvocationId: input.actionInvocationId,
+              authBindingId: input.principal.authBindingId,
+              authContextRef: input.principal.authContextRef,
+              authMethod: input.principal.authMethod,
+              evidenceCaptureMode: event.evidenceCaptureMode,
+              evidencePayloadJson: event.evidencePayloadJson,
+              evidencePolicyKey: event.evidencePolicyKey,
+              impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,
+              legalEntityId: input.principal.legalEntityId,
+              occurredAt: event.occurredAt,
+              outcome: 'allowed',
+              outcomeCode: 'action_read_allowed',
+              outcomeStage: 'execution',
+              principalId: input.principal.principalId,
+              queryHash: event.queryHash,
+              redactionProfile: event.redactionProfile,
+              resultCount: event.resultCount,
+              resultFingerprintHash: event.resultFingerprintHash,
+              resultFingerprintSchema: event.resultFingerprintSchema,
+              servingModuleKey: event.servingModuleKey,
+              targetModuleKey: event.targetModuleKey,
+              targetResourceId: event.targetResourceId,
+              targetResourceType: event.targetResourceType,
+              tenantId: input.principal.tenantId,
+            })),
+          )
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+      }
+
+      if (input.evidence.domainEvents.length > 0) {
+        // The tenant row is the existing, typed per-tenant serialization
+        // anchor. Holding this lock until commit ensures sequence allocation
+        // order cannot overtake commit order for one tenant's event stream.
+        const lockedTenant = yield* transaction
+          .select({ tenantId: tenants.tenantId })
+          .from(tenants)
+          .where(eq(tenants.tenantId, input.principal.tenantId))
+          .for('update')
+          .limit(1)
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+        if (lockedTenant.length !== 1) {
+          return yield* transactionFailure(
+            failureReason,
+            new RepositoryInvariantError({
+              reason: 'The Domain Event tenant does not exist',
+            }),
+          );
+        }
+      }
+
+      const persistedDomainEvents = input.evidence.domainEvents.map((event) => ({
+        actionInvocationId: input.actionInvocationId,
+        domainEventId: randomUUID(),
+        eventType: event.eventType,
+        legalEntityId: input.principal.legalEntityId,
+        occurredAt: event.occurredAt,
+        payloadJson: event.payloadJson,
+        producerModuleKey: event.producerModuleKey,
+        subjectModuleKey: event.subjectModuleKey,
+        subjectResourceId: event.subjectResourceId,
+        subjectResourceType: event.subjectResourceType,
+        tenantId: input.principal.tenantId,
+      }));
+
+      if (persistedDomainEvents.length > 0) {
+        yield* transaction
+          .insert(domainEvents)
+          .values(persistedDomainEvents)
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+      }
+
+      if (input.evidence.outboxMessages.length > 0) {
+        const persistedOutboxMessages = yield* Effect.forEach(
+          input.evidence.outboxMessages,
+          (collected) => {
+            const persistedDomainEvent = persistedDomainEvents[collected.domainEventIndex];
+            if (persistedDomainEvent === undefined) {
+              return Effect.fail(
+                transactionFailure(
+                  failureReason,
+                  new RepositoryInvariantError({
+                    reason: 'An Outbox Message has no persisted Domain Event',
+                  }),
+                ),
+              );
+            }
+            return Effect.succeed({
+              domainEventId: persistedDomainEvent.domainEventId,
+              payloadJson: collected.message.payloadJson,
+              producerModuleKey: collected.message.producerModuleKey,
+              tenantId: input.principal.tenantId,
+              topic: collected.message.topic,
+            });
+          },
+          { concurrency: 1 },
+        );
+        yield* transaction
+          .insert(outboxMessages)
+          .values(persistedOutboxMessages)
+          .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+      }
+
+      const completedAt = yield* DateTime.nowAsDate;
+      const succeeded = yield* transaction
+        .update(actionInvocations)
+        .set({
+          completedAt,
+          status: 'succeeded',
+        })
+        .where(
+          and(
+            eq(actionInvocations.actionInvocationId, input.actionInvocationId),
+            eq(actionInvocations.status, 'running'),
+          ),
+        )
+        .returning({ actionInvocationId: actionInvocations.actionInvocationId })
+        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));
+
+      if (succeeded.length !== 1) {
+        return yield* transactionFailure(
+          failureReason,
+          new RepositoryInvariantError({
+            reason: 'The Action invocation could not be marked succeeded',
+          }),
+        );
+      }
+      return yield* Effect.void;
+    },
+  );
+
+  return Object.freeze({
+    createOrResolveInvocation,
+    finalizePolicyDenial,
+    flushSuccess,
+    loadRecordedRejection,
+    lockInvocation,
+    rejectPermissionDenied,
+    resolveInvocation,
+    transitionInvocationToRunning,
+  });
+};
+
+export class ActionRepository extends Context.Service<ActionRepository, ActionRepositoryService>()(
+  '@app/core-runtime/actions/repository/ActionRepository',
+) {}
+
+export const ActionRepositoryLive = Layer.succeed(ActionRepository, makeActionRepository());

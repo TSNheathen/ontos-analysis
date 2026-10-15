@@ -1,0 +1,87 @@
+512:   const runActionHttp = bindGovernedActionHttp({ authenticate: () => Effect.succeed(principal) });
+513:   /**
+514:    * The claim Action's own service graph, captured here rather than left in the dispatch's
+515:    * requirements: the owner driver dispatches one external effect with nothing ambient behind it,
+516:    * so the services this route was composed with travel into that effect explicitly.
+517:    */
+518:   const claimActionServices = yield* Effect.context<
+519:     ActionRuntime | ContextAccess | CounterpartyInvitationProofDelivery | Crypto.Crypto | PrincipalEligibility
+520:   >();
+521:   const runClaimAction = (claimPayload: ClaimCounterpartyAccessInvitationPayload) =>
+522:     runActionHttp({
+523:       endpointHeaders: { idempotencyKey: claimIdempotencyKey, traceId: request.headers['x-trace-id'] },
+524:       internalProblem: () => claimUnavailable('The Counterparty Access invitation claim could not be executed'),
+525:       invalidCorrelationProblem: () =>
+526:         claimUnavailable('The Counterparty Access invitation claim carried an unusable correlation'),
+527:       mapError: claimActionFailure,
+528:       payload: claimPayload,
+529:       registration: claimCounterpartyAccessInvitationAction,
+530:       requestHeaders: {
+531:         authorization: Redacted.make(request.headers['authorization']),
+532:         'x-correlation-id': request.headers['x-correlation-id'],
+533:       },
+534:     }).pipe(Effect.provideContext(claimActionServices));
+535: 
+536:   const claimCorrelation = `commerce-enrollment-invitation-claim:${portalEnrollmentAttemptId}`;
+537:   const transition: CommerceEnrollmentOwnerTransition = yield* Schema.decodeEffect(
+538:     CommerceEnrollmentOwnerTransitionSchema,
+539:   )({
+540:     actorPrincipalId,
+541:     compositionRevision: attempt.compositionRevision,
+542:     correlationId: claimCorrelation,
+543:     expectedRevision: attempt.revision,
+544:     ownerInvocationId: retailSelfEnrollmentEvidenceReference([
+545:       CLAIM_INVOCATION_PURPOSE,
+546:       String(tenantId),
+547:       String(portalEnrollmentAttemptId),
+548:       CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,
+549:     ]),
+550:     ownerModuleKey: COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,
+551:     portalEnrollmentAttemptId,
+552:     requestDigest: yield* Schema.decodeEffect(EnrollmentDigestSchema)(
+553:       digestOf([
+554:         COUNTERPARTY_ACCESS_OWNER_MODULE_KEY,
+555:         CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,
+556:         String(portalEnrollmentAttemptId),
+557:         String(invitationId),
+558:       ]),
+559:     ).pipe(Effect.mapError(commercePortalAuthEnrollmentUnavailableProblem)),
+560:     tenantId,
+561:     transitionKey: CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,
+562:   }).pipe(Effect.mapError(commercePortalAuthEnrollmentUnavailableProblem));
+563: 
+564:   const seams: ClaimSeams = {
+565:     crypto,
+566:     run: runner.run,
+567:     trustedScope: {
+568:       ...principal,
+569:       correlationId: claimCorrelation,
+570:       legalEntityId: String(targetLegalEntityId),
+571:     },
+572:   };
+573:   const driver = commerceEnrollmentOwnerTransitionDriverFor({
+574:     attempt: store,
+575:     owner: {
+576:       dispatch: () =>
+577:         claimInvitationEffect(
+578:           seams,
+579:           {
+580:             claimProofReference: input.claimProofReference,
+581:             invitationId: String(invitationId),
+582:             secret: input.invitationSecret,
+583:           },
+584:           runClaimAction,
+585:         ),
+586:       // Only the recipient holds the secret, so nothing may claim on its behalf — but the invitation
+587:       // the claim commits against is durable, so a lapsed claim is settled by reading it.
+588:       reconcile: counterpartyInvitationClaimReconciliationFor(runner.run, {
+589:         boundPrincipalId: String(actorPrincipalId),
+590:         invitationId: String(invitationId),
+591:         legalEntityId: String(targetLegalEntityId),
+592:         portalEnrollmentAttemptId,
+593:         tenantId: String(tenantId),
+594:       }),
+595:     },
+596:     required: true,
+597:     workerId: () => `commerce.customer-context.invitation-claim:${portalEnrollmentAttemptId}`,
+598:   });

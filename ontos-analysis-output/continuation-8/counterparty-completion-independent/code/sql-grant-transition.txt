@@ -1,0 +1,54 @@
+312:   IF p_tenant_id IS DISTINCT FROM nullif(current_setting('ontos.tenant_id', true), '')::uuid
+313:     OR p_legal_entity_id IS DISTINCT FROM nullif(current_setting('ontos.legal_entity_id', true), '')::uuid
+314:     OR p_expected_operation NOT IN ('grant', 'revoke') THEN
+315:     RAISE EXCEPTION 'verified operation scope mismatch' USING ERRCODE = '42501';
+316:   END IF;
+317:   SELECT lifecycle INTO v_current_state
+318:   FROM commerce_customer_context.counterparty_commerce_access_grants
+319:   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id
+320:     AND counterparty_commerce_access_grant_id = p_grant_id
+321:   FOR UPDATE;
+322:   IF v_current_state IS NULL THEN
+323:     RAISE EXCEPTION 'access grant is unavailable in scope' USING ERRCODE = 'P0002';
+324:   END IF;
+325:   SELECT journal.access_mutation_id, journal.mutation_kind, journal.action_invocation_id
+326:     INTO v_latest_mutation_id, v_latest_mutation_kind, v_action_invocation_id
+327:   FROM commerce_customer_context.access_mutation_journal AS journal
+328:   WHERE journal.tenant_id = p_tenant_id
+329:     AND journal.legal_entity_id = p_legal_entity_id
+330:     AND journal.resource_id = p_grant_id
+331:   ORDER BY journal.recorded_at DESC, journal.access_mutation_id DESC
+332:   LIMIT 1;
+333:   v_operation := CASE WHEN v_latest_mutation_kind = 'REVOKE' THEN 'revoke' ELSE 'grant' END;
+334:   IF v_latest_mutation_id IS DISTINCT FROM p_mutation_id
+335:     OR v_operation IS DISTINCT FROM p_expected_operation THEN
+336:     RAISE EXCEPTION 'access mutation intent is stale or mismatched' USING ERRCODE = '40001';
+337:   END IF;
+338:   IF p_target_state <> 'RECONCILIATION_REQUIRED'
+339:     AND ((p_expected_operation = 'grant' AND p_target_state <> 'ACTIVE')
+340:       OR (p_expected_operation = 'revoke' AND p_target_state <> 'REVOKED')) THEN
+341:     RAISE EXCEPTION 'access mutation target conflicts with its operation' USING ERRCODE = '23514';
+342:   END IF;
+343:   IF NOT (
+344:     p_target_state = v_current_state
+345:     OR (p_target_state = 'ACTIVE' AND v_current_state IN ('PENDING_GRANT', 'RECONCILIATION_REQUIRED'))
+346:     OR (p_target_state = 'REVOKED' AND v_current_state IN ('PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))
+347:     OR (p_target_state = 'RECONCILIATION_REQUIRED' AND v_current_state IN ('PENDING_GRANT', 'PENDING_REVOKE', 'RECONCILIATION_REQUIRED'))
+348:   ) THEN
+349:     RAISE EXCEPTION 'invalid access grant transition' USING ERRCODE = '23514';
+350:   END IF;
+351:   UPDATE commerce_customer_context.counterparty_commerce_access_grants
+352:   SET lifecycle = p_target_state,
+353:       revision = revision + CASE WHEN lifecycle = p_target_state THEN 0 ELSE 1 END,
+354:       recorded_at = CASE
+355:         WHEN p_target_state = 'ACTIVE' AND lifecycle <> 'ACTIVE' THEN statement_timestamp()
+356:         ELSE recorded_at
+357:       END,
+358:       revoked_at = CASE WHEN p_target_state = 'REVOKED' THEN coalesce(revoked_at, statement_timestamp()) ELSE NULL END
+359:   WHERE tenant_id = p_tenant_id AND legal_entity_id = p_legal_entity_id
+360:     AND counterparty_commerce_access_grant_id = p_grant_id;
+361:   RETURN QUERY SELECT projection.*, v_action_invocation_id, p_mutation_id,
+362:     p_expected_operation, false
+363:   FROM commerce_customer_context.access_grant_row(
+364:     p_tenant_id, p_legal_entity_id, p_grant_id, NULL
+365:   ) AS projection;

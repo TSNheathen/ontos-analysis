@@ -1,0 +1,422 @@
+[
+  {
+    "id": "REV-REF",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      48,
+      52
+    ],
+    "quote": "export const ruleRevisionRef = (tenantId: string, resourceId: string, revision: number) => ({\n  ownerModuleId: MODULE_KEY,\n  revision: String(revision),\n  sourceRef: { moduleId: MODULE_KEY, resourceId, resourceType: RULE_REVISION_TYPE, tenantId },\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L48-L52"
+  },
+  {
+    "id": "REV-INSERT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      758,
+      805
+    ],
+    "quote": "    const latest = yield* query(\n      transaction\n        .select({ revisionNumber: ruleRevisions.revisionNumber })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.stableRuleId, input.stableRuleRef.resourceId),\n          ),\n        )\n        .orderBy(desc(ruleRevisions.revisionNumber))\n        .limit(1),\n    );\n    const latestNumber = latest[0]?.revisionNumber ?? 0;\n    if (input.expectedLatestRevision !== latestNumber) {\n      return { kind: 'stale_basis' as const };\n    }\n    const target = selectorTarget(input.selector);\n    const meaningFingerprint = assortmentMeaningFingerprint(ruleMeaning(input));\n    const rows = yield* mutation(\n      transaction\n        .insert(ruleRevisions)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          effect: input.effect,\n          idempotencyKey: input.actionInvocationId,\n          provenanceRef: input.provenanceRef,\n          purpose: input.purpose,\n          reason: input.reason,\n          revisionNumber: latestNumber + 1,\n          selectorKind: input.selector.kind,\n          selectorTargetOwnerModuleId: target.ownerModuleId,\n          selectorTargetResourceId: target.id,\n          selectorTargetResourceType: target.type,\n          semanticFingerprint: meaningFingerprint,\n          stableRuleId: input.stableRuleRef.resourceId,\n          tenantId: input.tenantId,\n        })\n        .returning({ revisionNumber: ruleRevisions.revisionNumber, ruleRevisionId: ruleRevisions.ruleRevisionId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [row] = rows;\n    return row === undefined\n      ? yield* unavailable()\n      : { created: true, meaningFingerprint, revisionNumber: row.revisionNumber, ruleRevisionId: row.ruleRevisionId };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L758-L805"
+  },
+  {
+    "id": "REV-REPLAY",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      719,
+      728
+    ],
+    "quote": "    if (replay[0] !== undefined) {\n      if (!matchesRuleRevisionReplay(replay[0], input)) {\n        return { conflict: 'IDEMPOTENCY_REUSED' as const, kind: 'conflict' as const };\n      }\n      return {\n        created: false,\n        meaningFingerprint: replay[0].semanticFingerprint,\n        revisionNumber: replay[0].revisionNumber,\n        ruleRevisionId: replay[0].ruleRevisionId,\n      };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L719-L728"
+  },
+  {
+    "id": "REV-ACTION",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/actions/create-rule-revision.action.ts",
+    "lines": [
+      68,
+      103
+    ],
+    "quote": "  const ref = ruleRevisionRef(context.scope.tenantId, outcome.ruleRevisionId, outcome.revisionNumber);\n  yield* context.recordAuditEvidence({\n    action: 'CREATE_RULE_REVISION',\n    changed: outcome.created,\n    meaningFingerprint: outcome.meaningFingerprint,\n    operation: 'CREATE',\n    resourceId: ref.sourceRef.resourceId,\n    resourceType: ref.sourceRef.resourceType,\n  });\n  if (outcome.created) {\n    const eventPayload = yield* Schema.encodeEffect(\n      CreateRuleRevisionCommerceAssortmentRuleRevisionCreatedV1OutboxPayloadSchema,\n    )({\n      change: 'RULE_REVISION_CREATED' as const,\n      kind: 'ASSORTMENT_DISCOVERY_PROJECTION_INVALIDATION' as const,\n      slice: {\n        decisionPurpose: payload.purpose,\n        ruleRevisionRef: ref,\n        selector: payload.selector,\n        stableRuleRef: payload.stableRuleRef,\n      },\n    }).pipe(Effect.orDie);\n    const event = yield* context.addDomainEvent({\n      eventType: 'commerce.assortment.rule-revision-created.v1',\n      payloadJson: eventPayload,\n      producerModuleKey: ref.sourceRef.moduleId,\n      subjectModuleKey: ref.sourceRef.moduleId,\n      subjectResourceId: ref.sourceRef.resourceId,\n      subjectResourceType: ref.sourceRef.resourceType,\n    });\n    yield* context.addOutboxMessage(\n      event,\n      createCreateRuleRevisionCommerceAssortmentRuleRevisionCreatedV1OutboxMessage(eventPayload),\n    );\n  }\n  return { created: outcome.created, revisionNumber: outcome.revisionNumber, ruleRevisionRef: ref };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-rule-revision.action.ts#L68-L103"
+  },
+  {
+    "id": "REV-INITIAL",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/actions/create-rule.action.ts",
+    "lines": [
+      64,
+      69
+    ],
+    "quote": "  const ref = stableRuleRef(context.scope.tenantId, outcome.stableRuleId);\n  const revisionRef = ruleRevisionRef(\n    context.scope.tenantId,\n    outcome.initialRuleRevisionId,\n    outcome.initialRevisionNumber,\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/create-rule.action.ts#L64-L69"
+  },
+  {
+    "id": "REV-ROW",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/database/schema.ts",
+    "lines": [
+      107,
+      134
+    ],
+    "quote": "/** Immutable ordinary policy meaning; it owns no scope or effective lifecycle. */\nexport const ruleRevisions = assortmentSchema.table.withRLS(\n  'assortment_rule_revisions',\n  {\n    ruleRevisionId: uuid('rule_revision_id').defaultRandom().primaryKey(),\n    tenantId: uuid('tenant_id').notNull(),\n    stableRuleId: uuid('stable_rule_id').notNull(),\n    revisionNumber: integer('revision_number').notNull(),\n    purpose: text('purpose').notNull(),\n    effect: text('effect').notNull(),\n    selectorKind: text('selector_kind').notNull(),\n    selectorTargetOwnerModuleId: text('selector_target_owner_module_id'),\n    selectorTargetResourceId: text('selector_target_resource_id'),\n    selectorTargetResourceType: text('selector_target_resource_type'),\n    semanticFingerprint: text('semantic_fingerprint').notNull(),\n    ...attribution(),\n  },\n  (table) => [\n    tenantIdentity('assortment_rule_revisions_scope_id_uk', table, table.ruleRevisionId),\n    unique('assortment_rule_revisions_stable_number_uk').on(table.tenantId, table.stableRuleId, table.revisionNumber),\n    unique('assortment_rule_revisions_idempotency_uk').on(table.tenantId, table.idempotencyKey),\n    foreignKey({\n      columns: [table.tenantId, table.stableRuleId],\n      foreignColumns: [stableRules.tenantId, stableRules.stableRuleId],\n      name: 'assortment_rule_revisions_stable_rule_fk',\n    }).onDelete('restrict'),\n    index('assortment_rule_revisions_current_idx').on(table.tenantId, table.stableRuleId),\n    positive('assortment_rule_revisions_number_ck', table.revisionNumber),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/database/schema.ts#L107-L134"
+  },
+  {
+    "id": "REV-IMMUTABLE",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql",
+    "lines": [
+      15,
+      28
+    ],
+    "quote": "CREATE FUNCTION \"assortment\".\"reject_immutable_mutation\"()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE EXCEPTION 'assortment policy facts are append-only' USING ERRCODE = '55000';\nEND;\n$$;\n--> statement-breakpoint\nCREATE TRIGGER \"assortment_stable_rules_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_stable_rules\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_revisions_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_revisions\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_rule_retirement_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_rule_retirement_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_bindings_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_bindings\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();\nCREATE TRIGGER \"assortment_binding_end_facts_append_only\" BEFORE UPDATE OR DELETE ON \"assortment\".\"assortment_applicability_binding_end_facts\" FOR EACH ROW EXECUTE FUNCTION \"assortment\".\"reject_immutable_mutation\"();",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/drizzle/20260922142558_assortment-policy-hardening/migration.sql#L15-L28"
+  },
+  {
+    "id": "BIND-INPUT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/actions/policy-administration.ts",
+    "lines": [
+      65,
+      105
+    ],
+    "quote": "});\n\nexport const RetireRulePayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  expectedBasisFingerprint: FingerprintSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\nexport type RetireRulePayload = typeof RetireRulePayloadSchema.Type;\nexport const RetireRuleResultSchema = Schema.Struct({\n  retired: Schema.Boolean,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\n\nexport const CreateApplicabilityBindingPayloadSchema = Schema.Struct({\n  audience: AssortmentBindingAudienceSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  effectiveFrom: InstantSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  ruleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n});\nexport type CreateApplicabilityBindingPayload = typeof CreateApplicabilityBindingPayloadSchema.Type;\nexport const CreateApplicabilityBindingResultSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  created: Schema.Boolean,\n});\n\nexport const EndApplicabilityBindingPayloadSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  effectiveAt: InstantSchema,\n  expectedBasisFingerprint: FingerprintSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n});\nexport type EndApplicabilityBindingPayload = typeof EndApplicabilityBindingPayloadSchema.Type;\nexport const EndApplicabilityBindingResultSchema = Schema.Struct({\n  applicabilityBindingRef: AssortmentApplicabilityBindingRefSchema,\n  ended: Schema.Boolean,\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/policy-administration.ts#L65-L105"
+  },
+  {
+    "id": "BIND-LOOKUP",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      943,
+      954
+    ],
+    "quote": "    const revision = yield* query(\n      transaction\n        .select({ ruleRevisionId: ruleRevisions.ruleRevisionId, stableRuleId: ruleRevisions.stableRuleId })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.ruleRevisionId, input.ruleRevisionRef.sourceRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L943-L954"
+  },
+  {
+    "id": "BIND-INSERT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      984,
+      1009
+    ],
+    "quote": "    const audience = audienceColumns(input.audience);\n    const rows = yield* mutation(\n      transaction\n        .insert(applicabilityBindings)\n        .values({\n          ...audience,\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.commercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          reason: input.reason,\n          ruleRevisionId: input.ruleRevisionRef.sourceRef.resourceId,\n          storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n          tenantId: input.tenantId,\n        })\n        .returning({ applicabilityBindingId: applicabilityBindings.applicabilityBindingId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [row] = rows;\n    return row === undefined ? yield* unavailable() : { bindingId: row.applicabilityBindingId, created: true };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L984-L1009"
+  },
+  {
+    "id": "BIND-REPLACE",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      1180,
+      1194
+    ],
+    "quote": "    const revision = yield* query(\n      transaction\n        .select({ id: ruleRevisions.ruleRevisionId, stableRuleId: ruleRevisions.stableRuleId })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.ruleRevisionId, input.proposedRuleRevisionRef.sourceRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (revision[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L1180-L1194"
+  },
+  {
+    "id": "BIND-FINGERPRINT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": [
+      337,
+      351
+    ],
+    "quote": "const bindingInputFingerprint = (input: {\n  readonly audience: AssortmentBindingAudience;\n  readonly commercialScope: CreateApplicabilityBindingPayload['commercialScope'];\n  readonly effectiveFrom: CreateApplicabilityBindingPayload['effectiveFrom'];\n  readonly ruleRevisionRef: CreateApplicabilityBindingPayload['ruleRevisionRef'];\n}) => {\n  const audience = audienceColumns(input.audience);\n  return assortmentMeaningFingerprint({\n    ...audience,\n    channelResourceId: input.commercialScope.channelRef.resourceId,\n    effectiveFrom: DateTime.formatIso(input.effectiveFrom),\n    marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n    ruleRevisionId: input.ruleRevisionRef.sourceRef.resourceId,\n    storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n  });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L337-L351"
+  },
+  {
+    "id": "BIND-PERMISSION",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/actions/policy-administration-support.ts",
+    "lines": [
+      172,
+      180
+    ],
+    "quote": "  return {\n    audience: toAudienceTarget(payload.audience),\n    commercialScope: toCommercialScopeTarget(payload.commercialScope),\n    effectiveFrom: DateTime.formatIso(payload.effectiveFrom),\n    kind: 'assortment_binding' as const,\n    mode: 'create' as const,\n    permission: 'assortment.binding.create' as const,\n    ruleRevision: toResourceAccessTarget(payload.ruleRevisionRef.sourceRef),\n  };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/policy-administration-support.ts#L172-L180"
+  },
+  {
+    "id": "BIND-MASK",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+    "lines": [
+      172,
+      182
+    ],
+    "quote": "const bindingCreateCurrentness = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n  target: Extract<AssortmentPermissionAccessTarget, { readonly kind: 'assortment_binding'; readonly mode: 'create' }>,\n): Effect.Effect<AssortmentAuthorizationCurrentResult> =>\n  readConfiguration(transaction, scope, target.ruleRevision).pipe(\n    Effect.map((configuration) =>\n      configuration.kind === 'REVISION' ? foreignCurrentnessUnavailable() : localCurrentnessUnavailable(),\n    ),\n    Effect.orElseSucceed(() => localCurrentnessUnavailable()),\n  );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L172-L182"
+  },
+  {
+    "id": "OVERLAY-MASK",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/owner-authorization-current.ts",
+    "lines": [
+      246,
+      257
+    ],
+    "quote": "    const currentService = assortmentAuthorizationCurrentForTransaction(transaction);\n    return Effect.forEach(\n      targets,\n      (target) => currentService.assess({ operationAt: input.operationAt, scope: input.scope, target: target.target }),\n      { concurrency: 1 },\n    ).pipe(\n      Effect.map((results) => {\n        if (results.some((result) => result.status === 'UNAVAILABLE')) {\n          return 'unavailable' as const;\n        }\n        return results.every((result) => result.status === 'CURRENT') ? ('allowed' as const) : ('denied' as const);\n      }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/owner-authorization-current.ts#L246-L257"
+  },
+  {
+    "id": "CONFIG-REV",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+    "lines": [
+      162,
+      176
+    ],
+    "quote": "        return yield* decodeConfiguration({\n          configuration: {\n            kind: 'REVISION',\n            value: {\n              createdAt: instant(row.recordedAt),\n              decisionPurpose: row.purpose,\n              effect: row.effect,\n              meaningFingerprint: row.semanticFingerprint,\n              revision: {\n                ownerModuleId: MODULE_ID,\n                revision: String(row.revisionNumber),\n                sourceRef: ref(resourceTypes.revision, row.ruleRevisionId, tenant),\n              },\n              selector,\n            },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L162-L176"
+  },
+  {
+    "id": "CONFIG-BIND-ROW",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+    "lines": [
+      203,
+      212
+    ],
+    "quote": "        const revisions = yield* transaction\n          .select()\n          .from(ruleRevisions)\n          .where(and(eq(ruleRevisions.tenantId, tenant), eq(ruleRevisions.ruleRevisionId, row.ruleRevisionId)))\n          .limit(1)\n          .pipe(Effect.mapError((cause) => unavailable(cause)));\n        const [revision] = revisions;\n        if (revision === undefined) {\n          return yield* unavailable();\n        }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L203-L212"
+  },
+  {
+    "id": "CONFIG-BIND-REV",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/governed-configuration-read.service.ts",
+    "lines": [
+      280,
+      294
+    ],
+    "quote": "        return yield* decodeConfiguration({\n          configuration: {\n            kind: 'BINDING',\n            value: {\n              audience,\n              bindingRef: ref(resourceTypes.binding, row.applicabilityBindingId, tenant),\n              commercialScope,\n              effectiveFrom: instant(row.effectiveFrom),\n              ...(ends[0] !== undefined && { effectiveTo: instant(ends[0].effectiveTo) }),\n              ruleRevision: {\n                ownerModuleId: MODULE_ID,\n                revision: String(revision.revisionNumber),\n                sourceRef: ref(resourceTypes.revision, revision.ruleRevisionId, tenant),\n              },\n            },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/governed-configuration-read.service.ts#L280-L294"
+  },
+  {
+    "id": "CANDIDATE-JOIN",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      608,
+      641
+    ],
+    "quote": "  return transaction\n    .select({\n      bindingEnd: applicabilityBindingEndFacts.effectiveAt,\n      bindingId: applicabilityBindings.applicabilityBindingId,\n      bindingKind: applicabilityBindings.bindingKind,\n      channelResourceId: applicabilityBindings.channelResourceId,\n      customerGroupResourceId: applicabilityBindings.customerGroupResourceId,\n      effectiveFrom: applicabilityBindings.effectiveFrom,\n      legalEntityId: applicabilityBindings.legalEntityId,\n      marketResourceId: applicabilityBindings.marketResourceId,\n      revisionEffect: ruleRevisions.effect,\n      revisionId: ruleRevisions.ruleRevisionId,\n      revisionNumber: ruleRevisions.revisionNumber,\n      revisionPurpose: ruleRevisions.purpose,\n      selectorKind: ruleRevisions.selectorKind,\n      selectorOwnerModuleId: ruleRevisions.selectorTargetOwnerModuleId,\n      selectorResourceId: ruleRevisions.selectorTargetResourceId,\n      selectorResourceType: ruleRevisions.selectorTargetResourceType,\n      semanticFingerprint: ruleRevisions.semanticFingerprint,\n      stableRuleId: stableRules.stableRuleId,\n      stableRuleRetiredAt: ruleRetirementFacts.effectiveAt,\n      storefrontResourceId: applicabilityBindings.storefrontResourceId,\n      subjectKind: applicabilityBindings.subjectKind,\n      subjectResourceId: applicabilityBindings.subjectResourceId,\n      tenantId: applicabilityBindings.tenantId,\n    })\n    .from(applicabilityBindings)\n    .innerJoin(\n      ruleRevisions,\n      and(\n        eq(ruleRevisions.tenantId, applicabilityBindings.tenantId),\n        eq(ruleRevisions.ruleRevisionId, applicabilityBindings.ruleRevisionId),\n        eq(ruleRevisions.purpose, query.decisionPurpose),\n      ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L608-L641"
+  },
+  {
+    "id": "CANDIDATE-REV",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      713,
+      745
+    ],
+    "quote": "    const bindingRef = ownerRef(assortmentOwnerModule, row.bindingId, resourceTypes.binding, query.tenantId);\n    const revisionRef = ownerRef(assortmentOwnerModule, row.revisionId, resourceTypes.ruleRevision, query.tenantId);\n    const stableRuleRef = ownerRef(assortmentOwnerModule, row.stableRuleId, resourceTypes.stableRule, query.tenantId);\n    const candidate = yield* decode(AssortmentCandidateSchema, {\n      audience,\n      bindingRef,\n      commercialScope: yield* commercialScopeForStored(context, row.marketResourceId, row.storefrontResourceId),\n      decisionPurpose: row.revisionPurpose,\n      effect: row.revisionEffect,\n      ruleRevision: {\n        ownerModuleId: assortmentOwnerModule,\n        revision: String(row.revisionNumber),\n        sourceRef: revisionRef,\n      },\n      selector,\n      stableRuleRef,\n    });\n    const [bindingFactRef, revisionFactRef, stableRuleFactRef] = yield* Effect.forEach(\n      [bindingRef, revisionRef, stableRuleRef],\n      (reference) => decode(AssortmentOwnerResourceRefSchema, reference),\n      { concurrency: 1 },\n    );\n    const candidateJson = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(AssortmentCandidateSchema))(\n      candidate,\n    ).pipe(Effect.mapError(unavailable));\n    const materialRow = {\n      bindingEnd: row.bindingEnd === null ? null : instant(row.bindingEnd),\n      candidate: candidateJson,\n      effectiveFrom: instant(row.effectiveFrom),\n      revisionFingerprint: row.semanticFingerprint,\n      stableRuleRetiredAt: row.stableRuleRetiredAt === null ? null : instant(row.stableRuleRetiredAt),\n    } satisfies Schema.Json;\n    return { candidate, factRefs: [bindingFactRef, revisionFactRef, stableRuleFactRef], materialRow };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L713-L745"
+  },
+  {
+    "id": "STORE-WRITE",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": [
+      210,
+      235
+    ],
+    "quote": "  persist: Effect.fn('assortmentDecisionEvidenceRepositoryForScope.persist')(function* persistDecisionEvidence(input) {\n    const request = requestOf(input);\n    const decision = evidenceOf(input);\n    const { legalEntityId } = scope;\n    if (\n      legalEntityId === undefined ||\n      !isScopedRequest(request, scope) ||\n      decision.outcome === 'INDETERMINATE' ||\n      decision.evidence === undefined ||\n      !Schema.is(AssortmentDecisionRequestSchema)(request) ||\n      !assortmentDecisionMatchesRequest(request, decision) ||\n      !inputHasExactConstituent(input)\n    ) {\n      return yield* unavailable();\n    }\n    const [decisionJson, requestJson] = yield* Effect.all([encodeDecision(decision), encodeRequest(request)], {\n      concurrency: 2,\n    });\n    const insertedId = yield* persistence.insert({\n      decisionJson,\n      legalEntityId,\n      outcome: decision.outcome,\n      requestFingerprint: assortmentDecisionRequestFingerprint(request),\n      requestJson,\n      tenantId: scope.tenantId,\n    });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L210-L235"
+  },
+  {
+    "id": "STORE-READ",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": [
+      253,
+      265
+    ],
+    "quote": "      const [row] = yield* persistence.find({\n        id: reference.resourceId,\n        legalEntityId: scope.legalEntityId,\n        tenantId: scope.tenantId,\n      });\n      if (row === undefined || row.tenantId !== scope.tenantId || row.legalEntityId !== scope.legalEntityId) {\n        return yield* unavailable();\n      }\n      const request = yield* decodeRequest(row.requestJson);\n      // Preserve decode order so malformed request data cannot be hidden by a valid decision payload.\n      // oxlint-disable-next-line effect-native/no-sequential-independent-yields\n      const decision = yield* decodeDecision(row.decisionJson);\n      return yield* storedEvidence(decision, request, row);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L253-L265"
+  },
+  {
+    "id": "STORE-VALIDATE",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": [
+      149,
+      165
+    ],
+    "quote": "const storedEvidence = (\n  decision: AssortmentGovernedDecision,\n  request: AssortmentDecisionRequest,\n  row: Readonly<{ readonly outcome: string; readonly requestFingerprint: string }>,\n): Effect.Effect<AssortmentPersistedDecisionEvidence, AssortmentOwnerFailure> => {\n  if (\n    (decision.outcome !== 'ELIGIBLE' && decision.outcome !== 'INELIGIBLE') ||\n    row.outcome !== decision.outcome ||\n    row.requestFingerprint !== assortmentDecisionRequestFingerprint(request) ||\n    decision.evidence === undefined ||\n    !Schema.is(AssortmentDecisionEvidenceSchema)(decision.evidence) ||\n    !assortmentDecisionMatchesRequest(request, decision)\n  ) {\n    return Effect.fail(unavailable());\n  }\n  return Effect.succeed({ evidence: decision.evidence, outcome: decision.outcome, request });\n};",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L149-L165"
+  },
+  {
+    "id": "SOURCE-MASK",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": [
+      279,
+      283
+    ],
+    "quote": "export const assortmentDecisionEvaluationForScope = (transaction: ScopedTransactionExecutor, scope: OperationalScope) =>\n  makeAssortmentDecisionEvaluation({\n    evidenceStore: assortmentDecisionEvidenceRepositoryForScope(transaction, scope),\n    source: makeUnavailableAssortmentDecisionSource(),\n  });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L279-L283"
+  },
+  {
+    "id": "SOURCE-FAIL",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ports/decision-evaluation.ts",
+    "lines": [
+      417,
+      436
+    ],
+    "quote": "export const makeUnavailableAssortmentDecisionSource = (): AssortmentDecisionSourcePort => ({\n  resolvePurchase: () =>\n    Effect.fail(\n      new AssortmentDependencyFailureError({\n        code: 'DEPENDENCY_FAILURE',\n        ownerModuleId: assortmentOwnerModuleId,\n        retryable: true,\n        safeReasonCode: 'DEPENDENCY_UNAVAILABLE',\n      }),\n    ),\n  resolveVisibility: () =>\n    Effect.fail(\n      new AssortmentDependencyFailureError({\n        code: 'DEPENDENCY_FAILURE',\n        ownerModuleId: assortmentOwnerModuleId,\n        retryable: true,\n        safeReasonCode: 'DEPENDENCY_UNAVAILABLE',\n      }),\n    ),\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ports/decision-evaluation.ts#L417-L436"
+  },
+  {
+    "id": "FINAL-PROOF-COMPARE",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/final-revalidation.ts",
+    "lines": [
+      107,
+      148
+    ],
+    "quote": "const revisionEquals = (left: AssortmentRevisionReference, right: AssortmentRevisionReference): boolean =>\n  left.ownerModuleId === right.ownerModuleId &&\n  left.revision === right.revision &&\n  refEquals(left.sourceRef, right.sourceRef);\n\nconst proofEquals = (left: AssortmentEvidenceReference, right: AssortmentEvidenceReference): boolean => {\n  if (left.ownerModuleId !== right.ownerModuleId || !refEquals(left.evidenceRef, right.evidenceRef)) {\n    return false;\n  }\n  if ((left.sourceRevision === undefined) !== (right.sourceRevision === undefined)) {\n    return false;\n  }\n  if (left.sourceRevision === undefined || right.sourceRevision === undefined) {\n    return true;\n  }\n  return revisionEquals(left.sourceRevision, right.sourceRevision);\n};\n\nconst factEvidenceEquals = (\n  request: AssortmentFactCurrentnessRequest,\n  expected: AssortmentFactCurrentnessEvidence,\n  actual: AssortmentFactCurrentnessResult,\n): boolean =>\n  DateTime.toEpochMillis(actual.observedAt) === DateTime.toEpochMillis(request.observedAt) &&\n  actual.evidence.state === 'CURRENT' &&\n  expected.state === 'CURRENT' &&\n  refEquals(actual.evidence.factRef, request.factRef) &&\n  refEquals(expected.factRef, request.factRef) &&\n  proofEquals(actual.evidence.proof, expected.proof);\n\nconst setEvidenceEquals = (\n  request: AssortmentSetCompletenessRequest,\n  expected: AssortmentSetCompletenessEvidence,\n  actual: AssortmentSetCompletenessResult,\n): boolean =>\n  expected.state === 'COMPLETE' &&\n  actual.evidence.state === 'COMPLETE' &&\n  expected.predicate === request.predicate &&\n  expected.scope === request.scope &&\n  actual.evidence.predicate === request.predicate &&\n  actual.evidence.scope === request.scope &&\n  proofEquals(actual.evidence.proof, expected.proof);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/final-revalidation.ts#L107-L148"
+  },
+  {
+    "id": "FINAL-RETRY",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/final-revalidation.ts",
+    "lines": [
+      273,
+      303
+    ],
+    "quote": "/** Revalidate one immutable attempt; a changed proof discards it before rebuilding. */\nexport const revalidateAssortmentAttempt = Effect.fn('FinalRevalidation.revalidateAssortmentAttempt')(\n  function* revalidateAssortmentAttempt(options: AssortmentFinalRevalidationOptions) {\n    const maxAttempts = yield* Schema.decodeEffect(PositiveAttemptsSchema)(options.maxAttempts);\n    const runAttempt: (attemptNumber: number) => Effect.Effect<AssortmentFinalRevalidationResult> = Effect.fn(\n      'FinalRevalidation.runAttempt',\n    )(function* executeAttempt(attemptNumber: number) {\n      const built = yield* Effect.result(options.buildAttempt(attemptNumber));\n      if (Result.isFailure(built)) {\n        if (!Schema.is(AssortmentDependencyFailureError)(built.failure)) {\n          return exhaustedResult(attemptNumber, maxAttempts);\n        }\n        return dependencyResult(attemptNumber, built.failure);\n      }\n      if (!Schema.is(AssortmentRevalidationAttemptSchema)(built.success)) {\n        return exhaustedResult(attemptNumber, maxAttempts);\n      }\n      const verification = yield* verifyAttempt(built.success, options.ownerEvidence);\n      if (verification.kind === 'DEPENDENCY_FAILURE') {\n        return dependencyResult(attemptNumber, verification.failure);\n      }\n      if (verification.kind === 'STABLE') {\n        return { attempts: attemptNumber, decision: built.success.decision, kind: 'PUBLISHED' };\n      }\n      if (attemptNumber === maxAttempts) {\n        return exhaustedResult(attemptNumber, maxAttempts);\n      }\n      return yield* runAttempt(attemptNumber + 1);\n    });\n    return yield* runAttempt(1);\n  },",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/final-revalidation.ts#L273-L303"
+  },
+  {
+    "id": "SET-CURRENT-FACT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      773,
+      782
+    ],
+    "quote": "    const factCurrentness = yield* Effect.forEach(\n      factCurrentnessRefs,\n      (factRef) =>\n        decode(AssortmentFactCurrentnessEvidenceSchema, {\n          factRef,\n          proof: { evidenceRef: proofRef, ownerModuleId: assortmentOwnerModule },\n          state: 'CURRENT',\n        }),\n      { concurrency: 1 },\n    );",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L773-L782"
+  },
+  {
+    "id": "SET-REVERIFY",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      816,
+      836
+    ],
+    "quote": "export const verifyAssortmentDecisionSetV1 = Effect.fn('AssortmentDecisionSetReader.verifyV1')(function* verifyV1(\n  transaction: ScopedTransactionExecutor,\n  input: typeof AssortmentVerifyDecisionSetV1RequestSchema.Type,\n) {\n  const request = yield* decode(Schema.toType(AssortmentVerifyDecisionSetV1RequestSchema), input);\n  const [expectedProof, current] = yield* Effect.all(\n    [\n      decode(DecisionSetProofRefSchema, request.expectedProofRef),\n      readAssortmentDecisionSetV1(transaction, request.query),\n    ],\n    { concurrency: 1 },\n  );\n  const currentProof = current.completeness.evidence.proof.evidenceRef;\n  const state =\n    expectedProof.moduleId === currentProof.moduleId &&\n    expectedProof.resourceId === currentProof.resourceId &&\n    expectedProof.resourceType === currentProof.resourceType &&\n    expectedProof.tenantId === currentProof.tenantId\n      ? 'CURRENT'\n      : 'STALE';\n  return yield* decode(AssortmentVerifyDecisionSetV1ResultSchema, { state, version: 1 });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L816-L836"
+  },
+  {
+    "id": "CORE-NATIVE-TX",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      2014,
+      2034
+    ],
+    "quote": "              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2014-L2034"
+  },
+  {
+    "id": "BIND-INPUT-PIN",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/actions/policy-administration.ts",
+    "lines": [
+      80,
+      87
+    ],
+    "quote": "export const CreateApplicabilityBindingPayloadSchema = Schema.Struct({\n  audience: AssortmentBindingAudienceSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  effectiveFrom: InstantSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  ruleRevisionRef: AssortmentRuleRevisionReferenceSchema,\n});",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/policy-administration.ts#L80-L87"
+  },
+  {
+    "id": "SET-PROOF-MATERIAL",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-reader.ts",
+    "lines": [
+      735,
+      745
+    ],
+    "quote": "    const candidateJson = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(AssortmentCandidateSchema))(\n      candidate,\n    ).pipe(Effect.mapError(unavailable));\n    const materialRow = {\n      bindingEnd: row.bindingEnd === null ? null : instant(row.bindingEnd),\n      candidate: candidateJson,\n      effectiveFrom: instant(row.effectiveFrom),\n      revisionFingerprint: row.semanticFingerprint,\n      stableRuleRetiredAt: row.stableRuleRetiredAt === null ? null : instant(row.stableRuleRetiredAt),\n    } satisfies Schema.Json;\n    return { candidate, factRefs: [bindingFactRef, revisionFactRef, stableRuleFactRef], materialRow };",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-reader.ts#L735-L745"
+  },
+  {
+    "id": "SET-PROOF-IDENTITY",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-set-proof.ts",
+    "lines": [
+      51,
+      72
+    ],
+    "quote": "/**\n * Bind an exact owner query, its complete JSON rows, and the locked tenant fence into one\n * resource identity. Rows are sorted as a set so SQL row order cannot alter proof identity.\n */\nexport const decisionSetProofResourceId = Effect.fn('DecisionSetProof.decisionSetProofResourceId')(\n  function* decisionSetProofResourceId(input: {\n    readonly fenceToken: DecisionSetProofPayload['fenceToken'];\n    readonly query: Schema.Json;\n    readonly rows: readonly Schema.Json[];\n  }) {\n    const encodedRows = yield* Effect.forEach(\n      input.rows,\n      (row) => encodeCanonical(row).pipe(Effect.map((encoded) => ({ encoded, row }))),\n      { concurrency: 1 },\n    );\n    const orderedRows = encodedRows\n      .toSorted((left, right) => left.encoded.localeCompare(right.encoded, 'en'))\n      .map(({ row }) => row);\n    const payload: DecisionSetProofPayload = { fenceToken: input.fenceToken, query: input.query, rows: orderedRows };\n    const encodedPayload = yield* encodeCanonical(payload);\n    const digest = createHash('sha256').update(encodedPayload, 'utf-8').digest('hex');\n    return `v1-${digest}`;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-set-proof.ts#L51-L72"
+  },
+  {
+    "id": "CORE-HANDLER-EXIT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": [
+      1885,
+      1906
+    ],
+    "quote": "          const handlerExit = yield* Effect.exit(Effect.suspend(() => handler(payload, handlerContext)));\n\n          if (Exit.isFailure(handlerExit)) {\n            const failureReasons = handlerExit.cause.reasons.filter(Cause.isFailReason);\n            const [failureReason] = failureReasons;\n            if (failureReasons.length === handlerExit.cause.reasons.length && failureReason !== undefined) {\n              if (Schema.is(ActionCollectorError)(failureReason.error)) {\n                return yield* failureReason.error;\n              }\n              const decodedDomainError = yield* Effect.option(\n                Schema.decodeUnknownEffect(input.registration.descriptor.domainErrorSchema)(failureReason.error),\n              );\n              if (Option.isSome(decodedDomainError)) {\n                return yield* Effect.fail(decodedDomainError.value);\n              }\n            }\n            yield* Effect.logError('Unexpected Action execution defect', handlerExit.cause);\n            return yield* makeHandlerExecutionError();\n          }\n          notifyStage('handler_executed');\n\n          const handlerValue = handlerExit.value;",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1885-L1906"
+  },
+  {
+    "id": "NORM-CONTEXT",
+    "kind": "code",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "docs/contexts/assortment/CONTEXT.md",
+    "lines": [
+      39,
+      49
+    ],
+    "quote": "**Assortment Stable Rule**:\nThe durable governance and audit lineage under which immutable Assortment Rule Revisions are recorded. It has no resolver meaning and no implicit Current or latest Revision.\n_Avoid_: Runtime rule, current rule, moving rule target.\n\n**Assortment Rule Revision**:\nAn immutable, time-neutral exact ordinary policy meaning containing Assortment Decision Purpose, Assortment Effect, and exactly one valid Assortment Catalog Selector plus target. It owns neither Assortment Commercial Scope nor Effective Period.\n_Avoid_: Editable rule, Current Revision, latest Revision, revision expiry, revision-level Commercial Scope.\n\n**Assortment Applicability Binding**:\nAn immutable ordinary applicability fact that binds one exact Assortment Rule Revision to one audience, one Assortment Commercial Scope, and its own effective lifecycle. Its Effective Period is derived from Binding Create plus an optional Binding End lifecycle fact.\n_Avoid_: Assortment Subject Assignment, Rule Assignment, mutable binding, Binding to Stable Rule, Closed Assortment Boundary as a Binding kind.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/assortment/CONTEXT.md#L39-L49"
+  }
+]

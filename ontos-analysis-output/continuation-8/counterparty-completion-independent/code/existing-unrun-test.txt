@@ -1,0 +1,55 @@
+968: it.live(
+969:   'settles a lost claim answer from a continuation pass, with no request from the recipient',
+970:   () =>
+971:     Effect.scoped(
+972:       Effect.gen(function* sweepSettlesALostClaimAnswer() {
+973:         const { scenario } = yield* invitationScenario({
+974:           advanceBinding: 'ACTIVATED',
+975:           loseFirstCommittedClaimAnswer: true,
+976:         });
+977:         const body = { claimProofReference: scenario.claimProofReference, invitationSecret: scenario.secret };
+978: 
+979:         const assertion = yield* recipientAssertion(scenario);
+980:         const claimed = yield* Effect.promise(
+981:           async () =>
+982:             await scenario.runtime.handler(
+983:               claimInvitationRequest(scenario.attemptId, body, { assertion, cookie: scenario.session.cookie }),
+984:             ),
+985:         );
+986:         expect(claimed.status).toBe(503);
+987:         expect(yield* responseBody(claimed)).toMatchObject({ code: 'enrollment_unavailable', retryable: true });
+988:         const claims = yield* countCounterpartyInvitationClaims(
+989:           scenario.fixture,
+990:           scenario.realm,
+991:           scenario.invitationId,
+992:         );
+993:         const claimedInvitation = yield* readCounterpartyInvitationRow(
+994:           scenario.fixture,
+995:           scenario.realm,
+996:           scenario.invitationId,
+997:         );
+998: 
+999:         expect(claims).toBe(1);
+1000:         expect(claimedInvitation.lifecycle).toBe('RECONCILIATION_REQUIRED');
+1001:         expect(scenario.droppedClaimAnswers).toStrictEqual([claimedInvitation.claim_proof_reference]);
+1002:         expect(yield* claimTransitionFor(scenario)).toMatchObject({
+1003:           result_reference: null,
+1004:           status: 'IN_PROGRESS',
+1005:         });
+1006:         expect((yield* readEnrollmentAcceptanceAttempt(scenario.fixture, scenario.attemptId)).state).toBe(
+1007:           'IN_PROGRESS',
+1008:         );
+1009:         yield* expireEnrollmentAcceptanceLeases(scenario.fixture, scenario.attemptId);
+1010:         const continuation = yield* sweepingContinuation(scenario);
+1011:         const advanced = yield* continuation.advance({
+1012:           portalEnrollmentAttemptId: Schema.decodeSync(EnrollmentAttemptIdSchema)(scenario.attemptId),
+1013:           tenantId: Schema.decodeSync(EnrollmentTenantIdSchema)(scenario.realm.tenantId),
+1014:         });
+1015: 
+1016:         expect(advanced.outcome).toBe('COMPLETE');
+1017:         expect(yield* claimTransitionFor(scenario)).toMatchObject({
+1018:           outcome_code: 'counterparty_invitation_claimed',
+1019:           result_reference: claimedInvitation.claim_proof_reference,
+1020:           status: 'SUCCEEDED',
+1021:         });
+1022:         expect((yield* claimTransitionFor(scenario))?.reconciliation_ref).not.toBeNull();

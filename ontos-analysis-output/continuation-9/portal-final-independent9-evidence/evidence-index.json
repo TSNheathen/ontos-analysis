@@ -1,0 +1,384 @@
+[
+  {
+    "key": "database-native-sql-rule",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/docs/architecture/DATABASE.md",
+    "lines": [
+      31,
+      41
+    ],
+    "quote": "\n1. run inside an Effect service;\n2. use the owning package's typed Drizzle table and column references;\n3. use Drizzle query builders for selects, inserts, updates, deletes, and transactions; and\n4. preserve expected failures in a declared Effect error channel.\n\nApplication code must not use direct `pg` queries, interpolated SQL strings, string-concatenated SQL, untyped result objects, or exported promise-only database APIs when Drizzle and Effect can represent the behavior. `@effect/sql-pg` is the only PostgreSQL driver in application source; `pnpm database-access:check` rejects `pg` and `drizzle-orm/node-postgres` imports outside tests. Drizzle Kit still loads `pg` as a development dependency.\n\nCore, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L31-L41",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/docs/architecture/DATABASE.md",
+    "sha256": "e1ce1c83ab51c84a259cba04f7c4887bf20b1453e9873b3c417d85203e260069"
+  },
+  {
+    "key": "owner-consume",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+    "lines": [
+      336,
+      409
+    ],
+    "quote": "    const consumeEmailVerificationWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit',\n    )(function* consumeEmailVerificationWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly now: Date;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<Option.Option<string>, CommercePortalAuthRecoveryUnavailable> {\n      const digest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('verification-token-hash', cause)),\n      );\n      const identifier = emailVerificationIdentifier(digest);\n      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L336-L409",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+    "sha256": "d1d43a6c09c2510ac6c604ea9c7ec49bd48cd556953aabb33c0eb891cf1383bf"
+  },
+  {
+    "key": "owner-service",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+    "lines": [
+      421,
+      478
+    ],
+    "quote": "    const verifyEmail = Effect.fn('CommercePortalAuthRecovery.verifyEmail')(function* verifyEmailEffect(\n      input: CommercePortalAuthEmailVerificationTokenBoundary,\n    ): Effect.fn.Return<\n      CommercePortalAuthEmailVerificationCompleted | CommercePortalAuthRecoveryReconciliationRequired,\n      CommercePortalAuthRecoveryFailure\n    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthEmailVerificationTokenSchema, {\n        onExcessProperty: 'error',\n      })(input).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before the ledger token is consumed: a conflict is terminal, and access\n      // must never be restored once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: VERIFY_EMAIL_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // Consuming the token marks the address verified, so the intent row goes in first: an audit\n      // store that cannot answer refuses the verification rather than restoring access silently.\n      const binding = yield* store.peekEmailVerificationLedger({ token: request.token });\n      yield* recordIntent({\n        correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n        eventType: 'commerce.portal-auth.email-verification-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: VERIFY_EMAIL_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n      });\n      const now = yield* DateTime.nowAsDate;\n      // Retiring the ledger token and recording that the verification completed are one\n      // transaction: consuming the token is what flips `user.emailVerified`, so a refused audit\n      // write here must undo the flip along with it rather than leave a verified address behind an\n      // audit outage. A transaction failure surfaces as `CommercePortalAuthRecoveryUnavailable`\n      // straight through this call — unlike the reset, nothing external was already asked to act,\n      // so there is no completed side effect to reconcile and no reason to answer anything but\n      // unavailable.\n      const subject = yield* store.consumeEmailVerificationWithAudit({\n        audit: {\n          correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n          eventType: 'commerce.portal-auth.email-verification-consumed.v1',\n          occurredAt: now,\n          operation: VERIFY_EMAIL_OPERATION,\n          outcome: 'success',\n          providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n        },\n        now,\n        token: request.token,\n      });\n      if (Option.isNone(subject)) {\n        return yield* rejected(\n          VERIFY_EMAIL_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal email verification token is invalid, expired, or already consumed',\n        );\n      }\n      return { outcome: 'EMAIL_VERIFICATION_COMPLETED_SAME_SUBJECT' };\n    });",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L421-L478",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+    "sha256": "74dca5cd9d1abfedc77df42ee12a7cf691a566da7f11c14be2444ac98d0cd498"
+  },
+  {
+    "key": "direct-http",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+    "lines": [
+      209,
+      249
+    ],
+    "quote": " * exactly as the two password routes spend theirs and keyed on the same thing they are: the\n * credential the attempt names. This route is reached by following a link from a verification\n * mail, so it carries no `Origin` header of its own and runs no origin gate — the token is the\n * whole authority, which is also why it, not a shared counter, is the budget subject.\n */\nconst verifyEmail = Effect.fn('CommercePortalAuthRecoveryHttp.verifyEmail')(function* verifyEmailEffect(\n  token: string,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  yield* noStoreHeaders;\n  yield* consumeRecoveryBudget(verifyEmailRateLimit, request, token);\n  const recovery = yield* CommercePortalAuthRecoveryService;\n  return yield* recovery.verifyEmail({ token: Redacted.make(token) }).pipe(\n    Effect.timeoutOrElse({\n      duration: recoveryBridgeTimeout,\n      orElse: () =>\n        Effect.fail(\n          new CommercePortalAuthRecoveryUnavailable({\n            operation: VERIFY_EMAIL_OPERATION,\n            reason: 'Commerce portal email verification timed out',\n          }),\n        ),\n    }),\n    Effect.mapError(recoveryProblem),\n  );\n});\n\n/**\n * Root provides the recovery service, the recovery budget and the portal configuration this group\n * reads, so every mount of these routes counts against the one budget the deployment owns.\n */\nexport const portalAuthRecoveryApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'portalAuthRecovery',\n  (handlers) =>\n    handlers\n      .handle('requestPasswordReset', ({ payload, request }) => requestPasswordReset(payload, request))\n      .handle('resetPassword', ({ payload, request }) => resetPassword(payload, request))\n      .handle('resetPasswordCallback', ({ query }) => resetPasswordCallback(query.callbackURL))\n      .handle('verifyEmail', ({ query, request }) => verifyEmail(query.token, request)),\n).pipe(Layer.provide(commercePortalAuthRecoverySchemaErrorLive));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts#L209-L249",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+    "sha256": "6fe779315d9af3930fbe9db3472f6d643541c9cc693c704b4c34d83ff412095b"
+  },
+  {
+    "key": "owner-root-wiring",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      251,
+      300
+    ],
+    "quote": "const commercePortalAuthRecoveryStoreLive = CommercePortalAuthRecoveryStoreLive.pipe(\n  Layer.provideMerge(CommercePortalAuthDatabaseLive),\n);\nconst commercePortalAuthEmailDeliveryLive = CommercePortalAuthEmailDeliveryLive.pipe(\n  Layer.provide(CommercePortalAuthTransactionalEmailLive),\n  Layer.provideMerge(commercePortalAuthRecoveryStoreLive),\n);\n\n/** Installed only by portal-enabled composition; delivery and platform crypto remain explicit inputs. */\nexport const commercePortalAuthProviderLive = CommercePortalAuthLive.pipe(\n  Layer.provideMerge(commercePortalAuthEmailDeliveryLive),\n);\n\n/**\n * Everything the four portal-auth HttpApi groups read, composed once. `api/index.ts` is the\n * sanctioned composition root for this vertical: every provider layer is imported from the module\n * that declares it, and `portal-auth/deployment.ts` contributes only the host platform crypto. The\n * tiers below are ordered bottom-up so every layer sees the services the tier beneath it published\n * — `Layer.mergeAll` builds its operands in parallel and would not satisfy a dependency declared\n * beside it.\n */\nconst commercePortalAuthEmailTransportLive = ResendEmailDeliveryLive.pipe(Layer.provide(FetchHttpClient.layer));\nconst commercePortalAuthProviderRealmLive = commercePortalAuthProviderLive.pipe(\n  Layer.provideMerge(commercePortalAuthPlatformCryptoLive),\n  Layer.provideMerge(commercePortalAuthEmailTransportLive),\n);\nconst commercePortalAuthRealmPortsLive = Layer.mergeAll(\n  CommercePortalAuthAuditLive,\n  CommercePortalAuthServiceLive,\n  CommercePortalAuthSessionProviderLive,\n  CommercePortalAuthSessionStoreLive,\n  CommercePortalAuthSessionReaderLive,\n  CommercePortalAuthStepUpChallengeStoreLive,\n  CommercePortalAuthMfaProviderLive,\n  CommercePortalAuthMfaStepUpCodeVerifierLive,\n  CommercePortalAuthRecoveryProviderLive,\n  CommercePortalAuthRecoveryRateLimitLive,\n  // The recovery service reads this authority, so it is published one tier beneath it, beside the\n  // owner store it is built from rather than alongside its own consumer.\n  CommercePortalAuthRecoveryReconciliationServiceLive,\n  CommercePortalAuthStepUpHttpProviderUnavailableLive,\n).pipe(Layer.provideMerge(commercePortalAuthProviderRealmLive));\nconst commercePortalAuthLifecycleLive = CommercePortalAuthSessionLifecycleLive.pipe(\n  Layer.provideMerge(commercePortalAuthRealmPortsLive),\n);\nconst commercePortalAuthRealmServicesLive = Layer.mergeAll(\n  CommercePortalAuthMfaServiceLive,\n  CommercePortalAuthRecoveryServiceLive,\n  CommercePortalAuthStepUpLive,\n).pipe(Layer.provideMerge(commercePortalAuthLifecycleLive));",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L251-L300",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/index.ts",
+    "sha256": "44df17316673edbcd63a7f088eb6d0f2c6dc9a0a6dad50f05822601ea8905691"
+  },
+  {
+    "key": "configured-owner-path",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      509,
+      529
+    ],
+    "quote": "/** The realm a host that opted in gets, with both operator configurations supplied. */\nconst portalAuthConfiguredRuntimeLive = commercePortalAuthRealmLive.pipe(\n  Layer.provideMerge(Layer.mergeAll(CommercePortalAuthConfigLive, ResendEmailDeliveryConfigLive)),\n);\n\n/**\n * The Commerce portal realm is opt-in. A deployment that supplied no `COMMERCE_PORTAL_AUTH_*`\n * value — the Node and workerd artifact proofs among them — gets the fail-closed realm instead of\n * the provider graph, so readiness and every business route still serve while the five portal\n * groups answer the owner's retryable 503. A deployment that opted in gets the real layers and any\n * error in them stays an error: opting in means configuring the realm completely.\n */\nconst selectPortalAuthRuntimeLive = (\n  configured: boolean,\n): Layer.Layer<CommercePortalAuthHandlerServices, Layer.Error<typeof portalAuthConfiguredRuntimeLive>> =>\n  configured ? portalAuthConfiguredRuntimeLive : commercePortalAuthRealmUnavailableLive([readShellOrigin()]);\n\nconst deploymentPortalAuthRuntimeLive = Layer.unwrap(\n  optionalCommercePortalAuthConfig.pipe(\n    Effect.map((configuration) => selectPortalAuthRuntimeLive(Option.isSome(configuration))),\n  ),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L509-L529",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/index.ts",
+    "sha256": "44df17316673edbcd63a7f088eb6d0f2c6dc9a0a6dad50f05822601ea8905691"
+  },
+  {
+    "key": "root-mounted-recovery-vs-enrollment",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      782,
+      810
+    ],
+    "quote": "  const actionPrincipalVerifierLive = GovernedActionPrincipalVerifierLive.pipe(\n    Layer.provide(governedActionRuntimeLive),\n  );\n  const apiHandlerGroupsLive = Layer.mergeAll(\n    portalAuthSessionApiLive.pipe(GovernedReadLayer.provide(portalAuthRuntimeLive)),\n    portalAuthMfaApiLive.pipe(GovernedReadLayer.provide(portalAuthRuntimeLive)),\n    portalAuthRecoveryApiLive.pipe(GovernedReadLayer.provide(portalAuthRuntimeLive)),\n    portalAuthStepUpApiLive.pipe(GovernedReadLayer.provide(portalAuthRuntimeLive)),\n    /**\n     * Enrollment is the one portal group that is also a governed Action caller: it reads the realm\n     * (trusted origins, the budget and the provider account-creation capability) and runs the\n     * `start-portal-enrollment` and `claim-portal-enrollment-transition` Actions through the same\n     * enrollment-aware Action runtime every other governed route uses. A deployment without the\n     * realm gets the fail-closed realm here exactly as the other four groups do.\n     */\n    portalAuthEnrollmentApiLive.pipe(\n      GovernedReadLayer.provide(portalAuthRuntimeLive),\n      // The enrollment convergence capability is installed beside the Action runtime it reads: an\n      // uncertain enrollment write is converged from the original invocation, never re-dispatched.\n      GovernedReadLayer.provide(\n        deploymentEnrollmentCommitResolutionLive.pipe(GovernedReadLayer.provide(governedActionRuntimeLive)),\n      ),\n      GovernedReadLayer.provide(governedActionRuntimeLive),\n      // The start route commits the Attempt and the one provider account its claim authorizes, then\n      // hands the rest of the journey to the continuation. Without this the journeys never run.\n      GovernedReadLayer.provide(\n        deploymentEnrollmentSweptContinuationLive.pipe(GovernedReadLayer.provide(databaseConfiguration)),\n      ),\n      // The Existing-account journey creates no account, so its start verifies the presented one",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L782-L810",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/index.ts",
+    "sha256": "44df17316673edbcd63a7f088eb6d0f2c6dc9a0a6dad50f05822601ea8905691"
+  },
+  {
+    "key": "default-redemption-install",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/index.ts",
+    "lines": [
+      979,
+      987
+    ],
+    "quote": "const apiRuntime = makeCommerceCustomerContextApiRuntime(\n  productionReadRuntimeLive,\n  productionActionRuntimeLive,\n  GovernedGatewayAssertionRedemptionLive,\n  deploymentPortalAuthRuntimeLive,\n  Layer.empty,\n  DatabaseConfigLive,\n  ContextAccessLive,\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L979-L987",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/index.ts",
+    "sha256": "44df17316673edbcd63a7f088eb6d0f2c6dc9a0a6dad50f05822601ea8905691"
+  },
+  {
+    "key": "native-database",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts",
+    "lines": [
+      33,
+      65
+    ],
+    "quote": "export const makeCommercePortalAuthDatabase = Effect.fn('CommercePortalAuthDatabase.make')(function* makeDatabase(\n  configuration: Pick<CommercePortalAuthConfigValue, 'connectionString'>,\n): Effect.fn.Return<\n  (typeof CommercePortalAuthDatabase)['Service'],\n  CommercePortalAuthDatabaseConnectionError,\n  Scope.Scope\n> {\n  const poolConfiguration = yield* configureDatabasePool(configuration.connectionString).pipe(\n    Effect.mapError(\n      (error) =>\n        new CommercePortalAuthDatabaseConnectionError({\n          reason: error.reason,\n        }),\n    ),\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make(poolConfiguration).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(connectionFailure),\n  );\n  const executor = yield* makeWithDefaults({ relations: commercePortalAuthRelations }).pipe(\n    Effect.provideService(PgClient.PgClient, client),\n  );\n  const adapter = yield* makeEffectDrizzleAuthAdapter(executor, commercePortalAuthDatabaseSchema);\n  return { adapter, executor };\n});\n\nexport const CommercePortalAuthDatabaseLive = Layer.effect(\n  CommercePortalAuthDatabase,\n  Effect.gen(function* makeCommercePortalAuthDatabaseService() {\n    const configuration = yield* CommercePortalAuthConfig;\n    return yield* makeCommercePortalAuthDatabase(configuration);\n  }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts#L33-L65",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts",
+    "sha256": "7f013f06a1de092092c6c959b242934ef4450cb4dbaa2d4f82581fc9aa93785f"
+  },
+  {
+    "key": "start-enrollment-mask",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/portal-auth/enrollment/http.ts",
+    "lines": [
+      665,
+      672
+    ],
+    "quote": "  // One redemption for the whole composed start. The gate above only read the assertion, so this is\n  // the single place it is spent, and both governed Actions below are handed the principal it\n  // produced rather than the header it came from.\n  const principal = yield* authenticateOperationPrincipal(Redacted.make(request.headers['authorization']), {\n    authentication: () => commercePortalAuthEnrollmentAuthenticationProblem,\n    unavailable: () => commercePortalAuthEnrollmentUnavailableProblem(),\n  });\n  const runActionHttp = runActionHttpAs(principal);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/enrollment/http.ts#L665-L672",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/enrollment/http.ts",
+    "sha256": "30a5913cea896ee64899448083c4ab7f9e3cf126bda4136da5f77b6a1627c4c3"
+  },
+  {
+    "key": "principal-redemption",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+    "lines": [
+      23,
+      31
+    ],
+    "quote": "const principalVerifier = bindGatewayPrincipalVerifier(ACTION_GATEWAY_AUDIENCE, ultramodernApiMarker);\n\nconst verifyOperationPrincipal = (authorization: Redacted.Redacted<string | undefined>) =>\n  GatewayAssertionRedemptionService.pipe(\n    Effect.flatMap((redemption) => principalVerifier.verifyAndRedeem(authorization, { redemption })),\n  );\n\n/** Shared HTTP acquisition bound to this deployment's audience-specific verifier. */\nexport const authenticateOperationPrincipal = makeMicroverticalHttpPrincipalAuthentication(verifyOperationPrincipal);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/action-principal.ts#L23-L31",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/auth/action-principal.ts",
+    "sha256": "1f947d38df861353330d101caa4d5bdbe60ad4b65a61bebab678061d3bc542b5"
+  },
+  {
+    "key": "default-redemption-fail",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+    "lines": [
+      10,
+      25
+    ],
+    "quote": "/**\n * Fail-closed generated seam. The owner must replace this implementation with an atomic,\n * durable insert keyed by (issuer, audience, jti) before wiring the boundary in production.\n */\nconst gatewayAssertionRedemption: GatewayAssertionRedemption = {\n  consume: () =>\n    Effect.fail(\n      new GatewayAssertionRedemptionUnavailableError({\n        reason: 'Bearer assertion redemption storage is not configured',\n      }),\n    ),\n};\n\nexport const GatewayAssertionRedemptionLive = Layer.succeed(\n  GatewayAssertionRedemptionService,\n  gatewayAssertionRedemption,",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts#L10-L25",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/api/auth/gateway-assertion-redemption.ts",
+    "sha256": "22c578b4c1d54228a22d71dd396ee34d5a3a0a3e8ffb70803d80f308d9778927"
+  },
+  {
+    "key": "outer-schema-seam-no-sql-mapping",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/shared-contracts/src/http-error-seam.ts",
+    "lines": [
+      25,
+      39
+    ],
+    "quote": "/**\n * Answers a request that fails its endpoint's params, headers, query or payload codec with the\n * RequestSchemaProblem naming each failing path. HttpApiBuilder raises an undeclared schema failure\n * as a defect, so the edge recovers exactly that defect; a response that fails its own codec stays\n * a defect. Endpoint-declared schema-error middleware, such as an Action's, answers first.\n */\nexport const RequestSchemaProblemLive = HttpRouter.middleware(\n  (httpEffect): Effect.Effect<HttpServerResponse.HttpServerResponse, Types.unhandled> =>\n    Effect.catchDefect(httpEffect, (defect) =>\n      HttpApiError.HttpApiSchemaError.is(defect) && !responseSchemaKinds.has(defect.kind)\n        ? requestSchemaProblem(defect)\n        : Effect.die(defect),\n    ),\n  { global: true },\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/shared-contracts/src/http-error-seam.ts#L25-L39",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/packages/shared-contracts/src/http-error-seam.ts",
+    "sha256": "cb3f6131115e270fc57f94d3a9f645e7d4b058bffe08307b160cde3f78acac9e"
+  },
+  {
+    "key": "declared-unavailable",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+    "lines": [
+      44,
+      50
+    ],
+    "quote": "export const CommercePortalAuthRecoveryUnavailableProblemSchema = makeRetryableProblemDetailsSchema(\n  'CommercePortalAuthRecoveryUnavailableProblem',\n  503,\n  {\n    code: Schema.Literal('authentication_unavailable'),\n  },\n);",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L44-L50",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+    "sha256": "a37eca0868691e3418739f2e90e55246ba7faf84d212801b96542487a6c8ca30"
+  },
+  {
+    "key": "declared-verify-endpoint",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+    "lines": [
+      154,
+      163
+    ],
+    "quote": "  .add(\n    HttpApiEndpoint.get('verifyEmail', '/api/portal-auth/verify-email', {\n      error: verificationRouteProblems,\n      // Better Auth issues the verification link with its own `callbackURL` query key.\n      query: Schema.Struct({ callbackURL: Schema.optionalKey(callbackURL), token: recoveryToken }),\n      success: Schema.Union([\n        CommercePortalAuthEmailVerificationCompletedResultSchema,\n        CommercePortalAuthRecoveryReconciliationRequiredResultSchema,\n      ]),\n    }),",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L154-L163",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+    "sha256": "a37eca0868691e3418739f2e90e55246ba7faf84d212801b96542487a6c8ca30"
+  },
+  {
+    "key": "lock-sql-pg",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/pnpm-lock.yaml",
+    "lines": [
+      3229,
+      3230
+    ],
+    "quote": "  '@effect/sql-pg@4.0.0-rc.117':\n    resolution: {integrity: sha512-UQwKoulwVUQ5w4/lMonKf02VbMqZTrhgZXEreOWlTNNNVPYjlBZKBJNJmLPKZMHPMlHHltKjoi504uT/N9S2aQ==}",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/pnpm-lock.yaml#L3229-L3230",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/pnpm-lock.yaml",
+    "sha256": "2b2b34b18e0bce205e5b76e78de059967c8b1e2fe7a34b164265958273e27afc"
+  },
+  {
+    "key": "lock-effect",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/pnpm-lock.yaml",
+    "lines": [
+      7396,
+      7397
+    ],
+    "quote": "  effect@4.0.0-rc.117:\n    resolution: {integrity: sha512-UUyi9QiOW4nySFIBM3KnYbNMd9EZliOdKfBcyLD0mPMPheO2fkuXS5y0opjWc9oqzlJxPQICEGm8gGw3kh9j/w==}",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/pnpm-lock.yaml#L7396-L7397",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/pnpm-lock.yaml",
+    "sha256": "2b2b34b18e0bce205e5b76e78de059967c8b1e2fe7a34b164265958273e27afc"
+  },
+  {
+    "key": "lock-drizzle",
+    "kind": "code_or_normative_repo",
+    "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/pnpm-lock.yaml",
+    "lines": [
+      7233,
+      7234
+    ],
+    "quote": "  drizzle-orm@1.0.0-rc.5-ab785fc:\n    resolution: {integrity: sha512-28PVt0PS/+4kPa8eKr4mqP8y/YcbdOgdVcGUa6LGl2Kd2bykNWuf/WUOFoSCoynagblbcRgMO1zChLvRcWD6Tg==}",
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/pnpm-lock.yaml#L7233-L7234",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-final-independent9-evidence/code/app/pnpm-lock.yaml",
+    "sha256": "2b2b34b18e0bce205e5b76e78de059967c8b1e2fe7a34b164265958273e27afc"
+  },
+  {
+    "key": "drizzle-native-tx",
+    "kind": "published_dependency_static_source",
+    "package": "drizzle",
+    "path": "drizzle/package/effect-postgres/session.js",
+    "lines": [
+      23,
+      35
+    ],
+    "quote": "\ttransaction(transaction, config) {\n\t\tconst { dialect, relations } = this;\n\t\treturn this.client.withTransaction(Effect.gen({ self: this }, function* () {\n\t\t\tconst tx = new EffectPgTransaction(dialect, this, relations);\n\t\t\tif (config) for (const statement of tx.getTransactionConfigStatements(config)) yield* this.client.unsafe(statement);\n\t\t\treturn yield* transaction(tx);\n\t\t}));\n\t}\n};\nvar EffectPgTransaction = class extends PgEffectTransaction {\n\tstatic [entityKind] = \"EffectPgTransaction\";\n\ttransaction(transaction) {\n\t\treturn this.session.transaction(transaction);",
+    "url": "https://registry.npmjs.org/drizzle-orm/-/drizzle-orm-1.0.0-rc.5-ab785fc.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.104661+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/drizzle/package/effect-postgres/session.js",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "effect-native-settlement",
+    "kind": "published_dependency_static_source",
+    "package": "effect",
+    "path": "effect/package/src/unstable/sql/SqlClient.ts",
+    "lines": [
+      322,
+      343
+    ],
+    "quote": "                      (exit) => {\n                        let effect: Effect.Effect<void>\n                        if (Exit.isSuccess(exit)) {\n                          if (id === 0) {\n                            span.event(\"db.transaction.commit\", clock.currentTimeNanosUnsafe())\n                            effect = Effect.orDie(options.commit(conn))\n                          } else {\n                            span.event(\"db.transaction.savepoint\", clock.currentTimeNanosUnsafe())\n                            effect = Effect.void\n                          }\n                        } else {\n                          span.event(\"db.transaction.rollback\", clock.currentTimeNanosUnsafe())\n                          effect = Effect.orDie(\n                            id > 0\n                              ? options.rollbackSavepoint(conn, id)\n                              : options.rollback(conn)\n                          )\n                        }\n                        if (id > 0 && options.releaseSavepoint) {\n                          effect = Effect.andThen(effect, Effect.orDie(options.releaseSavepoint(conn, id)))\n                        }\n                        return Effect.flatMap(effect, () => exit)",
+    "url": "https://registry.npmjs.org/effect/-/effect-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.091230+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/effect/package/src/unstable/sql/SqlClient.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "sql-control-native-driver",
+    "kind": "published_dependency_static_source",
+    "package": "effect",
+    "path": "effect/package/src/unstable/sql/SqlClient.ts",
+    "lines": [
+      177,
+      201
+    ],
+    "quote": "  const beginTransaction = options.beginTransaction ?? \"BEGIN\"\n  const commit = options.commit ?? \"COMMIT\"\n  const savepoint = options.savepoint ?? ((name: string) => `SAVEPOINT ${name}`)\n  const releaseSavepoint = options.releaseSavepoint\n  const rollback = options.rollback ?? \"ROLLBACK\"\n  const rollbackSavepoint = options.rollbackSavepoint ?? ((name: string) => `ROLLBACK TO SAVEPOINT ${name}`)\n  const transactionAcquirer = options.transactionAcquirer ?? options.acquirer\n  const control = options.prepareTransactionControls === true\n    ? (conn: Connection.Connection, sql: string) => conn.execute(sql, [], undefined)\n    : (conn: Connection.Connection, sql: string) => conn.executeUnprepared(sql, [], undefined)\n  const withTransaction = makeWithTransaction({\n    transactionService,\n    spanAttributes: options.spanAttributes,\n    acquireConnection: Effect.flatMap(\n      Scope.make(),\n      (scope) => Effect.map(Scope.provide(transactionAcquirer!, scope), (conn) => [scope, conn] as const)\n    ),\n    begin: (conn) => control(conn, beginTransaction),\n    savepoint: (conn, id) => control(conn, savepoint(`effect_sql_${id}`)),\n    releaseSavepoint: releaseSavepoint\n      ? (conn, id) => control(conn, releaseSavepoint(`effect_sql_${id}`))\n      : undefined,\n    commit: (conn) => control(conn, commit),\n    rollback: (conn) => control(conn, rollback),\n    rollbackSavepoint: (conn, id) => control(conn, rollbackSavepoint(`effect_sql_${id}`))",
+    "url": "https://registry.npmjs.org/effect/-/effect-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.091230+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/effect/package/src/unstable/sql/SqlClient.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "pg-native-client",
+    "kind": "published_dependency_static_source",
+    "package": "sql-pg",
+    "path": "sql-pg/package/src/PgClient.ts",
+    "lines": [
+      233,
+      251
+    ],
+    "quote": "  return Object.assign(\n    yield* Client.make({\n      acquirer: options.acquirer,\n      borrower: options.borrower,\n      // Postgres prepares transaction control like anything else, and a client\n      // with preparation turned off falls back to the unnamed path anyway.\n      prepareTransactionControls: true,\n      releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,\n      transactionAcquirer: options.transactionAcquirer,\n      compiler,\n      spanAttributes: [\n        ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),\n        [ATTR_DB_SYSTEM_NAME, \"postgresql\"],\n        [ATTR_DB_NAMESPACE, config.database ?? config.username ?? \"postgres\"],\n        [ATTR_SERVER_ADDRESS, config.host ?? \"localhost\"],\n        [ATTR_SERVER_PORT, config.port ?? 5432]\n      ],\n      transformRows\n    }),",
+    "url": "https://registry.npmjs.org/@effect/sql-pg/-/sql-pg-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.099532+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/sql-pg/package/src/PgClient.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "pg-query-execute",
+    "kind": "published_dependency_static_source",
+    "package": "sql-pg",
+    "path": "sql-pg/package/src/PgClient.ts",
+    "lines": [
+      282,
+      300
+    ],
+    "quote": "  private run(query: string, params: ReadonlyArray<unknown>, prepare = true) {\n    return Effect.map(this.connection.query(query, params, prepare), (result) => result.rows)\n  }\n\n  execute(\n    sql: string,\n    params: ReadonlyArray<unknown>,\n    transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined\n  ) {\n    return transformRows\n      ? Effect.map(this.run(sql, params), transformRows)\n      : this.run(sql, params)\n  }\n  executeRaw(sql: string, params: ReadonlyArray<unknown>) {\n    return this.connection.query(sql, params)\n  }\n  executeWithoutTransform(sql: string, params: ReadonlyArray<unknown>) {\n    return this.run(sql, params)\n  }",
+    "url": "https://registry.npmjs.org/@effect/sql-pg/-/sql-pg-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.099532+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/sql-pg/package/src/PgClient.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "pg-fatal-to-typed-sqlerror",
+    "kind": "published_dependency_static_source",
+    "package": "sql-pg",
+    "path": "sql-pg/package/src/PgConnection.ts",
+    "lines": [
+      1351,
+      1362
+    ],
+    "quote": "  private failDesync(message: string): void {\n    this.conn.fatal(connectionQueryError(new Error(message), `PgConnection: ${message}`))\n  }\n\n  onFatal(error: SqlError): void {\n    if (this.done) return\n    this.done = true\n    const prepared = this.plan.prepared\n    if (prepared !== undefined) prepared.parsing = false\n    if (this.aborted) this.drainDone?.()\n    else this.finish(Effect.fail(error))\n  }",
+    "url": "https://registry.npmjs.org/@effect/sql-pg/-/sql-pg-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.099532+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/sql-pg/package/src/PgConnection.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  },
+  {
+    "key": "map-error-channel",
+    "kind": "published_dependency_static_source",
+    "package": "effect",
+    "path": "effect/package/src/internal/effect.ts",
+    "lines": [
+      3376,
+      3389
+    ],
+    "quote": "export const mapError: {\n  <E, E2>(\n    f: (e: E) => E2\n  ): <A, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E2, R>\n  <A, E, R, E2>(\n    self: Effect.Effect<A, E, R>,\n    f: (e: E) => E2\n  ): Effect.Effect<A, E2, R>\n} = dual(\n  2,\n  <A, E, R, E2>(\n    self: Effect.Effect<A, E, R>,\n    f: (e: E) => E2\n  ): Effect.Effect<A, E2, R> => catch_(self, (error) => failSync(() => f(error)))",
+    "url": "https://registry.npmjs.org/effect/-/effect-4.0.0-rc.117.tgz",
+    "retrieved_at": "2026-10-14T15:47:10.091230+00:00",
+    "read_at": "2026-10-15T08:40:52.194650+00:00",
+    "snapshot": "portal-settlement-independent9-evidence/published-source/effect/package/src/internal/effect.ts",
+    "integrity_proof": "portal-final-independent9-evidence/integrity-verification.json"
+  }
+]

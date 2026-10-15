@@ -1,0 +1,91 @@
+558: /** The three lifecycles the claim Action's own transaction can leave an invitation in. */
+559: const CLAIMED_INVITATION_LIFECYCLES: ReadonlySet<string> = new Set(['CLAIMED', 'CLAIMING', 'RECONCILIATION_REQUIRED']);
+560: 
+561: /**
+562:  * The invitation's own reading of one claim.
+563:  *
+564:  * Redemption never moves the invitation, so a still PENDING invitation is a claim that did not
+565:  * commit. A claim that did commit stamps the claimant and the claim proof in the Action's own
+566:  * transaction — whether its staged grants have finished or not — so those two fields, not the
+567:  * lifecycle a later grant pass moves on, are what identify this Attempt's own claim.
+568:  */
+569: const counterpartyInvitationClaimVerdict = (
+570:   claimability: CounterpartyInvitationClaimability,
+571:   boundPrincipalId: string,
+572: ): CounterpartyInvitationClaimVerdict => {
+573:   const { claimedByPrincipalId, claimProofReference, lifecycle } = claimability;
+574:   if (lifecycle === undefined) {
+575:     return {
+576:       kind: 'REFUSED',
+577:       outcomeCode: 'invitation_invalid',
+578:       reason: 'The Counterparty Access invitation this Attempt names no longer exists in its scope',
+579:     };
+580:   }
+581:   if (claimedByPrincipalId !== undefined && claimedByPrincipalId !== boundPrincipalId) {
+582:     return {
+583:       kind: 'REFUSED',
+584:       outcomeCode: 'invitation_claimed_by_other',
+585:       reason: 'The Counterparty Access invitation was claimed by another Principal',
+586:     };
+587:   }
+588:   if (CLAIMED_INVITATION_LIFECYCLES.has(lifecycle)) {
+589:     return claimedByPrincipalId === boundPrincipalId && claimProofReference !== undefined
+590:       ? { kind: 'SETTLED', resultReference: claimProofReference }
+591:       : { kind: 'UNKNOWN', reason: 'The Counterparty Access invitation names no claimant for this claim yet' };
+592:   }
+593:   if (lifecycle === 'PENDING') {
+594:     return { kind: 'OPEN' };
+595:   }
+596:   return {
+597:     kind: 'REFUSED',
+598:     outcomeCode: lifecycle === 'REVOKED' ? 'invitation_revoked' : 'invitation_expired',
+599:     reason: 'The Counterparty Access invitation can no longer be claimed',
+600:   };
+601: };
+602: 
+603: /**
+604:  * Settle one invitation claim by reading the invitation it was made against.
+605:  *
+606:  * The secret itself exists nowhere the server may read, so no caller but the recipient can *make*
+607:  * the claim — but the invitation the claim commits against is durable, and reading it is what
+608:  * separates "the answer was lost after it committed" from "it never committed at all". A claim that
+609:  * committed replays from the invitation's own attestation; one that did not reopens the transition.
+610:  */
+611: export const counterpartyInvitationClaimReconciliationFor = (
+612:   run: CommerceEnrollmentOwnerTransactionRun,
+613:   subject: CounterpartyInvitationClaimReconciliationSubject,
+614: ): CommerceEnrollmentOwnerEffect['reconcile'] =>
+615:   Effect.fn('CommerceEnrollmentCounterpartyInvitationClaim.reconcile')(function* reconcileInvitationClaim(
+616:     input: CommerceEnrollmentOwnerReconciliationInput,
+617:   ): Effect.fn.Return<ReconcileEnrollmentResolution, CommerceEnrollmentOwnerEffectError> {
+618:     const claimability = yield* run(
+619:       { legalEntityId: subject.legalEntityId, tenantId: subject.tenantId },
+620:       (transaction) =>
+621:         readCounterpartyInvitationClaimability(transaction, subject.invitationId).pipe(
+622:           Effect.mapError((failure) => attemptUnavailable(failure.reason, subject.portalEnrollmentAttemptId, failure)),
+623:         ),
+624:     ).pipe(Effect.mapError((failure) => claimUnavailable(failure.reason, failure)));
+625:     const verdict = counterpartyInvitationClaimVerdict(claimability, subject.boundPrincipalId);
+626:     if (verdict.kind === 'UNKNOWN') {
+627:       return yield* claimUnavailable(verdict.reason);
+628:     }
+629:     const decode = (draft: OwnerResolutionDraft) =>
+630:       decodeOwnerResolution(
+631:         draft,
+632:         COUNTERPARTY_INVITATION_CLAIM_UNAVAILABLE_CODE,
+633:         'The Counterparty Access invitation reconciliation result is not representable',
+634:       );
+635:     const reconciliationRef = retailSelfEnrollmentEvidenceReference([
+636:       COUNTERPARTY_INVITATION_CLAIM_RECONCILIATION_PURPOSE,
+637:       subject.tenantId,
+638:       String(subject.portalEnrollmentAttemptId),
+639:       CLAIM_COUNTERPARTY_ACCESS_INVITATION_TRANSITION_KEY,
+640:     ]);
+641:     if (verdict.kind === 'SETTLED') {
+642:       return yield* decode({
+643:         actorPrincipalId: input.actorPrincipalId,
+644:         outcomeCode: COUNTERPARTY_INVITATION_CLAIMED_OUTCOME_CODE,
+645:         reconciliationRef,
+646:         resultReference: verdict.resultReference,
+647:         status: 'SUCCEEDED',
+648:       });

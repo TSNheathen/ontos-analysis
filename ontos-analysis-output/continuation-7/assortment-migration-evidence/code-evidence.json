@@ -1,0 +1,301 @@
+[
+  {
+    "id": "AM-E01",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 22,
+      "end": 55
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L22-L55",
+    "quote": "\nexport const AssortmentMigrationJourneySchema = Schema.Literals(['VISIBILITY', 'PURCHASE']);\n\nexport const AssortmentMigrationDispositionSchema = Schema.Literals(['RETAIN', 'TRANSFORM', 'RETIRE', 'UNRESOLVED']);\n\nexport const AssortmentMigrationCorrelationStatusSchema = Schema.Literals(['MATCHED', 'AMBIGUOUS', 'UNRESOLVED']);\n\nexport const AssortmentMigrationCorrelationTargetSchema = Schema.Literals([\n  'CATALOG',\n  'CATEGORY',\n  'CHANNEL',\n  'COUNTERPARTY',\n  'GROUP',\n  'MARKET',\n  'PROFILE',\n  'SELLING_LEGAL_ENTITY',\n  'STOREFRONT',\n]);\n\nexport const AssortmentMigrationGapSchema = Schema.Literals([\n  'ADMISSION_SET',\n  'CANONICAL_IDENTITY',\n  'COMMERCIAL_SCOPE',\n  'COMPLETENESS',\n  'EFFECT',\n  'LIFECYCLE',\n  'OWNER_EVIDENCE',\n  'PURPOSE',\n  'SOURCE_OWNER',\n  'SOURCE_PROVENANCE',\n  'SUBJECT',\n]);\nexport type AssortmentMigrationGap = typeof AssortmentMigrationGapSchema.Type;\n",
+    "purpose": "Explicit disposition/correlation/gap vocabulary; inventory Active Behavior není automaticky native migration verdict.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E02",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 70,
+      "end": 121
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L70-L121",
+    "quote": "      ? true\n      : 'migration lifecycle must end after it starts';\n  }),\n);\n\nconst MigrationAdmissionSetSchema = Schema.Struct({\n  collectionRevisionRef: AssortmentCollectionRevisionRefSchema,\n  contentHash: DigestSchema,\n  entries: Schema.optionalKey(Schema.Array(AssortmentCatalogSelectorSchema)),\n  memberCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),\n  setKind: Schema.Literals(['EMPTY', 'ENTRIES']),\n});\n\nconst CompleteAdmissionSetSchema = Schema.Struct({\n  ...MigrationAdmissionSetSchema.fields,\n  entries: Schema.Array(AssortmentCatalogSelectorSchema),\n}).check(\n  Schema.makeFilter((admissionSet) =>\n    admissionSet.memberCount === admissionSet.entries.length &&\n    (admissionSet.setKind === 'EMPTY') === (admissionSet.entries.length === 0)\n      ? undefined\n      : 'complete migration Admission Set entries must match its count and kind',\n  ),\n);\n\nconst CompleteOrdinaryMeaningSchema = Schema.Struct({\n  audience: AssortmentBindingAudienceSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  completeness: AssortmentSetCompletenessEvidenceSchema,\n  effect: AssortmentEffectSchema,\n  lifecycle: MigrationLifecycleSchema,\n  purpose: AssortmentDecisionPurposeSchema,\n  selector: AssortmentCatalogSelectorSchema,\n  targetKind: Schema.Literal('RULE_BINDING'),\n});\n\nconst CompleteBoundaryMeaningSchema = Schema.Struct({\n  admissionSet: CompleteAdmissionSetSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  completeness: AssortmentSetCompletenessEvidenceSchema,\n  lifecycle: MigrationLifecycleSchema,\n  purpose: AssortmentDecisionPurposeSchema,\n  subject: Schema.Struct({ kind: Schema.Literal('IDENTIFIED'), subject: AssortmentPurchasingSubjectSchema }),\n  targetKind: Schema.Literal('BOUNDARY'),\n});\n\n/** Exact canonical meaning, intentionally partial so unresolved source facts can be recorded. */\nexport const AssortmentMigrationCanonicalMeaningSchema = Schema.Struct({\n  admissionSet: Schema.optionalKey(MigrationAdmissionSetSchema),\n  audience: Schema.optionalKey(AssortmentBindingAudienceSchema),\n  commercialScope: Schema.optionalKey(AssortmentCommercialScopeSchema),\n  completeness: Schema.optionalKey(AssortmentSetCompletenessEvidenceSchema),",
+    "purpose": "Oddělený ordinary meaning a complete identified Boundary shape; explicit admission cardinality.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E03",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 142,
+      "end": 187
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L142-L187",
+    "quote": "export const AssortmentMigrationCorrelationSchema = Schema.Struct({\n  canonicalRef: Schema.optionalKey(AssortmentOwnerResourceRefSchema),\n  evidenceRef: Schema.optionalKey(AssortmentEvidenceReferenceSchema),\n  method: NonEmptyTextSchema,\n  sourceRecordDigest: DigestSchema,\n  status: AssortmentMigrationCorrelationStatusSchema,\n  target: AssortmentMigrationCorrelationTargetSchema,\n}).check(\n  Schema.makeFilter((correlation) => {\n    if (\n      correlation.status === 'MATCHED' &&\n      (correlation.canonicalRef === undefined || correlation.evidenceRef === undefined)\n    ) {\n      return 'matched correlations require a canonical reference and owner evidence';\n    }\n    if (correlation.status !== 'MATCHED' && correlation.canonicalRef !== undefined) {\n      return 'ambiguous or unresolved correlations cannot claim a canonical reference';\n    }\n    return true;\n  }),\n);\n\nexport const AssortmentMigrationClassificationSchema = Schema.Struct({\n  disposition: AssortmentMigrationDispositionSchema,\n  evidenceRefs: Schema.Array(AssortmentEvidenceReferenceSchema),\n  proposedDisposition: Schema.optionalKey(AssortmentMigrationDispositionSchema),\n  reason: NonEmptyTextSchema,\n});\n\nexport const AssortmentMigrationEvidenceRecordSchema = Schema.Struct({\n  affectedJourneys: Schema.Array(AssortmentMigrationJourneySchema).check(Schema.isMinLength(1)),\n  canonicalMeaning: Schema.optionalKey(AssortmentMigrationCanonicalMeaningSchema),\n  classification: AssortmentMigrationClassificationSchema,\n  correlations: Schema.Array(AssortmentMigrationCorrelationSchema),\n  factFamily: NonEmptyTextSchema,\n  gaps: Schema.Array(AssortmentMigrationGapSchema),\n  ownerEvidenceRefs: Schema.Array(AssortmentEvidenceReferenceSchema),\n  source: AssortmentMigrationSourceProvenanceSchema,\n}).check(\n  Schema.makeFilter((record) =>\n    record.correlations.every((correlation) => correlation.sourceRecordDigest === record.source.sourceRecordDigest)\n      ? true\n      : 'correlation source digests must identify the containing source record',\n  ),\n);\nexport type AssortmentMigrationEvidenceRecord = typeof AssortmentMigrationEvidenceRecordSchema.Type;",
+    "purpose": "Digest-only source provenance and matched owner reference required; record schema has no I/O.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E04",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 194,
+      "end": 224
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L194-L224",
+    "quote": "const hasCompleteCanonicalMeaning = (record: AssortmentMigrationEvidenceRecord): boolean => {\n  const meaning = record.canonicalMeaning;\n  if (meaning?.completeness?.state !== 'COMPLETE') {\n    return false;\n  }\n  if (meaning.targetKind === 'BOUNDARY') {\n    return (\n      Schema.is(CompleteBoundaryMeaningSchema)(meaning) &&\n      meaning.audience === undefined &&\n      meaning.effect === undefined &&\n      meaning.selector === undefined &&\n      meaning.admissionSet !== undefined &&\n      meaning.admissionSet.entries !== undefined &&\n      meaning.admissionSet.entries.every((entry) => selectorSupportsPurpose(meaning.purpose, entry))\n    );\n  }\n  return (\n    Schema.is(CompleteOrdinaryMeaningSchema)(meaning) &&\n    meaning.subject === undefined &&\n    meaning.admissionSet === undefined &&\n    meaning.selector !== undefined &&\n    selectorSupportsPurpose(meaning.purpose, meaning.selector)\n  );\n};\n\ninterface CorrelationRequirement {\n  canonicalRef: typeof AssortmentOwnerResourceRefSchema.Type;\n  target: typeof AssortmentMigrationCorrelationTargetSchema.Type;\n}\n\nconst selectorCorrelations = (selector: typeof AssortmentCatalogSelectorSchema.Type): CorrelationRequirement[] =>",
+    "purpose": "Complete proof state and mutually separated ordinary/Boundary shape plus Purpose selector matrix.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E05",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 243,
+      "end": 299
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L243-L299",
+    "quote": "  const requirements: CorrelationRequirement[] = [];\n  if (meaning.commercialScope !== undefined) {\n    requirements.push(\n      { canonicalRef: meaning.commercialScope.channelRef, target: 'CHANNEL' },\n      { canonicalRef: meaning.commercialScope.sellingLegalEntityRef, target: 'SELLING_LEGAL_ENTITY' },\n    );\n    if (meaning.commercialScope.commerceMarketRef !== undefined) {\n      requirements.push({ canonicalRef: meaning.commercialScope.commerceMarketRef, target: 'MARKET' });\n    }\n    if (meaning.commercialScope.storefrontRef !== undefined) {\n      requirements.push({ canonicalRef: meaning.commercialScope.storefrontRef, target: 'STOREFRONT' });\n    }\n  }\n  if (meaning.targetKind === 'RULE_BINDING') {\n    if (meaning.selector !== undefined) {\n      requirements.push(...selectorCorrelations(meaning.selector));\n    }\n    if (meaning.audience?.kind === 'COMMERCE_CUSTOMER_GROUP') {\n      requirements.push({ canonicalRef: meaning.audience.groupRef, target: 'GROUP' });\n    } else if (meaning.audience?.kind === 'SUBJECT') {\n      requirements.push(subjectCorrelation(meaning.audience.subject));\n    }\n  } else if (meaning.targetKind === 'BOUNDARY') {\n    if (meaning.subject?.kind === 'IDENTIFIED') {\n      requirements.push(subjectCorrelation(meaning.subject.subject));\n    }\n    for (const entry of meaning.admissionSet?.entries ?? []) {\n      requirements.push(...selectorCorrelations(entry));\n    }\n  }\n  return requirements;\n};\n\nconst sameReference = (\n  left: typeof AssortmentOwnerResourceRefSchema.Type,\n  right: typeof AssortmentOwnerResourceRefSchema.Type,\n): boolean =>\n  left.tenantId === right.tenantId &&\n  left.moduleId === right.moduleId &&\n  left.resourceType === right.resourceType &&\n  left.resourceId === right.resourceId;\n\nconst hasOwnerMatchedIdentity = (record: AssortmentMigrationEvidenceRecord): boolean =>\n  record.canonicalMeaning !== undefined &&\n  record.correlations.every((correlation) => correlation.status === 'MATCHED') &&\n  requiredCorrelations(record.canonicalMeaning).every((required) =>\n    record.correlations.some(\n      (correlation) =>\n        correlation.target === required.target &&\n        correlation.canonicalRef !== undefined &&\n        correlation.evidenceRef !== undefined &&\n        sameReference(correlation.canonicalRef, required.canonicalRef),\n    ),\n  );\n\nconst addBoundaryMeaningGaps = (\n  gaps: Set<AssortmentMigrationGap>,",
+    "purpose": "Exact source→canonical owner refs required for scope/target/subject; no guessed mapping.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E06",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/migration-evidence.ts",
+    "lines": {
+      "start": 343,
+      "end": 396
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/migration-evidence.ts#L343-L396",
+    "quote": "  if (meaning?.targetKind === 'BOUNDARY') {\n    addBoundaryMeaningGaps(gaps, meaning);\n  } else {\n    addOrdinaryMeaningGaps(gaps, meaning);\n  }\n  if (meaning?.purpose === undefined) {\n    gaps.add('PURPOSE');\n  }\n  if (meaning?.commercialScope === undefined) {\n    gaps.add('COMMERCIAL_SCOPE');\n  }\n  if (meaning?.lifecycle === undefined) {\n    gaps.add('LIFECYCLE');\n  }\n  if (meaning?.completeness?.state !== 'COMPLETE') {\n    gaps.add('COMPLETENESS');\n  }\n};\n\nconst missingMigrationGaps = (record: AssortmentMigrationEvidenceRecord): readonly AssortmentMigrationGap[] => {\n  const retirement = record.classification.disposition === 'RETIRE';\n  const gaps = new Set<AssortmentMigrationGap>(\n    retirement\n      ? record.gaps.filter((gap) => gap === 'SOURCE_OWNER' || gap === 'SOURCE_PROVENANCE' || gap === 'OWNER_EVIDENCE')\n      : record.gaps,\n  );\n  if (record.ownerEvidenceRefs.length === 0 || record.classification.evidenceRefs.length === 0) {\n    gaps.add('OWNER_EVIDENCE');\n  }\n  if (!retirement) {\n    if (!hasOwnerMatchedIdentity(record)) {\n      gaps.add('CANONICAL_IDENTITY');\n    }\n    addMeaningGaps(gaps, record.canonicalMeaning);\n    if (!hasCompleteCanonicalMeaning(record) && gaps.size === 0) {\n      gaps.add('CANONICAL_IDENTITY');\n    }\n  }\n  return [...gaps].toSorted((left, right) => left.localeCompare(right, 'en'));\n};\n\n/**\n * Applies the migration safety default: an incomplete or unproven record can\n * only remain UNRESOLVED, regardless of a caller-supplied proposed verdict.\n */\nexport const normalizeAssortmentMigrationEvidenceRecord = (\n  record: AssortmentMigrationEvidenceRecord,\n): AssortmentMigrationEvidenceRecord => {\n  const gaps = missingMigrationGaps(record);\n  const disposition = gaps.length === 0 ? record.classification.disposition : 'UNRESOLVED';\n  return {\n    ...record,\n    classification: { ...record.classification, disposition },\n    gaps,",
+    "purpose": "Missing meaning → explicit gaps → UNRESOLVED; evidenced RETIRE needs owner/provenance/disposition evidence but not fabricated target meaning.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E07",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/actions/policy-administration.ts",
+    "lines": {
+      "start": 67,
+      "end": 83
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/policy-administration.ts#L67-L83",
+    "quote": "export const RetireRulePayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  expectedBasisFingerprint: FingerprintSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\nexport type RetireRulePayload = typeof RetireRulePayloadSchema.Type;\nexport const RetireRuleResultSchema = Schema.Struct({\n  retired: Schema.Boolean,\n  stableRuleRef: AssortmentStableRuleRefSchema,\n});\n\nexport const CreateApplicabilityBindingPayloadSchema = Schema.Struct({\n  audience: AssortmentBindingAudienceSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  effectiveFrom: InstantSchema,",
+    "purpose": "Ordinary explicit audience+scope+effectiveFrom+exact Rule Revision; no migration special Action.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E08",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/actions/boundary-administration.ts",
+    "lines": {
+      "start": 18,
+      "end": 38
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/boundary-administration.ts#L18-L38",
+    "quote": "  Schema.makeFilter((ref) =>\n    ref.moduleId === 'commerce.assortment' && ref.resourceType === 'commerce.assortment.collection-revision'\n      ? undefined\n      : 'reference must identify an Assortment collection revision',\n  ),\n);\n\nexport const AssortmentAdmissionSetInputSchema = Schema.Struct({\n  entries: Schema.Array(AssortmentCatalogSelectorSchema),\n});\n\nexport const CreateClosedAssortmentBoundaryPayloadSchema = Schema.Struct({\n  admissionSet: AssortmentAdmissionSetInputSchema,\n  commercialScope: AssortmentCommercialScopeSchema,\n  decisionPurpose: AssortmentDecisionPurposeSchema,\n  effectiveFrom: InstantSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n  subject: AssortmentPurchasingSubjectSchema,\n});\nexport type CreateClosedAssortmentBoundaryPayload = typeof CreateClosedAssortmentBoundaryPayloadSchema.Type;",
+    "purpose": "Boundary Create takes complete entry array; owner-emitted collection reference not write identity.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E09",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/actions/boundary-administration.ts",
+    "lines": {
+      "start": 66,
+      "end": 83
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/actions/boundary-administration.ts#L66-L83",
+    "quote": "\nexport const ReplaceClosedAssortmentBoundaryPayloadSchema = Schema.Struct({\n  effectiveAt: InstantSchema,\n  existingBoundaryRef: AssortmentClosedBoundaryRefSchema,\n  expectedExistingBasisFingerprint: FingerprintSchema,\n  proposedAdmissionSet: AssortmentAdmissionSetInputSchema,\n  proposedCommercialScope: AssortmentCommercialScopeSchema,\n  proposedDecisionPurpose: AssortmentDecisionPurposeSchema,\n  proposedEffectiveFrom: InstantSchema,\n  proposedSubject: AssortmentPurchasingSubjectSchema,\n  provenanceRef: ProvenanceRefSchema,\n  reason: ReasonSchema,\n}).check(\n  Schema.makeFilter((payload) =>\n    DateTime.formatIso(payload.effectiveAt) === DateTime.formatIso(payload.proposedEffectiveFrom)\n      ? undefined\n      : 'a boundary replacement must end and create at one trusted effective time',\n  ),",
+    "purpose": "Material change atomic End/Create same effective instant.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E10",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/policy-administration.service.ts",
+    "lines": {
+      "start": 943,
+      "end": 1009
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/policy-administration.service.ts#L943-L1009",
+    "quote": "    const revision = yield* query(\n      transaction\n        .select({ ruleRevisionId: ruleRevisions.ruleRevisionId, stableRuleId: ruleRevisions.stableRuleId })\n        .from(ruleRevisions)\n        .where(\n          and(\n            eq(ruleRevisions.tenantId, input.tenantId),\n            eq(ruleRevisions.ruleRevisionId, input.ruleRevisionRef.sourceRef.resourceId),\n          ),\n        )\n        .limit(1),\n    );\n    if (revision[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    const stable = yield* query(\n      transaction\n        .select({ stableRuleId: stableRules.stableRuleId })\n        .from(stableRules)\n        .where(and(eq(stableRules.tenantId, input.tenantId), eq(stableRules.stableRuleId, revision[0].stableRuleId)))\n        .for('update')\n        .limit(1),\n    );\n    if (stable[0] === undefined) {\n      return { kind: 'not_found' as const };\n    }\n    const retirement = yield* query(\n      transaction\n        .select({ stableRuleId: ruleRetirementFacts.stableRuleId })\n        .from(ruleRetirementFacts)\n        .where(\n          and(\n            eq(ruleRetirementFacts.tenantId, input.tenantId),\n            eq(ruleRetirementFacts.stableRuleId, revision[0].stableRuleId),\n          ),\n        )\n        .limit(1),\n    );\n    if (retirement[0] !== undefined) {\n      return { conflict: 'LIFECYCLE' as const, kind: 'conflict' as const };\n    }\n    const audience = audienceColumns(input.audience);\n    const rows = yield* mutation(\n      transaction\n        .insert(applicabilityBindings)\n        .values({\n          ...audience,\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.commercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          reason: input.reason,\n          ruleRevisionId: input.ruleRevisionRef.sourceRef.resourceId,\n          storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n          tenantId: input.tenantId,\n        })\n        .returning({ applicabilityBindingId: applicabilityBindings.applicabilityBindingId }),\n    );\n    if ('kind' in rows) {\n      return rows;\n    }\n    const [row] = rows;\n    return row === undefined ? yield* unavailable() : { bindingId: row.applicabilityBindingId, created: true };",
+    "purpose": "Native ordinary Binding normal producer persistence pins revision row and independent explicit applicability.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E11",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+    "lines": {
+      "start": 489,
+      "end": 596
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L489-L596",
+    "quote": "const persistCreatedBoundary = Effect.fn('BoundaryAdministrationService.persistCreatedBoundary')(\n  function* persistCreatedBoundaryEffect(\n    tx: ScopedTransaction,\n    input: CreateClosedAssortmentBoundaryPayload & Common,\n    evidence: BoundaryAdmissionEvidence,\n  ) {\n    const subject = subjectKey(input);\n    const rows = yield* db(\n      tx\n        .insert(closedBoundaries)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          channelResourceId: input.commercialScope.channelRef.resourceId,\n          effectiveFrom: DateTime.toDateUtc(input.effectiveFrom),\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          marketResourceId: input.commercialScope.commerceMarketRef?.resourceId ?? null,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          semanticFingerprint: boundaryMeaningFingerprint(input),\n          storefrontResourceId: input.commercialScope.storefrontRef?.resourceId ?? null,\n          subjectKind: subject.kind,\n          subjectResourceId: subject.id,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: closedBoundaries.closedBoundaryId }),\n    );\n    const boundaryId = rows[0]?.id;\n    if (boundaryId === undefined) {\n      return yield* unavailable();\n    }\n    const revisionRows = yield* db(\n      tx\n        .insert(collectionRevisions)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          aggregateId: boundaryId,\n          collectionKind: 'CLOSED_BOUNDARY_ADMISSION_SET',\n          completeness: 'COMPLETE',\n          contentHash: evidence.contentHash,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          memberCount: evidence.memberCount,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          revision: 1,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: collectionRevisions.collectionRevisionId }),\n    );\n    const collectionRevisionId = revisionRows[0]?.id;\n    if (collectionRevisionId === undefined) {\n      return yield* unavailable();\n    }\n    const setRows = yield* db(\n      tx\n        .insert(admissionSets)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          actorPrincipalId: input.actorPrincipalId,\n          closedBoundaryId: boundaryId,\n          collectionRevisionId,\n          idempotencyKey: input.actionInvocationId,\n          legalEntityId: input.legalEntityId,\n          provenanceRef: input.provenanceRef,\n          purpose: input.decisionPurpose,\n          reason: input.reason,\n          setKind: evidence.setKind,\n          tenantId: input.tenantId,\n        })\n        .returning({ id: admissionSets.admissionSetId }),\n    );\n    const setId = setRows[0]?.id;\n    if (setId === undefined) {\n      return yield* unavailable();\n    }\n    if (input.admissionSet.entries.length > 0) {\n      yield* db(\n        tx.insert(admissionSetEntries).values(\n          input.admissionSet.entries.map((entry, ordinal) => {\n            const target = entryTarget(entry);\n            return {\n              actionInvocationId: input.actionInvocationId,\n              actorPrincipalId: input.actorPrincipalId,\n              admissionSetId: setId,\n              coverageKind: entry.kind,\n              idempotencyKey: input.actionInvocationId,\n              legalEntityId: input.legalEntityId,\n              ordinal,\n              provenanceRef: input.provenanceRef,\n              reason: input.reason,\n              targetOwnerModuleId: target.moduleId,\n              targetResourceId: target.id,\n              targetResourceType: target.type,\n              tenantId: input.tenantId,\n            };\n          }),\n        ),\n      );\n    }\n    return {\n      admissionSet: { ...evidence, collectionRevisionRef: collectionRevisionRef(input.tenantId, collectionRevisionId) },\n      boundaryId,\n      created: true,",
+    "purpose": "Native Create aggregate, one collection revision COMPLETE, exact member entries/provenance/actor.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E12",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/boundary-administration.service.ts",
+    "lines": {
+      "start": 723,
+      "end": 788
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/boundary-administration.service.ts#L723-L788",
+    "quote": "  const replace: BoundaryAdministrationService['replace'] = Effect.fn('boundaryAdministration.replace')(\n    function* replace(input) {\n      const proposed = {\n        ...input,\n        admissionSet: input.proposedAdmissionSet,\n        commercialScope: input.proposedCommercialScope,\n        decisionPurpose: input.proposedDecisionPurpose,\n        effectiveFrom: input.proposedEffectiveFrom,\n        subject: input.proposedSubject,\n      };\n      const replay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(replay)) {\n        return replay.value;\n      }\n      const [old] = yield* loadBoundary(tx, input, input.existingBoundaryRef.resourceId);\n      if (old === undefined) {\n        return notFound();\n      }\n      if (old.semanticFingerprint !== input.expectedExistingBasisFingerprint) {\n        return { kind: 'stale_basis' };\n      }\n      const oldGroup = groupForBoundary(old);\n      const newGroup = groupForCreate(proposed);\n      const groups = sameGroup(oldGroup, newGroup) ? [oldGroup] : [oldGroup, newGroup].toSorted(compareGroups);\n      yield* Effect.forEach(groups, (group) => lock(tx, group), { concurrency: 1, discard: true });\n      const completedReplay = yield* resolveReplaceReplay(tx, input, proposed);\n      if (Option.isSome(completedReplay)) {\n        return completedReplay.value;\n      }\n      const at = DateTime.toDateUtc(input.effectiveAt);\n      const candidate = proposedRow(proposed);\n      const states = yield* Effect.forEach(\n        groups,\n        (group) => loadBoundaryGroup(tx, input, group).pipe(Effect.map((existing) => ({ existing, group }))),\n        { concurrency: 1 },\n      );\n      if (states.some(({ existing }) => !stateIsVerifiable(existing))) {\n        return yield* unavailable();\n      }\n      for (const { existing, group } of states) {\n        const isOldGroup = sameGroup(group, oldGroup);\n        const isNewGroup = sameGroup(group, newGroup);\n        const current = isOldGroup ? existing.find((row) => row.boundaryId === old.boundaryId) : undefined;\n        if (isOldGroup && current === undefined) {\n          return notFound();\n        }\n        if (current?.effectiveTo !== undefined) {\n          return { conflict: 'LIFECYCLE', kind: 'conflict' };\n        }\n        const projected = isOldGroup ? endProjection(existing, old.boundaryId, at) : existing;\n        const resulting = isNewGroup ? [...projected, candidate] : projected;\n        const affected = [...(current === undefined ? [] : [current]), ...(isNewGroup ? [candidate] : [])];\n        if (boundaryResultingStateConflict(resulting, affected, at.getTime())) {\n          return overlapOutcome();\n        }\n      }\n      yield* persistBoundaryEnd(tx, {\n        ...input,\n        boundaryRef: input.existingBoundaryRef,\n        expectedBasisFingerprint: input.expectedExistingBasisFingerprint,\n      });\n      const created = yield* persistCreatedBoundary(tx, proposed, boundaryAdmissionEvidence(proposed));\n      return { createdBoundaryId: created.boundaryId, replaced: true };\n    },\n  );\n  return { create, end, replace };",
+    "purpose": "Native replace locks and checks both resulting groups before End/Create in same supplied tx; no union/intersection.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E13",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts",
+    "lines": {
+      "start": 115,
+      "end": 140
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/actions/replace-closed-assortment-boundary.action.ts#L115-L140",
+    "quote": "    accessEvidencePolicy: {\n      captureMode: 'metadata_only',\n      policyKey: 'commerce.assortment.replace-closed-assortment-boundary.access.v1',\n    },\n    actionKey: 'commerce.assortment.replace-closed-assortment-boundary',\n    assortmentPermissions: defineActionAssortmentPermissions<ReplaceClosedAssortmentBoundaryPayload>((payload, scope) =>\n      replaceBoundaryPermissionTargets(payload, scope),\n    ),\n    auditEvidenceSchema: AssortmentPolicyAuditEvidenceSchema,\n    auditProfile: 'sensitive',\n    domainErrorSchema: ActionErrorSchema,\n    domainEvents,\n    entrypoint: defineTenantModuleEntrypoint({\n      access: 'write',\n      authorization: { kind: 'action_execution', provisioning: 'explicit' },\n      entrypointKey: 'commerce.assortment.replace-closed-assortment-boundary',\n      moduleKey: 'commerce.assortment',\n      role: 'action',\n    }),\n    idempotency: 'required',\n    legalEntityScope: 'required',\n    owningModuleKey: 'commerce.assortment',\n    payloadSchema: ReplaceClosedAssortmentBoundaryPayloadSchema,\n    policies: [],\n    resultSchema: ReplaceClosedAssortmentBoundaryResultSchema,\n    schemaVersion: '1',",
+    "purpose": "Registered standard Action with exact permissions resolver, required idempotency and LE scope; no reconciliation bypass.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E14",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/packages/core-runtime/src/actions/runtime.ts",
+    "lines": {
+      "start": 2010,
+      "end": 2055
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2010-L2055",
+    "quote": "              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }\n\n              const bodyExit = yield* Ref.get(transactionBodyExit);\n              const bodyCompleted =\n                (yield* Ref.get(transactionBodyCompleted)) && bodyExit !== null && Exit.isSuccess(bodyExit);\n              if (\n                bodyExit !== null &&\n                Exit.isFailure(bodyExit) &&\n                transactionExit.cause.reasons.some((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect))\n              ) {\n                yield* Effect.logError('Action body failed before transaction rollback failed', bodyExit.cause);\n              }\n              return yield* Effect.failCause(\n                Cause.fromReasons(\n                  transactionExit.cause.reasons.map((reason) => {\n                    if (Cause.isInterruptReason(reason)) {\n                      return reason;\n                    }\n                    const failure = Cause.isFailReason(reason) ? reason.error : reason.defect;\n                    if (!isSqlError(failure)) {\n                      return reason;\n                    }\n                    return Cause.makeFailReason(\n                      bodyCompleted && isCommitAcknowledgementFailure(failure)\n                        ? new ActionCommitIndeterminate({\n                            code: 'action_commit_indeterminate',\n                            invocationId: invocation.actionInvocationId,\n                            reason: 'The database did not confirm whether the Action commit completed',\n                          })\n                        : transactionFailure(),\n                    );\n                  }),\n                ),",
+    "purpose": "Actual Core effect SQL transaction failure/rollback boundary, not mock partial persistence.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E15",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/services/decision-evidence.repository.ts",
+    "lines": {
+      "start": 270,
+      "end": 288
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/services/decision-evidence.repository.ts#L270-L288",
+    "quote": "export const assortmentDecisionEvidenceRepositoryForScope = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n) =>\n  assortmentDecisionEvidenceRepositoryFromPort(\n    AssortmentDecisionEvidencePersistence.of(persistencePortForTransaction(transaction)),\n    scope,\n  );\n\nexport const assortmentDecisionEvaluationForScope = (transaction: ScopedTransactionExecutor, scope: OperationalScope) =>\n  makeAssortmentDecisionEvaluation({\n    evidenceStore: assortmentDecisionEvidenceRepositoryForScope(transaction, scope),\n    source: makeUnavailableAssortmentDecisionSource(),\n  });\n\nexport const assortmentDecisionEvidenceReferenceForScope = (\n  transaction: ScopedTransactionExecutor,\n  scope: OperationalScope,\n) => assortmentDecisionEvidenceRepositoryForScope(transaction, scope).resolve;",
+    "purpose": "Actual read factory deliberately installs unavailable source, positive Current not production proven.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E16",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts",
+    "lines": {
+      "start": 108,
+      "end": 155
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts#L108-L155",
+    "quote": "    'CommerceMembershipAdapter.resolveCustomerGroupMemberships',\n  )(\n    function* observeMemberships(\n      request: Parameters<AssortmentOwnerEvidencePort['resolveCustomerGroupMemberships']>[0],\n    ) {\n      const encoded = yield* Schema.encodeUnknownEffect(AssortmentCustomerGroupMembershipRequestSchema)(request);\n      if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId) {\n        return yield* dependencyFailure();\n      }\n      const input = yield* Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1RequestSchema)({\n        asOf: encoded.asOf,\n        profile: ownerProfile(encoded.profileRef),\n      });\n      const response = yield* options\n        .observe(input, options.requestCorrelation)\n        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(EffectiveCustomerGroupMembershipSetV1ResponseSchema)));\n      if (\n        response.legalEntityId !== options.trustedLegalEntityId ||\n        response.asOf !== input.asOf ||\n        response.profile.profileKind !== input.profile.profileKind ||\n        !sameReference(response.profile.profileRef, input.profile.profileRef) ||\n        !rowsAreEffective(response)\n      ) {\n        return yield* dependencyFailure();\n      }\n      const scope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)({\n        legalEntityId: response.legalEntityId,\n        proof: response.proof,\n        version: 1,\n      });\n      return yield* Schema.decodeEffect(AssortmentCustomerGroupMembershipSetSchema)({\n        asOf: response.asOf,\n        completeness: {\n          predicate: response.predicateRef,\n          proof: { evidenceRef: response.profile.profileRef, ownerModuleId },\n          scope,\n          state: 'COMPLETE',\n        },\n        items: response.memberships.map((row) => ({\n          effectiveFrom: row.effectiveFrom,\n          effectiveTo: row.effectiveTo,\n          groupRef: row.groupRef,\n          membershipRef: row.membershipRef,\n          profileRef: row.profile.profileRef,\n          revision: String(row.revision),\n          state: row.state,\n        })),\n        profileRef: response.profile.profileRef,",
+    "purpose": "Native CCC provider→Assortment membership mapping preserves exact subject/seller/effective interval + proof.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E17",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts",
+    "lines": {
+      "start": 161,
+      "end": 201
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts#L161-L201",
+    "quote": "  );\n  const verifySetCompleteness: AssortmentOwnerEvidencePort['verifySetCompleteness'] = Effect.fn(\n    'CommerceMembershipAdapter.verifySetCompleteness',\n  )(\n    function* verifyMemberships(request: Parameters<AssortmentOwnerEvidencePort['verifySetCompleteness']>[0]) {\n      const encoded = yield* Schema.encodeUnknownEffect(AssortmentSetCompletenessRequestSchema)(request);\n      if (!correlationIsValid || encoded.tenantId !== options.trustedTenantId || encoded.predicate !== predicate) {\n        return yield* dependencyFailure();\n      }\n      const token = yield* Schema.decodeEffect(ScopeTokenJsonSchema, { onExcessProperty: 'error' })(encoded.scope);\n      const canonicalScope = yield* Schema.encodeEffect(ScopeTokenJsonSchema)(token);\n      if (token.legalEntityId !== options.trustedLegalEntityId || canonicalScope !== encoded.scope) {\n        return yield* dependencyFailure();\n      }\n      const input = yield* Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1RequestSchema)({\n        asOf: encoded.asOf,\n        membershipSetSha256: token.proof.membershipSetSha256,\n        profile: ownerProfile(encoded.scopeRef),\n        proofItemCount: token.proof.itemCount,\n      });\n      const response = yield* options\n        .verify(input, options.requestCorrelation)\n        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(VerifyEffectiveCustomerGroupMembershipSetV1ResponseSchema)));\n      if (\n        response.legalEntityId !== options.trustedLegalEntityId ||\n        response.asOf !== input.asOf ||\n        response.profile.profileKind !== input.profile.profileKind ||\n        !sameReference(response.profile.profileRef, input.profile.profileRef) ||\n        (response.status === 'CURRENT' &&\n          (response.itemCount !== input.proofItemCount || response.membershipSetSha256 !== input.membershipSetSha256))\n      ) {\n        return yield* dependencyFailure();\n      }\n      return yield* Schema.decodeEffect(AssortmentSetCompletenessResultSchema)({\n        evidence: {\n          predicate: response.predicateRef,\n          proof: { evidenceRef: response.profile.profileRef, ownerModuleId },\n          scope: encoded.scope,\n          state: response.status === 'CURRENT' ? 'COMPLETE' : 'STALE',\n        },\n      });",
+    "purpose": "Membership Current set verifier checks exact owner proof scope and digest; no local list-as-complete.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E18",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/catalog/src/persistence/assortment-product-classification-v1.ts",
+    "lines": {
+      "start": 175,
+      "end": 213
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/assortment-product-classification-v1.ts#L175-L213",
+    "quote": "  scope: OperationalScope,\n): AssortmentProductClassificationV1Source => ({\n  read: Effect.fn('AssortmentProductClassificationV1Source.read')(function* read(productId) {\n    // The global Tenant fence covers additions to an empty Product set as well as category moves.\n    // A missing legacy fence is unresolved state, never a synthetic empty revision zero.\n    const [fence] = yield* transaction\n      .select()\n      .from(productCategoryHierarchyRevisions)\n      .where(eq(productCategoryHierarchyRevisions.tenantId, scope.tenantId))\n      .for('share')\n      .limit(1)\n      .pipe(Effect.mapError((cause) => categoryPersistenceUnavailable('Classification fence read failed', cause)));\n    if (fence === undefined) {\n      return yield* categoryPersistenceUnavailable('Classification completeness fence is missing');\n    }\n    const persistence = yield* categoryClassificationPersistenceForScope(transaction, scope);\n    const result = yield* persistence.getClassification(productId);\n    if (Option.isNone(result)) {\n      return Option.none<Facts>();\n    }\n    if (result.value.status !== 'AVAILABLE') {\n      return yield* categoryPersistenceUnavailable('Classification snapshot is incomplete');\n    }\n    if (\n      result.value.revision.assignments !== fence.assignmentRevision ||\n      result.value.revision.hierarchy !== fence.hierarchyRevision\n    ) {\n      return yield* categoryPersistenceUnavailable('Classification facts do not match their completeness fence');\n    }\n    return Option.some({\n      ancestors: result.value.ancestors.map(({ ancestorRef, viaDirectCategories }) => ({\n        ancestorRef: categoryRef(ancestorRef),\n        viaDirectCategories: viaDirectCategories.map(categoryRef),\n      })),\n      directCategories: result.value.directCategories.map(categoryRef),\n      revision: result.value.revision,\n    });\n  }),\n});",
+    "purpose": "Catalog Current classification provider locks own fence, rejects missing fence, preserves direct+ancestor member proof.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E19",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": {
+      "start": 446,
+      "end": 458
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L446-L458",
+    "quote": "const categoryEvidenceIsComplete = (\n  classification: AssortmentCategoryClassification | undefined,\n  target: OrdinaryTarget,\n  tenantId: string,\n): boolean =>\n  classification !== undefined &&\n  classification.completeness.state === 'COMPLETE' &&\n  classification.completeness.predicate === CategoryCompletenessPredicate &&\n  classification.completeness.scope === CategoryCompletenessScope &&\n  classification.completeness.proof.ownerModuleId === classification.productRef.moduleId &&\n  refEquals(classification.productRef, targetProductRef(target)) &&\n  classification.productRef.tenantId === tenantId &&\n  classification.currentness.every((evidence) => evidence.state === 'CURRENT');",
+    "purpose": "CATEGORY material completeness independently checked; native source adapter still absent.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E20",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/ordinary-resolution.ts",
+    "lines": {
+      "start": 653,
+      "end": 706
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/ordinary-resolution.ts#L653-L706",
+    "quote": "/** Resolve a complete, already owner-assembled Current Candidate set without any technical tie-break. */\nexport const resolveAssortmentOrdinary = (input: AssortmentOrdinaryResolutionInput): AssortmentOrdinaryResolution => {\n  if (!Schema.is(AssortmentOrdinaryResolutionInputSchema)(input)) {\n    return indeterminate('INVALID_ORDINARY_INPUT');\n  }\n  if (input.completeness.evidence.state !== 'COMPLETE' || !completenessIsForInput(input)) {\n    return indeterminate('CANDIDATE_SET_INCOMPLETE');\n  }\n  if (!purposeTargetMatches(input.decisionPurpose, input.target)) {\n    return indeterminate('PURPOSE_TARGET_MISMATCH');\n  }\n  if (input.tenantId !== input.trustedContext.tenantId || !hasOneTenant(input.tenantId, allInputReferences(input))) {\n    return indeterminate('CROSS_TENANT_INPUT');\n  }\n\n  const possibleCandidates = input.candidates.filter(\n    (candidate) =>\n      candidate.decisionPurpose === input.decisionPurpose &&\n      scopeApplies(candidate.commercialScope, input.trustedContext) &&\n      audienceCanBeApplicable(candidate.audience, input),\n  );\n  const groupCandidateExists = possibleCandidates.some(\n    (candidate) => candidate.audience.kind === 'COMMERCE_CUSTOMER_GROUP',\n  );\n  if (\n    groupCandidateExists &&\n    !groupMembershipsAreComplete(\n      input.memberships,\n      input.subject,\n      input.trustedContext.operationTime,\n      input.trustedContext.sellingLegalEntityRef.resourceId,\n    )\n  ) {\n    return indeterminate('MEMBERSHIP_SET_INCOMPLETE');\n  }\n\n  const categoryCandidateExists = possibleCandidates.some((candidate) => candidate.selector.kind === 'CATEGORY');\n  if (\n    categoryCandidateExists &&\n    !categoryEvidenceIsComplete(input.categoryClassification, input.target, input.tenantId)\n  ) {\n    return indeterminate('CATEGORY_SET_INCOMPLETE');\n  }\n  const participatingCandidates = possibleCandidates.filter(\n    (candidate) =>\n      audienceMatches(candidate.audience, input, input.memberships) &&\n      catalogSelectorMatches(candidate.selector, input.target, input.categoryClassification),\n  );\n  const evidence = makeEvidence(input, { candidates: participatingCandidates, maximalCandidates: [] });\n  if (participatingCandidates.length === 0) {\n    return {\n      evidence,\n      failure: new AssortmentMissingConfigurationError({\n        code: 'MISSING_CONFIGURATION',",
+    "purpose": "Resolver rejects incomplete Candidate/Membership/Catalog sets before outcome; subtree target matching later consumes Catalog.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E21",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/shared/domain/boundary-resolution.ts",
+    "lines": {
+      "start": 330,
+      "end": 394
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/shared/domain/boundary-resolution.ts#L330-L394",
+    "quote": " * COMPLETE owner proof. Scope comparison is a partial order: Market-only and\n * Storefront-only scopes are incomparable, and no identifier or array order is\n * consulted when maximal Boundaries tie.\n */\nexport const resolveAssortmentBoundary = (input: AssortmentBoundaryResolutionInput): AssortmentBoundaryResolution => {\n  if (!Schema.is(AssortmentBoundaryResolutionInputSchema)(input)) {\n    return indeterminate('INVALID_BOUNDARY_INPUT');\n  }\n  if (input.completeness.evidence.state !== 'COMPLETE' || !boundaryCompletenessIsForInput(input)) {\n    return indeterminate('BOUNDARY_SET_INCOMPLETE');\n  }\n  if (input.subject.kind !== 'RETAIL_CUSTOMER_PROFILE' && input.subject.kind !== 'COUNTERPARTY') {\n    return indeterminate('SUBJECT_NOT_IDENTIFIED');\n  }\n  if (\n    (input.decisionPurpose === 'VISIBILITY' && input.target.kind !== 'PRODUCT') ||\n    (input.decisionPurpose === 'PURCHASE' && input.target.kind !== 'CATALOG_SELECTION')\n  ) {\n    return indeterminate('PURPOSE_TARGET_MISMATCH');\n  }\n  if (input.tenantId !== input.trustedContext.tenantId || !hasOneTenant(input.tenantId, inputRefs(input))) {\n    return indeterminate('CROSS_TENANT_INPUT');\n  }\n\n  const applicable = input.boundaries.filter(\n    (boundary) =>\n      boundary.decisionPurpose === input.decisionPurpose &&\n      boundary.boundaryRef.tenantId === input.tenantId &&\n      boundaryIsEffective(boundary, input.trustedContext.operationTime) &&\n      boundarySubjectMatches(boundary, input.subject) &&\n      scopeRefMatches(boundary, input.trustedContext),\n  );\n  if (applicable.length === 0) {\n    return {\n      completeness: input.completeness.evidence,\n      kind: 'NO_APPLICABLE_BOUNDARY',\n    };\n  }\n\n  const maximal = applicable.filter(\n    (candidate) => !applicable.some((other) => other !== candidate && scopeIsStrictlyNarrower(other, candidate)),\n  );\n  if (maximal.length !== 1) {\n    return {\n      boundaries: maximal,\n      completeness: input.completeness.evidence,\n      kind: 'BOUNDARY_CONFIGURATION_CONFLICT',\n    };\n  }\n\n  const [boundary] = maximal;\n  if (boundary === undefined) {\n    return indeterminate('INVALID_BOUNDARY_INPUT');\n  }\n  if (hasCategoryAdmission(boundary) && !categoryEvidenceIsForInput(input)) {\n    return indeterminate('CATEGORY_SET_INCOMPLETE');\n  }\n  return {\n    admitted: boundary.admissionSet.some((selector) =>\n      admissionEntryMatches(selector, input.target, input.categoryClassification),\n    ),\n    boundary,\n    completeness: input.completeness.evidence,\n    kind: 'UNIQUE_MAXIMAL_BOUNDARY',\n  };",
+    "purpose": "Complete Boundary applicability required before no-boundary/unique-maximal/conflict/admission; ordinary policy not closure.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E22",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/vertical.registration.ts",
+    "lines": {
+      "start": 19,
+      "end": 36
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/vertical.registration.ts#L19-L36",
+    "quote": "export const assortmentRegistration = defineVerticalRuntimeRegistration({\n  actions: [\n    // <generated-module-registration-actions>\n    createApplicabilityBindingAction,\n    createClosedAssortmentBoundaryAction,\n    createRuleAction,\n    createRuleRevisionAction,\n    endApplicabilityBindingAction,\n    endClosedAssortmentBoundaryAction,\n    issueAssortmentCommitmentConfirmationAction,\n    replaceApplicabilityBindingAction,\n    replaceClosedAssortmentBoundaryAction,\n    retireRuleAction,\n    // </generated-module-registration-actions>\n  ],\n  entrypoints: {\n    api: {\n      // <generated-module-registration-apis>",
+    "purpose": "Only named standard actions; no migration/reconciliation special writer registered.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  },
+  {
+    "id": "AM-E23",
+    "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+    "path": "app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts",
+    "lines": {
+      "start": 437,
+      "end": 486
+    },
+    "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/tests/integration/boundary-administration-persistence-postgres.test.ts#L437-L486",
+    "quote": "    ),\n  30_000,\n);\n\nit.live(\n  'locks both subject groups in one order and rolls back an End when replacement storage fails',\n  () =>\n    withFixture((fixture) =>\n      Effect.gen(function* orderedLocksAndRollback() {\n        const leftInput = payload(fixture, 'cz', 'x', t0, 'left-profile');\n        const rightInput = payload(fixture, 'sk', 'y', t0, 'right-profile');\n        const left = yield* created(fixture, leftInput);\n        const right = yield* created(fixture, rightInput);\n        const moves = yield* Effect.all(\n          [\n            replace(\n              fixture,\n              replacement(fixture, left.boundaryId, leftInput, payload(fixture, 'cz', 'x', t1, 'right-profile')),\n            ),\n            replace(\n              fixture,\n              replacement(fixture, right.boundaryId, rightInput, payload(fixture, 'sk', 'y', t1, 'left-profile')),\n            ),\n          ],\n          { concurrency: 2 },\n        );\n        expect(moves.every((result) => 'replaced' in result && result.replaced)).toBe(true);\n        const rollbackInput = payload(fixture, null, null, t0, 'rollback-profile');\n        const rollback = yield* created(fixture, rollbackInput);\n        const valid = replacement(\n          fixture,\n          rollback.boundaryId,\n          rollbackInput,\n          payload(fixture, null, null, t1, 'rollback-profile'),\n        );\n        const invalidChannel = { ...valid.proposedCommercialScope.channelRef };\n        Object.defineProperty(invalidChannel, 'resourceId', { value: ' invalid-padding ' });\n        const failure = yield* Effect.exit(\n          replace(fixture, {\n            ...valid,\n            proposedCommercialScope: { ...valid.proposedCommercialScope, channelRef: invalidChannel },\n          }),\n        );\n        expect(Exit.isFailure(failure)).toBe(true);\n        const ends = yield* endsFor(fixture);\n        expect(ends.some((row) => row.closedBoundaryId === rollback.boundaryId)).toBe(false);\n        expect(yield* replace(fixture, valid)).toMatchObject({ replaced: true });\n      }),\n    ),\n  30_000,",
+    "purpose": "Existing native regression source tests atomic replace rollback; only read, not executed.",
+    "verification": "ODVOZENO Z KÓDU – statická kontrola; ne TESTEM REPRODUKOVÁNO"
+  }
+]

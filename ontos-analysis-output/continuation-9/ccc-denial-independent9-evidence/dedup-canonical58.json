@@ -1,0 +1,496 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "count": 58,
+  "reviewed": [
+    {
+      "id": "ONT-AUD-0001",
+      "title": "Whole-candidate Pricing vyžaduje ekvivalenci všech řádků místo jen Tier skupiny",
+      "summary": "Veřejné Pricing 1..N lines dovoluje různé Products a Variants. Produkční external-owner evidence však všechna lines posílá do jediného Catalog Pricing-purpose equivalence readu, který vyžaduje jeden Product a jeden purpose-equivalent selection. Platný různorodý candidate proto nemůže dojít k PRICE_RESOLVED.",
+      "flow": "CurrentPricingDecision read → whole evaluation → makeCatalogReader → Catalog PricingPurposeEquivalence → publication",
+      "audit_package": "commercial",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0002",
+      "title": "Veřejné TAX vyhodnocení předpokládá ordinary domestic taxable scope místo jeho doložení",
+      "summary": "Main v purchase evaluation hardcodes ORDINARY_DOMESTIC a TAXABLE. Veřejný request nemá žádné pole pro required režim/treatment ani purchase-bound eligibility; domácí speciální případ může projít ordinary VAT cestou. Samostatný coverage kernel unsupported vstupy zvládá, ale veřejná cesta je k němu nepředává.",
+      "flow": "Pricing published values + Catalog classification + Commerce purchase → public tax-evaluation → final order-tax-finalization → future #330 Bundle",
+      "audit_package": "stock-tax",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0003",
+      "title": "NON_PAYER nepotřebuje sazební klasifikaci, ale veřejný request pořád vyžaduje její obálku pro každou occurrence",
+      "summary": "Public schema vyžaduje neprázdný catalog seznam TaxClassificationInput a structural gate jej vyžaduje pro každou occurrence ještě před seller read. Kernel NON_PAYER klasifikaci nepotřebuje; supported neplátce bez tohoto payload nemůže vstoupit do úspěšné public evaluation/finalization.",
+      "flow": "exact Selection/supply + Pricing → public TaxEvaluationRequest decode/binding → seller regime read → NON_PAYER kernel → finalization",
+      "audit_package": "stock-tax",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0004",
+      "title": "Commerce glossary obecně používá jeden T pro všechny commitment-time decisions, owner handoffy vyžadují skutečný proof-use time",
+      "summary": "Aktuální glossary L869-874 stále obsahuje blanket stejný instant pro všechny decisions. #329/#330/#331 a #944 explicitně omezují business T na frozen purchase/TAX a ponechávají non-TAX validity na skutečných operation/use časech. Jde o již známý dokumentační handoff, ne prokázanou runtime vadu.",
+      "flow": {
+        "provider": "TAX immutable final Decision/Result pro business T; Inventory/Pricing/Approval vlastní owner proof clocks",
+        "consumer": "Future #329 proof use a #331 recovery; canonical Commerce glossary"
+      },
+      "audit_package": "cross-flow",
+      "category": "known_documentation_gap"
+    },
+    {
+      "id": "ONT-AUD-0005",
+      "title": "Nejednoznačný Payment Term handoff stále uvádí due-date semantics/evaluation",
+      "summary": "Šest downstream cross-linků zachovalo požadavek „owner-issued deterministic due-date semantics/evaluation“, zatímco aktuální #335/#1140 a implementovaná v2 oddělují reusable semantics od Billing-owned konkrétní splatnosti. Jde o omezený specifikační drift, ne o runtime vadu nebo absenci future implementace.",
+      "flow": {
+        "provider": "#335/#1140 Payment Term Catalog: reusable IMMEDIATE | NET_DAYS(N) semantic snapshot + lifecycle",
+        "consumer": "#317/#318/#323/#329/#330/#331 future Approval/Bundle/Attempt/Recovery, dosud PARK",
+        "later_owner": "Billing Documents, roadmap krok 39: konkrétní invoice issue/due date"
+      },
+      "audit_package": "cross-flow",
+      "category": "documented_ambiguity"
+    },
+    {
+      "id": "ONT-AUD-0006",
+      "title": "Běžný CreateProduct stále vyžaduje classification a reason navzdory novému rozhodnutí #1196",
+      "summary": "Známá rozpracovaná změna: #1196 schváleně ruší povinné classification/reason pro běžný nový Product. Pinned main schéma stále obě pole požaduje. Přesný výsledný kontrakt se teprve discovery upřesňuje.",
+      "flow": "nový nezávislý Product → Catalog CreateProduct Action → future mapping consumer",
+      "audit_package": "commercial",
+      "category": "known_in_progress"
+    },
+    {
+      "id": "ONT-AUD-0007",
+      "title": "Časově omezený budoucí Payment Term Entitlement nelze zrušit před účinností",
+      "summary": "Remove odmítne zrušení nikdy neúčinného budoucího entitlementu jen proto, že původní grant obsahuje effectiveTo. Cancellation branch se vůbec neprovede.",
+      "flow": "Authorized RemoveCustomerPaymentTerm → makeRemoveCustomerPaymentTermServices.remove → removeCustomerPaymentTerm → applyRemoval → typed rejection; později projectCustomerPaymentTermsAt/Payment Terms Resolution.",
+      "audit_package": "privacy-payment",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0008",
+      "title": "Cancellation budoucího entitlementu ukončí preference jiného aktuálního období stejného termu",
+      "summary": "Removal je adresován entitlementRef, ale preference clearing je adresován jen PaymentTermRef. Zrušení budoucího období proto může změnit preference u jiného stále platného období.",
+      "flow": "RemoveCustomerPaymentTerm(entitlement B) → applyRemoval(B) → clearPreferencesAt(all preferences,effectiveAt,B.paymentTermRef) → persist_customer_payment_terms → Current Payment Terms Resolution.",
+      "audit_package": "privacy-payment",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0009",
+      "title": "Default Commerce Customer Context API odmítá validní gateway assertions kvůli nenapojené redemption storage",
+      "summary": "Nasazený default API root injektuje always-fail redemption stub. Autentizované governed HTTP Reads/Actions i provider-verification workload endpoint tak nemohou projít k vlastním kontraktům, přestože testované alternativní assembly používají funkční in-memory store.",
+      "flow": "Shell/service gateway assertion → CCC authenticateOperationPrincipal → verifyAndRedeem → redemption.consume → žádný business handler. Commerce fresh-provider verification workload → stejná redemption storage.",
+      "audit_package": "identity",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0010",
+      "title": "Retail enrollment může být COMPLETE už při PENDING_GRANT, kdy retail access stále není Current",
+      "summary": "Retail binding enrollment owner vyhodnotí durably staged baseline jako SUCCEEDED, i když authorizationState=PENDING_GRANT. Completion odvodí COMPLETE z journal statusů; vlastní retail access provider tentýž pending stav odmítá jako AUTHORIZATION_UNAVAILABLE.",
+      "flow": "BindRetailPortalProfile Action commit(staged baseline,PENDING_GRANT) → enrollment owner SUCCEEDED → COMPLETE před outbox reconciliation/finalization → retail access denied.",
+      "audit_package": "identity",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0011",
+      "title": "Core Action guide stále slibuje samostatně uložený přechod do running, aktuální runtime jej rollbackuje s business transakcí",
+      "summary": "ACTIONS.md popisuje durable received→running před business transakcí. Aktuální runtime pouze oznámí stage a stav running zapisuje až uvnitř owner-authorized business transakce. Po definite rollback může být původně received invocation znovu received i po spuštění handleru.",
+      "flow": "Action descriptor → Core runAction → scoped business transaction → invocation persistence/commit resolution",
+      "audit_package": "continuation/core-action-review",
+      "category": "documentation_gap"
+    },
+    {
+      "id": "ONT-AUD-0012",
+      "title": "Outbox Runtime používá čas začátku cyklu pro pozdější claims i retry backoff",
+      "summary": "Sekvenční runCycle zmrazí now jednou. Délka dřívějších handlerů se odečte z lease dalšího delivery a z jeho čekání po failure. Nově získaný claim tak může vzniknout už expirovaný; pending retry může být ihned způsobilý místo čekání descriptor-derived backoff.",
+      "flow": "party.registry RequestSearchRebuildAction skutečně addDomainEvent/addOutboxMessage, topic party.registry.search-rebuild-requested.v1. rebuildSearchWorker skutečně registered, lease=30s, backoff 1000ms/multiplier2/max60s/maxAttempts5; handler volá PartySearchProjector.project, který načte snapshot a sekvenčně replaceuje dva resourceType streams. To dokládá skutečný producer/consumer a neomezenou dobu více operations; netvrdíme že konkrétní live data dnes trvají >30s. Všechny skutečné worker descriptors pro inventory/privacy/customer-context/price-group mají také 30s lease.",
+      "audit_package": "continuation/core-outbox",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0013",
+      "title": "Existující Commitment Protection blokuje whole Release i po prokázaném non-commit a definitivní closure",
+      "summary": "Owner-local Release větev zaměňuje existenci fence za trvalou nepřípustnost Release. K potvrzení bezpečného uvolnění dnes schema navíc vyžaduje, aby Protection nikdy neexistovala.",
+      "flow": {
+        "provider": "Order truth port NOT_COMMITTED_CLOSED + Protection truth port ESTABLISHED + původní vybraná Reservation Authority",
+        "consumer": "release-inventory-reservation / compensate-inventory-pre-commit -> ReleaseExecution -> durable Release effect -> Inventory RESERVED/Stock evidence",
+        "boundary": "Owner-local již napsaná větev; Gate/Order pouze budoucí handoff, nikoli audit jejich implementace. #874 PARK není součást vady."
+      },
+      "audit_package": "continuation/inventory-reservation",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0014",
+      "title": "Současný deployment popis Application Composition stále používá odstraněný snapshot/restart transport",
+      "summary": "ADR20 a current deployment playbook stále uvádějí odstraněnou snapshot proměnnou/process-start restarts. Publisher a oba Node/Worker runtime zdroje na pinned main používají native KV + lazy reads; governance pravidla tím nejsou zpochybněna.",
+      "flow": "publishSnapshot → native KV public pointer + Core DB authority → lazy Node/Workers snapshot load → transaction admission",
+      "audit_package": "continuation/composition-authority",
+      "category": "documentation_gap"
+    },
+    {
+      "id": "ONT-AUD-0015",
+      "title": "Exact business-effect replay Protection padá na konflikt regenerovaného času a Action identity",
+      "summary": "Protection ledger používá celý execution request včetně requestedAt/sourceActionInvocationId jako business intent, přestože Action při každém novém vyvolání obě metadata znovu generuje.",
+      "flow": {
+        "provider": "EstablishCommitmentProtectionPayload (confirmationRef,effectId,protectionRef) + Core nová Action invocation / server DateTime.now",
+        "consumer": "makeCommitmentProtectionService.load -> commitmentProtectionLedgerIntent -> canonicalInventoryEffectIntent -> persistence createOrRead -> verifyExact",
+        "boundary": "Inventory effect retry, nikoli retry stejného Core caller idempotency key; future Order Gate jen handoff."
+      },
+      "audit_package": "continuation/inventory-reservation",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0016",
+      "title": "Invitation claim preflight překryje definitivní zamítnutí Action executor oprávnění",
+      "summary": "Core zavolá plně konzistentní action#execute check, ale jeho denied výsledek ignoruje, pokud owner preflight vydal invocation-bound permit. Skutečný produkční provider vydává tento permit po ověření invitation proof a grantor authority pro explicitně klasifikovaný claim Action. To porušuje ADR-0019 a současný Action contract; není to report_only okno.",
+      "flow": "public claim HTTP → trusted context/module gate → invocation → owner proof preflight → action#execute → policy/owner overlay → private claim handler",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0017",
+      "title": "Replay vyřešeného MATCH_EXISTING porušuje PostgreSQL i recovery kontrakt Party Match Decision",
+      "summary": "Současný Create/Match replay oprávněně reuse vyřešeného ambiguity case, ale nový MATCHED decision ukládá zároveň Party reference i case reference. PostgreSQL CHECK i veřejné recovery schema připouštějí pro MATCHED pouze Party reference; replay proto místo potvrzené Party skončí persistence failure.",
+      "flow": "Party Create / durable Party Match → canonical recheck resolved MATCH_EXISTING case → persistDecision → PostgreSQL CHECK → Core canonical transaction; následně Party Match Decision read / committedCreateResult",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0018",
+      "title": "Official Identifier Correction může vytvořit druhou current assertion téže hodnoty u stejné Party",
+      "summary": "Correction nepoužije same-Party reuse ze standardního Identifier Add. Replacement se přímo vloží, i když stejná canonical hodnota u Party už je aktivní. Připravená databázová omezení tuto duplicitu neodmítnou.",
+      "flow": "public CorrectPartyFact → correctPartyFactAction → correctOfficialIdentifier → Party-owned Official Identifier assertions → Identifier history/read",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0019",
+      "title": "Guest resolution povýší přijatou neověřenou Contact Point evidence na rozhodnutí o Party identity",
+      "summary": "Guest resolution povýší přijatou neověřenou Contact Point evidence na rozhodnutí o Party identity",
+      "flow": "Accepted Party Contact Point evidence → GuestPartyResolution → AttributeGuestRetailCustomer",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0020",
+      "title": "Commercial Fee kalkulace odmítá skutečný SQL observedAt při běžné latenci",
+      "summary": "SQL již odděluje requested effectiveAt od skutečné observation; kalkulační service a sdílené input schema dosud vyžadují jejich rovnost. Validní Fee set proto bez změny faktů nesplní vstup ordinary Current Pricing.",
+      "flow": "pricing.read_current_commercial_fee_set_v1 → CommercialFeePersistence.readCurrentSet → makeFeeReader → calculatePricingCommercialFees → evaluateWholeAttempt → CurrentPricingDecision veřejný response",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0021",
+      "title": "Neusable Stock Position s independent lower-bound příznakem mění prokázaný shortage na INDETERMINATE",
+      "summary": "Owner-local evaluator ignoruje Quantity a uncertainty owner-proven UNUSABLE Position, ale její constraintSupport=INDEPENDENTLY_PROVEN přesto globálně blokuje authoritative UNAVAILABLE. Relevantní usable Position set může mít úplnou Current evidence o nedostatku a přesto skončit jako uncertainty.",
+      "flow": "Broader Position candidates → oddělená usability/constraintSupport kvalifikace → available Quantity list → independent lower-bound guard → canonical outcome",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0022",
+      "title": "Aktuální staff auth guide obecně slibuje fail-closed stale Legal Entity selection, runtime však dovoluje přechod na jedinou jinou autorizovanou entity",
+      "summary": "Current guide doslova vede readera k očekávání, že již uložená neplatná LegalEntity zabrání authenticated composition/assertion. Historický design naproti tomu připouští automatický výběr jediné jiné authorized entity. Nesoulad spočívá v chybějící výjimce/rozdílném výkladu fail closed, nikoli v tom, že nová entity není authorized.",
+      "flow": "LegalEntityContext.listActiveForTenant + ContextAccess.legalEntities → resolveAuthorizedLegalEntities → AuthenticationService.resolveContext → issueGatewayContext → GatewayIssuer → receiving OperationalScopeResolver",
+      "audit_package": "continuation-2",
+      "category": "documented_ambiguity"
+    },
+    {
+      "id": "ONT-AUD-0023",
+      "title": "Purchase Payable Amount glossary stále nerozlišuje GROSS Shipping při přičtení Tax Result",
+      "summary": "Purchase Payable Amount glossary stále nerozlišuje GROSS Shipping při přičtení Tax Result",
+      "flow": "Owner Pricing/Shipping NET or GROSS facts → Tax Result → written Commerce Purchase Payable Amount → future Checkout",
+      "audit_package": "continuation-2",
+      "category": "documented_ambiguity"
+    },
+    {
+      "id": "ONT-AUD-0024",
+      "title": "Approval Decision po čekání v transakci kontroluje expiry podle starého now()",
+      "summary": "Approval Decision po čekání v transakci kontroluje expiry podle starého now()",
+      "flow": "Existing persisted PENDING request → Core tenant transaction/lock → Approval decide → owner SQL expiry check → recorded Decision; future commit Revalidation remains separate",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0025",
+      "title": "Current evidence Setu neověřuje Product Type a nepřímé atributové/axis podklady komponent",
+      "summary": "Set component owner proof prohlašuje VALID po lifecycle, Package/Configuration a Unit kontrolách, ale component Product Type readiness, required/inherited Attribute Values a Variant Axes se nečtou. Public selection-evidence pro PRICING tuto komponentovou neúplnost nepovažuje za missingRoles. Pricing má skutečný consumer této VALID odpovědi.",
+      "flow": "SetCompositionComponentCurrentBasis.readComponent → CatalogSelectionCurrentBasis.verifySetComponents → selection-evidence(PRICING) → Pricing DefinePrice.requireValidCatalogSelection",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0026",
+      "title": "Budoucí změna či odstranění Price Group Assignment okamžitě odstraní stávající Group z Current resolution",
+      "summary": "Assignment writer nastaví lifecycle ENDED již při uložení budoucího konce. Production resolver filtruje pouze ACTIVE, proto původní assignment zmizí před effective_to a Current Resolution může vrátit NONE.",
+      "flow": "Assign/Remove Action → scoped store → Postgres owner routine → public customer-price-group-resolution read/client → Pricing interpretation → OWNER_NONE exact no-group lookup",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0027",
+      "title": "Pricing Promotion seam zaměňuje eligible basis cílené application za součet všech purchase lines",
+      "summary": "Implemented #775/#776 proof odmítne owner-issued contribution na kladnou eligible subset, pokud unrelated line sníží celkový pre-Promotion součet na nulu. Nejde o chybějící Promotion engine ani požadavek aktivovat PARK #894.",
+      "flow": "complete prePromotionBasis → subset target/allocation → decode owner outcome → composition publication → raw lines → ZERO_FLOOR",
+      "audit_package": "continuation-2",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0028",
+      "title": "Běžná otevřená revize Commerce Market zablokuje Pricing evidence jako souběh Current facts",
+      "summary": "Veřejná Market revision vloží neměnný R2 vedle otevřeného R1. Current catalog a eligibility vybírají novější revizi téže identity, ale Pricing-specific read počítá všechny časově platné historické definice a vrací PRICING_MARKET_SOURCE_CONFLICT. Production Pricing pak nemůže zveřejnit PRICE_RESOLVED.",
+      "flow": "ReviseMarketDefinitionAction → revise_market_definition → read_pricing_current_market_evidence → classifySnapshot → makeMarketReader.loadFresh → failureOutcome",
+      "audit_package": "continuation-3/root-storefront-market.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0029",
+      "title": "CCC odmítá ještě Current Party-backed postal source s naplánovaným budoucím End",
+      "summary": "CCC odmítá ještě Current Party-backed postal source s naplánovaným budoucím End",
+      "flow": "EndContactPoint WHOLE_CONTACT_POINT → PartyContactPointDetail → Add/Update Saved Address source validation",
+      "audit_package": "continuation-3/party-secondary.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0030",
+      "title": "Retirement Variant s vlastním value setem blokuje Current readiness zdravé sesterské Variant",
+      "summary": "Public retirement ponechá skutečný Current Attribute Value Set vyřazené Variant. Product Type readiness načte všechny sets Productu, ale pro kontrolu inventáře používá jen nevyřazené Variant IDs. Retained set proto označí za nekonzistentní ještě před zúžením na vybranou aktivní Variant. Public Catalog Selection Evidence a Pricing DefinePrice pro jinak zdravého sourozence nedostanou VALID.",
+      "flow": "set-variant-attribute-override → attributeValueSets/items/revisions → retire-variant → readProductTypeValidity → ProductTypeReadinessSource.evaluate.inventoryProblem → Catalog selection-evidence(PRICING) → Pricing DefinePrice",
+      "audit_package": "continuation-3/catalog-lifecycle.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0031",
+      "title": "Current evidence nebere v úvahu nově omezenou Product-specific allowance osy",
+      "summary": "Current evidence nebere v úvahu nově omezenou Product-specific allowance osy",
+      "flow": "replacement allowance → top-level active Variant → Current basis → assessment → generated client → DefinePrice",
+      "audit_package": "continuation-3/catalog-lifecycle.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0032",
+      "title": "Samotný retirement Controlled Attribute Value degraduje platná existující použití na INDETERMINATE",
+      "summary": "Samotný retirement Controlled Attribute Value degraduje platná existující použití na INDETERMINATE",
+      "flow": "retire C → preserved existing value set → readControlledDependency/decodeItem ACTIVE check → incomplete Current inventory → assessment → Pricing Catalog dependency unavailable",
+      "audit_package": "continuation-3/catalog-lifecycle.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0033",
+      "title": "Přesný retry uloženého INDETERMINATE Source Assertion pod novou Action invocation narazí na vlastní immutable identitu",
+      "summary": "Přesný retry uloženého INDETERMINATE Source Assertion pod novou Action invocation narazí na vlastní immutable identitu",
+      "flow": "ImportSourceAssertion Action → importItem replay/preflight → source evaluator append → SQL assertion identity conflict → ledger append in same transaction",
+      "audit_package": "continuation-3/inventory-ledger.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0034",
+      "title": "Approval Revalidation currentness adapter posílá string místo requestRef objektu vyžadovaného SQL",
+      "summary": "Approval Revalidation currentness adapter posílá string místo requestRef objektu vyžadovaného SQL",
+      "flow": "RevalidatePurchaseApproval Action → currentness.resolveRevalidation → invokeCurrentnessSnapshot string → scoped JSON binder → SQL nested ResourceRef read → pa_scope",
+      "audit_package": "continuation-3/approval-secondary.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0035",
+      "title": "Durable Approval revalidation neumí nový Current proof pro nezměněný requestRevision",
+      "summary": "Durable Approval revalidation neumí nový Current proof pro nezměněný requestRevision",
+      "flow": "workflow.revalidate → exact current approved request → proof identity request+k → unique proof INSERT → same-key expiry/new-key conflict",
+      "audit_package": "continuation-3/approval-secondary.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0036",
+      "title": "Composition draining blokuje veřejné owner Reads/Actions potřebné k dokončení registrovaných Privacy deliveries",
+      "summary": "Composition draining blokuje veřejné owner Reads/Actions potřebné k dokončení registrovaných Privacy deliveries",
+      "flow": "Close durable admission → central durable work → phase draining → queued Privacy worker → public owner receipt Read/Action/report → read/write composition gate → required outbox drain",
+      "audit_package": "continuation-3/core-provisioning.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0037",
+      "title": "Development checkpoint slibuje úspěšné provisionování, ačkoliv podporovaný příkaz záměrně odmítá současný explicit Action katalog",
+      "summary": "Aktuální vývojový návod žádá dvakrát spustit parameterless authorization:provision-current-actions a potom potvrdit úspěch Party mutation. Development větev ale nemá explicit grant/assertion vstup a complete katalog obsahuje explicit Actions. Povinná validace zastaví celý provisioning před schématem i default granty. PR1068 toto omezení výslovně označuje jako ponechaný stav; nález proto není neznámá runtime chyba, ale nesoulad aktuálního operačního návodu s doloženou hranicí.",
+      "flow": "app/DEVELOPMENT.md checkpoint → pnpm script → native Effect CLI → development target → complete Core+vertical Action discovery → assertProvisioningInput → odmítnutí před writeSchema",
+      "audit_package": "continuation-3/core-provisioning.json",
+      "category": "documentation_gap"
+    },
+    {
+      "id": "ONT-AUD-0038",
+      "title": "Processing Eligibility může použít Consent jiného Privacy Subject pod stejným scopeRef",
+      "summary": "Implemented Current Consent ledger nemá binding scopeRef na neměnnou subject identitu. Consumer kontroluje Controller/Purpose/Version/scopeRef, ale ne Privacy Subject, takže nejnovější grant osoby B může v exact evaluation osoby A nahradit její chybějící nebo odvolaný souhlas.",
+      "flow": "record-consent-decision → persisted history(scopeRef) → readCurrentConsent → resolveEligibilityInputs → resolveConsentInput → evaluatePrivacyEligibility → public processing-eligibility read/action",
+      "audit_package": "continuation-3/privacy-secondary.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0039",
+      "title": "Změna Purpose Version blokuje následný withdrawal původního Consent Scope",
+      "summary": "Společná validace public Consent writes vyžaduje i WITHDRAWN effectiveAt uvnitř referenced Purpose Version intervalu. Append V2 uzavře V1; self-service withdrawal retained V1 v trusted now pak odmítne před zápisem rozhodnutí.",
+      "flow": "add-processing-purpose-version → old V1.effectiveTo → handleConsentSelfService(WITHDRAWN, original scope) → loadAndValidateConsentPurpose → rejection",
+      "audit_package": "continuation-3/privacy-secondary.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0040",
+      "title": "Čtyři registrované Catalog Reads deklarují resource target, ale vracejí module target; Core je odmítne před handlerem",
+      "summary": "quantity-preparation, quantity-basis-compatibility, pricing-purpose-equivalence a catalog-media-current mají neslučitelný primary descriptor/resolver. Skutečný Core ReadRuntime je odmítá jako interní chybu ještě před Module State a permission checks. Pricing production používá compatibility a equivalence veřejné HTTP cesty.",
+      "flow": "Catalog registered Read primary target → Core ReadRuntime → HTTP → Pricing typed unavailable",
+      "audit_package": "continuation-4/core-read-scope.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0041",
+      "title": "Public Current evidence odmítá přípustnou Configuration s vynechanou optional volbou",
+      "summary": "Current Configuration evaluator respektuje required:false, ale druhý Catalog consumer počítá všechny definované choices proti skutečně vybraným. Omission optional hodnoty tak degraduje owner VALID na INDETERMINATE; existující PRICING read tuto větev skutečně používá.",
+      "flow": "Public Configuration publish → Current evaluator → Catalog Selection PRICING basis → owner proof / Pricing adapter",
+      "audit_package": "continuation-4/catalog-configuration.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0042",
+      "title": "Recovery již úspěšného Protection effectu odmítne legitimní Current AT_RISK revision jako OWNER_STATE_CONFLICT",
+      "summary": "Recovery již úspěšného Protection effectu odmítne legitimní Current AT_RISK revision jako OWNER_STATE_CONFLICT",
+      "flow": "Protection establishment SUCCEEDED/P1 → binding Correction AT_RISK/P2 → Recover effect terminal reconciliation",
+      "audit_package": "continuation-4/inventory-repair.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0043",
+      "title": "DSR Response odmítá úplný Owner Inventory se dvěma ownery téže povinnosti",
+      "summary": "DSR Response odmítá úplný Owner Inventory se dvěma ownery téže povinnosti",
+      "flow": "DSR authoritative multi-owner inventory → Response coverage → recordDsrResponse → final closure",
+      "audit_package": "continuation-4/privacy-retention.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0044",
+      "title": "Quantity Assignment potvrzuje ProfileRef bez ověření, že konkrétní Commerce profil existuje",
+      "summary": "Skutečný registered ASSIGN řetězec ukládá typed same-Tenant ProfileRef, ale nečte profil ani nevynucuje profilový FK. Current read pak tuto vazbu publikuje jako Current assignment. Týká se integrity administrace; nejde o nedodaný Cart ani tvrzení o povolení nákupu.",
+      "flow": "Authorized ASSIGN Quantity Rule → owner service/domain → SQL persist → Current assignment policy read",
+      "audit_package": "continuation-4/quantity-policy.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0045",
+      "title": "Tenant-scoped Party Read bez Legal Entity končí na module.access jako unavailable",
+      "summary": "Veřejný Party detail Read má Legal Entity scope optional a primární Tenant permission. Podporovaný API-key assertion bez vybrané Legal Entity projde trusted context i Tenant kontrolou. Sekundární module.access však bez Legal Entity vždy vrátí unavailable před owner handlerem.",
+      "flow": "Shell API-key assertion bez LE → Party native redemption → optional OperationalScope → Tenant permission → module.access → ReadPermissionUnavailable → HTTP 503 (podmíněně)",
+      "audit_package": "continuation-5/root-optional-legal-entity.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0046",
+      "title": "Explicit Saved Address v Invoice/Delivery Resolution poruší vlastní conditional permission cardinality a Core jej odmítne před handlerem",
+      "summary": "Explicit Saved Address v Invoice/Delivery Resolution poruší vlastní conditional permission cardinality a Core jej odmítne před handlerem",
+      "flow": "Invoice/Delivery PROFILE explicit SAVED_ADDRESS → makePurchaseResolutionPermission (3resolved/2declared) → Core resolveConditionalPermissionPlan → public governed HTTP",
+      "audit_package": "continuation-5/core-conditional-read.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0047",
+      "title": "Local Override vytvoří a veřejně potvrdí Current fakt i pro neexistující Catalog target",
+      "summary": "Local Override vytvoří a veřejně potvrdí Current fakt i pro neexistující Catalog target",
+      "flow": "activateLocalOverrideAction → makeLocalOverride → runOperation → appendOverrideRevision → catalogSourceResolutionRead → resolveCatalogSourceFact → CURRENT",
+      "audit_package": "continuation-5/catalog-source-authority.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0048",
+      "title": "Budoucí revize složení předčasně zneplatní nynější Set Selection v druhém Current consumeru",
+      "summary": "Set persistence readCurrent správně vrací R1 do effectiveFrom budoucí R2. Stejný public selection flow pak volá package/unit basis.readSet, který místo effective revision porovnává selectedR1 s head currentRevision2. R1 je pro nové použití označena INVALID už při publikaci R2.",
+      "flow": "public ReviseSetComposition(MATERIAL_CHANGE,effectiveFrom future) → append R2/currentRevision2 → setCompositionPersistence.readCurrent returns R1 → readSelectedDependencies valid → readIndirectDependencies → catalogSelectionPackageUnitBasis.readSet checks head2!==selected1 → public selection-evidence(PRICING) INVALID",
+      "audit_package": "continuation-5/catalog-set-recovery.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0049",
+      "title": "DSR Deadline vždy vybírá první obligation Controlleru; další exact scope téhož Controlleru nelze adresovat",
+      "summary": "DSR Deadline vždy vybírá první obligation Controlleru; další exact scope téhož Controlleru nelze adresovat",
+      "flow": "DsrIntakeReceiptAuthority → materializeDsrCaseFromReceipt → persisted Case s N obligations → public record-dsr-deadline → private deadline authority → deadline record → public dsr-cases projection",
+      "audit_package": "continuation-5/privacy-authority-obligations.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0050",
+      "title": "Processing Activity odmítá legitimního Party Controllera kvůli přetypování Legal Basis na Legal Entity",
+      "summary": "Processing Activity odmítá legitimního Party Controllera kvůli přetypování Legal Basis na Legal Entity",
+      "flow": "Canonical Party → public Privacy Responsibility CONTROLLER → approved typed applicability + Legal Basis → native Processing Activity prerequisite gate → EFFECTIVE rejection",
+      "audit_package": "continuation-6/privacy-processing-authority.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0051",
+      "title": "Archivace ignoruje membership s naplánovaným koncem; reaktivace obnoví staré členství",
+      "summary": "Native Remove Action nastaví lifecycle=ENDED ihned i pro budoucí konec. Archive zpracuje pouze ACTIVE řádky. Stále efektivní ENDED period proto archivace nezkrátí a po reaktivaci před naplánovaným koncem jej Current read opět vrátí bez nového assignmentu.",
+      "flow": "Assign současné membership → Remove s budoucím effectiveAt → Archive před tímto časem → Reactivate před tímto časem → governed effective memberships/set read.",
+      "audit_package": "customer-policy",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0052",
+      "title": "Přesun pořadí médií narazí na nativní immutable trigger při dočasném parkování assignments",
+      "summary": "Assign před stávající položku, skutečné reorder a remove jiné než poslední položky nejdříve UPDATEují state bez zvýšení current_revision. Nativní PostgreSQL trigger tento mezikrok odmítne; běžná katalogová změna pořadí se necommitne.",
+      "flow": "public assign/reorder/remove → Catalog owner transaction → catalog_media_assignments trigger → Current media ordering projection",
+      "audit_package": "catalog-relationships",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0053",
+      "title": "Veřejný Notice Versions Read porovnává UTC zápisy lexikálně a může skrýt právě účinnou verzi",
+      "summary": "Nativní CreateNoticeVersion uchovává explicitní effectiveFrom/effectiveTo v JSON noticeRecord beze sjednocení zápisu. Public notice-versions Read používá řetězcové <= / <. Povolené UTC zápisy s různou přítomností zlomkové části proto mohou vrátit prázdný katalog i pro čas uvnitř Effective Period, nebo vrátit již ended verzi.",
+      "flow": "CreateNoticeVersion API → Core Action → native privacy_operation repository/noticeRecord JSON → notice-versions governed Read → typed public response",
+      "audit_package": "privacy-notice",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0054",
+      "title": "TAX final recovery po deaktivaci: doložená blokace, nevyjasněná povinnost dostupnosti",
+      "summary": "Pinned stored-final public lookup je ordinary read a Core jej po inactive/suspended/archived odmítne. Draft PR1211 mění classification na historical_read. Skutečné runtime chování je staticky jasné, ale aktuální approved TAX povinnost zpřístupnění po těchto lifecycle stavech není explicitně doložena; nelze potvrdit defect jen z Core matrix a obecné recoverability.",
+      "flow": "Valid frozen submission → TAX native durable final at T → governed Core lifecycle transition → current authorized finalOrderTaxRead → Core state gate → denial before stored-final lookup",
+      "audit_package": "tax-evidence",
+      "category": "documented_ambiguity"
+    },
+    {
+      "id": "ONT-AUD-0055",
+      "title": "Native Current ZERO_FLOOR reader posílá occurrence label místo SQL predicate fingerprintu",
+      "summary": "Registered Current read váže per-line floor query na occurrence label. Native SQL vyžaduje jiný deterministic hash přes exact query. Wrapper nic nepřekládá, proto query, která tuto fázi dosáhne, skončí na SQL invalid input před floor vyhodnocením i pro kladnou line.",
+      "flow": "governed CurrentPricingDecision → default whole evaluation → makeCurrentPricingDecisionZeroFloorSetReader → native readCurrentSet → receipt wrapper → predicate validation → closeFailure",
+      "audit_package": "pricing-administration",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0056",
+      "title": "Native bulk reconciliation přijme změněný per-target intent podle neúplné shody starého výsledku",
+      "summary": "Pricing Product Price bulk může vrátit APPLIED pro změněný interval nebo retirement podle starého receipt. Commercial Fee bulk může starší SCHEDULE receipt pod novým RETIRE_CURRENT payloadem označit RETIRED. Stejné per-target intentId pod novým outer key obejde owner canonical-request conflict přes lookup short-circuit; nejde o změněný či duplicitní zápis.",
+      "flow": {
+        "provider": "Public ManageProductPricesBulkPayload → native SCHEDULE_REVISION → Pricing exact result receipt",
+        "consumer": "Nová public bulk Action se stejným per-target intentId → lookupResult → priceResultMatchesOperation → OWNER_RECONCILIATION success",
+        "execution": "Již implementovaný Pricing owner. #893 route je NOW podle explicitní vlastní activation; #807 starší PARK odkaz není current gate. Actual route nebyla provedena ani potvrzena."
+      },
+      "audit_package": "continuation-7/pricing-bulk-recovery.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0057",
+      "title": "Native exact Price lookup a candidate-set reread používají neslučitelné ownerRevision; ordinary Pricing odmítne i nezměněný stav",
+      "summary": "Whole-candidate adapter porovnává celý lookup včetně evidence. Native lookup vydává prefixed SHA256 ownerRevision, native candidate-set authority UUID (nebo jiný virtual-empty prefix). Oba proofy stejného stavu proto nikdy nevyhoví full equivalence; před Tier/composition vznikne typed PRICING_INDETERMINATE.",
+      "flow": "Native DefinePrice → SQL prices/revisions/schedule/provenance + candidate-set head → ExactPriceResolver → priceCandidateSetAuthorities → whole evaluation → public CurrentPricingDecision response",
+      "audit_package": "continuation-8/pricing-facts-lookup.json",
+      "category": "current"
+    },
+    {
+      "id": "ONT-AUD-0058",
+      "title": "Privacy Subject ukládá ORGANIZATION nebo UNRESOLVED Party jako vyřešeného DATA_SUBJECT bez owner type kontroly",
+      "summary": "Běžná create-privacy-subject Action přebírá structurally valid PartyRef, nativní repository jej ukládá jako DATA_SUBJECT a public Read jej tak vrací. Žádná cesta se neptá Party ownera na existenci ani PERSON type. Přímo doložený dopad je nesprávný identity fact v Privacy foundation; neprokazuje citlivý export nebo povolený outbound processing.",
+      "flow": "PartyCreate ORGANIZATION/UNRESOLVED → stable PartyRef → public create-privacy-subject(DATA_SUBJECT) → native privacy_subjects insert → public privacy-subjects read",
+      "audit_package": "continuation-8/cross-privacy-party-rights.json",
+      "category": "current"
+    }
+  ],
+  "related_ids": [
+    "ONT-AUD-0009",
+    "ONT-AUD-0010",
+    "ONT-AUD-0011",
+    "ONT-AUD-0016"
+  ],
+  "result": "No admitted grant reason_required denial-audit record. Existing0009 default HTTP mask;0010 staged completion and0016 claim permission preflight distinct."
+}

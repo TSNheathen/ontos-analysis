@@ -1,0 +1,14 @@
+{
+  "key": "test-later-correction",
+  "kind": "code",
+  "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "path": "app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts",
+  "lines": [
+    541,
+    594
+  ],
+  "quote": "it.live('#930 F11 F13 the final read names a later correction of a governing revision without refreshing it', () =>\n  Effect.scoped(\n    Effect.gen(function* correctionAcceptance() {\n      const { runtime } = yield* acquireDatabases;\n      const subject = seller(runtime);\n      yield* subject.setUp;\n      const [standard] = yield* subject.launchRules;\n      const submission = `submission-${randomUUID()}`;\n      const first = finalizedOf(yield* subject.finalize(subject.payload(submission)));\n\n      const history = yield* runScoped(runtime, subject.scope, (transaction) =>\n        taxGovernedReadsForScope(transaction, subject.scope).taxRuleHistory({\n          taxRuleRef: {\n            moduleId: 'commerce.tax',\n            resourceId: standard.taxRuleId,\n            resourceType: 'commerce.tax.tax-rule',\n            tenantId,\n          },\n        }),\n      ).pipe(Effect.map(Option.getOrThrow));\n      const correction = yield* Schema.decodeEffect(CorrectTaxRuleRevisionPayloadSchema)({\n        confirmedAt: '2026-01-15T00:00:00.000Z',\n        correctingContent: {\n          compositionKind: 'EXCLUSIVE',\n          effectiveFrom: '2026-01-01T00:00:00.000Z',\n          jurisdiction: 'CZ_DOMESTIC',\n          ratePercent: '21',\n          taxClassificationCode: 'cz-standard-goods',\n          treatmentCategory: 'TAXABLE',\n        },\n        expectedBasisFingerprint: history.basisFingerprint,\n        provenanceRef: 'acceptance:correction',\n        reason: 'Confirmed wrong for its period',\n        wrongRevisionRef: {\n          moduleId: 'commerce.tax',\n          resourceId: standard.initialRevisionId,\n          resourceType: 'commerce.tax.tax-rule-revision',\n          tenantId,\n        },\n      });\n      yield* runScoped(runtime, subject.scope, (transaction) =>\n        taxRuleGovernancePersistenceForScope(transaction, subject.scope).correctTaxRuleRevision({\n          ...correction,\n          ...invocation(subject.scope),\n        }),\n      );\n\n      const read = Option.getOrThrow(yield* subject.finalOrderTax(submission));\n      expect(read.handoff.outcome.decision.decisionId).toBe(first.handoff.outcome.decision.decisionId);\n      expect(read.governingRevisionCorrections.map(({ wrongRevisionRef }) => wrongRevisionRef.resourceId)).toEqual([\n        standard.initialRevisionId,\n      ]);\n    }),\n  ),",
+  "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/tax/tests/integration/order-tax-finalization-postgres.test.ts#L541-L594",
+  "retrieved_at": "2026-10-14T15:35:49.723071+00:00",
+  "file_sha256": "f70603efa060bf0f51fef16b8c5c7928be85ffe4af5e336142e74f2fe606bf38"
+}

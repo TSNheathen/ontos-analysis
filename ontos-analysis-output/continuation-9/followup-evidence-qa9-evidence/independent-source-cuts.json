@@ -1,0 +1,940 @@
+{
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "retrieved_at": "2026-10-14T15:49:35.380187+00:00",
+  "evidence": [
+    {
+      "qa_key": "core-native",
+      "key": "native",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/client.ts",
+      "lines": [
+        25,
+        55
+      ],
+      "quote": "export const makeCoreDatabase = Effect.fn('Client.makeCoreDatabase')(function* makeDatabase(\n  configuration: DatabaseConfigValue & {\n    readonly maxConnections?: number;\n    readonly poolDeadlines?: Partial<DatabasePoolDeadlines>;\n  },\n): Effect.fn.Return<(typeof CoreDatabase)['Service'], DatabaseConnectionError, Scope.Scope> {\n  const poolConfiguration = yield* configureDatabasePool(\n    Redacted.make(configuration.connectionString),\n    configuration.poolDeadlines,\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});\n\nexport const CoreDatabaseLive = Layer.effect(\n  CoreDatabase,\n  Effect.gen(function* makeCoreDatabaseService() {\n    const configuration = yield* DatabaseConfig;\n    return yield* makeCoreDatabase(configuration);\n  }),\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L25-L55"
+    },
+    {
+      "qa_key": "core-scope",
+      "key": "scope",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/scoped-transaction.ts",
+      "lines": [
+        62,
+        133
+      ],
+      "quote": "const operationalScopeTransactionFromCoreTransaction = (\n  transaction: OperationalScopeRawTransaction,\n): OperationalScopeTransactionService => ({\n  delete: transaction.delete.bind(transaction),\n  insert: transaction.insert.bind(transaction),\n  install: (scope) =>\n    transaction\n      .execute(\n        sql`select set_config('ontos.tenant_id', ${scope.tenantId}, true), set_config('ontos.legal_entity_id', ${scope.legalEntityId ?? ''}, true)`,\n        'objects',\n      )\n      .pipe(Effect.mapError(operationContextUnavailable), Effect.asVoid),\n  scopedRoutineInvoker: (scope) =>\n    scopedRoutineInvokerFromTransaction(\n      (statement) => transaction.execute<ScopedRoutineRawRow>(statement, 'objects'),\n      scope,\n    ),\n  select: transaction.select.bind(transaction),\n  update: transaction.update.bind(transaction),\n  verify: transaction\n    .execute<SettingRow>(\n      sql`\n      select\n        current_setting('ontos.tenant_id', true) as tenant_id,\n        current_setting('ontos.legal_entity_id', true) as legal_entity_id\n    `,\n      'objects',\n    )\n    .pipe(\n      Effect.mapError(operationContextUnavailable),\n      Effect.map((verified) => Option.fromUndefinedOr(verified[0])),\n    ),\n});\n\nexport const installOperationalScopeFromTransactionService = Effect.fn('installOperationalScopeFromTransactionService')(\n  function* installOperationalScopeFromTransactionServiceEffect(scope: OperationalScope) {\n    const transaction = yield* OperationalScopeTransaction;\n    yield* transaction.install(scope);\n    const setting = yield* transaction.verify;\n    if (\n      Option.isNone(setting) ||\n      setting.value.tenant_id !== scope.tenantId ||\n      setting.value.legal_entity_id !== (scope.legalEntityId ?? '')\n    ) {\n      return yield* operationContextUnavailable();\n    }\n    const routineInvoker = transaction.scopedRoutineInvoker(scope);\n    return Object.freeze({\n      delete: transaction.delete.bind(transaction),\n      insert: transaction.insert.bind(transaction),\n      invoke: routineInvoker.invoke,\n      scope: Object.freeze(\n        scope.legalEntityId === undefined\n          ? { tenantId: scope.tenantId }\n          : { legalEntityId: scope.legalEntityId, tenantId: scope.tenantId },\n      ),\n      [scopedTransaction]: true as const,\n      select: transaction.select.bind(transaction),\n      update: transaction.update.bind(transaction),\n    });\n  },\n);\n\nexport const installOperationalScope = (\n  transaction: OperationalScopeRawTransaction,\n  scope: OperationalScope,\n): Effect.Effect<ScopedTransactionExecutor, OperationContextUnavailable> =>\n  installOperationalScopeFromTransactionService(scope).pipe(\n    Effect.updateContext((context: Context.Context<never>) =>\n      Context.add(context, OperationalScopeTransaction, operationalScopeTransactionFromCoreTransaction(transaction)),\n    ),\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/scoped-transaction.ts#L62-L133"
+    },
+    {
+      "qa_key": "core-evidence-release",
+      "key": "evidence-release",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        1443,
+        1531
+      ],
+      "quote": "            stage('handler_executed');\n            const result = yield* Schema.decodeUnknownEffect(\n              Schema.toType(input.registration.descriptor.resultSchema),\n              {\n                onExcessProperty: 'error',\n              },\n            )(handlerResult.result).pipe(\n              Effect.mapError((parseIssue) =>\n                preserveFailureCause(\n                  new ReadResultValidationError({\n                    code: 'read_result_invalid',\n                    reason: 'The read result does not match its declared schema',\n                  }),\n                  parseIssue,\n                ),\n              ),\n            );\n            stage('result_decoded');\n            const resultPermissionResolver = getReadResultPermissionTargetResolver(input.registration);\n            if (resultPermissionResolver !== undefined) {\n              yield* checkResultPermissions(contextAccess, result, scope, permissionTarget, resultPermissionResolver);\n            }\n            const evidence = yield* validateReadEvidenceMetadata(\n              input.registration.descriptor.evidencePolicy.captureMode,\n              handlerResult.evidence,\n            );\n            yield* persistReadEvidence(\n              transaction,\n              withOptionalProperty(\n                withOptionalProperty(\n                  withOptionalProperty(\n                    {\n                      accessKind: input.registration.descriptor.accessKind,\n                      captureMode: input.registration.descriptor.evidencePolicy.captureMode,\n                      outcome: 'allowed',\n                      outcomeCode: 'read_allowed',\n                      outcomeStage: 'evidence',\n                      policyKey: input.registration.descriptor.evidencePolicy.policyKey,\n                    },\n                    queryHash !== undefined,\n                    'queryHash',\n                    queryHash,\n                    {\n                      readKey: input.registration.descriptor.readKey,\n                      resultCount: evidence.resultCount,\n                    },\n                  ),\n                  evidence.resultFingerprintHash !== undefined,\n                  'resultFingerprintHash',\n                  evidence.resultFingerprintHash,\n                  {},\n                ),\n                evidence.resultFingerprintSchema !== undefined,\n                'resultFingerprintSchema',\n                evidence.resultFingerprintSchema,\n                {\n                  scope,\n                  servingModuleKey: input.registration.descriptor.owningModuleKey,\n                  ...permissionTargetMetadata,\n                },\n              ),\n            );\n            stage('evidence_persisted');\n            return result;\n          }),\n        )\n        .pipe(\n          Effect.catchDefect((defect) => (isSqlError(defect) ? Effect.fail(defect) : Effect.die(defect))),\n          Effect.tapError((failure) =>\n            Schema.is(SqlError)(failure)\n              ? Effect.logError('Unexpected governed read transaction failure', failure)\n              : Effect.void,\n          ),\n          Effect.mapError((transactionFailure) =>\n            Schema.is(SqlError)(transactionFailure)\n              ? preserveFailureCause(\n                  new ReadHandlerExecutionError({\n                    code: 'read_handler_execution_failed',\n                    reason: 'The governed read transaction failed',\n                  }),\n                  transactionFailure,\n                )\n              : transactionFailure,\n          ),\n        );\n      const transactionExit = yield* Effect.exit(transactionResult);\n      if (Exit.isSuccess(transactionExit)) {\n        return transactionExit.value;\n      }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1443-L1531"
+    },
+    {
+      "qa_key": "core-outer-settlement",
+      "key": "outer-settlement",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/reads/runtime.ts",
+      "lines": [
+        1565,
+        1621
+      ],
+      "quote": "    if (compositionRevision === undefined) {\n      return yield* executeTrustedRead(database.executor);\n    }\n    const governedExit = yield* database.executor\n      .transaction(\n        Effect.fn('ReadRuntime.governedReadTransaction')(function* governedReadTransaction(\n          transaction: CoreTransaction,\n        ) {\n          yield* lockApplicationCompositionAuthority(transaction, compositionRevision, 'read').pipe(\n            Effect.mapError((cause) =>\n              preserveFailureCause(\n                new ReadHandlerUnavailable({\n                  code: 'read_handler_unavailable',\n                  reason: 'The approved Application Composition no longer admits this Read',\n                }),\n                cause,\n              ),\n            ),\n          );\n          const executionExit = yield* Effect.exit(executeTrustedRead(transaction));\n          if (\n            Exit.isFailure(executionExit) &&\n            !executionExit.cause.reasons.every(\n              (reason) =>\n                Cause.isFailReason(reason) &&\n                (Schema.is(ReadPermissionDenied)(reason.error) || Schema.is(ReadPolicyDenied)(reason.error)),\n            )\n          ) {\n            return yield* Effect.failCause(executionExit.cause);\n          }\n          return executionExit;\n        }),\n      )\n      .pipe(\n        Effect.catchDefect((defect) => (isSqlError(defect) ? Effect.fail(defect) : Effect.die(defect))),\n        Effect.catchCause((cause) =>\n          Effect.failCause(\n            cause.pipe(\n              Cause.map((transactionFailure) =>\n                Schema.is(SqlError)(transactionFailure)\n                  ? preserveFailureCause(\n                      new ReadHandlerExecutionError({\n                        code: 'read_handler_execution_failed',\n                        reason: 'The governed read transaction failed',\n                      }),\n                      transactionFailure,\n                    )\n                  : transactionFailure,\n              ),\n            ),\n          ),\n        ),\n      );\n    if (Exit.isSuccess(governedExit)) {\n      return governedExit.value;\n    }\n    return yield* Effect.failCause(governedExit.cause);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/reads/runtime.ts#L1565-L1621"
+    },
+    {
+      "qa_key": "core-http-status",
+      "key": "http-status",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/http/governed-read.ts",
+      "lines": [
+        155,
+        176
+      ],
+      "quote": "  return Match.value(error).pipe(\n    Match.tags({\n      ModuleStateCheckUnavailableError: problems.unavailable,\n      ModuleStateDeniedError: problems.forbidden,\n      OperationAuthenticationRequired: problems.authentication,\n      OperationContextDenied: problems.forbidden,\n      OperationContextInvalid: problems.forbidden,\n      OperationContextUnavailable: problems.unavailable,\n      ReadEvidencePersistenceError: problems.unavailable,\n      ReadEvidenceValidationError: problems.internal,\n      ReadHandlerExecutionError: problems.internal,\n      ReadHandlerNotFound: problems.notFound,\n      ReadHandlerUnavailable: problems.unavailable,\n      ReadInputValidationError: problems.invalid,\n      ReadPermissionDenied: problems.forbidden,\n      ReadPermissionUnavailable: problems.unavailable,\n      ReadPolicyDenied: readPolicyDenied,\n      ReadPolicyEvaluationError: problems.unavailable,\n      ReadResultValidationError: problems.internal,\n    }),\n    Match.exhaustive,\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/http/governed-read.ts#L155-L176"
+    },
+    {
+      "qa_key": "core-norm-read-lifecycle",
+      "key": "norm-read-lifecycle",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "lines": [
+        32,
+        50
+      ],
+      "quote": "## Scoped Owner Services\n\nCore owns the top-level transaction. It installs transaction-local `ontos.tenant_id` and, when present, `ontos.legal_entity_id`, verifies both settings in the same transaction, and only then constructs the owner's private service factory. Action and read handlers receive immutable scope, operation identity, collector/evidence methods, and typed owner-local services. They never receive or import Drizzle, `pg`, a pool, a database executor, transaction creation, commit/rollback, Core evidence repositories, or another owner's schema/repository. A service object built over a global pool is invalid.\n\n## Governed Read Lifecycle\n\nCore runs reads in this exact order:\n\n1. Decode business input.\n2. Authenticate and revalidate `OperationalScope`.\n3. Acquire one module-state snapshot and gate the structured read entrypoint.\n4. Check legal-entity, module, and resource permission as declared.\n5. Evaluate immutable Policy references sequentially and fail fast.\n6. Open a read transaction and install and verify database scope.\n7. Construct owner-local services and resolve and run the private handler.\n8. Decode the declared result and build bounded metadata/hash evidence.\n9. Commit durable allowed evidence before releasing the result.\n\nDefinite authorization or Policy denial runs no handler and writes sanitized denied evidence in a separate Core-owned transaction. Indeterminate context, permission, Policy, or evidence persistence fails closed and retryably. Evidence contains no raw query, result rows, provider diagnostics, authorization internals, or foreign identifiers. Metadata-only is the default; hash-only or an already-supported redacted mode requires an explicit descriptor policy.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md#L32-L50"
+    },
+    {
+      "qa_key": "core-norm-read-http",
+      "key": "norm-read-http",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/DATA_ACCESS.md",
+      "lines": [
+        64,
+        66
+      ],
+      "quote": "## Public Errors\n\nTransport adapters map declared typed failures only: missing or unusable authentication to `401`, definite permission denial to `403`, semantic Policy denial to its declared `409` or `422`, required context/authorization/evidence unavailability to retryable `503`, and caught unexpected defects to a sanitized declared `500`. No adapter constructs an ad hoc response or exposes database or SpiceDB diagnostics.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATA_ACCESS.md#L64-L66"
+    },
+    {
+      "qa_key": "core-norm-http-table",
+      "key": "norm-http-table",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/ERRORS.md",
+      "lines": [
+        60,
+        64
+      ],
+      "quote": "| `500`  | An unexpected internal defect was caught at the outer HTTP seam.                                                    |\n| `503`  | A required capability is temporarily unavailable and retry may succeed later.                                       |\n| `504`  | A required upstream operation did not complete before its deadline.                                                 |\n\nIdentity endpoints apply the same meanings exhaustively. Missing or unusable Shell credentials use `401` with a Bearer challenge; the API-key exchange uses an API-key challenge. A definite permission denial or active credential bound to a forbidden tenant/principal/legal entity is `403`; lifecycle state races are `409`; missing runtime records are `404`; ineligible targets are `422`; a missing required idempotency key is `428`; provider throttling is `429`. Structurally invalid operation payloads are `400`. Database, SpiceDB, resolver, evidence, or provider uncertainty is retryable `503`, while only caught defects at the outer handler seam become sanitized `500`. Problem Details never include keys, hashes, cookies, provider diagnostics, identifiers, or signature details.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ERRORS.md#L60-L64"
+    },
+    {
+      "qa_key": "core-pg-target",
+      "key": "pg-target",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/price-group-catalog/src/api/price-group-definition.read.ts",
+      "lines": [
+        31,
+        59
+      ],
+      "quote": "const PriceGroupDefinitionDomainErrorSchema = Schema.Union([\n  PriceGroupCurrentnessFailure,\n  PriceGroupPersistenceUnavailable,\n]);\nexport type PriceGroupDefinitionDomainError = typeof PriceGroupDefinitionDomainErrorSchema.Type;\n\nexport const priceGroupDefinitionPermissionTarget = (\n  input: PriceGroupDefinitionRequest,\n  scope: OperationalScope,\n): ResolvedReadPermissionTarget => ({\n  businessPermission: {\n    permission: 'pricing.price_group.read',\n    target: {\n      kind: 'price_group',\n      priceGroupId: input.priceGroupRef.resourceId,\n      pricingCatalogId: scope.tenantId,\n      tenantId: scope.tenantId,\n    },\n  },\n  kind: 'business_permission',\n});\n\nconst priceGroupDefinitionEntrypoint = defineTenantModuleEntrypoint({\n  access: 'read',\n  authorization: { kind: 'context_permission', permission: 'pricing.price_group.read' },\n  entrypointKey: 'pricing.price-group-catalog.api.price-group-definition',\n  moduleKey: priceGroupCatalogModuleKey,\n  role: 'api',\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/price-group-catalog/src/api/price-group-definition.read.ts#L31-L59"
+    },
+    {
+      "qa_key": "core-party-typed",
+      "key": "party-typed",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/api/party-detail.read.ts",
+      "lines": [
+        38,
+        88
+      ],
+      "quote": "const unavailable = (cause?: unknown) => {\n  const failure = new ReadHandlerUnavailable({\n    code: 'read_handler_unavailable',\n    reason: 'Party identity or Alias resolution is temporarily unavailable',\n  });\n  if (cause !== undefined) {\n    Object.defineProperty(failure, 'cause', {\n      configurable: true,\n      value: cause,\n    });\n  }\n  return failure;\n};\n\nexport const readPartyDetailFromServices = Effect.fn('PartyDetailRead.readPartyDetailFromServices')(\n  function* readPartyDetailFromServicesEffect(\n    requestedPartyRef: PartyRef,\n    tenantId: string,\n    services: Services,\n    includeFactHistory: Parameters<Services['facts']>[1] = false,\n  ): Effect.fn.Return<PartyDetailResponse, ReadHandlerNotFound | ReadHandlerUnavailable> {\n    if (requestedPartyRef.tenantId !== tenantId) {\n      return yield* notFound();\n    }\n\n    const resolved = yield* services.resolve(requestedPartyRef.resourceId).pipe(\n      Effect.mapError((error) =>\n        Match.value(error).pipe(\n          Match.tags({\n            PartyAliasResolutionBrokenChain: (failure) =>\n              failure.missingPartyId === requestedPartyRef.resourceId ? notFound() : unavailable(failure),\n            PartyAliasResolutionCrossTenant: unavailable,\n            PartyAliasResolutionCycle: unavailable,\n            PartyAliasResolutionUnavailable: unavailable,\n          }),\n          Match.exhaustive,\n        ),\n      ),\n    );\n    const found = yield* services.find(resolved.canonicalPartyId).pipe(Effect.mapError(unavailable));\n    const party = Match.value(found).pipe(\n      Match.tag('found', ({ value }) => Option.some(value)),\n      Match.tag('not_found', () => Option.none()),\n      Match.exhaustive,\n    );\n    if (Option.isNone(party)) {\n      return yield* notFound();\n    }\n    const assertions = yield* services\n      .facts(resolved.canonicalPartyId, includeFactHistory)\n      .pipe(Effect.mapError(unavailable));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/api/party-detail.read.ts#L38-L88"
+    },
+    {
+      "qa_key": "core-party-sql",
+      "key": "party-sql",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/services/party-identity-persistence.service.ts",
+      "lines": [
+        147,
+        158
+      ],
+      "quote": "export const findPartyRecord = (transaction: Pick<PartyTransaction, 'select'>, tenantId: string, partyId: string) =>\n  transaction\n    .select()\n    .from(parties)\n    .where(and(eq(parties.tenantId, tenantId), eq(parties.partyId, partyId)))\n    .limit(1)\n    .pipe(\n      Effect.mapError(unavailable),\n      Effect.map(([row]): PartyLookup =>\n        row === undefined ? { _tag: 'not_found' } : { _tag: 'found', value: partyDto(row) },\n      ),\n    );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-identity-persistence.service.ts#L147-L158"
+    },
+    {
+      "qa_key": "core-pricing-sql",
+      "key": "pricing-sql",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql",
+      "lines": [
+        396,
+        455
+      ],
+      "quote": "CREATE FUNCTION pricing.lookup_price_action_result_v1(\n  p_tenant_id uuid, p_legal_entity_id uuid, p_input jsonb\n)\nRETURNS TABLE(payload jsonb) LANGUAGE plpgsql STABLE SECURITY DEFINER\nSET search_path = pg_catalog, pg_temp AS $function$\nDECLARE\n  v_invocation_id uuid;\n  v_principal_id uuid;\n  v_receipt record;\nBEGIN\n  IF p_tenant_id IS DISTINCT FROM nullif(pg_catalog.current_setting('ontos.tenant_id', true), '')::uuid\n    OR p_legal_entity_id IS DISTINCT FROM nullif(pg_catalog.current_setting('ontos.legal_entity_id', true), '')::uuid\n  THEN\n    RAISE EXCEPTION 'Pricing Price result scope mismatch' USING ERRCODE = '42501';\n  END IF;\n  BEGIN\n    v_invocation_id := (p_input ->> 'actionInvocationId')::uuid;\n    v_principal_id := (p_input ->> 'actingPrincipalId')::uuid;\n  EXCEPTION WHEN invalid_text_representation THEN\n    RAISE EXCEPTION 'Pricing Price result lookup input is invalid' USING ERRCODE = '22023';\n  END;\n  IF jsonb_typeof(p_input) <> 'object' OR v_invocation_id IS NULL OR v_principal_id IS NULL THEN\n    RAISE EXCEPTION 'Pricing Price result lookup input is invalid' USING ERRCODE = '22023';\n  END IF;\n  SELECT receipt.* INTO v_receipt FROM pricing.price_fee_action_result_receipts AS receipt\n   WHERE receipt.tenant_id = p_tenant_id AND receipt.legal_entity_id = p_legal_entity_id\n     AND receipt.action_invocation_id = v_invocation_id\n     AND receipt.acting_principal_id = v_principal_id;\n  IF FOUND THEN\n    IF v_receipt.action_kind IN ('DEFINE_PRICE', 'REVISE_PRICE') THEN\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'actionInvocationId', v_invocation_id::text,\n        'outcome', 'PRICE_ACTION_RESULT_FOUND', 'result', v_receipt.result_payload);\n    ELSE\n      RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n        'actionInvocationId', v_invocation_id::text, 'outcome', 'PRICE_ACTION_RESULT_ABSENT');\n    END IF;\n    RETURN;\n  END IF;\n  IF EXISTS (\n    SELECT 1 FROM pricing.price_invocation_receipts AS receipt\n     WHERE receipt.tenant_id = p_tenant_id AND receipt.legal_entity_id = p_legal_entity_id\n       AND receipt.action_invocation_id = v_invocation_id\n       AND receipt.acting_principal_id = v_principal_id\n    UNION ALL\n    SELECT 1 FROM pricing.price_schedule_revisions AS revision\n     WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n       AND revision.action_invocation_id = v_invocation_id\n       AND revision.acting_principal_id = v_principal_id\n    UNION ALL\n    SELECT 1 FROM pricing.price_revisions AS revision\n     WHERE revision.tenant_id = p_tenant_id AND revision.legal_entity_id = p_legal_entity_id\n       AND revision.action_invocation_id = v_invocation_id\n       AND revision.acting_principal_id = v_principal_id\n  ) THEN\n    RAISE EXCEPTION 'Pricing Price result predates exact receipt authority' USING ERRCODE = 'P7602';\n  END IF;\n  RETURN QUERY SELECT pg_catalog.jsonb_build_object(\n    'actionInvocationId', v_invocation_id::text, 'outcome', 'PRICE_ACTION_RESULT_ABSENT');\nEND;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/pricing/drizzle/20260928110009_pricing_price_fee_result_lookup_v1/migration.sql#L396-L455"
+    },
+    {
+      "qa_key": "privacy-E04",
+      "evidence_id": "E04",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        2678,
+        2742
+      ],
+      "quote": "    recordExternalObligation: Effect.fn('PrivacyOperationPostgresRepository.recordExternalObligation')(\n      function* recordExternalObligationEffect(tenantId, legalEntityId, actionInvocationId, obligation) {\n        yield* assertScope(tenantId, legalEntityId);\n        const rows = yield* transaction\n          .select({ record: externalObligations.obligationRecord })\n          .from(externalObligations)\n          .where(\n            and(\n              eq(externalObligations.tenantId, tenantId),\n              eq(externalObligations.legalEntityId, legalEntityId),\n              eq(externalObligations.obligationId, obligation.obligationId),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be loaded', cause)));\n        const row = rows.at(0);\n        if (row !== undefined) {\n          const current = yield* decode(ExternalObligationSchema, row.record, 'External Obligation');\n          if (obligation.revision !== current.revision + 1) {\n            return yield* conflict('External Obligation revision must advance exactly once');\n          }\n          const changed = yield* transaction\n            .update(externalObligations)\n            .set({\n              actionInvocationId,\n              obligationRecord: encode(ExternalObligationSchema, obligation),\n              revision: obligation.revision,\n              status: obligation.executionStatus,\n              updatedAt: date(obligation.updatedAt),\n            })\n            .where(\n              and(\n                eq(externalObligations.tenantId, tenantId),\n                eq(externalObligations.legalEntityId, legalEntityId),\n                eq(externalObligations.obligationId, obligation.obligationId),\n                eq(externalObligations.revision, current.revision),\n              ),\n            )\n            .returning({ obligationId: externalObligations.obligationId })\n            .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be updated', cause)));\n          if (changed.length !== 1) {\n            return yield* conflict('External Obligation changed concurrently');\n          }\n          return obligation;\n        }\n        if (obligation.revision !== 1) {\n          return yield* conflict('A new External Obligation must start at revision one');\n        }\n        yield* transaction\n          .insert(externalObligations)\n          .values({\n            actionInvocationId,\n            createdAt: date(obligation.createdAt),\n            legalEntityId,\n            measureId: obligation.measureId,\n            obligationId: obligation.obligationId,\n            obligationRecord: encode(ExternalObligationSchema, obligation),\n            revision: obligation.revision,\n            status: obligation.executionStatus,\n            tenantId,\n            updatedAt: date(obligation.updatedAt),\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('External Obligation could not be recorded', cause)));\n        return obligation;\n      },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L2678-L2742"
+    },
+    {
+      "qa_key": "privacy-E05",
+      "evidence_id": "E05",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/database/schema.ts",
+      "lines": [
+        884,
+        925
+      ],
+      "quote": "export const externalObligations = privacySchema.table.withRLS(\n  'external_obligations',\n  {\n    obligationId: text('obligation_id').primaryKey(),\n    ...scopeColumns(),\n    actionInvocationId: uuid('action_invocation_id').notNull(),\n    createdAt: recordedAt(),\n    measureId: text('measure_id').notNull(),\n    obligationRecord: jsonb('obligation_record').notNull(),\n    revision: integer('revision').notNull(),\n    status: text('status').notNull(),\n    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),\n  },\n  (table) => [\n    unique('privacy_external_obligations_scope_id_uk').on(table.tenantId, table.legalEntityId, table.obligationId),\n    unique('privacy_external_obligations_invocation_uk').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.actionInvocationId,\n    ),\n    foreignKey({\n      columns: [table.tenantId, table.legalEntityId, table.measureId],\n      foreignColumns: [\n        privacyMeasureDispatches.tenantId,\n        privacyMeasureDispatches.legalEntityId,\n        privacyMeasureDispatches.measureId,\n      ],\n      name: 'privacy_external_obligations_measure_fk',\n    }),\n    index('privacy_external_obligations_status_idx').on(\n      table.tenantId,\n      table.legalEntityId,\n      table.measureId,\n      table.status,\n    ),\n    check('privacy_external_obligations_revision_ck', sql`${table.revision} > 0`),\n    check(\n      'privacy_external_obligations_status_ck',\n      sql`${table.status} in ('PENDING', 'ACHIEVED', 'PARTIAL', 'BUSINESS_REJECTED', 'NOT_APPLICABLE', 'FAILED', 'BLOCKED', 'INDETERMINATE')`,\n    ),\n    ...tenantLegalEntityRlsPolicies('privacy_external_obligations_scope', table.tenantId, table.legalEntityId),\n  ],",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/database/schema.ts#L884-L925"
+    },
+    {
+      "qa_key": "privacy-E10",
+      "evidence_id": "E10",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1982,
+        2022
+      ],
+      "quote": "          yield* repository\n            .flushSuccess(drizzleTransaction, {\n              actionInvocationId: invocation.actionInvocationId,\n              actionKey: input.registration.descriptor.actionKey,\n              allowedPolicies,\n              auditProfile: input.registration.descriptor.auditProfile,\n              evidence: collector.snapshot(),\n              principal,\n              resultHash,\n              transport: governedTransport,\n            })\n            .pipe(\n              Effect.tapError((error) =>\n                logActionTransactionFailureCause(error, 'Unexpected Action success evidence persistence failure', {\n                  actionKey: input.registration.descriptor.actionKey,\n                  correlationId: transport.correlationId,\n                  invocationId: invocation.actionInvocationId,\n                }),\n              ),\n            );\n          notifyStage('success_evidence_flushed');\n          yield* Ref.set(transactionBodyCompleted, true);\n          return transactionValue;\n        });\n        // The driver/body stay interruptible; classify the settled Cause before interruption resumes.\n        const transactionOutcomeExit = yield* Effect.exit(\n          Effect.uninterruptibleMask(\n            Effect.fn('ActionRuntime.classifyTransactionOutcome')(function* classifyTransactionOutcome(\n              restore: <Value, Failure, Requirements>(\n                effect: Effect.Effect<Value, Failure, Requirements>,\n              ) => Effect.Effect<Value, Failure, Requirements>,\n            ) {\n              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1982-L2022"
+    },
+    {
+      "qa_key": "privacy-E11",
+      "evidence_id": "E11",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "lines": [
+        771,
+        796
+      ],
+      "quote": "      yield* transaction\n        .insert(auditEvents)\n        .values({\n          actionInvocationId: input.actionInvocationId,\n          auditProfile: input.auditProfile,\n          authBindingId: input.principal.authBindingId,\n          authContextRef: input.principal.authContextRef,\n          authMethod: input.principal.authMethod,\n          eventType: 'action.executed',\n          evidenceJson: {\n            ...input.evidence.auditEvidence,\n            actionKey: input.actionKey,\n            resultHash: input.resultHash,\n          },\n          impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n          legalEntityId: input.principal.legalEntityId,\n          outcome: 'succeeded',\n          outcomeCode: 'action_executed',\n          outcomeStage: 'execution',\n          principalId: input.principal.principalId,\n          targetModuleKey: input.transport.targetModuleKey,\n          targetResourceId: input.transport.targetResourceId,\n          targetResourceType: input.transport.targetResourceType,\n          tenantId: input.principal.tenantId,\n        })\n        .pipe(Effect.mapError((cause) => transactionFailure(failureReason, cause)));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L771-L796"
+    },
+    {
+      "qa_key": "privacy-E13",
+      "evidence_id": "E13",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/domain/external-obligations.ts",
+      "lines": [
+        84,
+        137
+      ],
+      "quote": "export const createExternalObligation = (input: ExternalObligation): ExternalObligation => {\n  if (input.affectedScopeRefs.length === 0) {\n    throw new ExternalObligationInvariantError({ reason: 'External obligation requires an affected scope' });\n  }\n  if (input.provenanceRefs.length === 0) {\n    throw new ExternalObligationInvariantError({ reason: 'External obligation requires provenance' });\n  }\n  if (input.roleHolder.holderKnown !== (input.roleHolder.holderRef !== null)) {\n    throw new ExternalObligationInvariantError({ reason: 'Role-holder identity must be explicit' });\n  }\n  if (!input.roleHolder.holderKnown && input.roleHolder.unknownReason === null) {\n    throw new ExternalObligationInvariantError({ reason: 'Unknown role holder requires a reason' });\n  }\n  if (input.roleHolder.holderKnown && input.roleHolder.unknownReason !== null) {\n    throw new ExternalObligationInvariantError({ reason: 'Known role holder cannot carry unknown reason' });\n  }\n  return {\n    ...input,\n    affectedScopeRefs: [...new Set(input.affectedScopeRefs)],\n    evidenceRefs: [...new Set(input.evidenceRefs)],\n    provenanceRefs: [...new Set(input.provenanceRefs)],\n  };\n};\n\n/** Notification/forwarding receipts never promote execution to a completed outcome. */\nexport const assessExternalObligations = (obligations: readonly ExternalObligation[]): ExternalObligationSet => {\n  const unresolved: string[] = [];\n  for (const obligation of obligations) {\n    if (\n      !obligation.roleHolder.holderKnown ||\n      !terminalExecution.has(obligation.executionStatus) ||\n      !deliveryComplete(obligation.notificationStatus) ||\n      !deliveryComplete(obligation.forwardingStatus)\n    ) {\n      unresolved.push(obligation.obligationId);\n    }\n  }\n  return {\n    complete: obligations.length > 0 && unresolved.length === 0,\n    obligations: [...obligations],\n    unresolvedObligationIds: unresolved,\n  };\n};\n\n/** A route/provider change updates transport provenance, not business identity. */\nexport const updateExternalObligationDelivery = (\n  obligation: ExternalObligation,\n  update: Pick<ExternalObligation, 'notificationStatus' | 'forwardingStatus' | 'evidenceRefs' | 'reason' | 'updatedAt'>,\n): ExternalObligation => ({\n  ...obligation,\n  ...update,\n  evidenceRefs: [...new Set(update.evidenceRefs)],\n  revision: obligation.revision + 1,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/external-obligations.ts#L84-L137"
+    },
+    {
+      "qa_key": "privacy-E29",
+      "evidence_id": "E29",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        508,
+        514
+      ],
+      "quote": "  const assertScope = (tenantId: string, legalEntityId: string) =>\n    tenantId === trustedScope.tenantId && legalEntityId === trustedScope.legalEntityId\n      ? Effect.void\n      : Effect.fail(scopeMismatch('Privacy request scope does not match the trusted operation scope'));\n\n  const listSubjects: PrivacyOperationRepositoryService['listSubjects'] = Effect.fn(\n    'PrivacyOperationPostgresRepository.listSubjects',",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L508-L514"
+    },
+    {
+      "qa_key": "privacy-E31",
+      "evidence_id": "E31",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql",
+      "lines": [
+        179,
+        179
+      ],
+      "quote": "ALTER TABLE \"privacy\".\"external_obligations\" ADD CONSTRAINT \"privacy_external_obligations_measure_fk\" FOREIGN KEY (\"tenant_id\",\"legal_entity_id\",\"measure_id\") REFERENCES \"privacy\".\"privacy_measure_dispatches\"(\"tenant_id\",\"legal_entity_id\",\"measure_id\");--> statement-breakpoint",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/drizzle/20260914153307_simple_ares/migration.sql#L179-L179"
+    },
+    {
+      "qa_key": "privacy-E20",
+      "evidence_id": "E20",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts",
+      "lines": [
+        30,
+        43
+      ],
+      "quote": "export const processingActivityCoverageAuthorityUnavailable = Object.freeze({\n  resolve: () =>\n    Effect.fail(\n      new ProcessingActivityRegistryError({\n        code: 'privacy_processing_activity_persistence_unavailable',\n        reason: 'Processing Activity owner coverage authority is not configured',\n      }),\n    ),\n}) satisfies ProcessingActivityCoverageAuthorityService;\n\nexport const ProcessingActivityCoverageAuthorityUnavailableLive = Layer.succeed(\n  ProcessingActivityCoverageAuthority,\n  processingActivityCoverageAuthorityUnavailable,\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/processing-activity-coverage-authority.ts#L30-L43"
+    },
+    {
+      "qa_key": "privacy-E21",
+      "evidence_id": "E21",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/api/index.ts",
+      "lines": [
+        161,
+        178
+      ],
+      "quote": "const privacyActionAuthorityUnavailableLive = Layer.mergeAll(\n  ConsentSelfServiceAuthorityUnavailableLive,\n  PrivacyApplicabilityBusinessFactAuthorityUnavailableLive,\n  DsrDeadlineAuthorityUnavailableLive,\n  DsrDeliveryAuthorityUnavailableLive,\n  DsrDeliveryAccessAuthorityUnavailableLive,\n  DsrIntakeReceiptAuthorityUnavailableLive,\n  DsrOwnerInventoryAuthorityUnavailableLive,\n  DsrOwnerTaskAuthorityUnavailableLive,\n  DsrSubstantiveDecisionAuthorityUnavailableLive,\n  OwnerExecutionAuthorityUnavailableLive,\n  AntiResurrectionEnforcementAuthorityUnavailableLive,\n  RetentionDispositionAuthorityUnavailableLive,\n  ProcessingActivityCoverageAuthorityUnavailableLive,\n  RetentionRuleGovernanceAuthorityUnavailableLive,\n  DsrVerificationAuthorityUnavailableLive,\n  NoticeChannelDeliveryAuthorityUnavailableLive,\n  ProcessingInterventionAuthorityUnavailableLive,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/api/index.ts#L161-L178"
+    },
+    {
+      "qa_key": "privacy-E22",
+      "evidence_id": "E22",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts",
+      "lines": [
+        29,
+        59
+      ],
+      "quote": "const handleDispatchPrivacyMeasure = Effect.fn('DispatchPrivacyMeasureAction.handle')(\n  function* handleDispatchPrivacyMeasure(\n    payload: DispatchPrivacyMeasurePayload,\n    context: ActionHandlerContext<typeof domainEvents, PrivacyOperationRepositoryService>,\n  ) {\n    const scope = yield* requirePrivacyActionScope(context.scope);\n    const reasons = validatePrivacyMeasureHandoff(payload.handoff);\n    if (reasons.length > 0 || payload.handoff.tenantId !== scope.tenantId) {\n      return yield* new PrivacyActionRejected({\n        code: 'privacy_action_rejected',\n        reason: reasons.join('; ') || 'Privacy Measure must belong to the trusted Tenant',\n      });\n    }\n    const result = yield* context.services.dispatchMeasure(\n      scope.tenantId,\n      scope.legalEntityId,\n      context.actionInvocationId,\n      payload.handoff,\n    );\n    const eventPayload = { handoff: result };\n    const event = yield* context.addDomainEvent({\n      eventType: 'privacy.measure.dispatched',\n      payloadJson: eventPayload,\n      producerModuleKey: MODULE_KEY,\n      subjectModuleKey: MODULE_KEY,\n      subjectResourceId: result.measureId,\n      subjectResourceType: 'privacy.core.privacy-measure',\n    });\n    yield* context.addOutboxMessage(event, createOutboxMessage(eventPayload));\n    return yield* completePrivacyAction(context, 'dispatch-privacy-measure', result.measureId, result);\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/dispatch-privacy-measure.action.ts#L29-L59"
+    },
+    {
+      "qa_key": "privacy-E23",
+      "evidence_id": "E23",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts",
+      "lines": [
+        1940,
+        1974
+      ],
+      "quote": "    dispatchMeasure: Effect.fn('PrivacyOperationPostgresRepository.dispatchMeasure')(\n      function* dispatchMeasureEffect(tenantId, legalEntityId, _actionInvocationId, handoff) {\n        yield* assertScope(tenantId, legalEntityId);\n        const existing = yield* transaction\n          .select({ record: privacyMeasureDispatches.handoffRecord })\n          .from(privacyMeasureDispatches)\n          .where(\n            and(\n              eq(privacyMeasureDispatches.tenantId, tenantId),\n              eq(privacyMeasureDispatches.legalEntityId, legalEntityId),\n              eq(privacyMeasureDispatches.idempotencyKey, handoff.idempotencyKey),\n            ),\n          )\n          .limit(1)\n          .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure dispatch could not be loaded', cause)));\n        const replay = existing.at(0);\n        if (replay !== undefined) {\n          const previous = yield* decode(PrivacyMeasureHandoffSchema, replay.record, 'Privacy Measure Handoff');\n          return Schema.toEquivalence(PrivacyMeasureHandoffSchema)(previous, handoff)\n            ? previous\n            : yield* conflict('Privacy Measure idempotency conflict');\n        }\n        yield* transaction\n          .insert(privacyMeasureDispatches)\n          .values({\n            handoffRecord: encode(PrivacyMeasureHandoffSchema, handoff),\n            idempotencyKey: handoff.idempotencyKey,\n            legalEntityId,\n            measureId: handoff.measureId,\n            status: 'RECEIVED',\n            tenantId,\n          })\n          .pipe(Effect.mapError((cause) => persistenceFailure('Privacy Measure could not be dispatched', cause)));\n        return handoff;\n      },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/persistence/privacy-operation-postgres-repository.ts#L1940-L1974"
+    },
+    {
+      "qa_key": "privacy-E25",
+      "evidence_id": "E25",
+      "kind": "code",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/src/actions/record-processing-intervention.action.ts",
+      "lines": [
+        23,
+        48
+      ],
+      "quote": "\nconst handleRecordProcessingIntervention = Effect.fn('RecordProcessingInterventionAction.handle')(function* handle(\n  payload: RecordProcessingInterventionPayload,\n  context: ActionHandlerContext<\n    typeof privacyActionDomainEvents,\n    Pick<PrivacyOperationRepositoryService, 'recordProcessingIntervention'> & {\n      readonly authority: ProcessingInterventionAuthorityService;\n    }\n  >,\n) {\n  const scope = yield* requirePrivacyActionScope(context.scope);\n  const asOf = DateTime.formatIso(yield* DateTime.now);\n  const authority = yield* context.services.authority.resolve(payload.request, {\n    actionInvocationId: context.actionInvocationId,\n    asOf,\n    legalEntityId: scope.legalEntityId,\n    principalId: context.scope.principalId,\n    tenantId: scope.tenantId,\n  });\n  const result = yield* context.services.recordProcessingIntervention(\n    scope.tenantId,\n    scope.legalEntityId,\n    context.actionInvocationId,\n    authority,\n  );\n  return yield* completePrivacyAction(context, 'record-processing-intervention', result.interventionRef, result);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/src/actions/record-processing-intervention.action.ts#L23-L48"
+    },
+    {
+      "qa_key": "party-manufacturer-native",
+      "id": "manufacturer-native",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts",
+      "lines": [
+        128,
+        146
+      ],
+      "quote": "export const makeManufacturerTargetResolver = (configuredPorts?: ManufacturerTargetResolverPorts) => {\n  const ports: ManufacturerTargetResolverPorts = configuredPorts ?? { readPartyDetail: executePartyDetail };\n  return {\n    resolve: (\n      target: ManufacturerTarget,\n      scope: ManufacturerTargetResolutionScope,\n    ): Effect.Effect<\n      ResolvedManufacturerTarget,\n      ManufacturerTargetInvalid | ManufacturerTargetAbsent | ManufacturerTargetForbidden | ManufacturerTargetUnavailable\n    > => {\n      if (\n        scope.tenantId.length === 0 ||\n        scope.requestId.length === 0 ||\n        (target.kind === 'PARTY' && target.partyRef.tenantId !== scope.tenantId) ||\n        (target.kind === 'LEGAL_ENTITY' && target.legalEntityRef.tenantId !== scope.tenantId)\n      ) {\n        return Effect.fail(\n          new ManufacturerTargetInvalid({ reason: 'A trusted matching Tenant and request identity are required' }),\n        );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts#L128-L146",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts"
+    },
+    {
+      "qa_key": "party-manufacturer-default",
+      "id": "manufacturer-default",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts",
+      "lines": [
+        95,
+        117
+      ],
+      "quote": "const validPartyDetail = (\n  detail: PartyDetailResponse,\n  target: Extract<ManufacturerTarget, { readonly kind: 'PARTY' }>,\n  tenantId: string,\n): boolean => {\n  const { party, resolution } = detail;\n  return (\n    resolution.requestedPartyRef.tenantId === tenantId &&\n    resolution.requestedPartyRef.resourceId === target.partyRef.resourceId &&\n    resolution.canonicalPartyRef.tenantId === tenantId &&\n    party.partyRef.tenantId === tenantId &&\n    party.partyRef.resourceId === resolution.canonicalPartyRef.resourceId &&\n    Number.isInteger(party.revision) &&\n    party.revision > 0 &&\n    (resolution.kind === 'ALIAS' || resolution.kind === 'DIRECT')\n  );\n};\n\nconst partyState = (detail: PartyDetailResponse): 'CURRENT' | 'ALIAS' | 'ARCHIVED' => {\n  if (Option.isSome(detail.party.archivedAt)) {\n    return 'ARCHIVED';\n  }\n  return detail.resolution.kind === 'ALIAS' ? 'ALIAS' : 'CURRENT';",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts#L95-L117",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/catalog/src/persistence/manufacturer-target-resolver.ts"
+    },
+    {
+      "qa_key": "party-search-source-not-type",
+      "id": "search-source-not-type",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/services/party-search-projection-source.service.ts",
+      "lines": [
+        66,
+        90
+      ],
+      "quote": "  (executor: CoreSearchSnapshotReadExecutor, tenantId: string) =>\n    executor\n      .select({\n        archivedAt: parties.archivedAt,\n        displayName: parties.currentDisplayName,\n        partyId: parties.partyId,\n        tenantId: parties.tenantId,\n      })\n      .from(parties)\n      .where(eq(parties.tenantId, tenantId))\n      .pipe(\n        Effect.mapError(unavailable),\n        Effect.flatMap((records) =>\n          executor\n            .select({\n              aliasPartyId: partyAliases.aliasPartyId,\n              canonicalPartyId: partyAliases.canonicalPartyId,\n              tenantId: partyAliases.tenantId,\n            })\n            .from(partyAliases)\n            .where(eq(partyAliases.tenantId, tenantId))\n            .pipe(\n              Effect.mapError(unavailable),\n              Effect.map((aliases) => ({ aliases, records })),\n            ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-search-projection-source.service.ts#L66-L90",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/party-registry/src/services/party-search-projection-source.service.ts"
+    },
+    {
+      "qa_key": "party-search-doc-not-type",
+      "id": "search-doc-not-type",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/services/party-search-projection.service.ts",
+      "lines": [
+        132,
+        169
+      ],
+      "quote": "      metadata: [],\n      projectionVersion: snapshot.projectionVersion,\n    };\n    const partyDocuments = yield* Effect.forEach(\n      snapshot.parties,\n      (party) => {\n        if (\n          party.ref.tenantId !== snapshot.tenantId ||\n          party.aliases.some((alias) => alias.ref.tenantId !== snapshot.tenantId)\n        ) {\n          return Effect.fail(unavailable());\n        }\n        return Schema.decodeEffect(CoreSearchProjectionDocumentSchema)({\n          ...common,\n          aliases: aliasEvidence(party, 'resource'),\n          archived: party.archived,\n          ref: party.ref,\n          searchableText: party.displayName === null ? [] : [party.displayName],\n          temporalSearchableText: activeEvidence(party),\n          title: party.displayName ?? 'Unnamed Party',\n        }).pipe(Effect.mapError(unavailable));\n      },\n      { concurrency: 1 },\n    );\n    const counterpartyDocuments = yield* Effect.forEach(\n      snapshot.counterparties,\n      (counterparty): Effect.Effect<CoreSearchProjectionDocument, PartySearchProjectionUnavailable> => {\n        const party = snapshot.parties.find(\n          (candidate) => candidate.ref.resourceId === counterparty.partyRef.resourceId,\n        );\n        if (\n          party === undefined ||\n          counterparty.ref.tenantId !== snapshot.tenantId ||\n          counterparty.partyRef.tenantId !== snapshot.tenantId ||\n          counterparty.storedPartyRef.tenantId !== snapshot.tenantId\n        ) {\n          return Effect.fail(unavailable());\n        }",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/party-search-projection.service.ts#L132-L169",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/party-registry/src/services/party-search-projection.service.ts"
+    },
+    {
+      "qa_key": "party-claim-native-current",
+      "id": "claim-native-current",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts",
+      "lines": [
+        178,
+        211
+      ],
+      "quote": "              new OfficialIdentifierClaimConflict({\n                code: 'party_identifier_claim_conflict',\n                reason: 'Official Identifiers cannot be added to an archived Party',\n              }),\n            ),\n          ),\n          Match.tag('found', ({ value }) => Effect.succeed(value)),\n          Match.exhaustive,\n        );\n        const identifier = normalizeOfficialIdentifier(payload.identifier);\n        const partyType = yield* Schema.decodeUnknownEffect(PartyTypeSchema)(party.currentType).pipe(\n          Effect.mapError(persistenceUnavailable),\n        );\n        if (qualifiesForExclusiveClaim(identifier, partyType, PARTY_EXACT_CLAIM_RULE_VERSION)) {\n          const [claim] = yield* lockAndResolveClaims(transaction, scope.tenantId, [identifier]);\n          if (claim?.partyId !== undefined && claim.partyId !== payload.partyRef.resourceId) {\n            return yield* new OfficialIdentifierClaimConflict({\n              code: 'party_identifier_claim_conflict',\n              reason: 'This strong identifier is already claimed by a Party',\n            });\n          }\n        }\n        const record = yield* addOfficialIdentifierRecord(\n          transaction,\n          scope.tenantId,\n          payload.partyRef.resourceId,\n          identifier,\n          {\n            actionInvocationId,\n            externalEvidence: payload.externalEvidence,\n            matchRuleVersion: PARTY_EXACT_CLAIM_RULE_VERSION,\n            partyType,\n            principalId: scope.principalId,\n            provenanceMethod: payload.provenanceMethod,",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts#L178-L211",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/party-registry/src/actions/add-party-official-identifier.action.ts"
+    },
+    {
+      "qa_key": "party-engagement-type-exception",
+      "id": "engagement-type-exception",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/party-registry/src/services/engagement-reference-validation.service.ts",
+      "lines": [
+        179,
+        197
+      ],
+      "quote": "  if (party.archived) {\n    return yield* new EngagementProfileConflict({\n      code: 'contacts_party_archived',\n      reason: 'New engagement profiles cannot attach to an archived Party',\n    });\n  }\n  const expectedType =\n    party.partyType === options.expectedPartyType ||\n    (options.expectedPartyType === 'PERSON' && party.partyType === 'UNRESOLVED');\n  if (!expectedType) {\n    return yield* new EngagementProfileConflict({\n      code: 'contacts_party_type_mismatch',\n      reason: 'The Party type does not support this engagement profile',\n    });\n  }\n  if (refs.counterpartyRef === undefined) {\n    return yield* Effect.void;\n  }\n  return yield* validateCounterpartyReference(operations, refs.counterpartyRef, refs.partyRef, party);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/party-registry/src/services/engagement-reference-validation.service.ts#L179-L197",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/party-registry/src/services/engagement-reference-validation.service.ts"
+    },
+    {
+      "qa_key": "party-privacy-known-type",
+      "id": "privacy-known-type",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/privacy/shared/domain/privacy-subject.ts",
+      "lines": [
+        47,
+        56
+      ],
+      "quote": "export const PrivacySubjectSchema = Schema.Union([\n  Schema.Struct({ kind: Schema.Literal('DATA_SUBJECT'), partyRef: PrivacyPartyRefSchema }),\n  Schema.Struct({ anonymousContext: AnonymousPrivacyContextSchema, kind: Schema.Literal('ANONYMOUS') }),\n]);\nexport type PrivacySubject = typeof PrivacySubjectSchema.Type;\n\nexport const DataSubjectSchema = Schema.Struct({\n  kind: Schema.Literal('DATA_SUBJECT'),\n  partyRef: PrivacyPartyRefSchema,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/privacy/shared/domain/privacy-subject.ts#L47-L56",
+      "artifact": "party-consumer-inventory9-evidence/code/app/verticals/privacy/shared/domain/privacy-subject.ts"
+    },
+    {
+      "qa_key": "party-accepted-fact",
+      "id": "accepted-fact",
+      "kind": "code_or_pinned_norm",
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "docs/contexts/ontos/CONTEXT.md",
+      "lines": [
+        43,
+        45
+      ],
+      "quote": "**Accepted Fact** — Business value definitively used by a successful committed transition. Later\nchanges to Current source facts do not rewrite an Accepted Fact; the owning historical Resource\nretains the evidence required to explain it.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/docs/contexts/ontos/CONTEXT.md#L43-L45",
+      "artifact": "party-consumer-inventory9-evidence/code/docs/contexts/ontos/CONTEXT.md"
+    },
+    {
+      "qa_key": "portal-32",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+      "lines": [
+        407,
+        459
+      ],
+      "quote": " * has not proven, and run exactly that one. `advance` loops the pass, so every step sees a fresh\n * Attempt revision and a freshly resolved subject.\n */\nconst advancePass = Effect.fn('CommerceEnrollmentContinuation.pass')(function* advancePassEffect(\n  seams: ContinuationSeams,\n  input: ReadEnrollmentAttemptInput,\n): Effect.fn.Return<PassResult, CommerceEnrollmentAttemptError> {\n  yield* seams.lease;\n  const store = seams.store(input);\n  const attempt = yield* store.read(input);\n  if (attempt.compositionRevision !== seams.compositionRevision) {\n    return yield* attemptUnavailable(\n      'The durable Attempt belongs to a different Application Composition than this continuation pass',\n      attempt.portalEnrollmentAttemptId,\n    );\n  }\n  if (isEnrollmentAttemptTerminal(attempt.state)) {\n    return { attemptState: attempt.state, kind: 'SETTLED' };\n  }\n  const definition = yield* enrollmentJourneyDefinitionForAttempt(attempt);\n  const operations = yield* readJournal(store, attempt, journeyTransitions(definition));\n  const proven = new Set(\n    operations.flatMap((operation) => (operation.status === 'SUCCEEDED' ? [journeyTransitionIdentity(operation)] : [])),\n  );\n  const next = definition.requiredTransitions.find((transition) => !proven.has(journeyTransitionIdentity(transition)));\n  if (next === undefined) {\n    return { attemptState: attempt.state, kind: 'SETTLED' };\n  }\n  const ownerContext = {\n    attempt,\n    operations,\n    requestCorrelation: `${CONTINUATION_WORKER_PREFIX}:${attempt.portalEnrollmentAttemptId}`,\n  } as const;\n  yield* seams.lease;\n  const owner = yield* next.ownerModuleKey === PORTAL_AUTH_OWNER_MODULE_KEY &&\n  next.transitionKey === PORTAL_ACCOUNT_CREATION_TRANSITION_KEY\n    ? seams.registry.resolve(next, ownerContext)\n    : seams\n        .resolveSubject({\n          portalEnrollmentAttemptId: attempt.portalEnrollmentAttemptId,\n          tenantId: attempt.tenantId,\n        })\n        .pipe(Effect.flatMap((subject) => seams.registry.resolve(next, { ...ownerContext, subject })));\n  if (Option.isNone(owner)) {\n    return halted('NO_OWNER_EFFECT', next);\n  }\n  const operation = Option.fromNullishOr(\n    operations.find(\n      (candidate) => candidate.ownerModuleKey === next.ownerModuleKey && candidate.transitionKey === next.transitionKey,\n    ),\n  );\n  return yield* runTransition({ attempt, lease: seams.lease, operation, owner: owner.value, store, transition: next });\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts#L407-L459",
+      "retrieved_at": "2026-10-14T15:41:31.433047+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts"
+    },
+    {
+      "qa_key": "portal-33",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+      "lines": [
+        183,
+        207
+      ],
+      "quote": "/**\n * The owner invocation identity is derived, never minted: a re-run after a crash presents the\n * identical claim, so the durable journal replays rather than authorizing a second effect.\n */\nconst ownerInvocationIdFor = (\n  attempt: EnrollmentAttemptSnapshot,\n  transition: JourneyTransitionSpec,\n): Effect.Effect<typeof EnrollmentActionInvocationIdSchema.Type, CommerceEnrollmentAttemptError> =>\n  Schema.decodeEffect(EnrollmentActionInvocationIdSchema)(\n    retailSelfEnrollmentEvidenceReference([\n      CONTINUATION_INVOCATION_PURPOSE,\n      attempt.tenantId,\n      attempt.portalEnrollmentAttemptId,\n      transition.ownerModuleKey,\n      transition.transitionKey,\n    ]),\n  ).pipe(\n    Effect.mapError((cause) =>\n      attemptRejected(\n        'The continuation could not derive a stable owner invocation identity for this transition',\n        attempt.portalEnrollmentAttemptId,\n        cause,\n      ),\n    ),\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts#L183-L207",
+      "retrieved_at": "2026-10-14T15:41:31.433235+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts"
+    },
+    {
+      "qa_key": "portal-34",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts",
+      "lines": [
+        190,
+        278
+      ],
+      "quote": "/**\n * Activate the binding this Attempt reserved. The idempotency key is derived from the Attempt, so\n * an activation whose response was lost is replayed by Core rather than repeated.\n */\nconst activateBinding = Effect.fn('CommerceEnrollmentPreparationSubjectResolver.activateBinding')(\n  function* activateBindingEffect(\n    call: CoreCall,\n    binding: CoreBindingIdentity,\n  ): Effect.fn.Return<string, CommerceEnrollmentAttemptError> {\n    const result = yield* call.client\n      .activatePrincipalBinding(\n        {\n          activation: { authBindingId: binding.authBindingId, expectedRevision: binding.bindingRevision },\n          authenticationRef: call.authenticationRef,\n          compositionRevision: call.attempt.compositionRevision,\n        },\n        {\n          ...call.options,\n          idempotencyKey: attemptReference(CORE_BINDING_ACTIVATE_PURPOSE, call.attempt),\n        },\n      )\n      .pipe(\n        Effect.mapError(\n          coreFailure(call.attempt, 'The Core Principal Auth Binding for this Attempt could not be activated'),\n        ),\n      );\n    return result.principalId;\n  },\n);\n\nconst principalFromBinding = (\n  call: CoreCall,\n  binding: CoreBindingIdentity,\n): Effect.Effect<string, CommerceEnrollmentAttemptError> => {\n  if (binding.bindingStatus === 'active') {\n    return Effect.succeed(binding.principalId);\n  }\n  if (binding.bindingStatus === 'pending') {\n    return activateBinding(call, binding);\n  }\n  // A disabled or revoked binding is a Core decision about this subject; enrolling over it would\n  // resurrect an identity an operator deliberately withdrew.\n  return Effect.fail(\n    rejected(call.attempt, 'The retained Core Principal Auth Binding for this Attempt subject is not current'),\n  );\n};\n\nconst reserveBinding = Effect.fn('CommerceEnrollmentPreparationSubjectResolver.reserveBinding')(\n  function* reserveBindingEffect(\n    call: CoreCall,\n    accountSubject: NonNullable<EnrollmentAttemptSnapshot['accountSubject']>,\n  ): Effect.fn.Return<string, CommerceEnrollmentAttemptError> {\n    const authenticationNamespaceId = yield* Schema.decodeEffect(AuthenticationNamespaceIdSchema)(\n      accountSubject.authenticationNamespaceId,\n    ).pipe(\n      Effect.mapError((cause) =>\n        rejected(\n          call.attempt,\n          'The Attempt authentication namespace could not be represented for Core identity',\n          cause,\n        ),\n      ),\n    );\n    const result = yield* call.client\n      .reservePrincipalBinding(\n        {\n          // The reservation names only the exact provider subject; no credential, display name or\n          // provider payload of any kind reaches Core from this path.\n          authenticationRef: call.authenticationRef,\n          compositionRevision: call.attempt.compositionRevision,\n          reservation: {\n            authenticationNamespaceId,\n            providerSubjectId: accountSubject.providerSubjectId,\n            subjectType: accountSubject.subjectType,\n          },\n        },\n        {\n          ...call.options,\n          idempotencyKey: attemptReference(CORE_BINDING_RESERVE_PURPOSE, call.attempt),\n        },\n      )\n      .pipe(\n        Effect.mapError(\n          coreFailure(call.attempt, 'The Core Principal Auth Binding for this Attempt could not be reserved'),\n        ),\n      );\n    return yield* principalFromBinding(call, result);\n  },\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts#L190-L278",
+      "retrieved_at": "2026-10-14T15:41:31.433741+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts"
+    },
+    {
+      "qa_key": "portal-35",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts",
+      "lines": [
+        280,
+        311
+      ],
+      "quote": "const principalIdFor = Effect.fn('CommerceEnrollmentPreparationSubjectResolver.principalId')(\n  function* principalIdForEffect(call: CoreCall): Effect.fn.Return<string, CommerceEnrollmentAttemptError> {\n    const { accountSubject } = call.attempt;\n    if (accountSubject === undefined) {\n      // The provider account transition has not committed a subject yet, so there is nothing to\n      // bind. This is the ordinary state of a just-started Attempt, not a broken one.\n      return yield* unavailable(\n        call.attempt,\n        'The Enrollment Attempt has not recorded a provider account subject to bind a Principal to',\n      );\n    }\n    const payload = yield* Schema.decodeEffect(ReadPrincipalBindingPayloadSchema)({\n      authenticationNamespaceId: accountSubject.authenticationNamespaceId,\n      lookup: 'subject' as const,\n      providerSubjectId: accountSubject.providerSubjectId,\n      subjectType: accountSubject.subjectType,\n    }).pipe(\n      Effect.mapError((cause) =>\n        rejected(call.attempt, 'The Attempt provider subject could not be encoded for the Core read', cause),\n      ),\n    );\n    const read = yield* call.client\n      .readPrincipalBinding(payload, call.options)\n      .pipe(\n        Effect.mapError(\n          coreFailure(call.attempt, 'The Core Principal Auth Binding for this Attempt subject could not be read'),\n        ),\n      );\n    return read.outcome === 'NOT_FOUND'\n      ? yield* reserveBinding(call, accountSubject)\n      : yield* principalFromBinding(call, read);\n  },",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts#L280-L311",
+      "retrieved_at": "2026-10-14T15:41:31.433849+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/preparation-subject.ts"
+    },
+    {
+      "qa_key": "portal-36",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts",
+      "lines": [
+        793,
+        837
+      ],
+      "quote": "const coreReserveEntry = (seam: CoreIdentitySeam): RegistryEntry =>\n  Effect.fn('CommerceEnrollmentOwnerEffectRegistry.coreReserve')(function* coreReserveEntryEffect(\n    transition: JourneyTransitionSpec,\n    context: CommerceEnrollmentOwnerEffectContext,\n  ): Effect.fn.Return<Option.Option<CommerceEnrollmentRegisteredOwnerEffect>, CommerceEnrollmentAttemptError> {\n    const { accountSubject } = context.attempt;\n    if (accountSubject === undefined) {\n      return none;\n    }\n    const authenticationRef = coreAuthenticationRef(context);\n    const { readRequest, request, requestDigest } = yield* Effect.all(\n      {\n        // Reserve has no binding identifier of its own yet, so its reconciliation is the exact\n        // subject read Core's exact-subject storage invariant makes unambiguous.\n        readRequest: Schema.decodeEffect(ReadPrincipalBindingPayloadSchema)({\n          authenticationNamespaceId: accountSubject.authenticationNamespaceId,\n          lookup: 'subject',\n          providerSubjectId: accountSubject.providerSubjectId,\n          subjectType: accountSubject.subjectType,\n        }).pipe(\n          Effect.mapError(\n            rejectFor(context, 'The Attempt provider subject could not be encoded for the Core reconciliation read'),\n          ),\n        ),\n        request: existingAccountCoreIdentityReserveRequest({\n          accountSubject,\n          authenticationRef,\n          compositionRevision: context.attempt.compositionRevision,\n        }).pipe(\n          Effect.mapError(\n            rejectFor(\n              context,\n              'The Core Principal Auth Binding reservation could not be built for this Attempt subject',\n            ),\n          ),\n        ),\n        requestDigest: coreIdentityDigest(context, transition, accountSubject),\n      },\n      { concurrency: 3 },\n    );\n    return registered(\n      coreIdentityEffect(seam, context, transition, () => ({ operation: 'reserve', payload: request }), readRequest),\n      requestDigest,\n    );\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts#L793-L837",
+      "retrieved_at": "2026-10-14T15:41:31.434400+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-effect-registry.ts"
+    },
+    {
+      "qa_key": "portal-37",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+      "lines": [
+        801,
+        840
+      ],
+      "quote": "/** A reservation is the invocation that created the binding, so Core names it back verbatim. */\nconst reservationCreatedThisBinding = (\n  input: CommerceEnrollmentOwnerReconciliationInput,\n  result: CoreFoundBindingResult,\n): boolean =>\n  Option.isSome(result.originalInvocationId) && result.originalInvocationId.value === input.ownerInvocationId;\n\nexport const commerceEnrollmentCoreIdentityOwnerEffectFor = (\n  options: CommerceEnrollmentCoreIdentityOwnerEffectOptions,\n): CommerceEnrollmentOwnerEffect => {\n  const readResultIsOriginal = options.readResultIsOriginal ?? reservationCreatedThisBinding;\n  const dispatch = Effect.fn('CommerceEnrollmentCoreIdentityOwnerEffect.dispatch')(function* dispatchCoreIdentity(\n    input: CommerceEnrollmentOwnerTransition,\n  ): Effect.fn.Return<CommerceEnrollmentOwnerEffectOutcome, CommerceEnrollmentOwnerEffectError> {\n    const request = options.makeDispatchRequest(input);\n    const mutationOptions = { ...options.clientOptions(input), idempotencyKey: input.ownerInvocationId };\n    if (request.operation === 'reserve') {\n      const result = yield* options.client\n        .reservePrincipalBinding(\n          { ...request.payload, compositionRevision: input.compositionRevision },\n          mutationOptions,\n        )\n        .pipe(Effect.mapError(mapExternalIdentityError));\n      if (\n        result.outcome === 'EXISTING' &&\n        (result.bindingStatus === 'disabled' || result.bindingStatus === 'revoked')\n      ) {\n        return yield* coreRejected('core_binding_not_current', 'Core returned a non-current existing binding');\n      }\n      const { outcomeCode, resultReference } = yield* Effect.all(\n        {\n          outcomeCode: decodeCoreKey(result.outcome === 'RESERVED' ? 'core_binding_reserved' : 'core_binding_existing'),\n          resultReference: decodeResourceId(result.authBindingId),\n        },\n        { concurrency: 2 },\n      );\n      return ownerOutcome('SUCCEEDED', {\n        outcomeCode,\n        resultReference,\n      });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts#L801-L840",
+      "retrieved_at": "2026-10-14T15:41:31.434886+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts"
+    },
+    {
+      "qa_key": "portal-38",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts",
+      "lines": [
+        855,
+        869
+      ],
+      "quote": "  const reconcile = Effect.fn('CommerceEnrollmentCoreIdentityOwnerEffect.reconcile')(function* reconcileCoreIdentity(\n    input: CommerceEnrollmentOwnerReconciliationInput,\n  ): Effect.fn.Return<ReconcileEnrollmentResolution, CommerceEnrollmentOwnerEffectError> {\n    const result = yield* options.client\n      .readPrincipalBinding(options.makeReconciliationRequest(input), options.clientOptions(input))\n      .pipe(Effect.mapError(mapExternalIdentityError));\n    if (\n      result.outcome !== 'FOUND' ||\n      options.interpretReadResult === undefined ||\n      !readResultIsOriginal(input, result)\n    ) {\n      return yield* coreUnavailable();\n    }\n    return yield* options.interpretReadResult(input, result);\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts#L855-L869",
+      "retrieved_at": "2026-10-14T15:41:31.435055+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/orchestration/owner-transition-driver.ts"
+    },
+    {
+      "qa_key": "portal-39",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/apps/shell-super-app/api/auth/external-identity/index.ts",
+      "lines": [
+        643,
+        667
+      ],
+      "quote": "const runReserveAction = (\n  principal: TrustedPrincipalContext,\n  payload: Schema.Schema.Type<typeof ReservePrincipalBindingRequestSchema>,\n  idempotencyKey: string,\n  audience: string,\n  admission: ExternalIdentityAdmissionContext,\n) =>\n  ExternalIdentityHttpCorrelationId.pipe(\n    Effect.flatMap((correlation) =>\n      Effect.provideContext(\n        runGovernedActionHttp({\n          audience,\n          endpointHeaders: { idempotencyKey, traceId: missingTraceId },\n          internalProblem,\n          invalidCorrelationProblem: invalidProblem,\n          mapError: mapActionError,\n          payload: payload.reservation,\n          principal: { authenticate: () => Effect.succeed(principal) },\n          registration: reservePrincipalBindingAction,\n          requestHeaders: { authorization: missingAuthorization, [CORRELATION_ID_HEADER]: correlation },\n        }),\n        Context.make(ExternalIdentityAdmission, admission),\n      ),\n    ),\n  );",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/apps/shell-super-app/api/auth/external-identity/index.ts#L643-L667",
+      "retrieved_at": "2026-10-14T15:41:31.435795+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/apps/shell-super-app/api/auth/external-identity/index.ts"
+    },
+    {
+      "qa_key": "portal-40",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/repository.ts",
+      "lines": [
+        380,
+        431
+      ],
+      "quote": "    'makeActionRepository.createOrResolveInvocation',\n  )(function* createOrResolveInvocationEffect(executor: CoreDatabaseExecutor, input: PrepareActionInvocationInput) {\n    const failureReason = 'Unable to create or resolve the Action invocation';\n    const resolveExisting = (idempotencyKey: string) =>\n      executor\n        .select(invocationSelection)\n        .from(actionInvocations)\n        .where(\n          and(\n            eq(actionInvocations.tenantId, input.principal.tenantId),\n            eq(actionInvocations.actionKey, input.actionKey),\n            eq(actionInvocations.principalId, input.principal.principalId),\n            eq(actionInvocations.idempotencyKey, idempotencyKey),\n          ),\n        )\n        .limit(1)\n        .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));\n    const { idempotencyKey } = input;\n    if (idempotencyKey !== undefined) {\n      const [existing] = yield* resolveExisting(idempotencyKey);\n      if (existing !== undefined) {\n        return existing;\n      }\n    }\n\n    const inserted = yield* executor\n      .insert(actionInvocations)\n      .values({\n        actionKey: input.actionKey,\n        authBindingId: input.principal.authBindingId,\n        authContextRef: input.principal.authContextRef,\n        authMethod: input.principal.authMethod,\n        correlationId: input.transport.correlationId,\n        idempotencyKey: input.idempotencyKey,\n        impersonatedByPrincipalId: input.principal.impersonatedByPrincipalId,\n        legalEntityId: input.principal.legalEntityId,\n        principalId: input.principal.principalId,\n        requestHash: input.requestHash,\n        status: 'received',\n        targetModuleKey: input.transport.targetModuleKey,\n        targetResourceId: input.transport.targetResourceId,\n        targetResourceType: input.transport.targetResourceType,\n        tenantId: input.principal.tenantId,\n        traceId: input.transport.traceId,\n      })\n      .onConflictDoNothing()\n      .returning(invocationSelection)\n      .pipe(Effect.mapError((cause) => persistenceFailure(failureReason, cause)));\n\n    const [created] = inserted;\n    if (created !== undefined) {\n      return created;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/repository.ts#L380-L431",
+      "retrieved_at": "2026-10-14T15:41:31.436320+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/actions/repository.ts"
+    },
+    {
+      "qa_key": "portal-41",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/db/schema.ts",
+      "lines": [
+        328,
+        344
+      ],
+      "quote": "export const actionInvocations = coreSchema.table(\n  'action_invocations',\n  {\n    actionInvocationId: uuid('action_invocation_id').defaultRandom().primaryKey(),\n    tenantId: tenantId(),\n    legalEntityId: legalEntityId(),\n    principalId: optionalPrincipalId(),\n    ...authContextRefColumns(),\n    authMethod: text('auth_method').$type<ActionAuthMethod>(),\n    anonymousSessionRef: text('anonymous_session_ref'),\n    traceId: text('trace_id'),\n    correlationId: text('correlation_id'),\n    actionKey: text('action_key').notNull(),\n    idempotencyKey: text('idempotency_key'),\n    targetModuleKey: text('target_module_key'),\n    targetResourceType: text('target_resource_type'),\n    targetResourceId: text('target_resource_id'),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/schema.ts#L328-L344",
+      "retrieved_at": "2026-10-14T15:41:31.436749+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/db/schema.ts"
+    },
+    {
+      "qa_key": "portal-42",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/actions/runtime.ts",
+      "lines": [
+        1864,
+        1883
+      ],
+      "quote": "          const serviceFactory = resolveServiceFactory(input.registration);\n          const services = yield* serviceFactory(scopedTransaction, scope, admittedCompositionRevision);\n          const handler = resolveHandler(input.registration);\n\n          const collector = createActionCollector(\n            input.registration.descriptor.domainEvents,\n            input.registration.descriptor.owningModuleKey,\n            input.registration.descriptor.accessEvidencePolicy,\n            input.registration.descriptor.auditEvidenceSchema,\n          );\n          const handlerContext = Object.freeze({\n            actionInvocationId: lockedInvocation.actionInvocationId,\n            addDomainEvent: collector.addDomainEvent,\n            addOutboxMessage: collector.addOutboxMessage,\n            compositionRevision: admittedCompositionRevision,\n            recordAuditEvidence: collector.recordAuditEvidence,\n            recordDataAccess: collector.recordDataAccess,\n            scope,\n            services,\n          });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1864-L1883",
+      "retrieved_at": "2026-10-14T15:41:31.437362+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/actions/runtime.ts"
+    },
+    {
+      "qa_key": "portal-43",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/modules/actions/reserve-principal-binding.action.ts",
+      "lines": [
+        80,
+        99
+      ],
+      "quote": "const handleReservePrincipalBinding = Effect.fn('ReservePrincipalBindingAction.handle')(function* handle(\n  payload: ReservePrincipalBindingPayload,\n  context: ActionHandlerContext<typeof principalBindingLifecycleDomainEvents, Services>,\n) {\n  const prepareInput: PrepareExternalIdentityInput = {\n    invocationId: context.actionInvocationId,\n    subject: {\n      authenticationNamespaceId: payload.authenticationNamespaceId,\n      providerSubjectId: payload.providerSubjectId,\n      subjectType: payload.subjectType,\n    },\n    tenantId: context.scope.tenantId,\n    // oxlint-disable-next-line anti-slop/no-conditional-empty-object-spread -- Optional opaque admission is omitted when the namespace does not require it.\n    ...(Option.isSome(context.services.admission) ? { admission: context.services.admission.value } : {}),\n    // oxlint-disable-next-line anti-slop/no-conditional-empty-object-spread -- Optional display name is omitted to preserve the repository default.\n    ...(payload.displayName === undefined ? {} : { displayName: payload.displayName }),\n  };\n  const result = yield* context.services\n    .prepare(prepareInput)\n    .pipe(Effect.mapError((failure) => new ExternalIdentityError({ code: failure.code })));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/modules/actions/reserve-principal-binding.action.ts#L80-L99",
+      "retrieved_at": "2026-10-14T15:41:31.438182+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/modules/actions/reserve-principal-binding.action.ts"
+    },
+    {
+      "qa_key": "portal-44",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/auth/external-identity/repository.ts",
+      "lines": [
+        515,
+        588
+      ],
+      "quote": "    const insertedBinding = yield* transaction\n      .insert(principalAuthBindings)\n      .values({\n        authenticationNamespaceId: subject.authenticationNamespaceId,\n        createdByInvocationId: input.invocationId,\n        lastTransitionRef: input.invocationId,\n        principalId: principal.principalId,\n        provider: registration.provider,\n        providerSubjectId: subject.providerSubjectId,\n        status: 'pending',\n        subjectType: subject.subjectType,\n        tenantId: input.tenantId,\n      })\n      .onConflictDoNothing({\n        target: [\n          principalAuthBindings.tenantId,\n          principalAuthBindings.authenticationNamespaceId,\n          principalAuthBindings.subjectType,\n          principalAuthBindings.providerSubjectId,\n        ],\n      })\n      .returning({\n        authBindingId: principalAuthBindings.principalAuthBindingId,\n        bindingRevision: principalAuthBindings.bindingRevision,\n        status: principalAuthBindings.status,\n      })\n      .pipe(\n        Effect.mapError((cause) =>\n          persistenceFailure('The external identity reservation could not be persisted', cause),\n        ),\n      );\n    const [binding] = insertedBinding;\n    if (binding !== undefined) {\n      if (binding.bindingRevision !== 1 || binding.status !== 'pending') {\n        return yield* persistenceFailure('The new external identity reservation has an invalid initial state');\n      }\n      return {\n        authBindingId: binding.authBindingId,\n        bindingRevision: 1 as const,\n        bindingStatus: 'pending' as const,\n        outcome: 'RESERVED' as const,\n        principalId: principal.principalId,\n      };\n    }\n\n    // The unique K constraint serialized a concurrent winner. Remove the\n    // losing transaction's unbound Principal before resolving that winner.\n    yield* transaction\n      .delete(principals)\n      .where(and(eq(principals.tenantId, input.tenantId), eq(principals.principalId, principal.principalId)))\n      .pipe(\n        Effect.mapError((cause) =>\n          persistenceFailure('The losing Principal reservation could not be rolled back', cause),\n        ),\n      );\n    const existing = yield* loadBySubject(transaction, {\n      authenticationNamespaceId: subject.authenticationNamespaceId,\n      provider: registration.provider,\n      providerSubjectId: subject.providerSubjectId,\n      subjectType: subject.subjectType,\n      tenantId: input.tenantId,\n    });\n    if (Option.isNone(existing)) {\n      return yield* conflict('The winning external identity reservation could not be resolved');\n    }\n    yield* validateRegistration(existing.value, registration);\n    return {\n      authBindingId: existing.value.authBindingId,\n      bindingRevision: existing.value.bindingRevision,\n      bindingStatus: existing.value.bindingStatus,\n      outcome: 'EXISTING' as const,\n      principalId: existing.value.principalId,\n    };\n  });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/external-identity/repository.ts#L515-L588",
+      "retrieved_at": "2026-10-14T15:41:31.438803+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/auth/external-identity/repository.ts"
+    },
+    {
+      "qa_key": "portal-45",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/src/auth/external-identity/repository.ts",
+      "lines": [
+        765,
+        775
+      ],
+      "quote": "const toReadResult = (binding: ExternalIdentityBindingRecord) => ({\n  authBindingId: binding.authBindingId,\n  authenticationNamespaceId: binding.authenticationNamespaceId,\n  bindingRevision: binding.bindingRevision,\n  bindingStatus: binding.bindingStatus,\n  originalInvocationId: binding.createdByInvocationId,\n  outcome: 'FOUND',\n  principalId: binding.principalId,\n  principalStatus: binding.principalStatus,\n  tenantStatus: binding.tenantStatus,\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/auth/external-identity/repository.ts#L765-L775",
+      "retrieved_at": "2026-10-14T15:41:31.438961+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/src/auth/external-identity/repository.ts"
+    },
+    {
+      "qa_key": "portal-46",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+      "lines": [
+        317,
+        338
+      ],
+      "quote": "/**\n * Settle one already dispatched transition whose answer never arrived. The identity it reconciles\n * under is read back from the immutable journal entry — never re-derived — so a transition first\n * dispatched by the start route is reconciled as that route's invocation.\n */\nconst reconcileStep = Effect.fn('CommerceEnrollmentContinuation.reconcile')(function* reconcileStepEffect(\n  input: StepInput,\n  operation: EnrollmentOwnerOperationSnapshot,\n): Effect.fn.Return<PassResult, CommerceEnrollmentAttemptError> {\n  const transition = yield* transitionFor(\n    input.attempt,\n    input.transition,\n    operation.ownerInvocationId,\n    operation.requestDigest,\n    // A transition the recipient's own claim route dispatched carries that Principal as its Actor,\n    // and the driver reconciles only under the operation's immutable identity.\n    operation.actorPrincipalId,\n  );\n  const reconciled = yield* driverFor(input, unreachableDispatch).reconcile(transition);\n  const settled = reconciled.outcome === 'RECORDED' ? reconciled.resolution : reconciled.operation;\n  return settled.status === 'SUCCEEDED' ? advanced : failureHalt(input.transition, settled);\n});",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts#L317-L338",
+      "retrieved_at": "2026-10-14T15:41:31.439111+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts"
+    },
+    {
+      "qa_key": "portal-47",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+      "lines": [
+        340,
+        357
+      ],
+      "quote": "/** Claim, dispatch outside every transaction, record. The driver owns all three phases. */\nconst dispatchStep = Effect.fn('CommerceEnrollmentContinuation.dispatch')(function* dispatchStepEffect(\n  input: StepInput,\n  dispatch: OwnerDispatch,\n  requestDigest: string,\n): Effect.fn.Return<PassResult, CommerceEnrollmentAttemptError> {\n  const ownerInvocationId = yield* ownerInvocationIdFor(input.attempt, input.transition);\n  const transition = yield* transitionFor(input.attempt, input.transition, ownerInvocationId, requestDigest);\n  const executed = yield* driverFor(input, dispatch)\n    .execute(transition)\n    .pipe(\n      Effect.asSome,\n      // The owner's answer is unknown. Nothing is recorded and nothing is dispatched a second time:\n      // the next `advance` observes an INDETERMINATE operation and settles it by reading the owner.\n      Effect.catchTag('CommerceEnrollmentAttemptIndeterminate', () => Effect.succeedNone),\n    );\n  if (Option.isNone(executed)) {\n    return halted('RECONCILIATION_REQUIRED', input.transition);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts#L340-L357",
+      "retrieved_at": "2026-10-14T15:41:31.439235+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts"
+    },
+    {
+      "qa_key": "portal-48",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts",
+      "lines": [
+        371,
+        393
+      ],
+      "quote": "/** The verdict for one declared transition, decided from the durable journal before anything runs. */\nconst runTransition = Effect.fn('CommerceEnrollmentContinuation.runTransition')(function* runTransitionEffect(\n  input: StepInput,\n): Effect.fn.Return<PassResult, CommerceEnrollmentAttemptError> {\n  const { operation } = input;\n  if (Option.isSome(operation)) {\n    const { status } = operation.value;\n    if (status === 'INDETERMINATE' || status === 'RECONCILIATION_REQUIRED') {\n      return yield* reconcileStep(input, operation.value);\n    }\n    if (status === 'FAILED') {\n      // A pending owner decision is reconcilable even after it is recorded FAILED; every other\n      // failure is terminal, so only that one code re-reads the owner instead of re-halting.\n      return operation.value.failureCode === OWNER_RECONCILIATION_REQUIRED_FAILURE_CODE\n        ? yield* reconcileStep(input, operation.value)\n        : failureHalt(input.transition, operation.value);\n    }\n    if (status === 'IN_PROGRESS') {\n      // Only the lease holder may finish a running dispatch; once the lease lapses the transition is\n      // settled by reading the owner — the driver's reconcile phase fences the stale row first.\n      return (yield* leaseIsActive(operation.value.lease))\n        ? halted('IN_FLIGHT', input.transition)\n        : yield* reconcileStep(input, operation.value);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts#L371-L393",
+      "retrieved_at": "2026-10-14T15:41:31.439352+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/continuation/enrollment-continuation.ts"
+    },
+    {
+      "qa_key": "portal-49",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "lines": [
+        627,
+        649
+      ],
+      "quote": "const commerceEnrollmentContinuationRealmLive = CommerceEnrollmentContinuationLive(ultramodernApiMarker).pipe(\n  Layer.provide(activeApplicationCompositionLive),\n  Layer.provide(\n    Layer.mergeAll(\n      commerceEnrollmentOwnerTransactionRunnerProductionLive,\n      commerceEnrollmentOwnerEffectRegistryRealmLive,\n      commerceEnrollmentPreparationSubjectRealmLive,\n    ),\n  ),\n);\nconst deploymentEnrollmentContinuationLive = Layer.unwrap(\n  Effect.all(\n    {\n      // Two independent deployment configuration reads; neither reaches a shared resource.\n      coreIdentity: coreIdentityTransportConfigured,\n      realm: portalAuthRealmConfigured,\n    },\n    { concurrency: 2 },\n  ).pipe(\n    Effect.map(({ coreIdentity, realm }) =>\n      realm && coreIdentity ? commerceEnrollmentContinuationRealmLive : commerceEnrollmentContinuationUnavailableLive,\n    ),\n  ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L627-L649",
+      "retrieved_at": "2026-10-14T15:41:31.439819+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/index.ts"
+    },
+    {
+      "qa_key": "portal-50",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/enrollment/journeys/existing-account.ts",
+      "lines": [
+        63,
+        97
+      ],
+      "quote": "const existingAccountOwnDefinition: JourneyDefinition = Result.getOrThrow(\n  Schema.decodeResult(JourneyDefinitionSchema)({\n    kind: 'EXISTING_ACCOUNT',\n    optionalTransitions: [],\n    requiredTransitions: [\n      {\n        ownerModuleKey: PORTAL_AUTH_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: PORTAL_ACCOUNT_VERIFICATION_TRANSITION_KEY,\n      },\n      {\n        ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: RESERVE_PRINCIPAL_BINDING_TRANSITION_KEY,\n      },\n      {\n        ownerModuleKey: CORE_IDENTITY_OWNER_MODULE_KEY,\n        required: true,\n        transitionKey: ACTIVATE_PRINCIPAL_BINDING_TRANSITION_KEY,\n      },\n    ],\n  }),\n);\n\nconst isCoreIdentityTransition = (transition: JourneyTransitionSpec): boolean =>\n  transition.ownerModuleKey === CORE_IDENTITY_OWNER_MODULE_KEY;\n\n/**\n * The ownership proof stands first: it is the precondition of the reservation that follows, and the\n * continuation runs required transitions in declaration order.\n */\nexport const EXISTING_ACCOUNT_OWNERSHIP_TRANSITIONS: readonly JourneyTransitionSpec[] =\n  existingAccountOwnDefinition.requiredTransitions.filter((transition) => !isCoreIdentityTransition(transition));\nexport const EXISTING_ACCOUNT_CORE_IDENTITY_TRANSITIONS: readonly JourneyTransitionSpec[] =\n  existingAccountOwnDefinition.requiredTransitions.filter(isCoreIdentityTransition);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/enrollment/journeys/existing-account.ts#L63-L97",
+      "retrieved_at": "2026-10-14T15:41:31.440356+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/enrollment/journeys/existing-account.ts"
+    },
+    {
+      "qa_key": "portal-51",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/core-identity-client.ts",
+      "lines": [
+        28,
+        42
+      ],
+      "quote": "const coreIdentityClientFor = (configuration: CommerceCoreIdentityClientConfigValue): ExternalIdentityClientPort => {\n  const read = (options: ExternalIdentityClientOptions): ExternalIdentityClientOptions =>\n    commerceCoreIdentityClientOptions(configuration, options.requestCorrelation);\n  const mutate = (options: ExternalIdentityMutationClientOptions): ExternalIdentityMutationClientOptions => ({\n    ...read(options),\n    idempotencyKey: options.idempotencyKey,\n  });\n  return {\n    activatePrincipalBinding: (payload, options) => activatePrincipalBinding(payload, mutate(options)),\n    changePrincipalBindingStatus: (payload, options) => changePrincipalBindingStatus(payload, mutate(options)),\n    issueExternalGatewayContext: (payload, options) => issueExternalGatewayContext(payload, read(options)),\n    readPrincipalBinding: (payload, options) => readPrincipalBinding(payload, read(options)),\n    reservePrincipalBinding: (payload, options) => reservePrincipalBinding(payload, mutate(options)),\n    resolveExternalSubject: (payload, options) => resolveExternalSubject(payload, read(options)),\n  };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/core-identity-client.ts#L28-L42",
+      "retrieved_at": "2026-10-14T15:41:31.440670+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/core-identity-client.ts"
+    },
+    {
+      "qa_key": "portal-52",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts",
+      "lines": [
+        40,
+        57
+      ],
+      "quote": "  const poolConfiguration = yield* configureDatabasePool(configuration.connectionString).pipe(\n    Effect.mapError(\n      (error) =>\n        new CommercePortalAuthDatabaseConnectionError({\n          reason: error.reason,\n        }),\n    ),\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make(poolConfiguration).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(connectionFailure),\n  );\n  const executor = yield* makeWithDefaults({ relations: commercePortalAuthRelations }).pipe(\n    Effect.provideService(PgClient.PgClient, client),\n  );\n  const adapter = yield* makeEffectDrizzleAuthAdapter(executor, commercePortalAuthDatabaseSchema);\n  return { adapter, executor };",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts#L40-L57",
+      "retrieved_at": "2026-10-14T15:36:35.056134+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-database.ts"
+    },
+    {
+      "qa_key": "portal-53",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts",
+      "lines": [
+        336,
+        410
+      ],
+      "quote": "    const consumeEmailVerificationWithAudit = Effect.fn(\n      'CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit',\n    )(function* consumeEmailVerificationWithAuditEffect(input: {\n      readonly audit: CommercePortalAuthAuditEvent;\n      readonly now: Date;\n      readonly token: Redacted.Redacted;\n    }): Effect.fn.Return<Option.Option<string>, CommercePortalAuthRecoveryUnavailable> {\n      const digest = yield* digestToken(crypto, input.token).pipe(\n        Effect.mapError((cause) => unavailable('verification-token-hash', cause)),\n      );\n      const identifier = emailVerificationIdentifier(digest);\n      return yield* database\n        .transaction(\n          Effect.fn('CommercePortalAuthRecoveryStore.consumeEmailVerificationWithAudit.transaction')(\n            function* consumeTransaction(transaction) {\n              const rows = yield* transaction\n                .select({ expiresAt: verification.expiresAt, id: verification.id, value: verification.value })\n                .from(verification)\n                .where(eq(verification.identifier, identifier))\n                .for('update');\n              // A provider token is deterministic in the realm secret and the address, so a\n              // re-registered address can leave two ledger rows under one identifier bound to two\n              // different subjects. Postgres defines no order across them, so admitting either one\n              // would verify an arbitrary subject. Both rows are spent here and neither is\n              // admitted: an ambiguous binding is refused, never guessed.\n              if (rows.length > 1) {\n                yield* transaction.delete(verification).where(eq(verification.identifier, identifier));\n                return Option.none<string>();\n              }\n              const [row] = rows;\n              if (\n                row === undefined ||\n                !Number.isFinite(epochMillis(row.expiresAt)) ||\n                epochMillis(row.expiresAt) <= epochMillis(input.now)\n              ) {\n                if (row !== undefined) {\n                  yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                }\n                return Option.none<string>();\n              }\n\n              const record = decodeVerificationLedgerRecord(row.value);\n              if (Option.isNone(record)) {\n                yield* transaction.delete(verification).where(eq(verification.id, row.id));\n                return Option.none<string>();\n              }\n\n              const updated = yield* transaction\n                .update(user)\n                .set({ emailVerified: true, updatedAt: input.now })\n                .where(\n                  and(\n                    eq(user.id, record.value.providerSubjectId),\n                    eq(user.email, record.value.email),\n                    eq(user.emailVerified, false),\n                  ),\n                )\n                .returning({ id: user.id });\n              // A missed update (account deleted or rebound since `detect` read it) keeps the ledger\n              // row, so the retry's `detect` still finds the stale binding and records the conflict.\n              if (updated.length !== 1) {\n                return Option.none<string>();\n              }\n              yield* transaction.delete(verification).where(eq(verification.id, row.id));\n              yield* writeCommercePortalAuthAuditRow(transaction, {\n                ...input.audit,\n                correlationDigest: digest,\n                providerSubjectId: record.value.providerSubjectId,\n              });\n              return Option.some(record.value.providerSubjectId);\n            },\n          ),\n        )\n        .pipe(Effect.mapError((cause) => mutationFailure('verification-token-consume', cause)));\n    });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts#L336-L410",
+      "retrieved_at": "2026-10-14T15:36:35.057166+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/src/portal-auth/persistence/portal-auth-recovery-store.ts"
+    },
+    {
+      "qa_key": "portal-54",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts",
+      "lines": [
+        421,
+        478
+      ],
+      "quote": "    const verifyEmail = Effect.fn('CommercePortalAuthRecovery.verifyEmail')(function* verifyEmailEffect(\n      input: CommercePortalAuthEmailVerificationTokenBoundary,\n    ): Effect.fn.Return<\n      CommercePortalAuthEmailVerificationCompleted | CommercePortalAuthRecoveryReconciliationRequired,\n      CommercePortalAuthRecoveryFailure\n    > {\n      const request = yield* Schema.decodeEffect(CommercePortalAuthEmailVerificationTokenSchema, {\n        onExcessProperty: 'error',\n      })(input).pipe(Effect.mapError(invalidRequest));\n      // Reconciliation runs before the ledger token is consumed: a conflict is terminal, and access\n      // must never be restored once the ledger and the account's current state disagree.\n      const conflict = yield* reconciliation.detect({\n        operation: VERIFY_EMAIL_OPERATION,\n        token: request.token,\n      });\n      if (Option.isSome(conflict)) {\n        return conflict.value;\n      }\n      // Consuming the token marks the address verified, so the intent row goes in first: an audit\n      // store that cannot answer refuses the verification rather than restoring access silently.\n      const binding = yield* store.peekEmailVerificationLedger({ token: request.token });\n      yield* recordIntent({\n        correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n        eventType: 'commerce.portal-auth.email-verification-requested.v1',\n        occurredAt: yield* DateTime.nowAsDate,\n        operation: VERIFY_EMAIL_OPERATION,\n        outcome: 'requested',\n        providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n      });\n      const now = yield* DateTime.nowAsDate;\n      // Retiring the ledger token and recording that the verification completed are one\n      // transaction: consuming the token is what flips `user.emailVerified`, so a refused audit\n      // write here must undo the flip along with it rather than leave a verified address behind an\n      // audit outage. A transaction failure surfaces as `CommercePortalAuthRecoveryUnavailable`\n      // straight through this call — unlike the reset, nothing external was already asked to act,\n      // so there is no completed side effect to reconcile and no reason to answer anything but\n      // unavailable.\n      const subject = yield* store.consumeEmailVerificationWithAudit({\n        audit: {\n          correlationDigest: Option.isSome(binding) ? binding.value.tokenDigest : undefined,\n          eventType: 'commerce.portal-auth.email-verification-consumed.v1',\n          occurredAt: now,\n          operation: VERIFY_EMAIL_OPERATION,\n          outcome: 'success',\n          providerSubjectId: Option.isSome(binding) ? binding.value.providerSubjectId : undefined,\n        },\n        now,\n        token: request.token,\n      });\n      if (Option.isNone(subject)) {\n        return yield* rejected(\n          VERIFY_EMAIL_OPERATION,\n          'INVALID_TOKEN',\n          'The Commerce portal email verification token is invalid, expired, or already consumed',\n        );\n      }\n      return { outcome: 'EMAIL_VERIFICATION_COMPLETED_SAME_SUBJECT' };\n    });",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts#L421-L478",
+      "retrieved_at": "2026-10-14T15:36:35.058025+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/service.ts"
+    },
+    {
+      "qa_key": "portal-55",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts",
+      "lines": [
+        214,
+        249
+      ],
+      "quote": "const verifyEmail = Effect.fn('CommercePortalAuthRecoveryHttp.verifyEmail')(function* verifyEmailEffect(\n  token: string,\n  request: HttpServerRequest.HttpServerRequest,\n) {\n  yield* noStoreHeaders;\n  yield* consumeRecoveryBudget(verifyEmailRateLimit, request, token);\n  const recovery = yield* CommercePortalAuthRecoveryService;\n  return yield* recovery.verifyEmail({ token: Redacted.make(token) }).pipe(\n    Effect.timeoutOrElse({\n      duration: recoveryBridgeTimeout,\n      orElse: () =>\n        Effect.fail(\n          new CommercePortalAuthRecoveryUnavailable({\n            operation: VERIFY_EMAIL_OPERATION,\n            reason: 'Commerce portal email verification timed out',\n          }),\n        ),\n    }),\n    Effect.mapError(recoveryProblem),\n  );\n});\n\n/**\n * Root provides the recovery service, the recovery budget and the portal configuration this group\n * reads, so every mount of these routes counts against the one budget the deployment owns.\n */\nexport const portalAuthRecoveryApiLive = HttpApiBuilder.group(\n  commerceCustomerContextApi,\n  'portalAuthRecovery',\n  (handlers) =>\n    handlers\n      .handle('requestPasswordReset', ({ payload, request }) => requestPasswordReset(payload, request))\n      .handle('resetPassword', ({ payload, request }) => resetPassword(payload, request))\n      .handle('resetPasswordCallback', ({ query }) => resetPasswordCallback(query.callbackURL))\n      .handle('verifyEmail', ({ query, request }) => verifyEmail(query.token, request)),\n).pipe(Layer.provide(commercePortalAuthRecoverySchemaErrorLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts#L214-L249",
+      "retrieved_at": "2026-10-14T15:36:35.062151+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/http.ts"
+    },
+    {
+      "qa_key": "portal-56",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "lines": [
+        249,
+        300
+      ],
+      "quote": "import { ultramodernApiMarker, ultramodernDeliveryUnit } from '../shared/ultramodern-build.ts';\n\nconst commercePortalAuthRecoveryStoreLive = CommercePortalAuthRecoveryStoreLive.pipe(\n  Layer.provideMerge(CommercePortalAuthDatabaseLive),\n);\nconst commercePortalAuthEmailDeliveryLive = CommercePortalAuthEmailDeliveryLive.pipe(\n  Layer.provide(CommercePortalAuthTransactionalEmailLive),\n  Layer.provideMerge(commercePortalAuthRecoveryStoreLive),\n);\n\n/** Installed only by portal-enabled composition; delivery and platform crypto remain explicit inputs. */\nexport const commercePortalAuthProviderLive = CommercePortalAuthLive.pipe(\n  Layer.provideMerge(commercePortalAuthEmailDeliveryLive),\n);\n\n/**\n * Everything the four portal-auth HttpApi groups read, composed once. `api/index.ts` is the\n * sanctioned composition root for this vertical: every provider layer is imported from the module\n * that declares it, and `portal-auth/deployment.ts` contributes only the host platform crypto. The\n * tiers below are ordered bottom-up so every layer sees the services the tier beneath it published\n * — `Layer.mergeAll` builds its operands in parallel and would not satisfy a dependency declared\n * beside it.\n */\nconst commercePortalAuthEmailTransportLive = ResendEmailDeliveryLive.pipe(Layer.provide(FetchHttpClient.layer));\nconst commercePortalAuthProviderRealmLive = commercePortalAuthProviderLive.pipe(\n  Layer.provideMerge(commercePortalAuthPlatformCryptoLive),\n  Layer.provideMerge(commercePortalAuthEmailTransportLive),\n);\nconst commercePortalAuthRealmPortsLive = Layer.mergeAll(\n  CommercePortalAuthAuditLive,\n  CommercePortalAuthServiceLive,\n  CommercePortalAuthSessionProviderLive,\n  CommercePortalAuthSessionStoreLive,\n  CommercePortalAuthSessionReaderLive,\n  CommercePortalAuthStepUpChallengeStoreLive,\n  CommercePortalAuthMfaProviderLive,\n  CommercePortalAuthMfaStepUpCodeVerifierLive,\n  CommercePortalAuthRecoveryProviderLive,\n  CommercePortalAuthRecoveryRateLimitLive,\n  // The recovery service reads this authority, so it is published one tier beneath it, beside the\n  // owner store it is built from rather than alongside its own consumer.\n  CommercePortalAuthRecoveryReconciliationServiceLive,\n  CommercePortalAuthStepUpHttpProviderUnavailableLive,\n).pipe(Layer.provideMerge(commercePortalAuthProviderRealmLive));\nconst commercePortalAuthLifecycleLive = CommercePortalAuthSessionLifecycleLive.pipe(\n  Layer.provideMerge(commercePortalAuthRealmPortsLive),\n);\nconst commercePortalAuthRealmServicesLive = Layer.mergeAll(\n  CommercePortalAuthMfaServiceLive,\n  CommercePortalAuthRecoveryServiceLive,\n  CommercePortalAuthStepUpLive,\n).pipe(Layer.provideMerge(commercePortalAuthLifecycleLive));",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L249-L300",
+      "retrieved_at": "2026-10-14T15:36:35.063140+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/index.ts"
+    },
+    {
+      "qa_key": "portal-57",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/index.ts",
+      "lines": [
+        514,
+        529
+      ],
+      "quote": "/**\n * The Commerce portal realm is opt-in. A deployment that supplied no `COMMERCE_PORTAL_AUTH_*`\n * value — the Node and workerd artifact proofs among them — gets the fail-closed realm instead of\n * the provider graph, so readiness and every business route still serve while the five portal\n * groups answer the owner's retryable 503. A deployment that opted in gets the real layers and any\n * error in them stays an error: opting in means configuring the realm completely.\n */\nconst selectPortalAuthRuntimeLive = (\n  configured: boolean,\n): Layer.Layer<CommercePortalAuthHandlerServices, Layer.Error<typeof portalAuthConfiguredRuntimeLive>> =>\n  configured ? portalAuthConfiguredRuntimeLive : commercePortalAuthRealmUnavailableLive([readShellOrigin()]);\n\nconst deploymentPortalAuthRuntimeLive = Layer.unwrap(\n  optionalCommercePortalAuthConfig.pipe(\n    Effect.map((configuration) => selectPortalAuthRuntimeLive(Option.isSome(configuration))),\n  ),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/index.ts#L514-L529",
+      "retrieved_at": "2026-10-14T15:36:35.063383+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/index.ts"
+    },
+    {
+      "qa_key": "portal-58",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+      "lines": [
+        105,
+        110
+      ],
+      "quote": "const verificationRouteProblems = [\n  CommercePortalAuthRecoveryInvalidProblemSchema,\n  CommercePortalAuthRecoveryRejectedProblemSchema,\n  CommercePortalAuthRecoveryRateLimitedProblemSchema,\n  CommercePortalAuthRecoveryUnavailableProblemSchema,\n] as const;",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L105-L110",
+      "retrieved_at": "2026-10-14T15:36:35.063949+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts"
+    },
+    {
+      "qa_key": "portal-59",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts",
+      "lines": [
+        154,
+        163
+      ],
+      "quote": "  .add(\n    HttpApiEndpoint.get('verifyEmail', '/api/portal-auth/verify-email', {\n      error: verificationRouteProblems,\n      // Better Auth issues the verification link with its own `callbackURL` query key.\n      query: Schema.Struct({ callbackURL: Schema.optionalKey(callbackURL), token: recoveryToken }),\n      success: Schema.Union([\n        CommercePortalAuthEmailVerificationCompletedResultSchema,\n        CommercePortalAuthRecoveryReconciliationRequiredResultSchema,\n      ]),\n    }),",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts#L154-L163",
+      "retrieved_at": "2026-10-14T15:36:35.064039+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/shared/portal-auth/recovery-api.ts"
+    },
+    {
+      "qa_key": "portal-60",
+      "kind": "norm",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/DATABASE.md",
+      "lines": [
+        39,
+        41
+      ],
+      "quote": "Core, Auth, and Party persistence use `drizzle-orm/effect-postgres` with `@effect/sql-pg`. Queries are native Effects: yield the query directly and map its typed error at the owning repository or service. Transaction callbacks return an Effect; the native SQL client owns connection acquisition, commit, rollback, savepoints, and interruption. Do not wrap native queries in `Effect.tryPromise`, or start another runtime inside a transaction callback. Caller services, references, tracing, and cancellation remain in the same Effect execution.\n\nDrizzle query failures carry an Effect `Cause` containing the SQL driver failure. `findPostgresFailure` is the sole decoder for sanitized PostgreSQL code and constraint metadata. Owners assign domain meaning only to their exact code/constraint pairs. Native SQL settlement failures use the defect channel; transaction owners narrow only `SqlError` to their declared failure and preserve all other defects. The Action runtime distinguishes an uncertain commit acknowledgement from a failed body, retains the failed body for rollback diagnostics, and resolves uncertainty from the durable invocation marker instead of rerunning the Action.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/DATABASE.md#L39-L41",
+      "retrieved_at": "2026-10-14T15:36:35.064773+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/DATABASE.md"
+    },
+    {
+      "qa_key": "portal-61",
+      "kind": "norm",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/docs/architecture/ERRORS.md",
+      "lines": [
+        9,
+        19
+      ],
+      "quote": "- Model every expected failure as a tagged, typed Effect error.\n- Model BFF contracts with Effect HttpApi and declare each endpoint's input, success, and error schemas.\n- Declare every public backend error in the BFF endpoint's Effect Schema error contract.\n- Assign every declared public error its semantically correct HTTP status with the Effect HttpApi schema annotation.\n- Implement handlers as Effect programs that fail with declared errors. Do not hand-build error `Response` objects.\n- Serialize HTTP errors as RFC 9457 Problem Details using `application/problem+json`.\n- Derive the BFF client from the same contract. The client must decode declared backend failures back into its typed Effect error channel.\n- Keep client transport and response-decoding failures typed as well.\n- Handle typed client failures exhaustively in route or feature code before mapping them to a UI state.\n\nAn endpoint is incomplete when any path can return an undeclared error shape, an incorrect status, a thrown expected error, or an untyped Promise rejection.",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/docs/architecture/ERRORS.md#L9-L19",
+      "retrieved_at": "2026-10-14T15:36:35.065219+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/docs/architecture/ERRORS.md"
+    },
+    {
+      "qa_key": "portal-62",
+      "kind": "test_source_not_run",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+      "lines": [
+        99,
+        117
+      ],
+      "quote": "for (const phase of ['COMMIT', 'ROLLBACK']) {\n  it.effect(`native ${phase} failure surfaces the SQL defect`, () =>\n    Effect.gen(function* surfaceSettlementFailure() {\n      const failure = new SqlError({\n        reason: new ConnectionError({ cause: new Error(`${phase} failed`) }),\n      });\n      const h = yield* harness((statement) => (statement === phase ? Effect.fail(failure) : Effect.void));\n      const exit = yield* Effect.exit(\n        h.executor.transaction(() => (phase === 'COMMIT' ? Effect.succeed(42) : Effect.fail('body failure'))),\n      );\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === failure)).toBe(true);\n      expect(h.events).toEqual(['BEGIN', phase]);\n    }),\n  );\n}",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L99-L117",
+      "retrieved_at": "2026-10-14T15:36:35.065752+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+    },
+    {
+      "qa_key": "portal-63",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/shared-contracts/src/http-error-seam.ts",
+      "lines": [
+        25,
+        39
+      ],
+      "quote": "/**\n * Answers a request that fails its endpoint's params, headers, query or payload codec with the\n * RequestSchemaProblem naming each failing path. HttpApiBuilder raises an undeclared schema failure\n * as a defect, so the edge recovers exactly that defect; a response that fails its own codec stays\n * a defect. Endpoint-declared schema-error middleware, such as an Action's, answers first.\n */\nexport const RequestSchemaProblemLive = HttpRouter.middleware(\n  (httpEffect): Effect.Effect<HttpServerResponse.HttpServerResponse, Types.unhandled> =>\n    Effect.catchDefect(httpEffect, (defect) =>\n      HttpApiError.HttpApiSchemaError.is(defect) && !responseSchemaKinds.has(defect.kind)\n        ? requestSchemaProblem(defect)\n        : Effect.die(defect),\n    ),\n  { global: true },\n);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/shared-contracts/src/http-error-seam.ts#L25-L39",
+      "retrieved_at": "2026-10-14T15:36:35.066110+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/shared-contracts/src/http-error-seam.ts"
+    },
+    {
+      "qa_key": "portal-64",
+      "kind": "code",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts",
+      "lines": [
+        56,
+        83
+      ],
+      "quote": "    const sendVerificationEmail = Effect.fnUntraced(function* sendVerificationEmailEffect(\n      data: VerificationEmailData,\n    ): Effect.fn.Return<void, unknown> {\n      const metadata = yield* Schema.decodeEffect(verificationEmailDataSchema)({\n        email: data.user.email,\n        providerSubjectId: data.user.id,\n        token: data.token,\n      }).pipe(Effect.mapError((cause) => unavailable('verification-email-validation', cause)));\n      const now = yield* DateTime.nowAsDate;\n      const registered = yield* store.registerEmailVerificationToken({\n        email: normalizeCommercePortalAuthEmail(metadata.email),\n        expiresAt: expirationFrom(now),\n        providerSubjectId: metadata.providerSubjectId,\n        token: Redacted.make(metadata.token),\n      });\n      if (!registered) {\n        return yield* unavailable('verification-email-registration', 'VERIFICATION_BINDING_REJECTED');\n      }\n      return yield* Effect.tryPromise({\n        catch: (cause) => unavailable('verification-email-delivery', cause),\n        try: raw.sendVerificationEmail.bind(raw, data),\n      }).pipe(\n        Effect.timeoutOrElse({\n          duration: Duration.millis(COMMERCE_PORTAL_AUTH_POLICY.accountCreation.providerCallTimeoutMilliseconds),\n          orElse: () => Effect.fail(unavailable('verification-email-delivery-timeout', 'PROVIDER_TIMEOUT')),\n        }),\n      );\n    }, runEmailDeliveryEffect);",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts#L56-L83",
+      "retrieved_at": "2026-10-14T15:42:22.420249+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/verticals/commerce-customer-context/api/portal-auth/provider/recovery/email-delivery.ts"
+    },
+    {
+      "qa_key": "portal-65",
+      "kind": "test_source_not_run",
+      "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+      "lines": [
+        63,
+        79
+      ],
+      "quote": "for (const [name, cause] of [\n  ['typed failure', Cause.fail({ _tag: 'ExpectedFailure', identity: {} })],\n  ['defect', Cause.die(new Error('body defect'))],\n] as const) {\n  it.effect(`native ${name} rolls back with the original cause`, () =>\n    Effect.gen(function* rollbackOriginalCause() {\n      const h = yield* harness();\n      const exit = yield* Effect.exit(h.executor.transaction(() => Effect.failCause(cause)));\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause).toEqual(cause);\n      expect(h.events).toEqual(['BEGIN', 'ROLLBACK']);\n    }),\n  );\n}",
+      "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L63-L79",
+      "retrieved_at": "2026-10-14T15:42:22.425924+00:00",
+      "updated_at": null,
+      "snapshot": "portal-native-recovery-residual9-evidence/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+    }
+  ]
+}

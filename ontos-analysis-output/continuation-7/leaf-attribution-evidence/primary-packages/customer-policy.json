@@ -1,0 +1,1015 @@
+{
+  "package": "customer-policy",
+  "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+  "generated_at": "2026-10-14T10:19:16.668336+00:00",
+  "findings": [
+    {
+      "candidate_id": "CCC-C7-GROUP-ARCHIVE-SCHEDULED-END",
+      "title": "Archivace ignoruje membership s naplánovaným koncem; reaktivace obnoví staré členství",
+      "summary": "Native Remove Action nastaví lifecycle=ENDED ihned i pro budoucí konec. Archive zpracuje pouze ACTIVE řádky. Stále efektivní ENDED period proto archivace nezkrátí a po reaktivaci před naplánovaným koncem jej Current read opět vrátí bez nového assignmentu.",
+      "type": "implementace vs scoped současná specifikace; native producer→lifecycle→read",
+      "domains": [
+        "Commerce Customer Context",
+        "Commerce Customer Group",
+        "Assortment (public consumer)"
+      ],
+      "issues": [
+        254,
+        256,
+        273,
+        274,
+        275,
+        276
+      ],
+      "flow": "Assign současné membership → Remove s budoucím effectiveAt → Archive před tímto časem → Reactivate před tímto časem → governed effective memberships/set read.",
+      "history": "#254 současný body dává scoped autoritu current issue descriptions spolu s contexts/Accepted ADRs; staré GOLD komentáře jsou discovery history. #273 current body výslovně požaduje ukončení každé effective membership v instantu archivace a nové assignments při reaktivaci. Comment5494551826 zaznamenává potvrzený owner model ukončení současných memberships a neobnovování při reaktivaci; nejde o obecně odvozené archive chování. #275 current rule2 výslovně povoluje budoucí konec právě effective členství. PR618 je merged a ancestor pinned main. PR885 a986 mění #333 policy/Market, nikoli group archive SQL; jejich nové funkce nevytvářejí alternate archive implementation. Všechny CCC migration.sql searched pro definici archive; poslední je20260909135000.",
+      "conflicting_assertions": [
+        "#273: Every membership effective at the archive instant ends no later than that instant; former members become members again only through new explicit assignments.",
+        "SQL Remove: budoucí EXPLICIT_END okamžitě mění lifecycle na ENDED, ale effectiveTo zůstává v budoucnu.",
+        "SQL Archive: oba UPDATE vybírají lifecycle=ACTIVE; ENDED řádek s budoucím effectiveTo nezmění. SQL effective read naopak zahrnuje ENDED, pokud interval a lifecycle group/profile dovolují."
+      ],
+      "evidence": [
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/273",
+          "updated_at": "2026-10-01T08:17:52Z",
+          "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+          "section": "Archive rules 3",
+          "quote": "3. Every membership effective at the archive instant ends no later than that instant.",
+          "snapshot": "customer-policy-sources/issue-273-start.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/273",
+          "updated_at": "2026-10-01T08:17:52Z",
+          "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+          "section": "Archive rules 9",
+          "quote": "9. Reactivation uses the same group identity and does not restore ended or blocked memberships automatically.",
+          "snapshot": "customer-policy-sources/issue-273-start.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/273",
+          "updated_at": "2026-10-01T08:17:52Z",
+          "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+          "section": "Reactivation",
+          "quote": "Reactivation is an explicit audited lifecycle Action. Former members become members again only through new explicit assignments with new effective periods.",
+          "snapshot": "customer-policy-sources/issue-273-start.json"
+        },
+        {
+          "kind": "issue",
+          "url": "https://github.com/TechsioCZ/ontos/issues/275",
+          "updated_at": "2026-10-01T08:17:57Z",
+          "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+          "section": "Rules2",
+          "quote": "2. A currently effective membership may end immediately or at a future effective instant.",
+          "snapshot": "customer-policy-sources/issue-275-start.json"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L870-L888",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+          "lines": "870-888",
+          "symbol": "remove_customer_group_membership",
+          "quote": "  v_cancel := p_effective_at <= v_membership.effective_from;\n  UPDATE commerce_customer_context.customer_group_memberships\n  SET effective_to = CASE WHEN v_cancel THEN effective_to ELSE p_effective_at END,\n      lifecycle = CASE WHEN v_cancel THEN 'CANCELLED' ELSE 'ENDED' END,\n      revision = revision + 1,\n      action_invocation_id = p_action_invocation_id,\n      actor_principal_id = p_actor_principal_id,\n      recorded_at = p_recorded_at,\n      reason = jsonb_set(\n        v_metadata,\n        '{removal}',\n        jsonb_build_object(\n          'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),\n          'kind', CASE WHEN v_cancel THEN 'EXPLICIT_CANCEL' ELSE 'EXPLICIT_END' END,\n          'reason', p_reason,\n          'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')\n        )\n      )::text\n  WHERE customer_group_membership_id = p_customer_group_membership_id;",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L498-L543",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+          "lines": "498-543",
+          "symbol": "archive_customer_group",
+          "quote": "  UPDATE commerce_customer_context.customer_group_memberships AS membership\n  SET effective_to = p_effective_at,\n      lifecycle = 'ENDED',\n      revision = membership.revision + 1,\n      action_invocation_id = p_action_invocation_id,\n      actor_principal_id = p_actor_principal_id,\n      recorded_at = p_recorded_at,\n      reason = jsonb_set(\n        membership.reason::jsonb,\n        '{removal}',\n        jsonb_build_object(\n          'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),\n          'kind', 'GROUP_ARCHIVED',\n          'reason', p_reason,\n          'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')\n        )\n      )::text\n  WHERE membership.tenant_id = p_tenant_id\n    AND membership.legal_entity_id = p_legal_entity_id\n    AND membership.customer_group_id = p_customer_group_id\n    AND membership.lifecycle = 'ACTIVE'\n    AND membership.effective_from < p_effective_at\n    AND (membership.effective_to IS NULL OR membership.effective_to > p_effective_at);\n  GET DIAGNOSTICS v_ended_count = ROW_COUNT;\n\n  UPDATE commerce_customer_context.customer_group_memberships AS membership\n  SET lifecycle = 'CANCELLED',\n      revision = membership.revision + 1,\n      action_invocation_id = p_action_invocation_id,\n      actor_principal_id = p_actor_principal_id,\n      recorded_at = p_recorded_at,\n      reason = jsonb_set(\n        membership.reason::jsonb,\n        '{removal}',\n        jsonb_build_object(\n          'effectiveAt', to_char(p_effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),\n          'kind', 'GROUP_ARCHIVED',\n          'reason', p_reason,\n          'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')\n        )\n      )::text\n  WHERE membership.tenant_id = p_tenant_id\n    AND membership.legal_entity_id = p_legal_entity_id\n    AND membership.customer_group_id = p_customer_group_id\n    AND membership.lifecycle = 'ACTIVE'\n    AND membership.effective_from >= p_effective_at;",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L627-L654",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+          "lines": "627-654",
+          "symbol": "reactivate_customer_group",
+          "quote": "  IF v_group.lifecycle = 'ACTIVE' AND v_last_period.active_from = p_effective_at THEN\n    RETURN QUERY SELECT 'REACTIVATED'::text, v_group.current_revision, false,\n      commerce_customer_context.customer_group_document(p_tenant_id, p_legal_entity_id, p_customer_group_id);\n    RETURN;\n  END IF;\n  IF v_group.current_revision <> p_expected_revision THEN\n    RETURN QUERY SELECT 'REVISION_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb;\n    RETURN;\n  END IF;\n  IF v_group.lifecycle <> 'ARCHIVED' OR v_last_period.archived_at IS NULL\n    OR p_effective_at <= v_last_period.archived_at OR p_effective_at > p_recorded_at\n  THEN\n    RETURN QUERY SELECT 'LIFECYCLE_CONFLICT'::text, v_group.current_revision, false, NULL::jsonb;\n    RETURN;\n  END IF;\n\n  INSERT INTO commerce_customer_context.customer_group_lifecycle_periods (\n    tenant_id, legal_entity_id, customer_group_id, active_from, revision,\n    action_invocation_id, actor_principal_id, reason, recorded_at\n  ) VALUES (\n    p_tenant_id, p_legal_entity_id, p_customer_group_id, p_effective_at,\n    v_group.current_revision + 1, p_action_invocation_id, p_actor_principal_id,\n    p_reason, p_recorded_at\n  );\n  UPDATE commerce_customer_context.customer_groups\n  SET lifecycle = 'ACTIVE', archived_at = NULL, current_revision = current_revision + 1,\n      updated_at = p_recorded_at\n  WHERE customer_group_id = p_customer_group_id;",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L1147-L1161",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+          "lines": "1147-1161",
+          "symbol": "read_effective_customer_group_memberships",
+          "quote": "  FROM commerce_customer_context.customer_group_memberships AS membership\n  WHERE membership.tenant_id = p_tenant_id\n    AND membership.legal_entity_id = p_legal_entity_id\n    AND membership.customer_profile_id = p_customer_profile_id\n    AND membership.lifecycle <> 'CANCELLED'\n    AND membership.effective_from <= p_effective_at\n    AND (membership.effective_to IS NULL OR p_effective_at < membership.effective_to)\n    AND EXISTS (\n      SELECT 1 FROM commerce_customer_context.customer_group_lifecycle_periods AS period\n      WHERE period.tenant_id = p_tenant_id\n        AND period.legal_entity_id = p_legal_entity_id\n        AND period.customer_group_id = membership.customer_group_id\n        AND period.active_from <= p_effective_at\n        AND (period.archived_at IS NULL OR p_effective_at < period.archived_at)\n    );",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql#L118-L160",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql",
+          "lines": "118-160",
+          "symbol": "customer_group_membership_document",
+          "quote": "CREATE OR REPLACE FUNCTION \"commerce_customer_context\".\"customer_group_membership_document\"(\n  p_tenant_id uuid,\n  p_legal_entity_id uuid,\n  p_customer_group_membership_id uuid\n)\nRETURNS jsonb\nLANGUAGE sql\nSTABLE\nSECURITY DEFINER\nSET search_path = pg_catalog, commerce_customer_context\nAS $$\n  SELECT jsonb_build_object(\n    'assignedAt', metadata.value->>'assignedAt',\n    'assignmentReason', metadata.value->>'assignmentReason',\n    'effectiveFrom', to_char(membership.effective_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),\n    'effectiveTo', CASE WHEN membership.effective_to IS NULL THEN NULL ELSE to_char(membership.effective_to AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,\n    'groupRef', jsonb_build_object(\n      'moduleId', 'commerce.customer-context',\n      'resourceId', membership.customer_group_id::text,\n      'resourceType', 'commerce.customer-context.customer-group',\n      'tenantId', membership.tenant_id::text\n    ),\n    'membershipRef', jsonb_build_object(\n      'moduleId', 'commerce.customer-context',\n      'resourceId', membership.customer_group_membership_id::text,\n      'resourceType', 'commerce.customer-context.customer-group-membership',\n      'tenantId', membership.tenant_id::text\n    ),\n    'profile', jsonb_build_object(\n      'profileKind', profile.profile_kind,\n      'profileRef', jsonb_build_object(\n        'moduleId', 'commerce.customer-context',\n        'resourceId', profile.customer_profile_id::text,\n        'resourceType', CASE profile.profile_kind\n          WHEN 'RETAIL' THEN 'commerce.customer-context.retail-customer-profile'\n          ELSE 'commerce.customer-context.counterparty-purchasing-profile'\n        END,\n        'tenantId', profile.tenant_id::text\n      )\n    ),\n    'removal', metadata.value->'removal',\n    'revision', membership.revision,\n    'state', CASE WHEN membership.lifecycle = 'CANCELLED' THEN 'CANCELLED' ELSE 'VALID' END",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts#L64-L77",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts",
+          "lines": "64-77",
+          "symbol": "handleRemoveCustomerGroup",
+          "quote": "  const recordedAt = yield* customerGroupRecordedAt;\n  const legalEntityId = yield* requireCustomerGroupLegalEntityId(context.scope.legalEntityId);\n  const result = yield* context.services.remove({\n    actionInvocationId: context.actionInvocationId,\n    effectiveAt: payload.effectiveAt,\n    groupRef: payload.groupRef,\n    legalEntityId,\n    membershipRef: payload.membershipRef,\n    principalId: context.scope.principalId,\n    profile: payload.profile,\n    reason: payload.reason,\n    recordedAt,\n    tenantId: context.scope.tenantId,\n  });",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts#L95-L145",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts",
+          "lines": "95-145",
+          "symbol": "result / audit / domain event",
+          "quote": "    Match.tag('already_ended', ({ membership }) => Effect.succeed({ changed: false, membership } as const)),\n    Match.tag('removed', ({ changed, membership }) => Effect.succeed({ changed, membership } as const)),\n    Match.exhaustive,\n  );\n  yield* context.recordAuditEvidence({\n    changed: resolved.changed,\n    effectiveAt: payload.effectiveAt,\n    groupRef: resolved.membership.groupRef,\n    membership: resolved.membership,\n    operation: 'REMOVE',\n    reason: payload.reason,\n    revision: resolved.membership.revision,\n  });\n  yield* context.recordDataAccess({\n    accessKind: 'read',\n    queryHash: `customer-group-membership-remove:${payload.membershipRef.resourceId}:${payload.effectiveAt}`,\n    resultCount: 1,\n    servingModuleKey: MODULE_KEY,\n    targetModuleKey: MODULE_KEY,\n    targetResourceId: payload.membershipRef.resourceId,\n    targetResourceType: payload.membershipRef.resourceType,\n  });\n  if (resolved.changed) {\n    const { removal } = resolved.membership;\n    if (removal === null || removal.kind === 'GROUP_ARCHIVED') {\n      return yield* new CustomerGroupMembershipRemovalConflict({\n        code: 'customer_group_membership_removal_conflict',\n        reason: 'The persisted membership does not contain a valid explicit removal',\n      });\n    }\n    const eventPayload = { membership: resolved.membership };\n    const eventType =\n      removal.kind === 'EXPLICIT_END'\n        ? 'commerce.customer-context.customer-group-membership-ended.v1'\n        : 'commerce.customer-context.customer-group-membership-cancelled.v1';\n    const event = yield* context.addDomainEvent({\n      eventType,\n      payloadJson: eventPayload,\n      producerModuleKey: MODULE_KEY,\n      subjectModuleKey: MODULE_KEY,\n      subjectResourceId: resolved.membership.membershipRef.resourceId,\n      subjectResourceType: resolved.membership.membershipRef.resourceType,\n    });\n    yield* context.addOutboxMessage(\n      event,\n      removal.kind === 'EXPLICIT_END'\n        ? createCustomerGroupMembershipEndedOutboxMessage(eventPayload)\n        : createCustomerGroupMembershipCancelledOutboxMessage(eventPayload),\n    );\n  }\n  return resolved;",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/actions/remove-customer-group.ts#L13-L25",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/actions/remove-customer-group.ts",
+          "lines": "13-25",
+          "symbol": "RemoveCustomerGroupPayloadSchema / ResultSchema",
+          "quote": "export const RemoveCustomerGroupPayloadSchema = Schema.Struct({\n  effectiveAt: CustomerGroupIsoTimestampSchema,\n  groupRef: CustomerGroupRefSchema,\n  membershipRef: CustomerGroupMembershipRefSchema,\n  profile: CommerceCustomerProfileSubjectSchema,\n  reason: CustomerGroupTextSchema,\n});\nexport type RemoveCustomerGroupPayload = typeof RemoveCustomerGroupPayloadSchema.Type;\n\nexport const RemoveCustomerGroupResultSchema = Schema.Struct({\n  changed: Schema.Boolean,\n  membership: CommerceCustomerGroupMembershipSchema,\n});",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/shared/actions/remove-customer-group.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/group-contract.ts#L98-L115",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/domain/group-contract.ts",
+          "lines": "98-115",
+          "symbol": "CommerceCustomerGroupMembershipSchema",
+          "quote": "export const CommerceCustomerGroupMembershipSchema = Schema.Struct({\n  assignedAt: CustomerGroupIsoTimestampSchema,\n  assignmentReason: CustomerGroupTextSchema,\n  effectiveFrom: CustomerGroupIsoTimestampSchema,\n  effectiveTo: Schema.toEncoded(Schema.OptionFromNullOr(CustomerGroupInstantSchema)),\n  groupRef: CustomerGroupRefSchema,\n  membershipRef: CustomerGroupMembershipRefSchema,\n  profile: CommerceCustomerProfileSubjectSchema,\n  removal: Schema.toEncoded(Schema.OptionFromNullOr(CustomerGroupMembershipRemovalSchema)),\n  revision: CustomerGroupRevisionSchema,\n  state: Schema.Literals(['VALID', 'CANCELLED']),\n}).check(\n  Schema.makeFilter((membership) =>\n    membership.effectiveTo === null || membership.effectiveTo > membership.effectiveFrom\n      ? undefined\n      : [{ issue: 'effectiveTo must be later than effectiveFrom', path: ['effectiveTo'] }],\n  ),\n);",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/shared/domain/group-contract.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/database/schema.ts#L1283-L1288",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/database/schema.ts",
+          "lines": "1283-1288",
+          "symbol": "ccc_memberships_lifecycle_ck",
+          "quote": "    halfOpenPeriod('ccc_memberships_period_ck', table),\n    check(\n      'ccc_memberships_lifecycle_ck',\n      sql`${table.lifecycle} in ('ACTIVE', 'ENDED', 'CANCELLED') and (${table.lifecycle} <> 'ENDED' or ${table.effectiveTo} is not null)`,\n    ),\n    positiveRevision('ccc_memberships_revision_ck', table.revision),",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/src/database/schema.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/actions/archive-customer-group.action.ts#L47-L73",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/actions/archive-customer-group.action.ts",
+          "lines": "47-73",
+          "symbol": "archive handler resolve",
+          "quote": "      invoke: ({ command, context: actionContext, payload: actionPayload }) =>\n        actionContext.services.archive({ ...command, effectiveAt: actionPayload.effectiveAt }),\n      resolve: (result) =>\n        Match.value(result).pipe(\n          Match.tag('lifecycle_conflict', () =>\n            Effect.fail(\n              new CustomerGroupLifecycleConflict({\n                code: 'customer_group_lifecycle_conflict',\n                reason: 'The archive instant conflicts with the customer-group lifecycle',\n              }),\n            ),\n          ),\n          Match.tag('archived', ({ cancelledCount, changed, endedCount, group }) =>\n            Effect.succeed({ cancelledCount, changed, endedCount, group } as const),\n          ),\n          Match.exhaustive,\n        ),\n      // Partition: invoke and resolve establish the inferred result type for the callbacks below.\n      auditEvidence: ({ payload: evidencePayload, resolved }) => ({\n        affectedMembershipCount: resolved.endedCount + resolved.cancelledCount,\n        changed: resolved.changed,\n        effectiveAt: evidencePayload.effectiveAt,\n        groupRef: resolved.group.groupRef,\n        operation: 'ARCHIVE',\n        reason: evidencePayload.reason,\n        revision: resolved.group.revision,\n      }),",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/src/actions/archive-customer-group.action.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L1928-L1931",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "lines": "1928-1931",
+          "symbol": "decodeActionResult",
+          "quote": "          } else {\n            const result = yield* decodeActionResult(input.registration.descriptor.resultSchema, handlerValue);\n            transactionValue = result;\n            resultHash = yield* Effect.try({",
+          "snapshot": "customer-policy-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/actions/runtime.ts#L2014-L2023",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/actions/runtime.ts",
+          "lines": "2014-2023",
+          "symbol": "database.executor.transaction",
+          "quote": "              const transactionExit = yield* Effect.exit(\n                restore(\n                  database.executor.transaction((transaction) =>\n                    transactionProgram(transaction).pipe(Effect.onExit((exit) => Ref.set(transactionBodyExit, exit))),\n                  ),\n                ),\n              );\n              if (Exit.isSuccess(transactionExit)) {\n                return transactionExit.value;\n              }",
+          "snapshot": "customer-policy-sources/code/app/packages/core-runtime/src/actions/runtime.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/src/db/client.ts#L28-L48",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/src/db/client.ts",
+          "lines": "28-48",
+          "symbol": "makeCoreDatabase nativePg/drizzle",
+          "quote": "    readonly poolDeadlines?: Partial<DatabasePoolDeadlines>;\n  },\n): Effect.fn.Return<(typeof CoreDatabase)['Service'], DatabaseConnectionError, Scope.Scope> {\n  const poolConfiguration = yield* configureDatabasePool(\n    Redacted.make(configuration.connectionString),\n    configuration.poolDeadlines,\n  );\n  const reactivity = yield* Reactivity.make;\n  const client = yield* PgClient.make({ ...poolConfiguration, maxConnections: configuration.maxConnections }).pipe(\n    Effect.provideService(Reactivity.Reactivity, reactivity),\n    Effect.mapError(\n      (cause) => new DatabaseConnectionError({ cause, reason: 'Unable to initialize the native PostgreSQL client' }),\n    ),\n  );\n  return {\n    executor: yield* makeWithDefaults({ relations: coreRelations }).pipe(\n      Effect.provideService(PgClient.PgClient, client),\n    ),\n  };\n});\n",
+          "snapshot": "customer-policy-sources/code/app/packages/core-runtime/src/db/client.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/shared/domain/group-service.ts#L253-L286",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/shared/domain/group-service.ts",
+          "lines": "253-286",
+          "symbol": "pure archive alternate path",
+          "quote": "  const nextMemberships = memberships.map((membership) => {\n    if (\n      membership.state !== 'VALID' ||\n      !sameRef(membership.groupRef, group.groupRef) ||\n      (membership.effectiveTo !== null && membership.effectiveTo <= input.effectiveAt)\n    ) {\n      return membership;\n    }\n    if (membership.effectiveFrom >= input.effectiveAt) {\n      cancelledCount += 1;\n      return {\n        ...membership,\n        removal: {\n          effectiveAt: input.effectiveAt,\n          kind: 'GROUP_ARCHIVED' as const,\n          reason: input.reason,\n          recordedAt: input.recordedAt,\n        },\n        revision: membership.revision + 1,\n        state: 'CANCELLED' as const,\n      };\n    }\n    endedCount += 1;\n    return {\n      ...membership,\n      effectiveTo: input.effectiveAt,\n      removal: {\n        effectiveAt: input.effectiveAt,\n        kind: 'GROUP_ARCHIVED' as const,\n        reason: input.reason,\n        recordedAt: input.recordedAt,\n      },\n      revision: membership.revision + 1,\n    };",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/shared/domain/group-service.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts#L95-L117",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts",
+          "lines": "95-117",
+          "symbol": "public governed read",
+          "quote": "    const outcome = yield* context.services\n      .effectiveMemberships({\n        effectiveAt: input.asOf,\n        legalEntityId,\n        profile: input.profile,\n        tenantId: context.scope.tenantId,\n      })\n      .pipe(Effect.mapError(customerGroupReadUnavailable));\n    const result = yield* unwrapCustomerGroupLookup(outcome);\n    const response = {\n      asOf: result.effectiveAt,\n      legalEntityId,\n      memberships: result.items,\n      predicateRef: EFFECTIVE_MEMBERSHIP_PREDICATE,\n      profile: result.profile,\n    };\n    const proof = yield* computeEffectiveCustomerGroupMembershipSetProof(response);\n    return {\n      evidence: { resultCount: result.items.length },\n      result: {\n        ...response,\n        proof,\n      },",
+          "snapshot": "customer-policy-sources/code/app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts#L82-L99",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts",
+          "lines": "82-99",
+          "symbol": "rowsAreEffective",
+          "quote": "const rowsAreEffective = (response: EffectiveCustomerGroupMembershipSetV1Response) => {\n  const at = instantMillis(response.asOf);\n  const identities = new Set(response.memberships.map((row) => row.membershipRef.resourceId));\n  return (\n    identities.size === response.memberships.length &&\n    response.proof.itemCount === response.memberships.length &&\n    response.memberships.every(\n      (row) =>\n        row.state === 'VALID' &&\n        row.profile.profileKind === response.profile.profileKind &&\n        sameReference(row.profile.profileRef, response.profile.profileRef) &&\n        row.groupRef.tenantId === response.profile.profileRef.tenantId &&\n        row.membershipRef.tenantId === response.profile.profileRef.tenantId &&\n        instantMillis(row.effectiveFrom) <= at &&\n        (row.effectiveTo === null || at < instantMillis(row.effectiveTo)),\n    )\n  );\n};",
+          "snapshot": "customer-policy-sources/code/app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts"
+        },
+        {
+          "kind": "code",
+          "url": "https://github.com/TechsioCZ/ontos/blob/70519ca01b2e725d796a784f6c18ddc1b93ea7ca/app/packages/core-runtime/tests/unit/native-transaction.test.ts#L61-L78",
+          "sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+          "path": "app/packages/core-runtime/tests/unit/native-transaction.test.ts",
+          "lines": "61-78",
+          "symbol": "existing native rollback tests (not executed)",
+          "quote": ");\n\nfor (const [name, cause] of [\n  ['typed failure', Cause.fail({ _tag: 'ExpectedFailure', identity: {} })],\n  ['defect', Cause.die(new Error('body defect'))],\n] as const) {\n  it.effect(`native ${name} rolls back with the original cause`, () =>\n    Effect.gen(function* rollbackOriginalCause() {\n      const h = yield* harness();\n      const exit = yield* Effect.exit(h.executor.transaction(() => Effect.failCause(cause)));\n      expect(Exit.isFailure(exit)).toBe(true);\n      if (!Exit.isFailure(exit)) {\n        throw new Error('Expected assertion to hold');\n      }\n      expect(exit.cause).toEqual(cause);\n      expect(h.events).toEqual(['BEGIN', 'ROLLBACK']);\n    }),\n  );",
+          "snapshot": "customer-policy-sources/code/app/packages/core-runtime/tests/unit/native-transaction.test.ts"
+        }
+      ],
+      "expected_behavior": "Membership, které je časově efektivní v T_archive, má skončit nejpozději T_archive. Reactivation group sama nesmí udělat starý period opět efektivní. To platí i když jeho původní konec byl naplánován později; #273 požadavek není omezen na technický lifecycle ACTIVE.",
+      "scenario": {
+        "preconditions": "Existující ACTIVE profile a group stejného tenant/legalEntity; správné action#execute/resource permissions a ověřený redeemed OperationalScope. Oddělené úspěšně committed Action invocations; group expectedRevision odpovídá aktuálnímu stavu. Žádný provider/Cart ani corrupt/manual row není potřeba.",
+        "steps": [
+          "T0: normální Create/Assign vytvoří současné membership [T0,null), native lifecycle ACTIVE.",
+          "T1>T0: autorizovaný Remove uloží konec T4>T1; výsledkem je EXPLICIT_END, effectiveTo=T4, SQL lifecycle ENDED, public state VALID.",
+          "T2: T1<T2<T4. Archive group vT2; group activeFrom<T2, effectiveAt<=recordedAt a expectedRevision jsou platné. Membership stále efektivní časově, ale oba Archive UPDATE jej přes ENDED vynechají.",
+          "T3: T2<T3<T4. Reactivate se stejnou group identity; lifecycle gate T3>archivedAt aT3<=recordedAt projde. Žádný Assign se nevolá.",
+          "Read atT3 přes effectiveMemberships nebo public membership-set Read: ENDED<>CANCELLED; T0<=T3<T4; nová group active period a ACTIVE profile dovolí starou membership."
+        ]
+      },
+      "actual_behavior": "ODVOZENO Z KÓDU. Remove, Archive a Reactivate nevracejí v uvedené cestě doménové odmítnutí; legitimní ENDED s nenulovým budoucím effectiveTo splňuje DB check i public membership Schema (mapuje se na VALID). Native transaction odroluje typed failure/result validation failure; zde žádný takový failure v přečtené větvi nevyplývá. Archive vrátí changed=true pro group a0 affected memberships. Při archivaci read membership skrývá díky group active period, ale po reaktivaci se objeví zpět doT4. Public membership-set Read a verifier používají stejnou native effective query; digest nepozná semantickou chybu. Assortment adapter řádku VALID sT3<T4 neodmítne jen kvůli EXPLICIT_END; dopad jeho business rozhodnutí závisí na pravidle.",
+      "verification_type": "ODVOZENO Z KÓDU; žádný test tohoto auditu nebyl spuštěn",
+      "impact": "Aktuální segmentation fact může být po reaktivaci znovu předán consumerovi bez nové explicitní autorizované assignment akce. Archive audit affectedMembershipCount může ukázat0 i při časově effective ENDED membership. Není tím prokázána změna ceny/permission/Order, ty membership samo nevytváří.",
+      "interstage_importance": "Další capability spotřebuje Current membership set jako owner truth; Assortment již má public-contract adapter. Set-completeness/digest validuje shodu chybných owner faktů, nikoli splnění archive invariant. Nejde o chybějící budoucí Cart/Checkout integration.",
+      "severity": {
+        "level": "medium",
+        "reason": "Omezené, ale běžnými třemi lifecycle Actions dosažitelné obnovení staré segmentace; vliv záleží na konkrétním consumerovi. Nepředpokládá ceny či permissions."
+      },
+      "confidence": {
+        "level": "high",
+        "reason": "Přesná current norma, native valid future-end producer, poslední SQL archive a pozdější public read na stejném SHA; runtime nebyl proveden."
+      },
+      "remediation": {
+        "status": "V uvedeném rozsahu hledání nenalezeno",
+        "detail": "Deduplikováno vůči50canonical findings a continuation1–6 packages; žádný group archive scheduled-END finding. Relevantní issue bodies/comments, mergedPR618/885/986 a všechna current CCC SQL nepředstavují opravu. #1126/#1127/#1109 řeší planning REST integration, nikoli tento native lifecycle rozpor. Žádná vzdálená změna provedena."
+      },
+      "counterevidence": [
+        "Pure group-service.ts archiveCustomerGroup iteruje membership.state=VALID a future effectiveTo správně zkrátí; productionPersistence však volá SQL archiveRoutine a ne tuto čistou funkci.",
+        "Archive chrání read během ARCHIVED period; tvrzení je pouze obnovení při reaktivaci před původnímT4.",
+        "Native effective membership read vyhodnocuje profile history; předpoklad je skutečně ACTIVE profile.",
+        "Existing group unit tests263–298 testují čistý archive/reactivate, PostgreSQL test294–306 testuje future removal odděleně; není důkaz že kombinace prošla.",
+        "Native tx failure by odroloval zápis. Zde ENDED row splňuje čtené schema/DB checks a archive/reactivate výsledky, není vyžadován failure commit."
+      ],
+      "limitations": [
+        "Default HTTP assembly je maskována ONT-AUD-0009. Predikce platí pro skutečně připuštěný owner runtime s funkčním assertion redemption, nikoli tvrzení dnešního default deployed HTTP incidentu.",
+        "Statická kontrola; bez databáze/provider/live služeb. Native driver/vendor implementation není instalována v fresh checkout; přečten Core runtime native transaction call a existing native rollback tests, nikoli spuštěné proof.",
+        "Assortment adapter konec ověřen staticky; nejsou tvrzeny konkrétní downstream eligibility ani Accepted Order změny."
+      ],
+      "independent_review": {
+        "status": "pending",
+        "worker": "customer-group-independent"
+      },
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca",
+      "category": "aktuální kandidát; independent review pending"
+    }
+  ],
+  "coverage": [
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Group create/update: stable meaning versus cosmetic edit, no automatic assignment",
+      "issue_branches": [
+        254,
+        256,
+        270,
+        272
+      ],
+      "status": "prověřeno",
+      "provider": "Create/Update governed Actions + native routines",
+      "consumer": "authorized group detail read",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Bez runtime/DB proof; závěr pouze pro přesně uvedenou větev."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql:208-428",
+        "app/verticals/commerce-customer-context/shared/domain/group-service.ts:40-132",
+        "app/verticals/commerce-customer-context/src/persistence/group-persistence.ts:397-413,469-487"
+      ],
+      "coverage_key": "C7-CCC-01",
+      "closure_category": "bounded-static-no-additional-finding"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Group assignment exact profile, half-open intervals, same-pair overlap and idempotency",
+      "issue_branches": [
+        256,
+        274,
+        276
+      ],
+      "status": "prověřeno",
+      "provider": "Assign Action → native assign_customer_group_membership",
+      "consumer": "effective memberships read",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Bez runtime/DB proof; závěr pouze pro přesně uvedenou větev."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql:661-799",
+        "app/verticals/commerce-customer-context/shared/domain/group-service.ts:172-200",
+        "app/verticals/commerce-customer-context/src/database/schema.ts:1251-1290"
+      ],
+      "coverage_key": "C7-CCC-02",
+      "closure_category": "bounded-static-no-additional-finding"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Future membership removal → group archive → reopen → effective set",
+      "issue_branches": [
+        256,
+        273,
+        275,
+        276
+      ],
+      "status": "prověřeno",
+      "provider": "Remove/Archive/Reactivate native scoped routines",
+      "consumer": "effective-customer-group-membership-set-v1 read + Assortment adapter",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "ODVOZENO Z KÓDU; candidate CCC-C7-GROUP-ARCHIVE-SCHEDULED-END. Default HTTP0009 maskuje dosažení; platí při skutečně admitted runtime."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql:429-658,801-903,1088-1162",
+        "app/verticals/commerce-customer-context/src/actions/remove-customer-group.action.ts:47-145",
+        "app/verticals/commerce-customer-context/src/actions/archive-customer-group.action.ts:43-95",
+        "app/verticals/commerce-customer-context/src/actions/reactivate-customer-group.action.ts:43-92",
+        "app/packages/core-runtime/src/actions/runtime.ts:1928-1931,2014-2023"
+      ],
+      "coverage_key": "C7-CCC-03",
+      "closure_category": "substantive-candidate-pending-independent-review"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Owner effective set, history isolation, public digest verification and bounded public consumption",
+      "issue_branches": [
+        271,
+        276,
+        667,
+        675,
+        692
+      ],
+      "status": "částečně prověřeno",
+      "provider": "Native effectiveMemberships → proof/digest owner read",
+      "consumer": "Assortment public-contract adapter observe/verify",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Consumer adapter schema binding only, not complete Assortment business resolution. This package does not duplicate prior Assortment coverage.",
+        "Historical reads use current owner profile history query; not audited full retention/Reconciliation contract."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/drizzle/20260909135000_refresh_customer_group_routines/migration.sql:906-1162",
+        "app/verticals/commerce-customer-context/src/api/effective-customer-group-membership-set-v1.read.ts:54-147",
+        "app/verticals/commerce-customer-context/src/api/verify-effective-customer-group-membership-set-v1.read.ts:40-99",
+        "app/verticals/assortment/src/adapters/commerce-customer-group-memberships.ts:82-201"
+      ],
+      "coverage_key": "C7-CCC-04",
+      "closure_category": "bounded-static-no-additional-finding"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Currency preference absence is accepted Later cutline, not missing delivered feature",
+      "issue_branches": [
+        254,
+        258,
+        280,
+        281,
+        282
+      ],
+      "status": "prověřeno",
+      "provider": "Accepted Czech/CZK scope; mergedPR618 contraction",
+      "consumer": "Purchase Currency Resolution explicit/default path",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "#258 current planning disposition explicitly Later preference/additional currencies. Missing preference in Current resolver not reported as defect. PR618 removal is historical implementation evidence; #258 current body provides planning boundary."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/drizzle/20260910095127_absent_luke_cage/migration.sql:1-39",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-currency-resolution.ts:213-326",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-currency-context-port.ts:15-43"
+      ],
+      "coverage_key": "C7-CCC-05",
+      "closure_category": "intentional-future-exclusion"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Purchase Currency default precedence, independent Pricing support, explicit-invalid no fallback",
+      "issue_branches": [
+        258,
+        282,
+        333
+      ],
+      "status": "prověřeno",
+      "provider": "Current policy constraints + native owner state",
+      "consumer": "PurchaseCurrencyResolution Read → Pricing port",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Cart purchasing context provider intentionally unavailable; #333 frozen handoff and PR885 explicit boundary. No claim operational Cart end-to-end.",
+        "Only accepted CZK Launch support; hypothetical multi-currency same-rank semantics not activated or classified defect."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/src/integrations/purchase-currency-policy.ts:19-185",
+        "app/verticals/commerce-customer-context/shared/domain/purchase-currency-resolution.ts:263-326",
+        "app/verticals/commerce-customer-context/src/api/purchase-currency-resolution.read.ts:214-250,343-380"
+      ],
+      "coverage_key": "C7-CCC-06",
+      "closure_category": "bounded-static-verified-plus-downstream-freeze"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Immutable policy revisions, lifecycle replacement/current-set materiality and completeness",
+      "issue_branches": [
+        333
+      ],
+      "status": "prověřeno",
+      "provider": "Field administration service + native persistence, immutable revision lifecycle transitions",
+      "consumer": "currentPurchaseCurrencyPolicySet/public Current read",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Bounded Currency/Market common lifecycle only. PaymentTerm behavior and Quantity assignments excluded; known0044 not duplicated.",
+        "Did not audit every policy SQL concurrency path."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/shared/domain/customer-commerce-policy-administration.ts:449-606,700-812,995-1042",
+        "app/verticals/commerce-customer-context/src/services/customer-commerce-policy-administration.service.ts:158-192,295-299",
+        "app/verticals/commerce-customer-context/drizzle/20260921123604_customer-commerce-policy-core/migration.sql:400-435",
+        "app/verticals/commerce-customer-context/src/persistence/customer-commerce-policy-persistence.ts:263-340"
+      ],
+      "coverage_key": "C7-CCC-07",
+      "closure_category": "bounded-static-no-additional-finding"
+    },
+    {
+      "domain": "Commerce Customer Context / Customer Commerce Policy",
+      "contract": "Market-free bootstrap highest rank, conflict/broken no fallback and owner eligible tuple binding",
+      "issue_branches": [
+        333,
+        346
+      ],
+      "status": "prověřeno",
+      "provider": "Current seller-partition policy + Market eligible tuples",
+      "consumer": "market-bootstrap-resolution Read delegates final validation toMarket",
+      "verification": "statická kontrola na pinned SHA; žádné testy spuštěny",
+      "limits": [
+        "Read/selection portion only, not full Market catalog lifecycle; no live integration/owner HTTP proof."
+      ],
+      "examined_files": [
+        "app/verticals/commerce-customer-context/shared/domain/market-bootstrap-resolution.ts:101-183",
+        "app/verticals/commerce-customer-context/src/api/market-bootstrap-resolution.read.ts:100-175",
+        "app/verticals/commerce-customer-context/shared/domain/customer-commerce-policy-administration.ts:940-992"
+      ],
+      "coverage_key": "C7-CCC-08",
+      "closure_category": "bounded-static-no-additional-finding"
+    }
+  ],
+  "unresolved": [
+    {
+      "question": "Zbývající neaktivní multi-currency same-rank allowed-value skladba není tímto balíkem vyhodnocena jako současný defect.",
+      "limits": "#258 additional currencies/preference Later; Launch current field hard CZK. Bez výrobního activation evidence se budoucí kontrakt neaktivuje."
+    }
+  ],
+  "source_records": [
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/254",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:15:50Z",
+      "snapshot": "customer-policy-sources/issue-254-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/254/comments",
+      "retrieved_at": "2026-10-14T10:11:34.987549+00:00",
+      "snapshot": "customer-policy-sources/issue-254-comments.json",
+      "records": [],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/256",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:16:49Z",
+      "snapshot": "customer-policy-sources/issue-256-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/256/comments",
+      "retrieved_at": "2026-10-14T10:11:34.991019+00:00",
+      "snapshot": "customer-policy-sources/issue-256-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/256#issuecomment-5511822023",
+          "updated_at": "2026-09-02T15:13:52Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/258",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:16:54Z",
+      "snapshot": "customer-policy-sources/issue-258-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/258/comments",
+      "retrieved_at": "2026-10-14T10:11:34.994634+00:00",
+      "snapshot": "customer-policy-sources/issue-258-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/258#issuecomment-5511874492",
+          "updated_at": "2026-09-02T15:17:29Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/333",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T12:21:31Z",
+      "snapshot": "customer-policy-sources/issue-333-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/333/comments",
+      "retrieved_at": "2026-10-14T10:11:34.997951+00:00",
+      "snapshot": "customer-policy-sources/issue-333-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/333#issuecomment-5634989427",
+          "updated_at": "2026-09-11T13:16:45Z"
+        },
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/333#issuecomment-5696771393",
+          "updated_at": "2026-09-16T11:34:35Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/270",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:43Z",
+      "snapshot": "customer-policy-sources/issue-270-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/270/comments",
+      "retrieved_at": "2026-10-14T10:11:35.002150+00:00",
+      "snapshot": "customer-policy-sources/issue-270-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/270#issuecomment-5494532637",
+          "updated_at": "2026-09-01T13:16:28Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/271",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:46Z",
+      "snapshot": "customer-policy-sources/issue-271-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/271/comments",
+      "retrieved_at": "2026-10-14T10:11:35.006731+00:00",
+      "snapshot": "customer-policy-sources/issue-271-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/271#issuecomment-5494541096",
+          "updated_at": "2026-09-01T13:17:07Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/272",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:49Z",
+      "snapshot": "customer-policy-sources/issue-272-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/272/comments",
+      "retrieved_at": "2026-10-14T10:11:35.012082+00:00",
+      "snapshot": "customer-policy-sources/issue-272-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/272#issuecomment-5494649267",
+          "updated_at": "2026-09-01T13:25:14Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/273",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:52Z",
+      "snapshot": "customer-policy-sources/issue-273-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/273/comments",
+      "retrieved_at": "2026-10-14T10:11:35.017939+00:00",
+      "snapshot": "customer-policy-sources/issue-273-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/273#issuecomment-5494551826",
+          "updated_at": "2026-09-01T13:17:57Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/274",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:54Z",
+      "snapshot": "customer-policy-sources/issue-274-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/274/comments",
+      "retrieved_at": "2026-10-14T10:11:35.025547+00:00",
+      "snapshot": "customer-policy-sources/issue-274-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/274#issuecomment-5494704971",
+          "updated_at": "2026-09-01T13:29:17Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/275",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:57Z",
+      "snapshot": "customer-policy-sources/issue-275-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/275/comments",
+      "retrieved_at": "2026-10-14T10:11:35.033404+00:00",
+      "snapshot": "customer-policy-sources/issue-275-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/275#issuecomment-5494558345",
+          "updated_at": "2026-09-01T13:18:28Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/276",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:17:59Z",
+      "snapshot": "customer-policy-sources/issue-276-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/276/comments",
+      "retrieved_at": "2026-10-14T10:11:35.046096+00:00",
+      "snapshot": "customer-policy-sources/issue-276-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/276#issuecomment-5494716341",
+          "updated_at": "2026-09-01T13:29:59Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/280",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:18:14Z",
+      "snapshot": "customer-policy-sources/issue-280-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/280/comments",
+      "retrieved_at": "2026-10-14T10:11:35.057151+00:00",
+      "snapshot": "customer-policy-sources/issue-280-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/280#issuecomment-5509145065",
+          "updated_at": "2026-09-02T11:57:18Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/281",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:18:17Z",
+      "snapshot": "customer-policy-sources/issue-281-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/281/comments",
+      "retrieved_at": "2026-10-14T10:11:35.071365+00:00",
+      "snapshot": "customer-policy-sources/issue-281-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/281#issuecomment-5509157692",
+          "updated_at": "2026-09-02T11:58:23Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "issue",
+      "url": "https://github.com/TechsioCZ/ontos/issues/282",
+      "retrieved_at": "2026-10-14T10:07:40.600357+00:00",
+      "updated_at": "2026-10-01T08:18:20Z",
+      "snapshot": "customer-policy-sources/issue-282-start.json"
+    },
+    {
+      "kind": "issue_comments",
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/282/comments",
+      "retrieved_at": "2026-10-14T10:11:35.080111+00:00",
+      "snapshot": "customer-policy-sources/issue-282-comments.json",
+      "records": [
+        {
+          "url": "https://github.com/TechsioCZ/ontos/issues/282#issuecomment-5509171225",
+          "updated_at": "2026-09-02T11:59:32Z"
+        }
+      ],
+      "exit_code": 0
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-618.json",
+      "retrieved_at": "2026-10-14T10:14:17.786201+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618",
+      "updated_at": "2026-09-13T15:10:21Z",
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-618-comments.json",
+      "retrieved_at": "2026-10-14T10:14:17.790082+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618/comments",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-618-reviews.json",
+      "retrieved_at": "2026-10-14T10:14:17.794499+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/618/reviews",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-885.json",
+      "retrieved_at": "2026-10-14T10:14:17.799441+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/885",
+      "updated_at": "2026-09-22T19:51:23Z",
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-885-comments.json",
+      "retrieved_at": "2026-10-14T10:14:17.804915+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/885/comments",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-885-reviews.json",
+      "retrieved_at": "2026-10-14T10:14:17.811620+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/885/reviews",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-986.json",
+      "retrieved_at": "2026-10-14T10:14:17.817559+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/986",
+      "updated_at": "2026-09-28T13:48:31Z",
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-986-comments.json",
+      "retrieved_at": "2026-10-14T10:14:17.833885+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/986/comments",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/pr-986-reviews.json",
+      "retrieved_at": "2026-10-14T10:14:17.843630+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/pulls/986/reviews",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-256-parent.json",
+      "retrieved_at": "2026-10-14T10:14:17.855189+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/256/parent",
+      "updated_at": "2026-10-01T08:15:50Z",
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-256-sub_issues.json",
+      "retrieved_at": "2026-10-14T10:14:17.869229+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/256/sub_issues",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-258-parent.json",
+      "retrieved_at": "2026-10-14T10:14:17.879306+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/258/parent",
+      "updated_at": "2026-10-01T08:15:50Z",
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-258-sub_issues.json",
+      "retrieved_at": "2026-10-14T10:14:17.891653+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/258/sub_issues",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-333-parent.json",
+      "retrieved_at": "2026-10-14T10:14:17.907602+00:00",
+      "exit_code": 1,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/333/parent",
+      "updated_at": null,
+      "limit": "333 parent endpoint404; no parent inferred"
+    },
+    {
+      "kind": "github_raw",
+      "snapshot": "customer-policy-sources/issue-333-sub_issues.json",
+      "retrieved_at": "2026-10-14T10:14:17.917999+00:00",
+      "exit_code": 0,
+      "url": "https://api.github.com/repos/TechsioCZ/ontos/issues/333/sub_issues",
+      "updated_at": null,
+      "limit": null
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/986",
+      "retrieved_at": "2026-10-14T10:14:17.817559+00:00",
+      "updated_at": "2026-09-28T13:48:31Z",
+      "state": "closed",
+      "merged_at": "2026-09-28T13:48:31Z",
+      "head_sha": "da18dfc8b1ebd155cfef47fec9e7b91f92f512bf",
+      "base_sha": "2b21787483402315540c3d986eaea17347cdffda",
+      "merge_sha": "a81c2b5f37b3eb1f751f54256b10a96b6cea117b",
+      "merge_is_ancestor_pinned_main": true,
+      "snapshot": "customer-policy-sources/pr-986.json"
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/885",
+      "retrieved_at": "2026-10-14T10:14:17.799441+00:00",
+      "updated_at": "2026-09-22T19:51:23Z",
+      "state": "closed",
+      "merged_at": "2026-09-22T19:51:23Z",
+      "head_sha": "ea4a174b5a725f34a542ee066269fee06cf418e4",
+      "base_sha": "f9ae9214230e1745dda84db957eb171c9ddb7632",
+      "merge_sha": "cd92904ebdfc20112dc3c97d622a55f2d928cdd6",
+      "merge_is_ancestor_pinned_main": true,
+      "snapshot": "customer-policy-sources/pr-885.json"
+    },
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/TechsioCZ/ontos/pull/618",
+      "retrieved_at": "2026-10-14T10:14:17.786201+00:00",
+      "updated_at": "2026-09-13T15:10:21Z",
+      "state": "closed",
+      "merged_at": "2026-09-13T15:10:21Z",
+      "head_sha": "cf8641cb6e7ec3dfac1653270312d7724bd99be2",
+      "base_sha": "d3b5ffc7d8085fcd1abb1a36ac50f2235063da6e",
+      "merge_sha": "943de983ceea3e81c9a6de33a6b9356734471681",
+      "merge_is_ancestor_pinned_main": true,
+      "snapshot": "customer-policy-sources/pr-618.json"
+    },
+    {
+      "kind": "decisive_issue_end_recheck",
+      "url": "https://github.com/TechsioCZ/ontos/issues/256",
+      "retrieved_at": "2026-10-14T10:16:02.446139+00:00",
+      "updated_at": "2026-10-01T08:16:49Z",
+      "body_unchanged": true,
+      "metadata_updated_at_unchanged": true,
+      "snapshot": "customer-policy-sources/issue-256-end.json"
+    },
+    {
+      "kind": "decisive_issue_end_recheck",
+      "url": "https://github.com/TechsioCZ/ontos/issues/258",
+      "retrieved_at": "2026-10-14T10:16:02.451127+00:00",
+      "updated_at": "2026-10-01T08:16:54Z",
+      "body_unchanged": true,
+      "metadata_updated_at_unchanged": true,
+      "snapshot": "customer-policy-sources/issue-258-end.json"
+    },
+    {
+      "kind": "decisive_issue_end_recheck",
+      "url": "https://github.com/TechsioCZ/ontos/issues/273",
+      "retrieved_at": "2026-10-14T10:16:02.455500+00:00",
+      "updated_at": "2026-10-01T08:17:52Z",
+      "body_unchanged": true,
+      "metadata_updated_at_unchanged": true,
+      "snapshot": "customer-policy-sources/issue-273-end.json"
+    },
+    {
+      "kind": "decisive_issue_end_recheck",
+      "url": "https://github.com/TechsioCZ/ontos/issues/275",
+      "retrieved_at": "2026-10-14T10:16:02.460049+00:00",
+      "updated_at": "2026-10-01T08:17:57Z",
+      "body_unchanged": true,
+      "metadata_updated_at_unchanged": true,
+      "snapshot": "customer-policy-sources/issue-275-end.json"
+    },
+    {
+      "kind": "decisive_issue_end_recheck",
+      "url": "https://github.com/TechsioCZ/ontos/issues/333",
+      "retrieved_at": "2026-10-14T10:16:02.464467+00:00",
+      "updated_at": "2026-10-01T12:21:31Z",
+      "body_unchanged": true,
+      "metadata_updated_at_unchanged": true,
+      "snapshot": "customer-policy-sources/issue-333-end.json"
+    }
+  ],
+  "tests": [
+    {
+      "status": "not_run",
+      "reason": "Fresh checkout node_modules absent; config untrusted. No trust/install authorized. Existing group Postgres integration loadsDatabaseConnectionPair and opens admin/runtime DB + cleanup; no isolated DB established. Unit test source only read.",
+      "examined_setup": "app/verticals/commerce-customer-context/tests/integration/group-persistence-postgres.test.ts:66-105",
+      "command": null,
+      "main_sha": "70519ca01b2e725d796a784f6c18ddc1b93ea7ca"
+    }
+  ],
+  "limits": [
+    "Pouze read-only source/GitHub analýza; žádné .env, DB/provider/live služby ani deployments.",
+    "50kanonických findings a continuation1–6 packages použity pro dedup; rozsah není znovu audit celého CCC.",
+    "Default HTTP ONT-AUD-0009 kvalifikuje dosažitelnost nového native candidate. Future00026 PriceGroup, Quantity0044, SavedAddress0046 a PaymentTerm neopakovány.",
+    "Issue parent333 endpoint404 (raw saved); parent/neexistenci neodvozuji.",
+    "Current remote main je jiný; vše code evidence pevně pinned70519ca, bez repin."
+  ],
+  "constants_changed": []
+}
