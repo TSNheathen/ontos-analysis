@@ -264,9 +264,30 @@ Nový delta-run vyžaduje prokázanou změnu relevantního source/merge SHA, aut
 
 Neregeneruj celý HTML po každém workeru, nenačítej znovu stále stejný celý issue strom. Používej snapshots a index evidence; jeden finální report sestav až při uzavření běhu. Po předání vypni pouze vlastní pokračovací mechanismy/session, je-li to podporováno; nikdy nevypínej cizí sessions. Žádný heartbeat, schedule ani `/refine` nesmí automaticky znovu zahájit hotový audit.
 
+## 7A. Schválené child issues jako pevný execution map
+
+PO výslovně požádal o rozdělení auditu do **deseti** samostatně ohraničených GitHub issues v `TechsioCZ/ontos-analysis`:
+
+- **#2 / CD-01:** pinned baseline, merge ledger, konečný plán
+- **#3 / CD-02:** skutečná E2E evidence, bezpečnost prostředí a acceptance matrix
+- **#4 / CD-03:** 60 historických ONT-AUD ID; disposition, bez vlastního duplikování feature E2E
+- **#5 / CD-04:** C14 Symmy/EBS source-to-owner E2E
+- **#6 / CD-05:** C15/C16 Payment Term + Payment owner E2E
+- **#7 / CD-06:** C17 PSP sandbox E2E (GoPay, Stripe, Comgate)
+- **#8 / CD-07:** C18 Promotion E2E
+- **#9 / CD-08:** Party #1322 verification-removal E2E
+- **#10 / CD-09:** MicroVertical #1094 independence/Composition E2E
+- **#11 / CD-10:** finální cross-domain integrace, nezávislé review, osm root verdictů a HTML report
+
+Strojově čitelná a konečná mapa: `ontos-analysis-output-2026-11-c-to-d/task-index.json`. Každý issue má přesný scope, non-goals, vlastní výstup a stop condition. **Neznamená to právo agentů zakládat další issues.**
+
+**Dependency:** CD-01 první, CD-02 po něm; CD-03 paralelně po CD-01. CD-04 až CD-09 lze provádět jen podle skutečných dostupných E2E prerequisites po CD-02. CD-10 sjednocuje přijaté výsledky; neprovádí nový plošný audit ani generální rerun všech unit testů. Finální post-merge E2E gate nad skutečným integrovaným main zůstává povinná.
+
+Každé issue #2–#11 odkazuje na root #1. Před spuštěním může operátor ještě ověřit **nativní** GitHub sub-issue vazby; markdown seznam v rootu není sám důkaz nativní parentage. Chybějící nativní vazba není oprávnění auditního agenta upravovat GitHub.
+
 ## 8. Politika nových issues a vztah k rootu #1
 
-**Default pro auditní agenty: 0 nových issues a 0 dalších children nad explicitně vytvořený a PO schválený pracovní strom.** Jeden batch není jedno issue. Chybějící log, neúspěšný test, neověřený předpoklad, podezření či opakování známé vady patří do analytického registru nebo existujícího odpovědného `ontos` issue.
+**Default pro auditní agenty: 0 nových issues a 0 dalších children nad explicitně vytvořený a PO schválený pracovní strom #2–#11.** Jeden batch není jedno issue. Chybějící log, neúspěšný test, neověřený předpoklad, podezření či opakování známé vady patří do analytického registru nebo existujícího odpovědného `ontos` issue.
 
 Agent nesmí sám vytvářet/komentovat/upravovat issues v `ontos-analysis` nebo `ontos`, měnit vztahy, labels, milestones ani Project Status. Žádné návrhy implementačních patch issues v rámci analytického úkolu; uváděj pouze přesnou mezeru, dopad a případně existující správné místo odpovědnosti.
 
