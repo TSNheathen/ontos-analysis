@@ -1,11 +1,13 @@
 # OntOS — Audit C → D (listopad 2026)
 
-Toto je **nový samostatný output kořen** pro řízený E2E-first audit vedený v [ontos-analysis #1](https://github.com/TechsioCZ/ontos-analysis/issues/1) a zadáním [initial prompt november.md](../../initial%20prompt%20november.md).
+Toto je **nový samostatný output kořen** pro řízený E2E-first audit vedený v [ontos-analysis #1](https://github.com/TechsioCZ/ontos-analysis/issues/1) a zadáním [initial prompt november.md](../initial%20prompt%20november.md).
 
 - **Auditovaná codebase:** TechsioCZ/ontos; výchozí SHA se připne až při reálném běhu.
 - **Auditní větev:** `audit/2026-11-c-to-d-e2e` v TechsioCZ/ontos-analysis.
 - **Starý říjnový audit:** [`../ontos-analysis-output/`](../ontos-analysis-output/) — zachovat read-only jako referenční historii, nikdy nepřepisovat.
 - **Tento adresář není výsledkem testů.** Samotná přítomnost struktury neprokazuje acceptance.
+
+**Schválené task issues:** [task-index.json](task-index.json) mapuje CD-01 až CD-10 na #2–#11 v rootu #1. Každý úkol je samostatné GitHub issue, zatímco jednotlivé RLM batch artifacts jsou jednotlivé soubory pod `runs/<run_id>/tasks/<batch_id>/`.
 
 ## Struktura
 
