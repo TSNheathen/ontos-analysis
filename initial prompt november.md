@@ -8,7 +8,9 @@
 **Předchozí historický audit:** `ontos-analysis-output/`, `ONT-AUD-0001` až `ONT-AUD-0060`.
 **Povinný vizualizační skill pro finální HTML, pokud dostupný:** https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md
 
-**OUTPUT_DIR:** odvoď z kořene aktuálního checkoutu `ontos-analysis` jako `ontos-analysis-output/runs/2026-11-C-to-D/`. Žádný hardcoded absolutní adresář konkrétního počítače. Historický `ontos-analysis-output/index.html` a původní auditní artefakty zachovej beze změny.
+**AUDIT_BRANCH:** `audit/2026-11-c-to-d-e2e` v `TechsioCZ/ontos-analysis`. Pracuj výhradně na této auditní větvi, ověř ji při preflightu; na `main` analytického repozitáře auditní artefakty nezapisuj. Neprováděj merge ani automatické push/commits bez zvláštního zadání.
+
+**OUTPUT_ROOT:** `ontos-analysis-output-2026-11-c-to-d/` — nový samostatný kořen vedle starého `ontos-analysis-output/`. **OUTPUT_DIR:** `${OUTPUT_ROOT}/runs/<run_id>/`, kde `<run_id>` vznikne jednou při preflightu a zapíše se do manifestu. Výstupy jednoho běhu se nikdy nesmí zapsat do jiného. Struktura a samostatné assignment/result/review soubory: `ontos-analysis-output-2026-11-c-to-d/README.md`, `runs/README.md`, `templates/README.md`. Žádný hardcoded absolutní adresář konkrétního počítače. Historický `ontos-analysis-output/` zachovej zcela beze změn.
 
 **Jazyk výstupů:** čeština; přesné doménové názvy, identifikátory, názvy API a citace kódu zachovej.
 
@@ -264,7 +266,7 @@ Neregeneruj celý HTML po každém workeru, nenačítej znovu stále stejný cel
 
 ## 8. Politika nových issues a vztah k rootu #1
 
-**Default: 0 nových issues a 0 nových children.** Jeden batch není jedno issue. Chybějící log, neúspěšný test, neověřený předpoklad, podezření či opakování známé vady patří do analytického registru nebo existujícího odpovědného `ontos` issue.
+**Default pro auditní agenty: 0 nových issues a 0 dalších children nad explicitně vytvořený a PO schválený pracovní strom.** Jeden batch není jedno issue. Chybějící log, neúspěšný test, neověřený předpoklad, podezření či opakování známé vady patří do analytického registru nebo existujícího odpovědného `ontos` issue.
 
 Agent nesmí sám vytvářet/komentovat/upravovat issues v `ontos-analysis` nebo `ontos`, měnit vztahy, labels, milestones ani Project Status. Žádné návrhy implementačních patch issues v rámci analytického úkolu; uváděj pouze přesnou mezeru, dopad a případně existující správné místo odpovědnosti.
 
@@ -316,7 +318,7 @@ nebo trvalou změnu konfigurace repozitáře. Pokud načtení selže, přiznej
 omezení a report přesto vytvoř; netvrď, že jsi skill použil.
 
 Hlavní výstup:
-`ontos-analysis-output/runs/2026-11-C-to-D/index.html`
+`ontos-analysis-output-2026-11-c-to-d/runs/<run_id>/report/index.html`
 
 Report musí být samostatně otevřitelný a obsahovat plný obsah bez
 nutnosti serveru nebo externího CDN. Výstupy z GitHubu/kódu bezpečně
@@ -348,7 +350,7 @@ prohlédnuté issue větve a typ ověření. Označ:
 prověřeno / částečně prověřeno / neprověřeno / mimo rozsah.
 „Bez nálezu“ není totéž jako „neprověřeno“.
 
-**Povinné strojově čitelné výstupy v OUTPUT_DIR:**
+**Povinné strojově čitelné výstupy v OUTPUT_DIR (kanonické soubory umístit pod `control/`, raw E2E logy do `tests/`, vymezené assignment/result/review/evidence do `tasks/<batch_id>/`; všechny batch výsledky jsou oddělené soubory):**
 - `baseline.json`, `merge-ledger.json`, `source-registry.json`, `issue-coverage.json` a `environment-preflight.json`;
 - `acceptance-matrix.json` a `e2e-evidence.json` s přesným `case_id`, test boundaries, SHA, příkazy, assertions a artifacts;
 - `findings-reconciliation.json` se všemi 60 historickými ID, jejich aktuální dispozicí, přesným původním i současným issue/PR a evidence;
@@ -388,7 +390,7 @@ Nezaměňuj browser QA samotného HTML reportu za produktové E2E. Původní ř�
 
 ## 12. Praktický start této dávky
 
-První konkrétní úkol po tomto promptu je **pouze P0 preflight a P1 finite batch plan**; nepouštěj bez vyhodnocení bezpečnosti testů nekontrolované E2E a nespouštěj testy, které vyžadují nedostupné PSP/Symmy credentials. Nevytvářej children. Připrav `baseline.json`, `merge-ledger.json`, `acceptance-matrix.json`, `batch-ledger.json` a seznam jasně definovaných prvních case IDs.
+První konkrétní úkol po tomto promptu je **pouze P0 preflight a P1 finite batch plan**; navazuje na konkrétní schválená child issues pod [ontos-analysis #1](https://github.com/TechsioCZ/ontos-analysis/issues/1). Na jejich počet nesmí agent navazovat vytvářením dalších children. Každý child je samostatný ohraničený deliverable, zatímco jednotlivé batch assignments jsou soubory uvnitř OUTPUT_DIR.; nepouštěj bez vyhodnocení bezpečnosti testů nekontrolované E2E a nespouštěj testy, které vyžadují nedostupné PSP/Symmy credentials. Nevytvářej children. Připrav `baseline.json`, `merge-ledger.json`, `acceptance-matrix.json`, `batch-ledger.json` a seznam jasně definovaných prvních case IDs.
 
 Pokud už existuje kompatibilní rozběhnutý run, nejprve proveď deduplikaci a resume jeho checkpointu. Nedělej druhý paralelní audit stejné dávky. Další práce se řídí konečným plánem a reálně dostupnou izolovanou testovací infrastrukturou.
 
