@@ -14,6 +14,12 @@
 
 **Jazyk výstupů:** čeština; přesné doménové názvy, identifikátory, názvy API a citace kódu zachovej.
 
+**Výslovná PO rozhodnutí 12. 11. 2026 — platná pro tento audit i child zadání:**
+- **Zerops a Cloudflare:** RLM/QA agenti je netestují, nenasazují, nekonfigurují a neprovádějí cloud staging. Pro `ontos#1094/#1297` platí schválená výjimka z 4. 11. 2026: closure přes relevantní běžné lokální funkční, native/API/integration/browser testy a důkazy, nikoli reálné Zerops/Cloudflare prostředí.
+- **Publikované demo:** případné testování provádějí lidé samostatně mimo agentní audit. **Není povinné před `DONE_READY` ani před uzavřením žádného ze sledovaných produktových issues do Closed/Project Done.** Bez lidského demo testu nevzniká sám o sobě blocker. Pokud lidská evidence někdy vznikne, je doplňková, na konkrétní demo build/hranici, nikoli fiktivní E2E důkaz z auditu.
+- **Symmy a PSP:** skutečné externí Symmy a GoPay/Stripe/Comgate sandboxové E2E **jsou agentům povoleny** až po prokazatelném schválení izolovaného testovacího účtu, bezpečného endpointu a vedlejších účinků v CD-02. To **není** povolení production credentials, live plateb ani improvizovaného provisioningu. Bez bezpečného sandboxu je konkrétní case `BLOCKED`/`NOT_RUN` (nikoli `PASS`). `FAIL` po skutečném bezpečném spuštění je platný analytický výsledek; nedělat nekonečný retry.
+
+
 **Priorita pravidel pro toto zadání:** bezpečnostní invarianty z původního `initial prompt.md` zůstávají platné. Tento soubor a root issue #1 stanovují nový scope, E2E-first důkazní standard, stop pravidla a policy pro issues. Věcné produktové kontrakty, accepted ADRs a schválená PO rozhodnutí se tímto souborem nemění. Při skutečném rozporu mezi promptem a root #1 přiznej rozpor a vyžádej upřesnění pouze tehdy, pokud znemožňuje bezpečné pokračování.
 
 **DŮLEŽITÉ:** Samotné spuštění tohoto promptu povoluje pouze auditní artefakty a bezpečné existující testy. Nepovoluje úpravy `ontos`, GitHub issues, labels, PR, Project Status, migrací, konfigurace, agentích instrukcí ani automatickou tvorbu children.
@@ -32,7 +38,7 @@ Jsi koordinující Codex/Prime Agent přes skutečně dostupný RLM harness. Tv�
 | [C17 / #1146](https://github.com/TechsioCZ/ontos/issues/1146) | GoPay, Stripe a Comgate: provider/account scope, callback, refund, retry/recovery a skutečná sandbox conformance. | #1159 |
 | [C18 / #1160](https://github.com/TechsioCZ/ontos/issues/1160) | Promotion: create/publish/evaluate, Application Set, basis, allocation, currentness/proof, bez automatického rozšíření downstream Pricing/Checkout/Shipping. | aktuální schválená C18 acceptance |
 | [Stabilization / #1215](https://github.com/TechsioCZ/ontos/issues/1215) | Vypořádat všech 60 historických ID a relevantní regresní průchody, včetně 59 odpovědných issues. | skutečné leaf acceptance |
-| [MicroVertical independence / #1094](https://github.com/TechsioCZ/ontos/issues/1094) | Public contracts, deployment independence, Core/owner seams, dependency closure, failure isolation. | #1297 |
+| [MicroVertical independence / #1094](https://github.com/TechsioCZ/ontos/issues/1094) | Public contracts, nezávislá Composition/deployment architektura, Core/owner seams a failure isolation. **Lokální/native/integration acceptance bez agentních Zerops/Cloudflare testů nebo povinného lidského dema.** | #1297 podle PO override 4. a 12. 11. 2026 |
 | [Party verification removal / #1322](https://github.com/TechsioCZ/ontos/issues/1322) | Create/Update → persistence → public Read → consumer; správná provenience a matching bez obecné VERIFIED/UNVERIFIED/REJECTED klasifikace. | #1340 |
 
 Project sloupce `Merged`/`In progress` jsou plánovací signály, ne důkaz dodání nebo E2E. Úroveň implementace musí být doložená v kódu na připnutém SHA, přesně ve vybraných PR a výsledky testů.
@@ -78,7 +84,8 @@ omezení a pokračuj statickou kontrolou. Testy neopravuj, aby prošly.
 - Audit nesmí vytvořit, aktualizovat ani uzavřít GitHub issue/child, PR, label, Project stav, nativní vazbu či komentář, a to ani pod záminkou opravy metadat. Žádné automatické reportování nálezů zpět na GitHub.
 - Nezapisuj testy do `ontos`. Když schází povinné E2E, zapiš přesnou acceptance gap v reportu; implementační/testovací práce bude následným samostatně schváleným krokem.
 - Nečti žádné skutečné `.env`, certifikáty, secrets nebo produkční data. Konfiguraci izolovaných testů lze získat bezpečnou operátorem určenou cestou; citlivé hodnoty neukládej.
-- Neprováděj live platby, reálné zprávy, produkční provider hovory ani zásahy do externích dat. PSP/Symmy sandbox pouze v prokazatelně izolovaném a schváleném prostředí a v rozsahu, který příslušný přístup dovoluje. Neexistuje-li bezpečný přístup, zaznamenej `BLOCKED`, nikoli fiktivní E2E.
+- Neprováděj live platby, reálné zprávy, produkční provider hovory ani zásahy do externích dat. **PO dovoluje skutečné PSP/Symmy sandbox E2E pouze** v prokazatelně izolovaném a schváleném prostředí a v rozsahu, který příslušný přístup dovoluje. CD-02 musí před spuštěním ověřit identitu testovacího prostředí, schválené účty/endpointy a vedlejší účinky, bez čtení secrets. Neexistuje-li bezpečný přístup, zaznamenej `BLOCKED`/`NOT_RUN`, nikoli fiktivní E2E.
+- **Zerops/Cloudflare jsou z agentního testování a deploymentu vyloučené**. Lidské testování publikovaného dema je mimo agentní běh a není povinný closure gate.
 - Repo `ontos-analysis` je pracovní prostor; původní audit, source code Prime Agentu, jeho systémové prompty a závislosti neupravuj. Pouze nový oddělený OUTPUT_DIR a izolované dočasné artefakty jsou povolené.
 
 ## 3. Reprodukovatelný baseline, zdroje a temporalita
@@ -150,7 +157,7 @@ uveď konkrétní omezení pokrytí a pokračuj v ostatních oblastech.
 
 Dále respektuj `ontos/docs/README.md` (dokumentační autorita), odpovídající Contexts a Accepted ADRs, konkrétní aktuální issue scope, výslovná PO rozhodnutí a supersession. Nezaměňuj readiness, acceptance, deployment a Product/Project status.
 
-Každý z osmi rootů vyhodnoť v jeho vlastním schváleném scope. Nevynucuj budoucí Cart/Checkout/Order nebo Storefront jen proto, aby vzniklo hezké umělé E2E. V C14 je skutečná externí Symmy conformance oddělená od interních owner API testů; v C17 jsou reálné PSP sandbox důkazy odlišné od provider fixtures. Dokumentační/statické úkoly smí mít odpovídající statickou acceptance, nikoliv fiktivní E2E.
+Každý z osmi rootů vyhodnoť v jeho vlastním schváleném scope. **U #1297 netrvej na původních cloud staging podmínkách: PO 4. 11. výslovně schválil lokální acceptance a 12. 11. zakázal agentní Zerops/Cloudflare testování. Lidské demo není gate.** Nevynucuj budoucí Cart/Checkout/Order nebo Storefront jen proto, aby vzniklo hezké umělé E2E. V C14 je skutečná externí Symmy conformance oddělená od interních owner API testů; v C17 jsou reálné PSP sandbox důkazy odlišné od provider fixtures. Dokumentační/statické úkoly smí mít odpovídající statickou acceptance, nikoliv fiktivní E2E.
 
 ## 5. E2E-first acceptance: co skutečně prokázat
 
@@ -276,14 +283,14 @@ PO výslovně požádal o rozdělení auditu do **deseti** samostatně ohraniče
 - **#7 / CD-06:** C17 PSP sandbox E2E (GoPay, Stripe, Comgate)
 - **#8 / CD-07:** C18 Promotion E2E
 - **#9 / CD-08:** Party #1322 verification-removal E2E
-- **#10 / CD-09:** MicroVertical #1094 independence/Composition E2E
+- **#10 / CD-09:** MicroVertical #1094 independence/Composition **lokální/integrated E2E** dle #1297 override, bez cloud stagingu
 - **#11 / CD-10:** finální cross-domain integrace, nezávislé review, osm root verdictů a HTML report
 
 Strojově čitelná a konečná mapa: `ontos-analysis-output-2026-11-c-to-d/task-index.json`. Každý issue má přesný scope, non-goals, vlastní výstup a stop condition. **Neznamená to právo agentů zakládat další issues.**
 
 **Dependency:** CD-01 první, CD-02 po něm; CD-03 paralelně po CD-01. CD-04 až CD-09 lze provádět jen podle skutečných dostupných E2E prerequisites po CD-02. CD-10 sjednocuje přijaté výsledky; neprovádí nový plošný audit ani generální rerun všech unit testů. Finální post-merge E2E gate nad skutečným integrovaným main zůstává povinná.
 
-Každé issue #2–#11 odkazuje na root #1. Před spuštěním může operátor ještě ověřit **nativní** GitHub sub-issue vazby; markdown seznam v rootu není sám důkaz nativní parentage. Chybějící nativní vazba není oprávnění auditního agenta upravovat GitHub.
+Všechna issues #2–#11 mají **ověřenou nativní GitHub sub-issue vazbu pod root #1 (10/10, 12. 11. 2026)**; žádné další propojení ani spuštění pomocného skriptu není potřeba. Agenti nikdy nesmějí GitHub vztahy měnit.
 
 ## 8. Politika nových issues a vztah k rootu #1
 
@@ -400,7 +407,7 @@ Nezaměňuj browser QA samotného HTML reportu za produktové E2E. Původní ř�
 **B. Produktové `DONE_READY` (pouze pro svůj schválený scope):**
 
 - [ ] Nutná implementace je na finálním relevantním `main`; otevřený PR ani Project `Merged` nenahrazuje kód.
-- [ ] Každá povinná owner/public E2E acceptance prošla v odpovídající skutečné hranici; provider sandbox tam, kde ho scope vyžaduje.
+- [ ] Každá povinná owner/public E2E acceptance prošla v odpovídající skutečné hranici; **povolený izolovaný Symmy/PSP sandbox tam, kde ho scope vyžaduje**. Cloud Zerops/Cloudflare testy a lidský demo sign-off nejsou povinná acceptance.
 - [ ] Jsou vypořádané aktivní blockers/children a rizika; případné PARK/LATER work má zřejmou hranici a aktivační podmínky, nikoli fiktivní `DONE`.
 - [ ] Doklady splňují exact SHA/time/run/operation identity a explicitní limit testované Composition a deploymentu.
 - [ ] Neexistuje critical unresolved kontraktové riziko z prověřeného scope, které by činilo `DONE_READY` nepravdivým.
