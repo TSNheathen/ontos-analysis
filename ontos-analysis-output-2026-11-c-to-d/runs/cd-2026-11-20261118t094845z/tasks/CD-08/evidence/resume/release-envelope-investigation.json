@@ -1,0 +1,46 @@
+{
+  "task": "Resolve whether party-registry can produce `.output/ultramodern-build.json` locally without editing files, by using the same mechanism CI uses.",
+  "ci_mechanism": {
+    "workflow": "/.github/workflows/ultramodern-workspace-gates.yml",
+    "env_var": "ULTRAMODERN_SOURCE_REVISION",
+    "value_in_ci": "${{ github.sha }}",
+    "occurrences_in_workflow": 11
+  },
+  "resolver": {
+    "path_in_node_modules": "@bleedingdev/modern-js-app-tools-extensions/src/release-identity.ts (mirrored into dist/cjs and dist/esm-node)",
+    "function": "resolveUltramodernSourceRevision",
+    "promotable_revision_pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+    "behaviour": [
+      "If ULTRAMODERN_SOURCE_REVISION (or configured arg) is set and != 'workspace', it becomes the `configured` value.",
+      "Resolver calls `git rev-parse --show-toplevel` in workspaceRoot. If this returns nothing, it uses the `configured` env value directly (documented path for non-git source archives/synthetic proofs).",
+      "If gitRoot IS resolved, it calls `git rev-parse HEAD` and `git status --porcelain --untracked-files=all`. If HEAD is missing OR status has any line, it returns `'workspace'` (overriding the env var)."
+    ],
+    "deploy_envelope_guard": "release-envelope/framework-output.js:readBuildArtifact — if deliveryUnit.sourceRevision === 'workspace' and requirePromotable is true, throw `sourceRevision \"workspace\" cannot produce a promotable envelope`."
+  },
+  "throwaway_state_observed": {
+    "has_dot_git": true,
+    "git_branch_show_current": "main",
+    "git_rev_parse_HEAD": "fatal: your current branch 'main' does not have any commits yet (empty init)",
+    "git_status_porcelain_untracked_all_line_count": 13015,
+    "effect_on_resolver": "gitRoot resolves (throwaway app dir), but `git rev-parse HEAD` fails (empty repo) so `revision` is undefined → resolver takes the `if (!revision || status.length > 0)` branch and returns 'workspace', overriding ULTRAMODERN_SOURCE_REVISION. Setting the env var alone cannot bypass this on an empty-init git tree; it bypasses only when gitRoot is undefined."
+  },
+  "env_only_attempt_result": {
+    "command": "cd {THROW}/verticals/party-registry && ULTRAMODERN_SOURCE_REVISION=995d862e... mise exec -- pnpm exec modern deploy --skip-build --deploy-target node",
+    "exit_code": 1,
+    "error": "[ultramodern-release-envelope] sourceRevision \"workspace\" cannot produce a promotable envelope.",
+    "root_cause": "Throwaway has `.git/` (empty-init) with 13015 untracked files; resolver returns 'workspace' before using the env var. Env var alone is insufficient."
+  },
+  "cli_flag_attempt": {
+    "checked_commands": [
+      "modern --help",
+      "modern deploy (invoked, no help flag option exposes --source-revision)"
+    ],
+    "finding": "No documented CLI flag on `modern deploy` accepts a source revision; the only supported override is ULTRAMODERN_SOURCE_REVISION environment variable AND a clean git HEAD (or no .git at all)."
+  },
+  "constraint_check": {
+    "rename_dot_git_tried": false,
+    "reason": "The operator policy for this technical resume is 'WITHOUT editing any file'. Renaming `.git/` is a filesystem edit even if it is not a product or test file; staying strictly inside the constraint, we do not touch it. CI reaches a promotable release identity through `actions/checkout` which produces a real git HEAD matching github.sha. Mirroring that locally would need either (a) a real git clone with HEAD=995d862e, or (b) removal of .git. Neither is permitted by this resume's rules."
+  },
+  "conclusion": "PARTY-CCC-07 and PARTY-CCC-08 remain BLOCKED (environment-only). This is not a product defect in the Party / CCC seam; it is a baseline toolchain gap: the throwaway copy's empty-init `.git` prevents `ULTRAMODERN_SOURCE_REVISION` from reaching the release-envelope guard. CI succeeds because `actions/checkout` produces a real HEAD matching `github.sha`.",
+  "resume_trigger": "Any of the following unblocks a re-run without editing product/test files: (i) prepare the throwaway copy as a real git clone whose `HEAD` equals 995d862e83d25c91ca5816cebdd2d744c539fb47 and whose `status --porcelain --untracked-files=all` is empty before running the build, then set `ULTRAMODERN_SOURCE_REVISION=995d862e...`; (ii) prepare the throwaway as a non-git source archive (remove `.git/` from this disposable copy and set `ULTRAMODERN_SOURCE_REVISION=995d862e...`) — note this is a toolchain-state change outside the current resume's 'no edits' constraint; (iii) a product-side change to accept a documented CLI flag on `modern deploy` for the release identity (not an audit action)."
+}

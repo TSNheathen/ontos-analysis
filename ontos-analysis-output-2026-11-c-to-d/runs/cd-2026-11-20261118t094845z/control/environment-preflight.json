@@ -1,0 +1,145 @@
+{
+  "schema_version": "1",
+  "run_id": "cd-2026-11-20261118t094845z",
+  "baseline_id": "995d862e83d25c91ca5816cebdd2d744c539fb47",
+  "executed_at": "2026-11-18T09:56:11.350862+00:00",
+  "scope": "Static capability inventory on the operator device; no container was started, no DB/SpiceDB bootstrapped, no live effect.",
+  "checks": [
+    {
+      "id": "ENV-01",
+      "item": "Node toolchain (mise pin)",
+      "status": "PASS",
+      "evidence": {
+        "required": "node 26.13.0",
+        "observed": "v26.13.0",
+        "source": "mise exec -- node -v in /tmp/ontos-cd01-toolchain-20261118/app"
+      }
+    },
+    {
+      "id": "ENV-02",
+      "item": "pnpm toolchain (mise pin)",
+      "status": "PASS",
+      "evidence": {
+        "required": "pnpm 12.16.1",
+        "observed": "12.16.1",
+        "source": "mise exec -- pnpm -v"
+      }
+    },
+    {
+      "id": "ENV-03",
+      "item": "Workspace install",
+      "status": "PASS",
+      "evidence": {
+        "command": "mise exec -- pnpm install --frozen-lockfile",
+        "exit_code": 0,
+        "supply_chain_entries": 1768,
+        "evidence_ref": "../CD-01/evidence/pnpm-install-frozen-lockfile.log"
+      }
+    },
+    {
+      "id": "ENV-04",
+      "item": "Docker engine",
+      "status": "PASS",
+      "evidence": {
+        "docker_version": "29.6.2",
+        "docker_compose_version": "v5.3.1",
+        "notes": "Required by app/docker-compose.yml for ontos-db (postgres 18.6-alpine) and ontos-spicedb (authzed/spicedb v1.57.0 memory datastore)."
+      }
+    },
+    {
+      "id": "ENV-05",
+      "item": "Local .env / Postgres and SpiceDB env variables",
+      "status": "BLOCKED",
+      "evidence": {
+        "reason": "Audit reads no .env; POSTGRES_*, SPICEDB_PRESHARED_KEY and port variables are required to boot the compose stack. Operator must supply a disposable throwaway .env in the audit toolchain copy; no secrets copied into reports.",
+        "gap_id": "MATRIX-04"
+      }
+    },
+    {
+      "id": "ENV-06",
+      "item": "Rstest runner",
+      "status": "PASS",
+      "evidence": {
+        "observed": "rstest/0.12.6 darwin-arm64 node-v24.13.0",
+        "note": "Reports the host node of the bin wrapper; actual test runs use mise exec -- pnpm which injects node 26.13.0."
+      }
+    },
+    {
+      "id": "ENV-07",
+      "item": "Playwright (shell-super-app E2E)",
+      "status": "BLOCKED",
+      "evidence": {
+        "reason": "@playwright/test is not installed into app node_modules by the frozen-lockfile install observed here; test:e2e requires playwright CLI and browser binaries (npx playwright install).",
+        "package_json_script": "playwright test",
+        "config": "app/apps/shell-super-app/playwright.config.ts",
+        "gap_id": "MATRIX-04"
+      }
+    },
+    {
+      "id": "ENV-08",
+      "item": "drizzle-kit CLI",
+      "status": "BLOCKED",
+      "evidence": {
+        "reason": "drizzle-kit binary not present in app/node_modules/.bin (likely because it lives under each package's own node_modules). Per-package db:check/db:test rely on `drizzle-kit` resolved via pnpm from each vertical. Needs validation with `mise exec -- pnpm --filter <pkg> db:check` run as a smoke test.",
+        "gap_id": "MATRIX-04"
+      }
+    },
+    {
+      "id": "ENV-09",
+      "item": "Browser for UI E2E / hosted sandbox pages",
+      "status": "PASS_PARTIAL",
+      "evidence": {
+        "chrome": "Google Chrome 158.0.8127.36",
+        "note": "Google Chrome is installed; Playwright's bundled Chromium is separate and not yet installed (ENV-07). Hosted provider pages from the C17 sandbox are opt-in and only executed when credentials present."
+      }
+    },
+    {
+      "id": "ENV-10",
+      "item": "Postgres isolated runtime role script",
+      "status": "PASS",
+      "evidence": {
+        "path": "app/scripts/postgres/docker-init-runtime-role.sh",
+        "note": "Mounted by docker-compose as init script; ensures runtime role separation."
+      }
+    },
+    {
+      "id": "ENV-11",
+      "item": "SpiceDB bootstrap and TLS",
+      "status": "PASS_STATIC",
+      "evidence": {
+        "bootstrap": "app/packages/core-runtime/spicedb/bootstrap.yaml",
+        "tls": "app/.spicedb-tls (not inspected; secrets)",
+        "note": "TLS folder must be present in the throwaway copy; not evaluated here. Needed before SpiceDB container can start."
+      }
+    },
+    {
+      "id": "ENV-12",
+      "item": "Shell owner build",
+      "status": "NOT_RUN",
+      "evidence": {
+        "note": "The acceptance README mentions `modern build --deploy-target node` and the full `pnpm run build` pipeline for Shell native runs. Not executed here; CD-02 scope is inventory, not execution."
+      }
+    },
+    {
+      "id": "ENV-13",
+      "item": "Isolation and disposable data",
+      "status": "PASS",
+      "evidence": {
+        "throwaway_dir": "/tmp/ontos-cd01-toolchain-20261118",
+        "readonly_snapshot": "/Users/jiprochazka/Projects/ontos-audit-src",
+        "assertion": "Workspace install executed only in /tmp; snapshot not written."
+      }
+    }
+  ],
+  "handoff_to_workers": {
+    "DB_SPICEDB_BOOT": "Operator (or CD-02 follow-up) must bring up the compose stack with a disposable .env before any integration test is executed.",
+    "PLAYWRIGHT_INSTALL": "`mise exec -- pnpm --filter @app/shell-super-app exec playwright install chromium` in the throwaway copy before Shell E2E.",
+    "SANDBOX_CREDENTIALS": "ONTOS_C17_SANDBOX_* required for C17 Level-4 sandbox runs; absence keeps them NOT_RUN per adapter policy."
+  },
+  "safety": {
+    "no_production_db_reset": true,
+    "no_live_provider_effects": true,
+    "no_cloud_deployment": true,
+    "secrets_not_read": true
+  }
+}
