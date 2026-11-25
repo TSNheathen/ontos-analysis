@@ -1,4 +1,7 @@
 <!-- ontos-privacy-tenant-controls:2026-11:CTRL-02 -->
+
+**Závazné PO rozhodnutí DEC-23 — demo není closure gate:** Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 # [Privacy governance][CTRL-02] Finální integrace evidence, konečná E2E matice, review, report a řízené ukončení
 
 **Umbrella:** [#12](https://github.com/TechsioCZ/ontos-analysis/issues/12) · **Proces:** [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md) · **Pracovní větev:** [audit/2026-11-privacy-tenant-controls](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls)
@@ -81,7 +84,7 @@ Navázat existing cases na skutečné public entrypoints a actor/scope: customer
 
 ### CTRL-02-T06 — Provedení pouze povolených cílených ověření
 
-Je-li runtime autorizovaný a dostupný, spustit existující bezpečné testy v izolované kopii na přesné baseline. Nepsat nový produktový test ani měnit Ontos pro zelený výsledek. Chybějící fixture/provider nebo cizí demo vyjádřit jako konkrétní NOT_RUN/BLOCKED, ne obecnou novou approval žádost.
+Je-li runtime autorizovaný a dostupný, spustit existující bezpečné testy v izolované kopii na přesné baseline. Nepsat nový produktový test ani měnit Ontos pro zelený výsledek. Chybějící povinnou Ontos fixture/provider vyjádřit jako konkrétní NOT_RUN/BLOCKED; externí demo vždy oddělit jako NOT_RUN / NO_AGENT_ACCESS bez closure blockeru a bez čekání na další schválení.
 
 **Konkrétní výstup:** Skutečné command/run logs a evidence nebo přesné deferred proof zadání; žádné fake PASS/percent progress.
 **Evidence leafu:** řádek `CTRL-02-T06` v `leaf-results.json` s ownerem, přesnými source symboly nebo veřejným průchodem, klasifikací tvrzení, mezerou/příčinou, návrhem a navázanými case IDs. Samotné přečtení souboru není dokončený závěr.
@@ -151,9 +154,9 @@ Then rozdíl je explicitní, starý důkaz není vydán za aktuální E2E a př�
 ### CTRL-02-C03 — Neprovedený veřejný E2E
 
 ```gherkin
-Given source analýza je doložená, ale runtime/provider či cizí demo není dostupné
+Given source analýza je doložená, externí demo agentům není přístupné nebo není dostupný povinný Ontos runtime/provider
 When vznikne finální coverage a HTML
-Then case zůstane NOT_RUN/BLOCKED s důvodem; artifact validace ani statický code finding se nezmění na produktové PASS
+Then demo-only validace je NOT_RUN / NO_AGENT_ACCESS a neblokuje doporučení uzavřít implementované Ontos issue při splnění jeho vlastních acceptance; chybějící povinná Ontos evidence má vlastní NOT_RUN/BLOCKED; žádný falešný PASS
 ```
 
 **Stav:** `NOT_RUN`. **Požadovaná evidence:** skutečný vstup/výstup, veřejná owner hranice, persistence/receipt nebo absence efektu, audit/correlation a uvedené omezení prostředí.
@@ -229,6 +232,6 @@ V adresáři `ontos-analysis-output-2026-11-privacy-tenant-controls/runs/<run_id
 
 Řídit se společným PROCESS, jedním run_id, aktuální baseline a jedním canonical ledger writerem. Nejvýše čtyři souběžní agents včetně koordinátora/reviewera; worker nevytváří vlastní neomezený podstrom. Pro leaf jeden primary průchod, jeden nezávislý review a nanejvýš jedno cílené doplnění na konkrétní důkazní mezeru; technický resume pouze nad nezměněným fingerprintem. Po dvou stejných pokusech bez nové evidence skončit s přesnou blokací. Žádné nekonečné retry, automatické requeue nebo vytváření dalších issues kvůli neúplnosti.
 
-Existující testy lze spustit jen v bezpečné izolované dočasné kopii mimo source checkout podle PROCESS. Neměnit produkt, jeho testy ani live konfiguraci; žádné live platby, cloud deployment, destrukce či čtení secrets/.env. Pokud požadovaný důkaz vyžaduje nepovolenou změnu nebo nepřístupné demo, case zůstane pravdivě neprovedený a dostane přesný follow-up pro oprávněného vlastníka.
+Existující testy lze spustit jen v bezpečné izolované dočasné kopii mimo source checkout podle PROCESS. Neměnit produkt, jeho testy ani live konfiguraci; žádné live platby, cloud deployment, destrukce či čtení secrets/.env. Pokud povinný Ontos důkaz vyžaduje nepovolenou změnu, case zůstane pravdivě neprovedený s konkrétním blockerem. Demo-only validace je oddělená `NOT_RUN` / `NO_AGENT_ACCESS`, bez closure gate a bez čekání na follow-up.
 
 **Definition of Done analytického child:** všechny stabilní leaf/case IDs mají výsledek nebo konkrétní blokaci; review vypořádá závažné rozpory; evidence nepřisuzuje nepřístupnému demu neověřená fakta; minimum navržené nápravy má doménového ownera a veřejný kontrakt; žádný write do Ontos. `SEALED` znamená uzavřený analytický balík, nikoli automaticky PASS produktu.

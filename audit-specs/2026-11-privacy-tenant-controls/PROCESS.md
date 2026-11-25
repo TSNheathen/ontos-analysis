@@ -40,7 +40,7 @@ Vytvoření této větve/issues/reportu je příprava, **nikoli provedený audit
 5. Nová session/run identity. Nepokračovat v říjnovém/listopadovém cíli, nepoužít starý resume/refine/heartbeat. Zachovat staré výstupy i nesouvisející memories/sessions.
 6. Připnout aktuální vzdálený Ontos main a **skutečný analysis branch HEAD**, prompt/spec/authority hashes, harness binary/version, toolchain/lockfile/environment IDs. Po freeze neměnit harness; změna vytváří explicitní delta.
 7. Načíst živá issue/PR metadata a source snapshots. Přípravně byl #1541 merged, #1542/#1536 open; při běhu ověřit znovu. Zastaralá věta v PR body nepřebije metadata.
-8. Ověřit DB/SpiceDB/owner služby a existující testy v izolovaném prostředí; rozlišit SOURCE_READY, LOCAL_PREFLIGHT a TEST_ENVIRONMENT. Chybějící prostředí blokuje konkrétní case, ne všechny nezávislé analýzy.
+8. Ověřit DB/SpiceDB/owner služby a existující testy v izolovaném prostředí; rozlišit SOURCE_READY, LOCAL_PREFLIGHT a TEST_ENVIRONMENT. Chybějící povinné Ontos prostředí může blokovat konkrétní case, ne všechny nezávislé analýzy; externí demo je vždy oddělená non-blocking validace.
 9. Z přiložených manifestů vytvořit konečné assignmenty s explicitními case/leaf IDs, scope, ownerem, vstupními fingerprinty a budgetem. Upřesnění scope verzovat a ponechat traceability původních IDs.
 
 ## 3. Konečné dávky a RLM pravidla
@@ -73,7 +73,11 @@ Case obsahuje stable ID, requirement/source refs, actor/Tenant/Legal Entity/busi
 
 Ontos je read-only včetně source/tests/fixtures/snapshots/config/lockfiles/dependencies a GH objektů. Existující test lze spustit pouze v ověřeně izolované dočasné kopii **mimo skutečný produktový checkout**; dependency/build/cache/runtime/DB artefakty patří do izolovaného prostoru. Není-li to možné, BLOCKED/NOT_RUN; žádné obcházení ani autofix produktu. Chybějící test má detailní návrh v ontos-analysis, ne nově dopsaný produktový test.
 
-Žádný cloud deployment/provisioning, agentní Zerops/Cloudflare testování, live customer import, zpráva, platba/refund ani test nepřístupného dema. Nedostupné cizí demo zůstává REPORTED_UNVERIFIED, nikoli potvrzená příčina nebo blanket blocker. Nepřenášet historickou C17 DEV výjimku na Privacy.
+Žádný cloud deployment/provisioning, agentní Zerops/Cloudflare testování, live customer import, zpráva, platba/refund ani test nepřístupného dema. Cizí demo zůstává REPORTED_UNVERIFIED; jeho validace není blocker pro closure implementovaných Ontos issues (DEC-23). Nepřenášet historickou C17 DEV výjimku na Privacy.
+
+## Závazné PO rozhodnutí DEC-23 — demo není closure gate
+
+Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
 
 ## 5. Co každý feature výsledek musí obsahovat
 
@@ -99,7 +103,7 @@ Tenant option má domain ownera; Tenant/Legal Entity/source/capability scope; po
 
 `tasks/<id>/`: assignment, leaf-results, owner-contracts, policy-options, acceptance, result, review a evidence. `tests/`: e2e-evidence a test-log-index. `sources/`: safe pinned snapshots. `report/index.html` a `report/validation.json`: jeden úplný offline report dle show-me. Přípravné soubory v audit-specs jsou template/specification, nikoli skutečný run.
 
-Koordinátor zachová všechny task/leaf/case IDs a přidělí pravdivou disposition. Reviewer ověří kritická claims a kontraevidence, ne nový neomezený audit. Výsledek oddělí analysis completion, proposed change, implementation status a product readiness.
+Koordinátor zachová všechny task/leaf/case IDs a přidělí pravdivou disposition. Reviewer ověří kritická claims a kontraevidence, ne nový neomezený audit. Výsledek oddělí analysis completion, proposed change, implementation status, Ontos issue closure readiness a externí demo validation; demo status nesmí být closure gate (DEC-23).
 
 Finální HTML obsahuje úplné detaily, source/issue odkazy, owner mapu, filtry, decisions, evidence a neověřené oblasti. Desktop/mobil/print a bezpečné escapování ověřit, pokud prostředí dovolí; neprovedené render QA přiznat. HTML QA není produktový E2E.
 

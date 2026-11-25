@@ -21,7 +21,11 @@ Vlastní output: `ontos-analysis-output-2026-11-privacy-tenant-controls/runs/<ru
 
 ## Proč tento program vzniká
 
-Dev/QA hlásí z nepřístupného dema blokovaný import zákazníků Privacy modulem a synchronizaci produktů, které ještě nebyly importované. Jde o **REPORTED_UNVERIFIED runtime symptomy**; zadání mapuje širší dopady podle main kódu, produktových kontraktů a existujících issues/PR. Cílem je určit přehnané workflow, vhodné tenant options a konkrétní implementation gaps. Nedostupné demo není blanket blocker nezávislých main evidence.
+Dev/QA hlásí z nepřístupného dema blokovaný import zákazníků Privacy modulem a synchronizaci produktů, které ještě nebyly importované. Jde o **REPORTED_UNVERIFIED runtime symptomy**; zadání mapuje širší dopady podle main kódu, produktových kontraktů a existujících issues/PR. Cílem je určit přehnané workflow, vhodné tenant options a konkrétní implementation gaps. Nedostupné demo není blocker nezávislé main evidence ani closure implementovaných Ontos issues (DEC-23).
+
+## Závazné PO rozhodnutí DEC-23 — demo není closure gate
+
+Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
 
 ## Co je kandidát na zjednodušení, tenant volbu nebo opravu
 

@@ -1,4 +1,7 @@
 <!-- ontos-privacy-tenant-controls:2026-11:PRIV-06 -->
+
+**Závazné PO rozhodnutí DEC-23 — demo není closure gate:** Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 # PRIV-06 — Privacy runtime authorities: skutečné production wiring, owner contracts a pravdivá dostupnost
 
 Parent: [umbrella #12](https://github.com/TechsioCZ/ontos-analysis/issues/12). Závazný [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md). Specifikace: [features/PRIV-06.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/features/PRIV-06.md).
@@ -114,7 +117,7 @@ Feature: Pravdivé zapojení Privacy authorities
 
 ## 6. Výstupy, hranice a navazující práce
 
-Povinný výstup: strojově čitelný i lidsky čitelný authority inventory, dependency graph, public-contract ownership mapa, rozlišení implementováno/wired/test-only/unavailable, návrh explicitního composition delta a E2E evidence matrix. Každý řádek musí mít pinned source anchor a skutečného domain ownera. Nepřístupný demo může být porovnán až po dodání konkrétního build/config inventory oprávněným vlastníkem; nevytvářet přístup ani nevymýšlet jeho současnou konfiguraci.
+Povinný výstup: strojově čitelný i lidsky čitelný authority inventory, dependency graph, public-contract ownership mapa, rozlišení implementováno/wired/test-only/unavailable, návrh explicitního composition delta a E2E evidence matrix. Každý řádek musí mít pinned source anchor a skutečného domain ownera. Srovnání dema pouze pokud oprávněný vlastník již poskytl konkrétní build/config inventory; jinak NOT_RUN / NO_AGENT_ACCESS, bez closure blockeru a bez čekání či vytváření přístupu.
 
 PRIV-01..05 definují konkrétní business flows a mohou být analyzovány paralelně. Tento child je integrační handoff, nikoli univerzální blokace jejich source research. Core/Integration children dodají access/connection identity; diagnostický child společnou bezpečnou error prezentaci. Relevantní existující umbrella [#1223](https://github.com/TechsioCZ/ontos/issues/1223), bounded drain [#1258](https://github.com/TechsioCZ/ontos/issues/1258), [PR #1542](https://github.com/TechsioCZ/ontos/pull/1542) jako otevřený související návrh. Schválený analytický závěr může být také „tento optional flow zůstává nepodporovaný“, pokud je to pravdivě zdokumentované a neblokuje schválený základní scope; nesmí se kvůli completeness vyrábět nový provider.
 

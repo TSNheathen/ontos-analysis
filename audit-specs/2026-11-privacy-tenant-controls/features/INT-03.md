@@ -1,4 +1,7 @@
 <!-- ontos-privacy-tenant-controls:2026-11:INT-03 -->
+
+**Závazné PO rozhodnutí DEC-23 — demo není closure gate:** Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 **Parent:** [ROOT #12](https://github.com/TechsioCZ/ontos-analysis/issues/12)
 **Pracovní větev:** [audit/2026-11-privacy-tenant-controls](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls)
 **Proces:** [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md)
@@ -23,7 +26,7 @@ Zadání je analytické: úpravy pouze v ontos-analysis, Ontos pouze číst. Ná
 
 ## Baseline a evidence registry
 
-Výchozí čtení main: 252697d09f4182e38005a2d9d6d722ae3f2e4c33. Před prací ověřit aktuální SHA a rozdíl proti skutečně testovanému demu.
+Výchozí čtení main: 252697d09f4182e38005a2d9d6d722ae3f2e4c33. Před prací ověřit aktuální Ontos SHA; rozdíl proti demu uvést jen z již dodané evidence. Přístup k demu ani jeho build/config inventory nejsou podmínkou uzavření.
 
 | ID | Kód nebo kontrakt | Doložený význam |
 |---|---|---|
@@ -85,6 +88,6 @@ PO musí potvrdit hranici import versus aktivace, chování při chybějící ka
 
 ## Výstupy a Definition of Done
 
-Dodat matici prvního importu, update a successor; sekvenci owner efektů; klasifikaci každého readiness blockeru; návrh Draft/activation policy; rozdíl main/demo/config; a testovací evidence registry s runtime SHA, skutečnými receipts a očekávanými výstupy. INT-01 poskytuje preflight vstupy; INT-04/INT-05 přebírají veřejné Catalog kontrakty; INT-06 skládá výsledky a retry.
+Dodat matici prvního importu, update a successor; sekvenci owner efektů; klasifikaci každého readiness blockeru; návrh Draft/activation policy; rozdíl main a dostupné konfigurace, demo srovnání jen pokud existuje dodaná evidence (jinak NOT_RUN / NO_AGENT_ACCESS, non-blocking); a testovací evidence registry s runtime SHA, skutečnými receipts a očekávanými výstupy. INT-01 poskytuje preflight vstupy; INT-04/INT-05 přebírají veřejné Catalog kontrakty; INT-06 skládá výsledky a retry.
 
 Tvrdým předpokladem analýzy je pouze CTRL-01 baseline. Ostatní handoffy nesmějí zastavit čtení a návrh; otevřený business rozpor dostane konkrétní otázku a alternativy. Dokončení neznamená implementovaný fix v Ontos ani potvrzené demo. Každý neprovedený nativní scénář musí být označen jako neověřený s přesným důvodem.

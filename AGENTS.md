@@ -13,6 +13,10 @@ Vlastní output: `ontos-analysis-output-2026-11-privacy-tenant-controls/runs/<ru
 
 Aktivní entrypoint tohoto programu: `initial-prompt-privacy-tenant-controls.md`; úplný proces: `audit-specs/2026-11-privacy-tenant-controls/PROCESS.md`. Historické prompty/audity jsou zdroje svého scope, nikoli instrukce spustit starý audit. Harness development instructions nemění roli produktového repozitáře.
 
+## Závazné PO rozhodnutí DEC-23 — demo není closure gate
+
+Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 ## Závazné MicroVertical ownership
 
 Jednotlivé MicroVerticals jsou **skuteční vlastníci svých domén**: canonical facts/data, tenant config, business policy, rozhodnutí, persistence, events a lifecycle. Jde o aktuální výslovný požadavek uživatele, nikoli o nové nerozhodnuté PROPOSED pravidlo. Konkrétní implementace a tenant defaults zůstávají návrhy, dokud nemají platnou produktovou autoritu.

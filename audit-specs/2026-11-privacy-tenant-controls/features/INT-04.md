@@ -1,4 +1,7 @@
 <!-- ontos-privacy-tenant-controls:2026-11:INT-04 -->
+
+**Závazné PO rozhodnutí DEC-23 — demo není closure gate:** Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 **Parent:** [ROOT #12](https://github.com/TechsioCZ/ontos-analysis/issues/12)
 **Pracovní větev:** [audit/2026-11-privacy-tenant-controls](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls)
 **Proces:** [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md)
@@ -63,7 +66,7 @@ Tenant obrazovka smí vytvořit jeden reviewovatelný setup, ale Pricing spravuj
 
 7. **INT-04-T07 — Zachovat časové a source ordering invarianty.** Revidovaná či pozdě doručená cena nesmí překrýt novější autoritativní stav jen kvůli poslednímu HTTP requestu. Připravit kontrakt pro souběh policy změny a cenového zápisu, pro uncertain commit a pro originální receipt. Změna tenant tolerance nesmí zpětně přepsat historii již přijatých cen.
 
-8. **INT-04-T08 — Připravit rollout a rozhodovací matici.** Oddělit existující kód po PR #1541, potřebné migrace/policy konfigurace, chybějící UI a skutečný nový feature návrh. Zjistit, zda demo používá starý per-SKU model. Všechny zjištěné mezery přiřadit Pricing ownerovi; Symmy smí upravit jen svůj veřejný mapping a prezentaci skutečného výsledku.
+8. **INT-04-T08 — Připravit rollout a rozhodovací matici.** Oddělit existující kód po PR #1541, potřebné migrace/policy konfigurace, chybějící UI a skutečný nový feature návrh. Z dostupných již dodaných podkladů případně určit, zda demo používalo starý per-SKU model; jinak REPORTED_UNVERIFIED, bez přístupu či čekání na demo. Všechny zjištěné mezery přiřadit Pricing ownerovi; Symmy smí upravit jen svůj veřejný mapping a prezentaci skutečného výsledku.
 
 ## Návrhy defaultů a otevřená rozhodnutí
 

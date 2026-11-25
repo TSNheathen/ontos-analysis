@@ -1,4 +1,7 @@
 <!-- ontos-privacy-tenant-controls:2026-11:INT-01 -->
+
+**Závazné PO rozhodnutí DEC-23 — demo není closure gate:** Agenti nebudou mít přístup k externímu dev/QA demu. Nepožadovat přístup, nepokoušet se o přihlášení, nečekat na demo ani na jeho testy. Provedené či neprovedené testování na demu samo o sobě není blocker pro uzavření implementovaných issues v `TechsioCZ/ontos`; closure posuzovat podle splnění jejich aktivního scope, acceptance a požadované evidence v Ontos. Demo-only validaci evidovat odděleně jako `NOT_RUN` (`NO_AGENT_ACCESS`, `closure_blocker=false`) nebo jako doloženou externí evidenci; neověřená hlášení jsou `REPORTED_UNVERIFIED`. Absence dema neznamená PASS ani prominutí povinných Ontos testů; skutečná doložená chyba či chybějící povinný důkaz v Ontos zůstává relevantní blocker. Audit pouze doporučuje closure, nemění Ontos ani jeho issue state.
+
 **Parent:** [ROOT #12](https://github.com/TechsioCZ/ontos-analysis/issues/12)
 **Pracovní větev:** [audit/2026-11-privacy-tenant-controls](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls)
 **Proces:** [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md)
@@ -51,7 +54,7 @@ Jedna tenant obrazovka může připravit souhrnný setup, nesmí vytvořit centr
 
 ## Požadovaný audit a návrh řešení
 
-1. **INT-01-T01 — Zafixovat skutečně testovaný baseline.** Zapsat main SHA, demo SHA pokud jej vlastník poskytne, deployment revision, aktivní moduly a seznam zdrojů. U rozdílů označit kódovou změnu, migraci, runtime konfiguraci a dosud neověřenou domněnku. Nepřevést zastaralý text issue na aktuální blokaci.
+1. **INT-01-T01 — Zafixovat skutečně testovaný baseline.** Zapsat main SHA, dostupnou Ontos deployment revision, aktivní moduly a seznam zdrojů. Demo SHA/config pouze z již poskytnuté evidence; jejich absence není blocker ani důvod vyžádat přístup. U rozdílů označit kódovou změnu, migraci, runtime konfiguraci a dosud neověřenou domněnku. Nepřevést zastaralý text issue na aktuální blokaci.
 
 2. **INT-01-T02 — Sestavit konečný inventář pro každou route.** Pro customers, products, customer groups, memberships, prices, stock a reads uvést požadované entrypointy, deklarace, owner moduly, principal druh, tenant/company scope, recovery reads a podmíněné závislosti. Závislost pouze na nepoužitém volitelném poli nesmí automaticky blokovat všechny ostatní requesty.
 
@@ -89,4 +92,4 @@ PO rozhodnutí se týká rozsahu self-service, role správce integrace a toho, k
 
 Dodat inventář konfigurace, matici identit/operací, důkazy existujících administračních cest, návrh průvodce, preflight kontrakt a seznam PO rozhodnutí s alternativami. PRIV-01 vlastní obsah standing Privacy authority; toto issue ji pouze ověřuje a připravuje s ostatní konfigurací. INT-02 až INT-06 konzumují zde doložený setup. Diagnostické issue umbrella vlastní společnou prezentaci chyb.
 
-Hotovo znamená doložený rozdíl mezi main, dostupným runtime a navrhovanou funkcí, úplnou acceptance matici a žádné tvrzení o funkčním demu bez důkazu. Neprovedené E2E musí mít konkrétní důvod a chybějící podmínku. Po auditu nevytvářet automaticky další duplicitní issues; nálezy přiřadit existujícím klíčům a uvést jejich ownera.
+Hotovo znamená doložený rozdíl mezi main, dostupným runtime a navrhovanou funkcí, úplnou acceptance matici a žádné tvrzení o funkčním demu bez důkazu. Neprovedené povinné Ontos E2E musí mít konkrétní důvod a chybějící podmínku; demo-only validace je oddělená NOT_RUN / NO_AGENT_ACCESS a není closure blocker. Po auditu nevytvářet automaticky další duplicitní issues; nálezy přiřadit existujícím klíčům a uvést jejich ownera.
