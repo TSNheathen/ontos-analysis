@@ -67,7 +67,7 @@ Evidence level a výsledek jsou samostatné:
 | Evidence level | E2E_NATIVE, E2E_PROVIDER_SANDBOX, INTEGRATION, CONTRACT, UNIT, STATIC, DOCUMENT_REVIEW |
 | Result | PASS, FAIL, BLOCKED, NOT_RUN, odůvodněné NOT_APPLICABLE |
 | Execution origin | OWN_EXECUTION, INHERITED_EXECUTION, AUTHOR_CLAIM, STATIC_OBSERVATION, PROPOSED_CASE |
-| Claim classification | STATIC_OBSERVED, REPORTED_UNVERIFIED, HYPOTHESIS, PROPOSED, EXECUTED_EVIDENCE |
+| Claim classification | STATIC_OBSERVED, DESIGN_ONLY, REPORTED_UNVERIFIED, HYPOTHESIS, PROPOSED, EXECUTED_EVIDENCE |
 
 Case obsahuje stable ID, requirement/source refs, actor/Tenant/Legal Entity/business scope, GWT, public entrypoint, existující test path/name/filter a skutečný podporovaný command, assertion refs, real/substituted boundaries, baseline/test/build SHA, env ID, bezpečné logs/artifacts a blocker/resume trigger. Pozitivní test ověří správný durable business value/effect; negativní typed outcome a **nulový neoprávněný write/grant/provider effect**. HTTP 200, jméno/počet testů, zelený exit code a autorova věta nejsou samy dostačující.
 
