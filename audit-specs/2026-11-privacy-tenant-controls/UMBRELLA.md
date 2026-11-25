@@ -1,0 +1,160 @@
+<!-- ontos-privacy-tenant-controls:2026-11:ROOT -->
+# Privacy, přiměřená schvalování a tenant nastavení — konečné zadání Prime Agent RLM
+
+**Pracovní větev:** [audit/2026-11-privacy-tenant-controls](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls)  
+**Vstup pro Prime Agent:** [initial-prompt-privacy-tenant-controls.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/initial-prompt-privacy-tenant-controls.md)  
+**Úplný proces:** [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/PROCESS.md)  
+**Úplný HTML dle show-me:** [show-me-privacy-tenant-controls.html](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/report/show-me-privacy-tenant-controls.html) — stáhnout raw soubor a otevřít lokálně, obsah je celý offline.  
+**Strojové zadání:** [specification.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/specification.json)  
+**Rozsah:** **25 children, 223 leaf úkolů, 233 navržených acceptance případů.** Audit `NOT_STARTED`, cases `NOT_RUN`.
+
+## Povinné směrování repozitářů
+
+| Role | Repo a větev | Účel |
+|---|---|---|
+| **WORKING / OUTPUT** | **TechsioCZ/ontos-analysis / audit/2026-11-privacy-tenant-controls** | Zadání, analýza, návrhy, registry, evidence a HTML. |
+| **SOURCE / READ ONLY** | **TechsioCZ/ontos / run-specific pinned main SHA** | Čtení produktu, docs, issues a PR. Žádné změny. |
+
+Produktové `app/verticals/...`, `app/packages/...`, `app/apps/...` a produktové `docs/...` ve feature zadáních patří do **Ontos source**, nikoli do cwd pracovního `ontos-analysis`. Nepřítomnost `app/` v analysis repu není chybějící implementace. Source snapshot, working checkout a izolované testovací prostředí mají jasně oddělené role a umístění.
+
+Vlastní output: `ontos-analysis-output-2026-11-privacy-tenant-controls/runs/<run_id>/` v ontos-analysis. Přípravný source SHA `252697d09f4182e38005a2d9d6d722ae3f2e4c33` je reference při sestavení zadání. Skutečný běh znovu načte main, připne aktuální SHA a vyhodnotí delta. Při přípravě: `actual_run_id=null`, execution `NOT_STARTED`, local preflight `NOT_RUN`.
+
+## Proč tento program vzniká
+
+Dev/QA hlásí z nepřístupného dema blokovaný import zákazníků Privacy modulem a synchronizaci produktů, které ještě nebyly importované. Jde o **REPORTED_UNVERIFIED runtime symptomy**; zadání mapuje širší dopady podle main kódu, produktových kontraktů a existujících issues/PR. Cílem je určit přehnané workflow, vhodné tenant options a konkrétní implementation gaps. Nedostupné demo není blanket blocker nezávislých main evidence.
+
+## Co je kandidát na zjednodušení, tenant volbu nebo opravu
+
+| Situace | Doporučený směr k ověření a specifikaci | Children |
+|---|---|---|
+| Ruční příprava evidence pro každý běžný customer import | Standing source×purpose×data×operations policy, automatická exact/current evidence v jejím scope. | PRIV-01, INT-01/02 |
+| Plošný consent/B2B gate | Klasifikace skutečných dat a relevance purpose/legal basis; žádný blanket organization bypass. | PRIV-02/03 |
+| Dva skutečné lidské decision kroky stejného intentu | Doložit runtime trace; business prahy/selfApproval a Core mandate jsou dvě různé dimenze. | CORE-01/02, BUS-01 |
+| Nový SKU před existencí targetu | Create authority, draft/readiness/activation a následné owner source policies. | INT-03/04/05 |
+| Zastavení nezávislých řádků kvůli jedné vadě | Pravdivé per-effect výsledky, safe retry. Complete snapshot zůstává vlastní jednotkou. | INT-06 |
+| Administrativní rozpad běžné role na množství grantů/polí | Použitelné presety, řízená routine adopce a explicitní podporované actor režimy. | CORE-01/03/04 |
+| Disabled execute, chybějící live provider, špatně namapovaná chyba | Konkrétní wiring/contract/UX oprava. Tenant security toggle není řešení nehotové implementace. | CORE-02/05, PRIV-06 |
+| Navazující odeslání, přílohy, publish a Storefront | Audit skutečných consumers a účinného scope; nepřidávat automaticky four-eyes, fake login či nový ACL. | DOWN-01..04 |
+
+Tenant může volit **podporované lokální business workflow**: zdrojové scope, create/update/activation, prahy, selfApproval kde je dovolené, actor režimy nebo batch chování. Konkrétní defaults jsou PROPOSED, pokud nemají doloženou product authority. Žádný globální disablePrivacy/disableSpiceDB/allowOnUnavailable. Tenant isolation, současná identita/autorita, relevantní Privacy omezení a původní intent zůstávají invarianty.
+
+**Automatický recheck není další lidské schválení.** Permission, Privacy eligibility, business policy, prerequisite readiness, runtime unavailable a recovery nejistého efektu musí mít odlišnou klasifikaci i nápravu.
+
+## Závazné MicroVertical ownership
+
+Jednotlivé MicroVerticals jsou **skuteční vlastníci svých domén**: canonical facts/data, tenant config, business policy, rozhodnutí, persistence, events a lifecycle. Jde o aktuální výslovný požadavek uživatele, nikoli o nové nerozhodnuté PROPOSED pravidlo. Konkrétní implementace a tenant defaults zůstávají návrhy, dokud nemají platnou produktovou autoritu.
+
+Každý leaf uvádí `canonical_owner`, `policy_owner`, `storage_owner`, verzované `public_contracts`, consumers, actor/scope/currentness, revocation, failure behavior a release/deployment boundary. Ověřit konkrétní samostatnou změnu/verzi/restart/výpadek. Samostatný package sám neprokazuje samostatnost.
+
+Zakázané zkratky: cross-owner private imports, přímé cizí SQL/tabulky, cizí migrations, sdílený mutable business state, společná business transakce, druhý canonical policy store nebo business engine v Core/BFF/Symmy. Společné nastavení tenantů skládá samostatné owner Actions s jejich výsledky a verzemi; neslibuje globální rollback ani společný redeploy nesouvisejících domén.
+
+Core poskytuje neutrální identitu, capabilities, scopes, mandáty a audit. Privacy vlastní své applicability/eligibility, nikoli všechna customer data. Party a Customer Context mají rozdílná fakta a kontrakty. Catalog/Pricing/Inventory jsou samostatné domény. Symmy vlastní source transport/provenance/orchestraci a používá veřejné owner receipts.
+
+## Jak do toho vstupují Core a SpiceDB
+
+Pro human/capability cestu doložit Core Postgres intent/role/grant data, compiler a projekci do SpiceDB, skutečný permission check a jeho konzistenci. Na konkrétních symbolech/call-sites ověřit parent record read, selectors/field groups, assignment/grant incarnation a revokaci. Neodvozovat povinné lidské approval jen z sensitive/critical labelu nebo přítomnosti approve mode.
+
+Workload může používat samostatnou explicitní enrollment/binding cestu; netvrdit, že každý integrační effect běží přes stejný human SpiceDB check. Permission se týká aktéra/scope; Privacy a cílový owner vyhodnocují vlastní relevantní podmínky. Direct run je nezruší.
+
+## Přípravné zdrojové poznatky — nikoli závěr o cizím demu
+
+- Privacy source-processing pracuje s exact current source kontextem. Chybějící/nejednoznačná authority není automatický allow. Konfigurační limit počtu context entries není limit počtu importovaných řádků.
+- Shell má doložený `approval_execution_disabled` gate a limit record approval read; to neznamená nepřítomnost celého Core dispatch mechanismu.
+- Defaultní Privacy composition používá pro některé porty UnavailableLive. Konkrétní runtime composition dema není přístupná a nelze ji z toho automaticky odvodit.
+- Symmy plán obsahuje CatalogCreateProduct. Tvrzení, že nové SKU nelze založit, vyžaduje přesnou create/readiness/price/stock trace; nejde automaticky o chybějící SpiceDB tuple.
+- [PR #1541](https://github.com/TechsioCZ/ontos/pull/1541) je merged; [#1542](https://github.com/TechsioCZ/ontos/pull/1542) a [#1536](https://github.com/TechsioCZ/ontos/pull/1536) byly při finálním přípravném rechecku open. #1542 měl head `416af05f69402b28537285202a72fe3335964b73`. Main zůstával `252697d09f4182e38005a2d9d6d722ae3f2e4c33`. Metadata jsou v merge-ledger.preparation.json; při běhu znovu ověřit.
+- Některé Purchasing a downstream kontrakty mají vlastní NOW/PARK/aktivace pravidla. Kód přítomný v main ani aktivace sdílené dependency neopravňuje aktivovat celý odložený consumer.
+
+## Child issues a úplná granularita
+
+| ID | Child issue | Priorita | Leaf úkoly | Acceptance |
+|---|---|---|---:|---:|
+| `CTRL-01` | [#20 — [Privacy governance][CTRL-01] Preflight, správná repa, baseline a konečný plán Prime Agent RLM](https://github.com/TechsioCZ/ontos-analysis/issues/20) | P0 | 10 | 6 |
+| `ARCH-01` | [#21 — [Privacy governance][ARCH-01] Skutečné MicroVertical ownership a federované tenant nastavení](https://github.com/TechsioCZ/ontos-analysis/issues/21) | P0 | 10 | 6 |
+| `CORE-01` | [#24 — [Privacy governance][CORE-01] Tenant workflow policies, role presety a řízená adopce capabilities](https://github.com/TechsioCZ/ontos-analysis/issues/24) | P0 | 10 | 6 |
+| `CORE-02` | [#25 — [Privacy governance][CORE-02] Funkční approval → execute a odstranění duplicitního schvalování](https://github.com/TechsioCZ/ontos-analysis/issues/25) | P0 | 10 | 8 |
+| `CORE-03` | [#26 — [Privacy governance][CORE-03] Použitelné field permissions a konzistentní list/detail/search](https://github.com/TechsioCZ/ontos-analysis/issues/26) | P1 | 8 | 7 |
+| `CORE-04` | [#27 — [Privacy governance][CORE-04] Oddělené human, agent a workload režimy automatizace](https://github.com/TechsioCZ/ontos-analysis/issues/27) | P1 | 9 | 7 |
+| `CORE-05` | [#28 — [Privacy governance][CORE-05] Pravdivá diagnostika: permission, Privacy, readiness a unavailable](https://github.com/TechsioCZ/ontos-analysis/issues/28) | P0 | 8 | 7 |
+| `PRIV-01` | [#22 — PRIV-01 — Source Privacy: standing scope a automatické odvození přesné evidence bez ručních approvals každého importu](https://github.com/TechsioCZ/ontos-analysis/issues/22) | P0 | 9 | 12 |
+| `PRIV-02` | [#23 — PRIV-02 — Klasifikace organization dat a relevance purpose, legal basis a Consent](https://github.com/TechsioCZ/ontos-analysis/issues/23) | P0 | 9 | 12 |
+| `PRIV-03` | [#29 — PRIV-03 — Consent a Notice self-service: přímé odvolání, správný scope a přiměřené ověření](https://github.com/TechsioCZ/ontos-analysis/issues/29) | P1 | 9 | 12 |
+| `PRIV-04` | [#30 — PRIV-04 — DSR: dostupný příjem, přiměřené ověření, owner inventory a bezpečný export bez plošných dvojích approvals](https://github.com/TechsioCZ/ontos-analysis/issues/30) | P1 | 9 | 14 |
+| `PRIV-05` | [#31 — PRIV-05 — Retence, Legal Hold a recovery: tenant governance bez univerzálního four-eyes a bez nového automatického mazání](https://github.com/TechsioCZ/ontos-analysis/issues/31) | P1 | 9 | 14 |
+| `PRIV-06` | [#32 — PRIV-06 — Privacy runtime authorities: skutečné production wiring, owner contracts a pravdivá dostupnost](https://github.com/TechsioCZ/ontos-analysis/issues/32) | P0 | 10 | 12 |
+| `INT-01` | [#13 — [Privacy governance][INT-01] Integrace: průvodce konfigurací, preflight a workload identity bez skrytých bootstrap blokací](https://github.com/TechsioCZ/ontos-analysis/issues/13) | P0 | 8 | 9 |
+| `INT-02` | [#14 — [Privacy governance][INT-02] Zákaznický import: průchod Party → profil → kontakty, adresy, IČO a členství](https://github.com/TechsioCZ/ontos-analysis/issues/14) | P0 | 9 | 11 |
+| `INT-03` | [#15 — [Privacy governance][INT-03] Catalog: nové SKU, stabilní update a oddělení importu od aktivace/readiness](https://github.com/TechsioCZ/ontos-analysis/issues/15) | P0 | 8 | 10 |
+| `INT-04` | [#16 — [Privacy governance][INT-04] Pricing: standing source authority, základní/ceníkové ceny a tenant tolerance bez per-SKU schvalování](https://github.com/TechsioCZ/ontos-analysis/issues/16) | P1 | 8 | 10 |
+| `INT-05` | [#17 — [Privacy governance][INT-05] Inventory: provisioning nových SKU a stock import s neznámou vazbou](https://github.com/TechsioCZ/ontos-analysis/issues/17) | P0 | 9 | 10 |
+| `INT-06` | [#18 — [Privacy governance][INT-06] Batch a recovery: nezávislé výsledky, nerozdělitelné snapshoty a bezpečné pokračování po lost ACK](https://github.com/TechsioCZ/ontos-analysis/issues/18) | P0 | 10 | 12 |
+| `BUS-01` | [#19 — [Privacy governance][BUS-01] Business schvalování: Purchasing/Order a finanční či obchodní výjimky bez duplicitního Core review](https://github.com/TechsioCZ/ontos-analysis/issues/19) | P1 | 9 | 8 |
+| `DOWN-01` | [#33 — DOWN-01 — Communications: send, recipient, Privacy, retry/resend a historie bez nadbytečných approvals](https://github.com/TechsioCZ/ontos-analysis/issues/33) | P1 | 8 | 8 |
+| `DOWN-02` | [#34 — DOWN-02 — Media/Documents: upload, read, download a přílohy přes neutrální Core bez druhé ACL](https://github.com/TechsioCZ/ontos-analysis/issues/34) | P1 | 8 | 8 |
+| `DOWN-03` | [#36 — DOWN-03 — Content a právní texty: edit/publish bez povinného druhého člověka, přesné revize a Privacy handoff](https://github.com/TechsioCZ/ontos-analysis/issues/36) | P1 | 8 | 8 |
+| `DOWN-04` | [#37 — DOWN-04 — Storefront: veřejný Guest read bez falešného loginu a přesná Retail/B2B owner práva](https://github.com/TechsioCZ/ontos-analysis/issues/37) | P0 | 8 | 8 |
+| `CTRL-02` | [#35 — [Privacy governance][CTRL-02] Finální integrace evidence, konečná E2E matice, review, report a řízené ukončení](https://github.com/TechsioCZ/ontos-analysis/issues/35) | P0 | 10 | 8 |
+
+Každý child obsahuje konkrétní zdrojové cesty/symboly, owner matici, nejnižší leaf úkoly, tenant options, přesné acceptance případy, output contract a analytickou Definition of Done. Všechny issue bodies i jejich Markdown soubory jsou úplné; HTML obsahuje jejich celý text.
+
+## Checklist konečného stromu
+
+- [ ] [CTRL-01 — #20](https://github.com/TechsioCZ/ontos-analysis/issues/20): [Privacy governance][CTRL-01] Preflight, správná repa, baseline a konečný plán Prime Agent RLM
+- [ ] [ARCH-01 — #21](https://github.com/TechsioCZ/ontos-analysis/issues/21): [Privacy governance][ARCH-01] Skutečné MicroVertical ownership a federované tenant nastavení
+- [ ] [CORE-01 — #24](https://github.com/TechsioCZ/ontos-analysis/issues/24): [Privacy governance][CORE-01] Tenant workflow policies, role presety a řízená adopce capabilities
+- [ ] [CORE-02 — #25](https://github.com/TechsioCZ/ontos-analysis/issues/25): [Privacy governance][CORE-02] Funkční approval → execute a odstranění duplicitního schvalování
+- [ ] [CORE-03 — #26](https://github.com/TechsioCZ/ontos-analysis/issues/26): [Privacy governance][CORE-03] Použitelné field permissions a konzistentní list/detail/search
+- [ ] [CORE-04 — #27](https://github.com/TechsioCZ/ontos-analysis/issues/27): [Privacy governance][CORE-04] Oddělené human, agent a workload režimy automatizace
+- [ ] [CORE-05 — #28](https://github.com/TechsioCZ/ontos-analysis/issues/28): [Privacy governance][CORE-05] Pravdivá diagnostika: permission, Privacy, readiness a unavailable
+- [ ] [PRIV-01 — #22](https://github.com/TechsioCZ/ontos-analysis/issues/22): PRIV-01 — Source Privacy: standing scope a automatické odvození přesné evidence bez ručních approvals každého importu
+- [ ] [PRIV-02 — #23](https://github.com/TechsioCZ/ontos-analysis/issues/23): PRIV-02 — Klasifikace organization dat a relevance purpose, legal basis a Consent
+- [ ] [PRIV-03 — #29](https://github.com/TechsioCZ/ontos-analysis/issues/29): PRIV-03 — Consent a Notice self-service: přímé odvolání, správný scope a přiměřené ověření
+- [ ] [PRIV-04 — #30](https://github.com/TechsioCZ/ontos-analysis/issues/30): PRIV-04 — DSR: dostupný příjem, přiměřené ověření, owner inventory a bezpečný export bez plošných dvojích approvals
+- [ ] [PRIV-05 — #31](https://github.com/TechsioCZ/ontos-analysis/issues/31): PRIV-05 — Retence, Legal Hold a recovery: tenant governance bez univerzálního four-eyes a bez nového automatického mazání
+- [ ] [PRIV-06 — #32](https://github.com/TechsioCZ/ontos-analysis/issues/32): PRIV-06 — Privacy runtime authorities: skutečné production wiring, owner contracts a pravdivá dostupnost
+- [ ] [INT-01 — #13](https://github.com/TechsioCZ/ontos-analysis/issues/13): [Privacy governance][INT-01] Integrace: průvodce konfigurací, preflight a workload identity bez skrytých bootstrap blokací
+- [ ] [INT-02 — #14](https://github.com/TechsioCZ/ontos-analysis/issues/14): [Privacy governance][INT-02] Zákaznický import: průchod Party → profil → kontakty, adresy, IČO a členství
+- [ ] [INT-03 — #15](https://github.com/TechsioCZ/ontos-analysis/issues/15): [Privacy governance][INT-03] Catalog: nové SKU, stabilní update a oddělení importu od aktivace/readiness
+- [ ] [INT-04 — #16](https://github.com/TechsioCZ/ontos-analysis/issues/16): [Privacy governance][INT-04] Pricing: standing source authority, základní/ceníkové ceny a tenant tolerance bez per-SKU schvalování
+- [ ] [INT-05 — #17](https://github.com/TechsioCZ/ontos-analysis/issues/17): [Privacy governance][INT-05] Inventory: provisioning nových SKU a stock import s neznámou vazbou
+- [ ] [INT-06 — #18](https://github.com/TechsioCZ/ontos-analysis/issues/18): [Privacy governance][INT-06] Batch a recovery: nezávislé výsledky, nerozdělitelné snapshoty a bezpečné pokračování po lost ACK
+- [ ] [BUS-01 — #19](https://github.com/TechsioCZ/ontos-analysis/issues/19): [Privacy governance][BUS-01] Business schvalování: Purchasing/Order a finanční či obchodní výjimky bez duplicitního Core review
+- [ ] [DOWN-01 — #33](https://github.com/TechsioCZ/ontos-analysis/issues/33): DOWN-01 — Communications: send, recipient, Privacy, retry/resend a historie bez nadbytečných approvals
+- [ ] [DOWN-02 — #34](https://github.com/TechsioCZ/ontos-analysis/issues/34): DOWN-02 — Media/Documents: upload, read, download a přílohy přes neutrální Core bez druhé ACL
+- [ ] [DOWN-03 — #36](https://github.com/TechsioCZ/ontos-analysis/issues/36): DOWN-03 — Content a právní texty: edit/publish bez povinného druhého člověka, přesné revize a Privacy handoff
+- [ ] [DOWN-04 — #37](https://github.com/TechsioCZ/ontos-analysis/issues/37): DOWN-04 — Storefront: veřejný Guest read bez falešného loginu a přesná Retail/B2B owner práva
+- [ ] [CTRL-02 — #35](https://github.com/TechsioCZ/ontos-analysis/issues/35): [Privacy governance][CTRL-02] Finální integrace evidence, konečná E2E matice, review, report a řízené ukončení
+
+**Stav hierarchie:** všechny issues mají Parent odkaz sem a tento checklist je úplný. Nativní GitHub sub-issue relations **nejsou připojené**: dostupný konektor neumí jejich mutaci a prohlížeč/CLI nemají přihlášenou relaci. Připravený [idempotentní helper](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/scripts/link-privacy-tenant-controls-subissues.py) ověřuje přesná issue IDs/markery, přeskakuje již propojené a odmítá tichý reparenting. V prostředí s přihlášeným `gh`:
+
+```bash
+python3 scripts/link-privacy-tenant-controls-subissues.py
+python3 scripts/link-privacy-tenant-controls-subissues.py --apply
+```
+
+To je jednorázový publikační krok tohoto autorizovaného stromu, ne nový auditní úkol nebo oprávnění workerů zakládat další issues.
+
+## Proces převzatý z předchozích větví
+
+[Provenience a supersession](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/sources/process-provenance.md) rozlišuje převzatou bounded E2E-first metodiku od historického C→D scope. **Nepřebírat** starých osm rootů/60 findings, hotové run states, C17 DEV výjimku ani CD-01/CD-02-only STOP jako omezení nového programu.
+
+CTRL-01 ověří skutečný harness/env, bezpečnou údržbu a zachování konfigurace, role repozitářů a immutable source freeze. Následují konečné dávky ARCH/Core/Privacy, integrační journeys, BUS/DOWN a CTRL-02 konsolidace. Explicitní spuštění nového entrypointu operátorem pověřuje dokončením tohoto konečného scope; vytvoření issues samo nic nespouští.
+
+Max. **4 subagenti včetně reviewerů**, žádná worker delegace. Jeden primary pass, jedno critical review, max. jedno cílené doplnění a jeden technický resume. Dva pokusy bez nové evidence → stop. BLOCKED se samo nerequeueuje. Po compaction ledger/checkpoint, nikoli opakování SEALED. Delta jen pro konkrétně invalidované case IDs.
+
+E2E-first: public vstup → skutečný actor/auth/Core → owner → izolovaná persistence/consumer → business assertion. Výsledek a evidence level jsou různé sloupce. Existující testy jen v bezpečné izolované kopii mimo skutečný Ontos checkout; žádné product source/tests/dependency/GH změny, cloud deploy nebo live effects. Chybějící test se specifikuje v analysis.
+
+## Povinné dodání a Definition of Done
+
+- Všech 25 task IDs, 223 leaf IDs a 233 case IDs má dohledatelný výsledek nebo konkrétní blocker; nic povinného nezmizí ze souhrnu.
+- Gate disposition: KEEP / SIMPLIFY / TENANT_OPTION / FIX / INVESTIGATE. Oddělit doložený stav, hypotézu, návrh a skutečně provedené ověření.
+- Každá tenant option má konkrétního ownera, scope, supported values, proposed default, change authority, audit, revizi/effectivity, revokaci a in-flight chování.
+- Owner implementation handoff až po symbols/contracts, owner-local migrations/backfill, compatibility, rollout/recovery a assertions. Žádné přebírání cizí domény.
+- Strojové registry, source/merge/authority lineage, findings reconciliation, nezávislé kritické review a jeden úplný offline HTML dle [show-me](https://github.com/humanlayer/skills/tree/main/plugins/show-me).
+- Finální run report se uloží do vlastního run adresáře. SEALED je dokončená analýza, nikoli product PASS. Po předání stop bez dalších issues/nového autonomního auditu.
+
+## Pravdivý stav této přípravy
+
+Issue readback a strukturální manifest/HTML validace jsou provedené. **Lokální Prime Agent preflight, produktový audit a produktové testy provedené nejsou.** Vizuální desktop/mobile/print browser QA reportu zůstává NOT_RUN: lokální Chromium executable chybí i po obnovení prostředí. Statická kontrola a syntax check rendereru proběhly; renderer je offline bez CDN.
+
+Tato objednávka vytváří konkrétní analytické zadání. Nemění kód ani nastavení produktu Ontos.
