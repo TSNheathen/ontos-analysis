@@ -43,7 +43,7 @@ function renderReport(data) {
 const input=new URL('../audit-specs/2026-11-privacy-tenant-controls/specification.json',import.meta.url);
 const output=new URL('../audit-specs/2026-11-privacy-tenant-controls/report/show-me-privacy-tenant-controls.html',import.meta.url);
 const data=JSON.parse(readFileSync(input,'utf8'));
-const html=renderReport(data);
+const html=renderReport(data).replace(/<main\b[^>]*>/, tag => tag+(data.cross_audit_html_banner||''));
 mkdirSync(dirname(fileURLToPath(output)),{recursive:true});
 writeFileSync(output,html,'utf8');
 process.stdout.write(JSON.stringify({output:fileURLToPath(output),features:data.features.length,status:'NOT_STARTED'})+'\n');
