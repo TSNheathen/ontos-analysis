@@ -214,3 +214,8 @@ V adresáři `ontos-analysis-output-2026-11-privacy-tenant-controls/runs/<run_id
 Existující testy lze spustit jen v bezpečné izolované dočasné kopii mimo source checkout podle PROCESS. Neměnit produkt, jeho testy ani live konfiguraci; žádné live platby, cloud deployment, destrukce či čtení secrets/.env. Pokud povinný Ontos důkaz vyžaduje nepovolenou změnu, case zůstane pravdivě neprovedený s konkrétním blockerem. Demo-only validace je oddělená `NOT_RUN` / `NO_AGENT_ACCESS`, bez closure gate a bez čekání na follow-up.
 
 **Definition of Done analytického child:** všechny stabilní leaf/case IDs mají výsledek nebo konkrétní blokaci; review vypořádá závažné rozpory; evidence nepřisuzuje nepřístupnému demu neověřená fakta; minimum navržené nápravy má doménového ownera a veřejný kontrakt; žádný write do Ontos. `SEALED` znamená uzavřený analytický balík, nikoli automaticky PASS produktu.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Před assignmentem ověř identický v2 blob ve všech třech branches a integruj incoming coverage (77 leaf/70 case) do existujících owner assignments; shared lease a fingerprint dle v1. Neplánuj přesunuté #39 jako druhý worker, nepoužívej staré v1 pouze.
+[Manifest v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). Ontos READ ONLY, demo non-gating.
