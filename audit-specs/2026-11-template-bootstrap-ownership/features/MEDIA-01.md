@@ -1,6 +1,15 @@
 <!-- ontos-analysis:template-bootstrap-ownership:MEDIA-01:2026-11-25 -->
 # MEDIA-01 — Core Media integrity workload a chybějící enrollment
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL** — Pouze Media integrity recorder, verified-read→durable failure, core.media.integrity enrollment usage a missing identity effect. #34 canonical access/upload/download/Current V1; #95 generic enrollment; #97 worker isolation; #24 capability adoption. Jedna kombinovaná native evidence, žádný druhý Media audit.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Handoff reference (ne další work):** [#34](https://github.com/TechsioCZ/ontos-analysis/issues/34) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#95](https://github.com/TechsioCZ/ontos-analysis/issues/95) / root #39 / `audit/2026-11-circular-dependencies`; [#97](https://github.com/TechsioCZ/ontos-analysis/issues/97) / root #39 / `audit/2026-11-circular-dependencies`; [#24](https://github.com/TechsioCZ/ontos-analysis/issues/24) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/MEDIA-01.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing

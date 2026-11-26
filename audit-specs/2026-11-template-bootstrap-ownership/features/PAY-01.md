@@ -1,6 +1,15 @@
 <!-- ontos-analysis:template-bootstrap-ownership:PAY-01:2026-11-25 -->
 # PAY-01 — Payment notification relay, webhook a reconciliation identity
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL** — Pouze Payment-specific provider account/relay/driver/source-ingress identity a owner-local setup. Obecný module key/binding #96, Core enrollment #95, shared worker/drain #97/#98, generic source config #13; Payment lifecycle #1/#6/#7 již existující evidence. Žádný nový široký Payment audit.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Handoff reference (ne další work):** [#95](https://github.com/TechsioCZ/ontos-analysis/issues/95) / root #39 / `audit/2026-11-circular-dependencies`; [#96](https://github.com/TechsioCZ/ontos-analysis/issues/96) / root #39 / `audit/2026-11-circular-dependencies`; [#97](https://github.com/TechsioCZ/ontos-analysis/issues/97) / root #39 / `audit/2026-11-circular-dependencies`; [#98](https://github.com/TechsioCZ/ontos-analysis/issues/98) / root #39 / `audit/2026-11-circular-dependencies`; [#13](https://github.com/TechsioCZ/ontos-analysis/issues/13) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/PAY-01.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
