@@ -71,3 +71,8 @@ Lokátory jsou vstupy k ověření actual symbols/lines na pinned SHA, ne všech
 
 ## Výstup a analytická DoD
 assignment.json; leaf-results.json (všechna T IDs); edges.json (graph kind, direction, exact condition, owner public/private, evidence, reachability); findings.json (closed path či non-cycle, root cause, impacted operations, severity, accepted/current, counterevidence, duplicates); owner-boundaries.json; acceptance.json + evidence/logs; proposed-fix.md (konkrétní owner file/symbol/API/schema, compatibility, migration/backfill, recovery/rollout, assertions, alternatives/HITL); result.json + review.json. Návrh není schválená implementace. Testy pouze existující v izolované disposable kopii. PASS pouze skutečný důkaz ve své hranici, BLOCKED/NOT_RUN jinak. SEALED nebo přesný BLOCKED s resume trigger; žádné produktové closure ani nativní issue relations.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Před ANY assignmentem načti v1 + v2, zkontroluj identický v2 blob ve všech 3 branches. Assignments výhradně z aktuálního control/task-index.json.tasks (20 issues, 149 local leaves, 123 local cases); 11 EXTERNAL_ONLY a moved IDs z #68/#102 nejsou assignmenty. #20 shared maintenance lease; actual local branch/run/environment samostatně. Missing/mismatch routing pozastaví jen affected overlap, ne nezávislý scope. Missing external evidence = gap, nikoli nový audit.
+[Manifest v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). Ontos READ ONLY; demo non-gating.

@@ -82,3 +82,8 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#83](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/BUS-02.md) / `BUS-02-T01` (leaf)** — Verify current roadmap and actual accepted order/commit paths; distinguish Cart/Checkout candidate/decision bundle from committed Order.
 
 Scope: Pouze Accepted Order → confirmation message immutable facts/first-use failure; #91 Order preparation/proofs/commitment, #19 approval rules, #33 intent/recipient/retry mechanics. T05 customer visibility z #37/#34; PARK contract only.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Pouze Order Bundle/Attempt a proof stage; #19 v branch audit/2026-11-privacy-tenant-controls je canonical owner approval policy/consumption ACK, #68 Cart candidate stage; použij jejich compatible immutable receipts, nepřetestovávej jejich exact assertion. #83 v branch audit/2026-11-template-bootstrap-ownership je accepted-message handoff; #76 Payment-specific setup. Jedna execution/trace a fix per exact assertion.
+[Manifest v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). Ontos READ ONLY; demo non-gating.
