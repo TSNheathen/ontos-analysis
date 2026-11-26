@@ -1,6 +1,15 @@
 <!-- ontos-analysis:template-bootstrap-ownership:CTRL-01:2026-11-25 -->
 # CTRL-01 — Kontrolní preflight, dvě repa, připnuté autority a konečný RLM plán
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_CONTROL** — Pouze vlastní branch/run identity, lease, source delta a lokální bezpečnostní smoke. Sdílená maintenance a společný source/test inventory se provedou jednou při shodném fingerprintu; #20 je koordinátor společného preflightu, #40 graph inventory. Nepřebírat cizí lokální PASS.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Handoff reference (ne další work):** [#20](https://github.com/TechsioCZ/ontos-analysis/issues/20) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#40](https://github.com/TechsioCZ/ontos-analysis/issues/40) / root #39 / `audit/2026-11-circular-dependencies`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/CTRL-01.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -19,7 +28,7 @@ Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud
 ### CTRL-01-T01 — Zjistit actual cwd, origin, branch HEAD a dirty state; oddělit read-only Ontos clone a disposable test copy; zapsat baseline.json.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
-### CTRL-01-T02 — Načíst lokální wrapper, installed binary, --help, channel/pin, session state; bezpečná privátní záloha, preservation a podporovaný update pouze před freeze; žádné slepé změny harnessu.
+### CTRL-01-T02 — Načíst lokální wrapper, installed binary, --help, channel/pin, session state; ověřit shared maintenance receipt od #20 / prvního koordinátora, update jen pokud dosud neproveden s kompatibilním fingerprintem a vlastní shared lease, před freeze; žádné slepé změny harnessu.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### CTRL-01-T03 — Založit nový run_id bez starého resume; otisknout prompt, PROCESS, task-index, zdrojové authority snapshots, toolchain a lockfile; zkontrolovat source main delta proti přípravné SHA.
