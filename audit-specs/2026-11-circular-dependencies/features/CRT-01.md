@@ -43,17 +43,9 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 - Then vznikne před rozhodnutím.
 - Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
 
-**CRT-01-C03**
-- Given Approval pending
-- When read proposal/decision
-- Then reviewer může číst autorizovaný podklad.
-- Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
+**CRT-01-C03 — EXTERNAL_REFERENCE_ONLY** → #19 (`audit/2026-11-privacy-tenant-controls`); consume receipt, no local test.
 
-**CRT-01-C04**
-- Given Material Cart change po approval
-- When finalize
-- Then invalidates old proposal, no silent reuse.
-- Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
+**CRT-01-C04 — EXTERNAL_REFERENCE_ONLY** → #19 (`audit/2026-11-privacy-tenant-controls`); consume receipt, no local test.
 
 **CRT-01-C05**
 - Given CCC offline
@@ -61,11 +53,13 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 - Then typed unavailable bez fake approval.
 - Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
 
-**CRT-01-C06**
-- Given Lost ACK po approval consumption
-- When recovery
-- Then exact existing consumption, no double use.
-- Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
+**CRT-01-C06 — EXTERNAL_REFERENCE_ONLY** → #19 (`audit/2026-11-privacy-tenant-controls`); consume receipt, no local test.
 
 ## Výstup a analytická DoD
 assignment.json; leaf-results.json (všechna T IDs); edges.json (kind, direction, exact condition, owner public/private, evidence, reachability); findings.json (closed path či non-cycle, root cause, impacted operations, severity, accepted/current, counterevidence, duplicates); owner-boundaries.json; acceptance.json + evidence/logs; proposed-fix.md (konkrétní owner file/symbol/API/schema, compatibility, migration/backfill, recovery/rollout, assertions, alternatives/HITL); result.json + review.json. Návrh není schválená implementace. Existující testy pouze v izolované disposable kopii. PASS jen za skutečný důkaz v odpovídající hranici, BLOCKED/NOT_RUN jinak. SEALED nebo přesný BLOCKED s resume trigger; žádné produktové closure ani nativní relations.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+#19 executes pending approval read, changed approval basis, approval-consumption ACK exactly once; #68 keeps Cart/CCC stage/proof chain, #91 final Order attempt. #19 uses stage receipts; #25 generic Core execution.
+Keep Cart/CCC stage and SCC, proposal basis-before-approval and final candidate. C03/C04/C06 #19, T06 consumes #102 repeat/Guest claim and #19 approval state; no broad repeat/recovery audit.
+[Routing v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). Local IDs: CRT-01-T01, CRT-01-T02, CRT-01-T03, CRT-01-T04, CRT-01-T05, CRT-01-T06, CRT-01-T07; local cases: CRT-01-C01, CRT-01-C02, CRT-01-C05. Other IDs are references only; exclude from assignment, test denominator and local review.

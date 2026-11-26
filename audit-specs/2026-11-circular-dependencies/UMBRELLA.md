@@ -1,7 +1,7 @@
 <!-- ontos-circular-dependencies:2026-11:ROOT -->
 # Circular dependencies & independent MicroVertical ownership — Prime Agent RLM
 **Pracovní větev:** [audit/2026-11-circular-dependencies](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-circular-dependencies) · **Source baseline při přípravě:** [ontos@252697d0](https://github.com/TechsioCZ/ontos/commit/252697d09f4182e38005a2d9d6d722ae3f2e4c33). **Base analysis:** [C→D 510b666c](https://github.com/TechsioCZ/ontos-analysis/commit/510b666c0cad9b08f3dbf9546fafb65b5efd5bb8).
-**Rozsah:** 31 children · 228 leaf úkolů · 194 acceptance scénářů. NOT_STARTED, všechny cases NOT_RUN.
+**Aktivní rozsah v2:** 20 runnable children · 149 local leaf IDs · 123 local acceptance IDs; 11 reference-only issues. NOT_STARTED, všechny cases NOT_RUN.
 **Vstup:** [initial-prompt-circular-dependencies.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/initial-prompt-circular-dependencies.md) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/PROCESS.md) · [specification.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/specification.json) · [Úplný offline HTML dle show-me](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/report/show-me-circular-dependencies.html) (stáhnout Raw a otevřít lokálně) · [copy/paste root structure](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/root-structure.txt).
 
 ## Povinné směrování repozitářů
@@ -21,7 +21,7 @@ Každý leaf doloží canonical_owner, policy_owner, storage_owner, lifecycle_ow
 ## Cíl a rozsah
 Dev/QA hlásí circular dependencies v main i demu. Rozlišit package/import/build, Effect Layer/init, intrinsic activation, runtime recursion, business prerequisite, SQL lock, event/retry/recovery a release/drain cykly od legitimních reciprocal operations, unavailable providers, config a shared failure domain. Přípravně pozorované manifest hrany Privacy↔Party, Privacy↔CCC, Privacy↔Symmy a CCC↔Cart; dřívější SCC zahrnoval 9 verticals. Rebaseline povinný; nejde o runtime proof. Pokrýt 23 původních oblastí, navíc profile reconciliation, Payment Term retirement, Promotion/Tax/Shipping a Portal enrollment/repeat cart. CTRL/ARCH řídí analýzu. Priority jsou audit routing, ne product execution gates ani confirmed severity.
 
-## Textový strom (bez nativních relations)
+## Historický v1 index (31 issues; ne executable; v2 níže)
 | ID | Issue | Priorita | Leaves | Cases |
 |---|---|---|---:|---:|
 | CTRL-01 | [#40 — Preflight, source authority, baseline a RLM matice](https://github.com/TechsioCZ/ontos-analysis/issues/40) | P0 | 8 | 6 |
@@ -83,3 +83,26 @@ Přečti [control/cross-audit-routing.json](https://github.com/TechsioCZ/ontos-a
 | [#95](https://github.com/TechsioCZ/ontos-analysis/issues/95) | 6 | 4 | [#74](https://github.com/TechsioCZ/ontos-analysis/issues/74) |
 | [#96](https://github.com/TechsioCZ/ontos-analysis/issues/96) | 6 | 4 | [#75](https://github.com/TechsioCZ/ontos-analysis/issues/75) |
 | [#102](https://github.com/TechsioCZ/ontos-analysis/issues/102) | 6 | 5 | [#63](https://github.com/TechsioCZ/ontos-analysis/issues/63), [#73](https://github.com/TechsioCZ/ontos-analysis/issues/73), [#84](https://github.com/TechsioCZ/ontos-analysis/issues/84) |
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+**Aktivní rozsah: 20 runnable issues, 149 původních lokálních leaf IDs a 123 původních lokálních case IDs.** 11 issues EXTERNAL_ONLY jsou pouze reference. Ze #39 přesměrováno 78 leaf a 71 case coverage IDs do #12/#38; 1 leaf #45 do existujícího #99 v této větvi. V1 převzaté #38 coverage zůstává uvnitř příslušných aktivních owner tasků. [V2 routing manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json) obsahuje každé exact původní znění, qualified ID, owner issue a branch; platí před starším širším scope. Před ANY assignment načti v1+v2 a ověř totožný v2 ve všech třech branches. Při mismatch pozastav pouze dotčené duplicity, ne nezávislou práci. **Používej výhradně `tasks` v aktuálním control/task-index.json**; `external_handoffs` nikdy nespawnovat, netestovat ani nereviewovat jako lokální task. Source moved IDs = external receipt only; original feature docs jsou archiv, nikoli executable. #41/#42 agregují graph/owner evidence z #12 (single journey trace, closed path nebo refutation), nikoli druhé importní/Privacy testy. #102 pouze enrollment/claim/RepeatCart, message-specific delivery #63 v #38, common send #33 a public Guest #37 v #12; #68 Cart stages, pending approval/material change/consume ACK cases #19 v #12. #99 post-merge reconciliation, candidate matching #14. Každý incoming ID coverage mapuj do existujícího owner tasku, žádný nový worker. Exact duplicate = COVERED_BY, unique assertion pouze jednou u canonical ownera. PENDING_EXTERNAL/STALE_OR_MISSING/CONFLICT není fake PASS a nevyvolá re-run cizího scope. Žádný cross-root hard wait. #103 seal 19 lokálních upstream tasks + external handoff dispositions, graph/receipt QA nikoliv druhý produktový review. Všechny původní počty 31/228/194 níže jsou historická baseline v1, nikoli assignment denominator. Demo non-gating, Ontos READ ONLY, žádné native relations.
+
+
+### V2 — výhradní routing přesunutých scope
+
+| Původní issue | Mode | Canonical owner | Local leaf/case |
+|---|---|---|---:|
+| #43 ID-01 | EXTERNAL_ONLY | [#14](https://github.com/TechsioCZ/ontos-analysis/issues/14) (audit/2026-11-privacy-tenant-controls), [#22](https://github.com/TechsioCZ/ontos-analysis/issues/22) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #44 ID-02 | EXTERNAL_ONLY | [#14](https://github.com/TechsioCZ/ontos-analysis/issues/14) (audit/2026-11-privacy-tenant-controls), [#23](https://github.com/TechsioCZ/ontos-analysis/issues/23) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #45 ID-03 | EXTERNAL_ONLY | [#14](https://github.com/TechsioCZ/ontos-analysis/issues/14) (audit/2026-11-privacy-tenant-controls), [#99](https://github.com/TechsioCZ/ontos-analysis/issues/99) (audit/2026-11-circular-dependencies) | 0/0 |
+| #46 ID-04 | EXTERNAL_ONLY | [#14](https://github.com/TechsioCZ/ontos-analysis/issues/14) (audit/2026-11-privacy-tenant-controls), [#23](https://github.com/TechsioCZ/ontos-analysis/issues/23) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #92 PRIV-01 | EXTERNAL_ONLY | [#29](https://github.com/TechsioCZ/ontos-analysis/issues/29) (audit/2026-11-privacy-tenant-controls), [#32](https://github.com/TechsioCZ/ontos-analysis/issues/32) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #93 PRIV-02 | EXTERNAL_ONLY | [#30](https://github.com/TechsioCZ/ontos-analysis/issues/30) (audit/2026-11-privacy-tenant-controls), [#31](https://github.com/TechsioCZ/ontos-analysis/issues/31) (audit/2026-11-privacy-tenant-controls), [#32](https://github.com/TechsioCZ/ontos-analysis/issues/32) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #102 CRT-02 | LOCAL_DELTA | [#63](https://github.com/TechsioCZ/ontos-analysis/issues/63) (audit/2026-11-template-bootstrap-ownership), [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) (audit/2026-11-privacy-tenant-controls), [#37](https://github.com/TechsioCZ/ontos-analysis/issues/37) (audit/2026-11-privacy-tenant-controls) | 5/4 |
+| #47 CAT-01 | EXTERNAL_ONLY | [#15](https://github.com/TechsioCZ/ontos-analysis/issues/15) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #48 CAT-02 | EXTERNAL_ONLY | [#18](https://github.com/TechsioCZ/ontos-analysis/issues/18) (audit/2026-11-privacy-tenant-controls), [#15](https://github.com/TechsioCZ/ontos-analysis/issues/15) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #57 PRC-01 | EXTERNAL_ONLY | [#16](https://github.com/TechsioCZ/ontos-analysis/issues/16) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #58 INV-01 | EXTERNAL_ONLY | [#17](https://github.com/TechsioCZ/ontos-analysis/issues/17) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #62 INT-01 | EXTERNAL_ONLY | [#18](https://github.com/TechsioCZ/ontos-analysis/issues/18) (audit/2026-11-privacy-tenant-controls) | 0/0 |
+| #68 CRT-01 | LOCAL_DELTA | [#19](https://github.com/TechsioCZ/ontos-analysis/issues/19) (audit/2026-11-privacy-tenant-controls) | 7/3 |

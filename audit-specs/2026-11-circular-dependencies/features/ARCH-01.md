@@ -87,3 +87,8 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#50](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/ARCH-01.md) / `ARCH-01-T02` (leaf)** — Zmapovat import graph, package refs, runtime calls, migrations/SQL a shared mutable state; doložit přímé i transitive hrany, direction, contract version, scope a případný cyklus. Handoff graph není runtime graph.
 
 Scope: Globální mapy ownerů/hran/release vlastní #41/#42; #21 federované nastavení; #33 source-to-send handoff. V #38 pouze odkazy, žádný druhý arch audit.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Global graph and SCC only; import/Privacy closed paths collected from #12 as immutable owner edge facts, no second journey trace or test. If handoff missing mark gap.
+[Routing v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). 

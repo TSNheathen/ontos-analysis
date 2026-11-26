@@ -81,3 +81,8 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 
 ## Výstup a analytická DoD
 assignment.json; leaf-results.json (všechna T IDs); edges.json (kind, direction, exact condition, owner public/private, evidence, reachability); findings.json (closed path či non-cycle, root cause, impacted operations, severity, accepted/current, counterevidence, duplicates); owner-boundaries.json; acceptance.json + evidence/logs; proposed-fix.md (konkrétní owner file/symbol/API/schema, compatibility, migration/backfill, recovery/rollout, assertions, alternatives/HITL); result.json + review.json. Návrh není schválená implementace. Existující testy pouze v izolované disposable kopii. PASS jen za skutečný důkaz v odpovídající hranici, BLOCKED/NOT_RUN jinak. SEALED nebo přesný BLOCKED s resume trigger; žádné produktové closure ani nativní relations.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Seal only local 20 tasks (19 upstream) plus external disposition table and imported v1/v2 coverage. External rows never spawn or count as local cases; no repeat review.
+[Routing v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). 

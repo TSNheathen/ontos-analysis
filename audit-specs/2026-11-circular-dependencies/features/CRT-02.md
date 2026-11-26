@@ -22,10 +22,10 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 
 ## Nejnižší auditní úkoly
 - [ ] **CRT-02-T01** — Trace enrollment invite/create proof→send→claim→activate binding/session; first principal/profile/permission vs final login; no fake human author. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
-- [ ] **CRT-02-T02** — Identify unavailableCounterpartyInvitationProofDeliveryLive and actual alternative wiring, provider owner, per-operation scope and after-commit delivery; absence isn't denial. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
+- **CRT-02-T02 — EXTERNAL_REFERENCE_ONLY** → #63 (`audit/2026-11-template-bootstrap-ownership`); žádná exekuce v #39.
 - [ ] **CRT-02-T03** — Trace Guest session/subject without fabricated Profile, retail account enrollment/recovery and current Market independence; no implicit claim/permission union. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
 - [ ] **CRT-02-T04** — Trace repeat cart from historical accepted snapshot→new Cart identity→current validation; unavailableRepeatCartOwnerLive, history read must not require already created Cart. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
-- [ ] **CRT-02-T05** — Separate account security/transactional communications from optional marketing/tenant template policy; coordinate parallel template/Privacy audits, no scope takeover. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
+- **CRT-02-T05 — EXTERNAL_REFERENCE_ONLY** → #33 (`audit/2026-11-privacy-tenant-controls`); žádná exekuce v #39.
 - [ ] **CRT-02-T06** — Trace retry/resend/expired proof, double claim, delivery lost ACK, partial binding and original audit provenance. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
 - [ ] **CRT-02-T07** — Propose narrow owner public ports and staged state/recovery, correct availability diagnostics; future functionality remains roadmap-gated. Výstup: file/symbol/line, exact condition, owner/edge classification, evidence a disposition; gap explicitně.
 
@@ -36,11 +36,7 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 - Then valid pending invite without already active binding.
 - Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
 
-**CRT-02-C02**
-- Given Delivery provider unavailable
-- When send/retry
-- Then typed unavailable, existing invite retained.
-- Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
+**CRT-02-C02 — EXTERNAL_REFERENCE_ONLY** → #63 (`audit/2026-11-template-bootstrap-ownership`); consume receipt, no local test.
 
 **CRT-02-C03**
 - Given Valid proof
@@ -48,11 +44,7 @@ Lokátory ověřit na pinned SHA; ne všechny jsou potvrzené soubory. Related: 
 - Then bind once, replay no widened grant.
 - Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
 
-**CRT-02-C04**
-- Given Guest browsing
-- When resolve context
-- Then no fake profile/login.
-- Evidence: exact existing test path/name/filter/command, actor/Tenant/SLE, real/substituted boundaries, assertions, SHA/env/log; pokud chybí, návrh bez produktového zápisu.
+**CRT-02-C04 — EXTERNAL_REFERENCE_ONLY** → #37 (`audit/2026-11-privacy-tenant-controls`); consume receipt, no local test.
 
 **CRT-02-C05**
 - Given Accepted history + no new cart
@@ -84,3 +76,9 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#84](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/BUS-03.md) / `BUS-03-E02` (case)** — BUS-03-E02 Given Email matches other profile When je provedena odpovídající veřejná owner operace/ověření v přesném scope Then no auto-link or access grant.
 
 Scope: Invitation message template/protected rendering, valid owner proof and pre-verification disclosure only. T04 pouze message handoff, nikoli vlastní claim/revoke lifecycle. Enrollment/grants/claim/ACK a source validity proofs #102; Privacy #32/#33. attributionOf semantics #27; enrollment/claim/grant reachability a idempotency #102. Rozlišit skutečný actor/target; žádný fake human. #27 přebírá enrollment trace z #102. Pouze Guest message-specific no-principal template/recipient handoff; #102 Guest/enrollment/claim context, #37 visibility/public vs account rights, #32 pre-Party eligibility, #33 recipient/retry. T04 pouze exact guest message-specific source data/recipient binding; no duplicate guest audit.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+#63 owns invitation-message delivery binding/readiness and no fake successful send; #33 common transactional/marketing and retry semantics; #37 public Guest visibility. #102 retains enrollment, proof claim, bindings, account recovery, RepeatCart, no future login prerequisite.
+T01/T03/T06/T07 only enrollment/claim/account recovery and RepeatCart stages, source proof creation/claim retry. T02/C02 #63; T05 #33; C04 #37. Generic send uncertainty/resend #33, message-specific rendering #63, public guest rights #37, Core attribution #27. Existing v1 imported coverage from #38 retained, no reverse duplicate.
+[Routing v2](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-circular-dependencies/audit-specs/2026-11-circular-dependencies/control/cross-audit-routing-v2.json). Local IDs: CRT-02-T01, CRT-02-T03, CRT-02-T04, CRT-02-T06, CRT-02-T07; local cases: CRT-02-C01, CRT-02-C03, CRT-02-C05, CRT-02-C06. Other IDs are references only; exclude from assignment, test denominator and local review.
