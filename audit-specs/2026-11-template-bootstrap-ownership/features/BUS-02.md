@@ -1,6 +1,18 @@
 <!-- ontos-analysis:template-bootstrap-ownership:BUS-02:2026-11-25 -->
 # BUS-02 — Order confirmation a následné Order zprávy
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_DELTA** — Pouze Accepted Order → confirmation message immutable facts/first-use failure; #91 Order preparation/proofs/commitment, #19 approval rules, #33 intent/recipient/retry mechanics. T05 customer visibility z #37/#34; PARK contract only.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Převzaté IDs:**
+- [#91 — root #39](https://github.com/TechsioCZ/ontos-analysis/issues/91) · [`audit/2026-11-circular-dependencies`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-circular-dependencies) : `BUS-02-T01`
+
+**Handoff reference (ne další work):** [#91](https://github.com/TechsioCZ/ontos-analysis/issues/91) / root #39 / `audit/2026-11-circular-dependencies`; [#19](https://github.com/TechsioCZ/ontos-analysis/issues/19) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#37](https://github.com/TechsioCZ/ontos-analysis/issues/37) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#34](https://github.com/TechsioCZ/ontos-analysis/issues/34) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/BUS-02.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -16,9 +28,6 @@ Evidence STATIC_OBSERVED / DESIGN_ONLY / REPORTED_UNVERIFIED / HYPOTHESIS / PROP
 Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud jde jen o design, označit): TechsioCZ/ontos#329–TechsioCZ/ontos#331/TechsioCZ/ontos#1407/TechsioCZ/ontos#1394/TechsioCZ/ontos#1401; TechsioCZ/ontos#253. Všechny odkazy typu app/ jsou Ontos source. Ověřit ADR-0016, aktuální doménové CONTEXT.md a TechsioCZ/ontos#253; při rozporu návrh/HITL, nikoli změna přijaté autority. 
 
 ## 2. Konečné leaf tasks
-### BUS-02-T01 — Verify current roadmap and actual accepted order/commit paths; distinguish Cart/Checkout candidate/decision bundle from committed Order.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
 ### BUS-02-T02 — Map Order authority, immutable accepted values, event/request identity, original recipient and required message handling; no comm-owned order changes.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 

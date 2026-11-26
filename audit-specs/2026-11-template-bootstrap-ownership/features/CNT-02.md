@@ -1,6 +1,15 @@
 <!-- ontos-analysis:template-bootstrap-ownership:CNT-02:2026-11-25 -->
 # CNT-02 — První načtení a obnova Search/Publication/Storefront projekcí
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL** — Pouze projection initialization/resync from owner bounded Reads, missed first event, watermark/completeness/race, no destructive purge. #36 publication/variant authority, #37 Storefront permission/cache, #97 generic outbox, #96 Composition; #39 #64 Market bootstrap ne reimplementovat.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Handoff reference (ne další work):** [#36](https://github.com/TechsioCZ/ontos-analysis/issues/36) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#37](https://github.com/TechsioCZ/ontos-analysis/issues/37) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#97](https://github.com/TechsioCZ/ontos-analysis/issues/97) / root #39 / `audit/2026-11-circular-dependencies`; [#96](https://github.com/TechsioCZ/ontos-analysis/issues/96) / root #39 / `audit/2026-11-circular-dependencies`; [#64](https://github.com/TechsioCZ/ontos-analysis/issues/64) / root #39 / `audit/2026-11-circular-dependencies`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/CNT-02.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing

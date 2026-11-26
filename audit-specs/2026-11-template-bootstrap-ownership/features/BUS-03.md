@@ -1,6 +1,20 @@
 <!-- ontos-analysis:template-bootstrap-ownership:BUS-03:2026-11-25 -->
 # BUS-03 — Guest purchase bez fiktivního účtu/Principala příjemce
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_DELTA** — Pouze Guest message-specific no-principal template/recipient handoff; #102 Guest/enrollment/claim context, #37 visibility/public vs account rights, #32 pre-Party eligibility, #33 recipient/retry. T04 pouze exact guest message-specific source data/recipient binding; no duplicate guest audit.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Převzaté IDs:**
+- [#102 — root #39](https://github.com/TechsioCZ/ontos-analysis/issues/102) · [`audit/2026-11-circular-dependencies`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-circular-dependencies) : `BUS-03-T01`, `BUS-03-T02`, `BUS-03-E02`
+- [#37 — root #12](https://github.com/TechsioCZ/ontos-analysis/issues/37) · [`audit/2026-11-privacy-tenant-controls`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls) : `BUS-03-T05`
+- [#33 — root #12](https://github.com/TechsioCZ/ontos-analysis/issues/33) · [`audit/2026-11-privacy-tenant-controls`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls) : `BUS-03-E03`
+
+**Handoff reference (ne další work):** [#102](https://github.com/TechsioCZ/ontos-analysis/issues/102) / root #39 / `audit/2026-11-circular-dependencies`; [#37](https://github.com/TechsioCZ/ontos-analysis/issues/37) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#32](https://github.com/TechsioCZ/ontos-analysis/issues/32) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/BUS-03.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -16,19 +30,10 @@ Evidence STATIC_OBSERVED / DESIGN_ONLY / REPORTED_UNVERIFIED / HYPOTHESIS / PROP
 Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud jde jen o design, označit): TechsioCZ/ontos#341/TechsioCZ/ontos#324/TechsioCZ/ontos#336/TechsioCZ/ontos#1407/TechsioCZ/ontos#1395; TechsioCZ/ontos#253. Všechny odkazy typu app/ jsou Ontos source. Ověřit ADR-0016, aktuální doménové CONTEXT.md a TechsioCZ/ontos#253; při rozporu návrh/HITL, nikoli změna přijaté autority. 
 
 ## 2. Konečné leaf tasks
-### BUS-03-T01 — Verify guest activation/owner scope; only existing contracts, no PARK/LATER new claim workflow.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### BUS-03-T02 — Map guest source receipt and exact authorized purchaser/endpoint, context vs verified identity; separate initiator/executor/recipient.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
 ### BUS-03-T03 — Check where template/Privacy/recipient requirement assumes Principal or existing Party; qualify source evidence without fabricated identity or account association.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### BUS-03-T04 — Analyze same email different buyer, changed contact, new request vs technical retry, guest privacy authority and scoped safe links.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### BUS-03-T05 — Check historical customer visibility TechsioCZ/ontos#336 and Guest Order Claim TechsioCZ/ontos#324 boundaries; message itself grants no access; no new grant or auto-signup.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### BUS-03-T06 — Document activation checklist and expected source→message contract; distinguish future cases NOT_RUN/NOT_APPLICABLE from active product closure.
@@ -39,18 +44,6 @@ Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud
 Given Guest without account with owner-qualified scope
 When je provedena odpovídající veřejná owner operace/ověření v přesném scope
 Then eligible message subject to required gates.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### BUS-03-E02
-Given Email matches other profile
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then no auto-link or access grant.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### BUS-03-E03
-Given Original endpoint invalid
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then no redirect.
 **Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
 
 ### BUS-03-E04
