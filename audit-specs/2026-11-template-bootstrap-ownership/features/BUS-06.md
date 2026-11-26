@@ -1,6 +1,18 @@
 <!-- ontos-analysis:template-bootstrap-ownership:BUS-06:2026-11-25 -->
 # BUS-06 — Billing: faktury, přílohy a doprovodná komunikace
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_DELTA** — Pouze Billing issued fact/revision and notification failure/required delivery handoff; #34 document/link/bytes permissions, #33 retry, #31 retention. E04 invoice-issued snapshot assertion only; no duplicate Media bytes test. PARK contract example only.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Převzaté IDs:**
+- [#34 — root #12](https://github.com/TechsioCZ/ontos-analysis/issues/34) · [`audit/2026-11-privacy-tenant-controls`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls) : `BUS-06-T04`, `BUS-06-E03`
+
+**Handoff reference (ne další work):** [#34](https://github.com/TechsioCZ/ontos-analysis/issues/34) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#31](https://github.com/TechsioCZ/ontos-analysis/issues/31) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/BUS-06.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -25,9 +37,6 @@ Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud
 ### BUS-06-T03 — Identify template/setup failure and document availability/permission failure separately; owner decides actual legally required delivery consequences, no auto rollback issuance.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
-### BUS-06-T04 — Trace exact Media Current V1 and safe link/attachment permission; don't copy private bytes into Communications store or treat message visibility as invoice access.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
 ### BUS-06-T05 — Evaluate historical issued revision vs updated live reference, retry pinned content, provider unknown and explicit resend; no destructive retention.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
@@ -45,12 +54,6 @@ Then cannot claim issued.
 Given Issued invoice + failed message
 When je provedena odpovídající veřejná owner operace/ověření v přesném scope
 Then truthful separate billing and communication outcomes.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### BUS-06-E03
-Given Revoked document access
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then message link cannot grant access.
 **Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
 
 ### BUS-06-E04
