@@ -1,0 +1,3 @@
+# CAT-03: retain separate Cart and Catalog authority
+
+Keep `handleChangeVariant` revalidation conditional and the Cart V1 Read owner-local. If cross-owner stale population is confirmed, add an explicitly versioned narrow Cart impact read that binds the exact affected Catalog identity and the relevant Cart generation. Publish the Cart response contract first and preserve old V1 material until callers migrate. Define typed unavailable versus complete empty, and currentness/selection handover with both owners before adding gates. No foreign SQL, cross-owner business transaction or rewrite of accepted selection evidence. Verify independent Catalog create, changed Cart generation and historical meaning in isolated synthetic runs.

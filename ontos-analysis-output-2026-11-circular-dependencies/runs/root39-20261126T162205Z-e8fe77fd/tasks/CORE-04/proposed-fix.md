@@ -1,0 +1,5 @@
+# CORE-04: preserve bounded completion during release
+
+No repeat fix of #1258 proposed without current native evidence. Keep `prepareApplicationCompositionDrain` and the guards in `ApplicationCompositionAuthority.seal` and `enroll_outbox_composition_completion`. Start with an owner-by-owner inventory of accepted work; a newly verified gap should route through the owner’s committed, idempotent receipt plus exact original revision, delivery, worker and operational scope. Keep release authority technical; do not give it business outcome authority. Retain scoped refusals, failed work and recovery receipts.
+
+If an owner introduces a tracked completion contract, publish the owner reader/event first, roll consumers with compatible revision and version, then switch admission. Keep old revision runtime and exact receipt access while pending tracked work exists. No schema/data backfill without explicit old-work inventory and HITL; do not fabricate origin or ACK. Prove fresh original-work completion, ordinary admission refusal, interruption after durable commit, observed no duplicate effect, and exact healthy seal in isolated native fixtures before product closure.
