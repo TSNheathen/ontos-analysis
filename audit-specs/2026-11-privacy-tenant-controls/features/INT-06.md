@@ -106,3 +106,13 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#79](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/INT-01.md) / `INT-01-E03` (case)** — INT-01-E03 Given Duplicate batch/lost ACK When je provedena odpovídající veřejná owner operace/ověření v přesném scope Then same effects, typed reconciliation.
 
 Scope: Integration route setup & original author/executor/source provenance #13; domain owner import evidence #14/#15/#16/#17, batch recovery #18; #27 Core attribution, #39 #43/#44/#47/#48/#57/#58/#62 cycle-only. One owner per finding and case.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #18. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #48: `CAT-02-T01`, `CAT-02-T05`, `CAT-02-T06`, `CAT-02-T07`, `CAT-02-C04`, `CAT-02-C05`, `CAT-02-C06`
+- #62: `INT-01-T01`, `INT-01-T02`, `INT-01-T03`, `INT-01-T04`, `INT-01-T05`, `INT-01-T06`, `INT-01-T07`, `INT-01-C01`, `INT-01-C02`, `INT-01-C03`, `INT-01-C04`, `INT-01-C05`, `INT-01-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

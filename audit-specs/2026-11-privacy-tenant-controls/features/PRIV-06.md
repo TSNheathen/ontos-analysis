@@ -142,3 +142,13 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#65](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/COM-06.md) / `COM-06-E03` (case)** — COM-06-E03 Given Privacy UNAVAILABLE When je provedena odpovídající veřejná owner operace/ověření v přesném scope Then no handoff s indeterminate/typed unavailable, ne fabricated deny.
 
 Scope: Privacy-owned generic/source eligibility před Party a runtime wiring #32; source-to-send/last stoppable boundary #33. #38 Auth consumers využijí jejich exact receipts.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #32. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). Privacy-specific runtime binding/required eligibility belongs #32; generic composition credentials/activation #96, independent release/SQL #42, drain #98. T06/T08 and C08–C11 reuse external receipts for generic part; execute only Privacy-specific assertion on same trace when possible. No duplicate generic validation or drain test.
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #92: `PRIV-01-T06`, `PRIV-01-C05`
+- #93: `PRIV-02-T05`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

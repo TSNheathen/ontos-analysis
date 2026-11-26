@@ -106,3 +106,8 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#79](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/INT-01.md) / `INT-01-E04` (case)** — INT-01-E04 Given Invalid foreign tenant mapping When je provedena odpovídající veřejná owner operace/ověření v přesném scope Then no unauthorized target effect.
 
 Scope: Integration route setup & original author/executor/source provenance #13; domain owner import evidence #14/#15/#16/#17, batch recovery #18; #27 Core attribution, #39 #43/#44/#47/#48/#57/#58/#62 cycle-only. One owner per finding and case.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #13. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). Integration route/workload/source config only; #95 first Core identity/enrollment and #96 generic Composition, #27 actor attribution. Reuse their setup receipts; no second bootstrap graph.
+

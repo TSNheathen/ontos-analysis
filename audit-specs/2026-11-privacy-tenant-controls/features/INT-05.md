@@ -94,3 +94,12 @@ Tenant může zvolit strict versus deferred, povolené locations a rozsah provis
 Dodat mapu požadovaných entit, source policy a enrollment matici, sekvenci prvního SKU, rozhodnutí strict/deferred/provisioning s alternativami, source ordering/recovery kontrakt a nativní evidence registry. CTRL-01 je jediná tvrdá závislost analýzy; INT-01 dodává setup a INT-03 skutečné Catalog refs. INT-06 přebírá batch/recovery výstupy.
 
 Za hotový nepovažovat pouze zelený unit test nebo fixture s ručně vytvořenými všemi SKU. Doložit které source a owner předpoklady musely být připravené jednou a které vznikly veřejnými operacemi během testu. Neprovedené scénáře označit konkrétně; žádné administrativní uzavření #875 či dalších Inventory owner závazků.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #17. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #58: `INV-01-T01`, `INV-01-T02`, `INV-01-T03`, `INV-01-T04`, `INV-01-T05`, `INV-01-T06`, `INV-01-T07`, `INV-01-C01`, `INV-01-C02`, `INV-01-C03`, `INV-01-C04`, `INV-01-C05`, `INV-01-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

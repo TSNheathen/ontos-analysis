@@ -92,3 +92,12 @@ PO rozhodne, zda tolerance zavést, kdo je spravuje, jak se řeší první cena 
 Dodat source-authority rozhodovací tabulku, úplnou key/config matici, precedence důkazy, návrh tenant tolerance a pending workflow, rollout rozdíl a nativní E2E registry. CTRL-01 je jediný tvrdý auditní předpoklad. INT-01 poskytuje setup a INT-03 Catalog readiness handoff; audit může pokračovat s explicitně neověřeným vstupem.
 
 Hotovo znamená konkrétní owner zadání a označené PO rozhodnutí, nikoliv nasazené změny. Nevyřešený rozdíl mezi codebase a demem uvést přímo. Nesmí vzniknout další paralelní Pricing autorita v integrační vrstvě ani administrativní uzavření původních owner issues bez jejich vlastních důkazů.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #16. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #57: `PRC-01-T01`, `PRC-01-T02`, `PRC-01-T03`, `PRC-01-T04`, `PRC-01-T05`, `PRC-01-T06`, `PRC-01-T07`, `PRC-01-C01`, `PRC-01-C02`, `PRC-01-C03`, `PRC-01-C04`, `PRC-01-C05`, `PRC-01-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

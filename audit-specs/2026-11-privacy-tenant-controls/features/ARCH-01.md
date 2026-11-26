@@ -222,3 +222,8 @@ Tento issue je jediný vykonavatel níže uvedených převzatých požadavků z 
 - **Převzato z [#50](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/ARCH-01.md) / `ARCH-01-T05` (leaf)** — Navrhnout federovaný setup/readback (owner-owned policy, typed status, permissions, revision, retry) bez centrálního policy store; připojit překryv TechsioCZ/ontos-analysis#12/#21 jako handoff.
 
 Scope: Globální mapy ownerů/hran/release vlastní #41/#42; #21 federované nastavení; #33 source-to-send handoff. V #38 pouze odkazy, žádný druhý arch audit.. Výstup: cross-audit coverage map source_id → canonical leaf/case + evidence refs + disposition v result.json; review jen v tomto ownerovi.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #21. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). #41/#42 canonical global graph, private imports/SQL, release/version and generic outage evidence. #21 T01–03/T06–08/T10 consume these receipts; execute only federated tenant configuration delta (T04/05/09) and its specific assertions. C01/C02/C04/C06 consume global boundary tests unless unique federated-config assertion; do not launch general architecture scan.
+

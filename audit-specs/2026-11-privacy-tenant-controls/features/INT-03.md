@@ -91,3 +91,13 @@ PO musí potvrdit hranici import versus aktivace, chování při chybějící ka
 Dodat matici prvního importu, update a successor; sekvenci owner efektů; klasifikaci každého readiness blockeru; návrh Draft/activation policy; rozdíl main a dostupné konfigurace, demo srovnání jen pokud existuje dodaná evidence (jinak NOT_RUN / NO_AGENT_ACCESS, non-blocking); a testovací evidence registry s runtime SHA, skutečnými receipts a očekávanými výstupy. INT-01 poskytuje preflight vstupy; INT-04/INT-05 přebírají veřejné Catalog kontrakty; INT-06 skládá výsledky a retry.
 
 Tvrdým předpokladem analýzy je pouze CTRL-01 baseline. Ostatní handoffy nesmějí zastavit čtení a návrh; otevřený business rozpor dostane konkrétní otázku a alternativy. Dokončení neznamená implementovaný fix v Ontos ani potvrzené demo. Každý neprovedený nativní scénář musí být označen jako neověřený s přesným důvodem.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #15. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #47: `CAT-01-T01`, `CAT-01-T02`, `CAT-01-T03`, `CAT-01-T04`, `CAT-01-T05`, `CAT-01-T06`, `CAT-01-T07`, `CAT-01-C01`, `CAT-01-C02`, `CAT-01-C03`, `CAT-01-C04`, `CAT-01-C05`, `CAT-01-C06`
+- #48: `CAT-02-T02`, `CAT-02-T03`, `CAT-02-T04`, `CAT-02-C01`, `CAT-02-C02`, `CAT-02-C03`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

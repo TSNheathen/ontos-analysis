@@ -171,3 +171,12 @@ Ke každému findingu připoj evidence ID, source repo/SHA/path/symbol, design i
 PRIV-06 vlastní audit production authority wiring, PRIV-05 retention/hold kolize a PRIV-03 subject flow. DOWN-02 kontroluje bytes/release hranici, DOWN-01 bezpečnou delivery/retry. Core poskytuje neutral permissions; ARCH-01 potvrzuje skutečné microvertical separation. Žádné nové temporary-export storage provider, univerzální case engine nebo automatické vykonání erasure není součástí objednaného auditu.
 
 Dokončení vyžaduje dohledání reverse dependencies v povoleném současném scope, explicitní owner mapu, scénáře pro stale/revoked evidence, retry/concurrency a izolaci. Nevyžaduje vytvořit nové future/PARK funkce. Pokud realizace čeká na dřívější owner rozhodnutí, zaznamenej přesný handoff; nevynucuj dodatečné approval gate v běžném uživatelském toku jako náhradu chybějící implementace. Žádná automatická destrukce, purge, anonymizace či mazání při expiry není tímto zadáním autorizována.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #30. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #93: `PRIV-02-T01`, `PRIV-02-T02`, `PRIV-02-C01`, `PRIV-02-C05`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

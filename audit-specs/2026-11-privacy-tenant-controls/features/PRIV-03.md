@@ -168,3 +168,12 @@ Ke každému findingu připoj evidence ID, source repo/SHA/path/symbol, design i
 PRIV-02 vyhodnocuje relevanci rozhodnutí; PRIV-06 production zapojení self-service/presentation autorit. DOWN-03 vlastní content lifecycle a DOWN-01 delivery/consumer outcome. CORE-01/ARCH-01 pokrývají neutral identity a kontraktové hranice; nepřesouvat Consent rozhodnutí do Core. Nový preference management nebo customer UI z future roadmap se pouze označí DEFER.
 
 Dokončení vyžaduje dohledání reverse dependencies v povoleném současném scope, explicitní owner mapu, scénáře pro stale/revoked evidence, retry/concurrency a izolaci. Nevyžaduje vytvořit nové future/PARK funkce. Pokud realizace čeká na dřívější owner rozhodnutí, zaznamenej přesný handoff; nevynucuj dodatečné approval gate v běžném uživatelském toku jako náhradu chybějící implementace. Žádná automatická destrukce, purge, anonymizace či mazání při expiry není tímto zadáním autorizována.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #29. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #92: `PRIV-01-T01`, `PRIV-01-T02`, `PRIV-01-T03`, `PRIV-01-T04`, `PRIV-01-T05`, `PRIV-01-T07`, `PRIV-01-C01`, `PRIV-01-C02`, `PRIV-01-C03`, `PRIV-01-C04`, `PRIV-01-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

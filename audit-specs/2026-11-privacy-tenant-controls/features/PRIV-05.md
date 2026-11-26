@@ -131,3 +131,12 @@ Výstupní adresář v pracovní větvi: `TechsioCZ/ontos-analysis:ontos-analysi
 Pokrytí tohoto child: **9 leaf tasks** `PRIV-05-T01` až `PRIV-05-T09` a **14 acceptance cases** `PRIV-05-C01` až `PRIV-05-C14`. Každý task má výstup/evidence, každý case výsledek `PASS`, `FAIL`, `NOT_RUN` nebo `BLOCKED` s odůvodněním; žádný nenahrazovat pouhým seznamem názvů testů. Test bez skutečné public owner boundary označit přesným omezením. Před uzavřením porovnat zdrojový SHA a novější změny, vyřešit duplicity se stávajícími Ontos issues a zkontrolovat, že nebyl proveden žádný zápis do informačního repozitáře.
 
 Jediná tvrdá závislost: **CTRL-01 — baseline a přístupové hranice**. Všechny ostatní feature/Core/Integration/diagnostic odkazy jsou neblokující handoff references; konkrétní neprovedený integrační test má svůj vlastní upstream důvod. Nevytvářet kruhovou blokaci celých analytických children.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #31. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #93: `PRIV-02-T03`, `PRIV-02-T04`, `PRIV-02-T06`, `PRIV-02-T07`, `PRIV-02-C02`, `PRIV-02-C03`, `PRIV-02-C04`, `PRIV-02-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 

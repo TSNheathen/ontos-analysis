@@ -96,3 +96,15 @@ PO rozhodnutí: které běžné změny mají být automatické, které vyžaduj�
 Výstup obsahuje mapu owner řetězce, tabulku všech kontrol, identit a field semantics, klasifikovaný seznam blockerů, návrh tenant voleb a E2E evidence registry. INT-01 dodává setup; PRIV-01 standing Privacy kontrakt; INT-06 dávkové výsledky a recovery. Společné zobrazování chyb odkazuje na diagnostickou větev umbrella.
 
 Akceptace tohoto analytického issue vyžaduje přesné rozlišení doloženého main, neověřeného demo chování a navržených změn. Nativní ověření nesmí být nahrazeno mockem, zeleným unit testem ani synteticky přiděleným schválením. Pokud se scénář nedá spustit, uvést konkrétní chybějící runtime autoritu a způsob pozdějšího důkazu.
+
+## ZÁVAZNÉ cross-audit routing v2 — 2026-11-26
+
+Canonical owner v této větvi: #14. [Závazný v2 manifest](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-privacy-tenant-controls/audit-specs/2026-11-privacy-tenant-controls/control/cross-audit-routing-v2.json). 
+
+Převzaté přesné coverage z #39 (nikoliv samostatné úkoly; načti `rows[].routes[].requirement` z v2):
+- #43: `ID-01-T01`, `ID-01-T02`, `ID-01-T04`, `ID-01-T05`, `ID-01-T06`, `ID-01-C01`, `ID-01-C02`, `ID-01-C03`, `ID-01-C06`
+- #44: `ID-02-T01`, `ID-02-T03`, `ID-02-T04`, `ID-02-T06`, `ID-02-C01`, `ID-02-C02`, `ID-02-C03`, `ID-02-C05`
+- #45: `ID-03-T01`, `ID-03-T02`, `ID-03-T03`, `ID-03-T05`, `ID-03-T06`, `ID-03-T07`, `ID-03-C01`, `ID-03-C02`, `ID-03-C03`, `ID-03-C04`, `ID-03-C05`, `ID-03-C06`
+- #46: `ID-04-T01`, `ID-04-T02`, `ID-04-T03`, `ID-04-T05`, `ID-04-T06`, `ID-04-T07`, `ID-04-C01`, `ID-04-C02`, `ID-04-C04`, `ID-04-C06`
+
+V tomto owner tasku proveď jednu canonical trace/fixture/execution a návrh opravy. Původní požadavky z #39 zůstávají závaznou coverage včetně dependency path, stage/lock/receipt a negative assertions; spoj s již připravenými lokálními leaf/cases. Explicitně zaznamenej COVERED_BY nebo unikátní assertion, exact evidence/owner/conditions a exportuj edges pro #41. Nikdo nesmí založit další worker pro importované ID ani opakovat již doložené assertion. Scope #253 a security zůstávají. 
