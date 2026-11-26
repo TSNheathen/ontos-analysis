@@ -12,3 +12,7 @@ Canonical audit owners: [#17](https://github.com/TechsioCZ/ontos-analysis/issues
 | #17 | INV-01-T01, INV-01-T02, INV-01-T03, INV-01-T04, INV-01-T05, INV-01-T06, INV-01-T07 | INV-01-C01, INV-01-C02, INV-01-C03, INV-01-C04, INV-01-C05, INV-01-C06 |
 
 #39 pouze použije kompatibilní immutable receipt v #41/#42/#103; chybí-li, PENDING_EXTERNAL, nikdy nevracet do fronty. Žádné změny Ontos, žádný demo blocker ani nativní issue relations. NOT_RUN není PASS.
+
+
+## Administrativní uzavření — PO 26. 11. 2026
+**CLOSED / NOT_PLANNED — TRANSFERRED_SCOPE**, nikoli implemented ani dokončená analýza. Scope se nadále zpracuje pouze v [#17](https://github.com/TechsioCZ/ontos-analysis/issues/17) dle účinných routing v1/v2; žádný samostatný assignment/test/fix v #39. Uzavření reference nedokládá PASS, SEALED, vyřešení vady ani product closure. Nativní vztahy a labels beze změny.

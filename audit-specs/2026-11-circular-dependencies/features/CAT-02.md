@@ -13,3 +13,7 @@ Canonical audit owners: [#18](https://github.com/TechsioCZ/ontos-analysis/issues
 | #15 | CAT-02-T02, CAT-02-T03, CAT-02-T04 | CAT-02-C01, CAT-02-C02, CAT-02-C03 |
 
 #39 pouze použije kompatibilní immutable receipt v #41/#42/#103; chybí-li, PENDING_EXTERNAL, nikdy nevracet do fronty. Žádné změny Ontos, žádný demo blocker ani nativní issue relations. NOT_RUN není PASS.
+
+
+## Administrativní uzavření — PO 26. 11. 2026
+**CLOSED / NOT_PLANNED — TRANSFERRED_SCOPE**, nikoli implemented ani dokončená analýza. Scope se nadále zpracuje pouze v [#18](https://github.com/TechsioCZ/ontos-analysis/issues/18), [#15](https://github.com/TechsioCZ/ontos-analysis/issues/15) dle účinných routing v1/v2; žádný samostatný assignment/test/fix v #39. Uzavření reference nedokládá PASS, SEALED, vyřešení vady ani product closure. Nativní vztahy a labels beze změny.
