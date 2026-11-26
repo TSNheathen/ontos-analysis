@@ -1,6 +1,18 @@
 <!-- ontos-analysis:template-bootstrap-ownership:AUTH-04:2026-11-25 -->
 # AUTH-04 — Counterparty pozvánka, první přístup, resend/revoke/claim
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_DELTA** — Invitation message template/protected rendering, valid owner proof and pre-verification disclosure only. T04 pouze message handoff, nikoli vlastní claim/revoke lifecycle. Enrollment/grants/claim/ACK a source validity proofs #102; Privacy #32/#33.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Převzaté IDs:**
+- [#102 — root #39](https://github.com/TechsioCZ/ontos-analysis/issues/102) · [`audit/2026-11-circular-dependencies`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-circular-dependencies) : `AUTH-04-T02`, `AUTH-04-T05`, `AUTH-04-E03`
+
+**Handoff reference (ne další work):** [#102](https://github.com/TechsioCZ/ontos-analysis/issues/102) / root #39 / `audit/2026-11-circular-dependencies`; [#32](https://github.com/TechsioCZ/ontos-analysis/issues/32) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/AUTH-04.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -19,16 +31,10 @@ Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud
 ### AUTH-04-T01 — Znovu ověřit aktuální activation status TechsioCZ/ontos#326/TechsioCZ/ontos#1420 a D21 producer; analyzovat pouze již schválenou boundary; žádná aktivace future flow.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
-### AUTH-04-T02 — Trace invitation owner state, grantor authority, intended recipient before Principal/Party, proof issuance/delivery a claim; odlišit target subject od executor.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
 ### AUTH-04-T03 — Prověřit template setup a recipient binding před vznikem účtu; nepředpokládat login k odeslání pozvánky ani fake actor; evidence case dle aktuálního scope.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### AUTH-04-T04 — Zmapovat owner-controlled proof rendering, revoke/expiry/claim, resend eligibility, minimal pre-verification disclosure dle PO TechsioCZ/ontos#1405; žádné intended permissions v textu bez autority.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### AUTH-04-T05 — Zkontrolovat partial grant success, lost ACK, replay/claim uniqueness a recovery bez mazání committed facts; Communications nemění grants.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### AUTH-04-T06 — Pro future/PARK uvést contract-only test handoff, ne implementační návrh nového invitation lifecycle.
@@ -45,12 +51,6 @@ Then invitation request může být kvalifikován podle owner kontraktu; žádn�
 Given Revoked invitation před send/claim
 When je provedena odpovídající veřejná owner operace/ověření v přesném scope
 Then stop; template availability není authority.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### AUTH-04-E03
-Given Dvě claim volání
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then nejvýše owner-authorized effect; partial outcome pravdivý.
 **Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
 
 ### AUTH-04-E04

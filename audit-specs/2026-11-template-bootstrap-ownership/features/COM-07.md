@@ -1,6 +1,18 @@
 <!-- ontos-analysis:template-bootstrap-ownership:COM-07:2026-11-25 -->
 # COM-07 — Oprava konfigurace, technical retry, reconciliation a explicit resend
 
+## ZÁVAZNÉ směrování scope po deduplikaci — 26. 11. 2026
+**LOCAL_DELTA** — Pouze T02/T06 a E01: chybějící/opravená revize, co může být znovu zpracováno bez rewrite decision/auto historical replay. T02/T06 nepřepisují generic attempt identities, provider uncertainty, resend policy ani retry mechanism #33; #28 generic error contract.
+Autoritativní [cross-audit-routing.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/control/cross-audit-routing.json). Toto pravidlo superseduje širší historické zadání, nadřazené texty i původní case seznam. Only local IDs may be assigned; přesunutý scope se nikdy znovu neanalyzuje, netestuje, nenavrhuje ani nereviewuje v #38. Handoff není hard wait; vyžaduj kompatibilní fingerprint a konkrétní assertion; PENDING_EXTERNAL / RECEIVED_COMPATIBLE / STALE_OR_MISSING / CONFLICT, nikoli PASS. Žádné zápisy do jiné branch při runu ani autoaktivace PARK/LATER. Demo inaccessible, non-gating. Zachovat skutečné MicroVertical ownership.
+
+**Převzaté IDs:**
+- [#33 — root #12](https://github.com/TechsioCZ/ontos-analysis/issues/33) · [`audit/2026-11-privacy-tenant-controls`](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-privacy-tenant-controls) : `COM-07-T01`, `COM-07-T03`, `COM-07-T04`, `COM-07-T05`, `COM-07-E02`, `COM-07-E03`, `COM-07-E04`
+
+**Handoff reference (ne další work):** [#33](https://github.com/TechsioCZ/ontos-analysis/issues/33) / root #12 / `audit/2026-11-privacy-tenant-controls`; [#28](https://github.com/TechsioCZ/ontos-analysis/issues/28) / root #12 / `audit/2026-11-privacy-tenant-controls`
+
+Původní podrobný brief je zachován [v immutable source commitu](https://github.com/TechsioCZ/ontos-analysis/blob/bac7f4764bb4f4253c59e42f623107d3bac6cab9/audit-specs/2026-11-template-bootstrap-ownership/features/COM-07.md); není samostatně spustitelný.
+
+
 **Umbrella:** [#38](https://github.com/TechsioCZ/ontos-analysis/issues/38) · **Pracovní větev:** [audit/2026-11-template-bootstrap-ownership](https://github.com/TechsioCZ/ontos-analysis/tree/audit/2026-11-template-bootstrap-ownership) · [PROCESS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-template-bootstrap-ownership/audit-specs/2026-11-template-bootstrap-ownership/PROCESS.md)
 
 ## 0. Mandát / source routing
@@ -16,19 +28,7 @@ Evidence STATIC_OBSERVED / DESIGN_ONLY / REPORTED_UNVERIFIED / HYPOTHESIS / PROP
 Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud jde jen o design, označit): TechsioCZ/ontos#1401/TechsioCZ/ontos#1402/TechsioCZ/ontos#1403/TechsioCZ/ontos#1399/TechsioCZ/ontos#1407; ADR-0009/0013/0022. Všechny odkazy typu app/ jsou Ontos source. Ověřit ADR-0016, aktuální doménové CONTEXT.md a TechsioCZ/ontos#253; při rozporu návrh/HITL, nikoli změna přijaté autority. 
 
 ## 2. Konečné leaf tasks
-### COM-07-T01 — Inventarizovat request/decision/intent/attempt identities, dedupe/unique constraints a persisted outcomes; no-message vs suppressed vs not-sent vs failed vs unknown.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
 ### COM-07-T02 — Trace chybějící šablonu před decision, po decision před first attempt, permanent rejection, lost ACK; pro každý rozliš pokračování vs nový source request.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### COM-07-T03 — Zkontrolovat existující per-type policy a provider non-acceptance evidence, reconciliation API/idempotency; nevyvozovat safe retry z timeoutu.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### COM-07-T04 — Navrhnout recovery transitions s invarianty original recipient/language/revision, current Privacy/source/recipient a revocation; nepředělat historické rozhodnutí.
-**Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
-
-### COM-07-T05 — Prověřit explicit resend authority a korelaci nového intentu; tenant options pouze v schváleném katalogu nebo PROPOSED, žádná univerzální resend.
 **Výstup leafu:** konkrétní řádek v leaf-results.json (exact refs, owner, current gate/actor, source evidence, impact, disposition, proposed minimum change/no-change, test IDs). Pokud neplatí, doložit proč; žádný silent skip.
 
 ### COM-07-T06 — Zmapovat operational readback a bounded retries, dead letters, no auto historical replay; přesný required source outcome a absence automatic rollback.
@@ -39,24 +39,6 @@ Source anchors (ověřit skutečný SHA/path/symbol a živý issue status; pokud
 Given Původní not-sent po missing template + oprava
 When je provedena odpovídající veřejná owner operace/ověření v přesném scope
 Then owner-defined recovery nebo nový request; žádná tichá změna rozhodnutí.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### COM-07-E02
-Given Definitivní provider nonacceptance + valid policy
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then safe retry téhož intentu.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### COM-07-E03
-Given Unknown after timeout
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then reconcile before duplicate effect.
-**Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
-
-### COM-07-E04
-Given Původní recipient již neplatný
-When je provedena odpovídající veřejná owner operace/ověření v přesném scope
-Then stop; žádné automatické přesměrování.
 **Evidence:** zjistit skutečnou entrypoint/test path/filter/command a assertions; real/substituted boundary, SHA, environment, result. Pro negativní case ověřit nulový neoprávněný write/grant/provider effect. Pro control case ověřit artifact/ledger, nikoli produktový E2E. Pro odložené flow pouze contract example / activation handoff, NOT_RUN a scope rationale.
 
 ## 4. Nejnižší úroveň návrhu a Definition of Done
