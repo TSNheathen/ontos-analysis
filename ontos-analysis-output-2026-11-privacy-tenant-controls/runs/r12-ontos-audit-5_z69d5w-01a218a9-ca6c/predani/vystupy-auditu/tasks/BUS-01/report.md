@@ -1,0 +1,11 @@
+# BUS-01 / #19 — REVIEW
+
+One bounded static pass of `TechsioCZ/ontos@a6378d3a6ae6fe4cb6a555304a23b54c9c3bab65`; analysis authority `f6d8c583c8e8b44395f9f2c1f5e4078884c7b5c5`. All 9 leaves are in review; all 8 native cases are `NOT_RUN` (`NATIVE_ENV_NOT_PROVISIONED`). No product readiness verdict, independent review, executions, remote publication or automated retry. Demo is separate and non-gating under DEC-23.
+
+**Human decisions:** A successful purchase within explicit policy creates zero amount-triggered approval decisions. An exception needs one business decision per configured level, so one on a single-level route. Buyer submission, capability checks, automatic revalidation, Order finalization and replay of the original receipt add zero human decisions. The inspected CCC Decide action is `run/propose` only; generic Core approval refuses the identity-bound Order revalidation even though the descriptor includes `approve`. This is static counterevidence to a blanket duplicate human gate, not a tenant runtime observation. #25 generic execute was not rerun.
+
+**What remains open:** We found CCC request and decision resources, but did not establish an exact authorized PENDING reviewer read. The Order buyer-service proposal read is not evidence for that role. Material changes must invalidate use of the old basis; post-lock expiry source is present. The CCC original consumption receipt is tied to the exact Order and buyer; it is not an ERP ACK. Neither the component consumption fixture nor the Order unit double proves full lost-ACK recovery across deployable owners.
+
+**Scope:** E32 remains PARK under pinned audit authority. Registration does not establish tenant enablement. #68/#91 proof and commitment engineering are receipt-only and do not block the unique #19 review. The two incoming #82 leaves and three #68 cases map to existing IDs without adding work items. Local exchange findings and dependency edges are in `result.json`; nothing was transported.
+
+See `leaf-results.json` for pinned file:line/symbol citations, `owner-contracts.json` for ownership and restore/failure boundaries, `policy-options.json` for unapproved options, and `acceptance.json` for exact IDs and unrun facility inventory.

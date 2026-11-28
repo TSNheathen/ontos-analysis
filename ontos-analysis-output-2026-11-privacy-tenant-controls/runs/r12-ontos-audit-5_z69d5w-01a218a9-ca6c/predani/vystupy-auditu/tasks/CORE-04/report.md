@@ -1,0 +1,9 @@
+# CORE-04 / #27 — primary static review
+
+**REVIEW — not SEALED, no product PASS.** Nine assigned leaves assessed; seven native cases `NOT_RUN` (`NATIVE_ENV_NOT_PROVISIONED`); all 15 v1 qualified references mapped to existing IDs, none added. Evidence is pinned to Ontos `a6378d3a6ae6fe4cb6a555304a23b54c9c3bab65`. Exact file/line/symbol references are indexed in `leaf-results.json`. No product execution or remote exchange.
+
+- **Attribution:** `AccessPortal.attribution` uses the human target when the scope actor is not a resolved human. One value is then used for role/revision creators, assignment grantor, and membership recorder. Those fields alone are not proof of approval or execution. Preserve true human decision, consent and mandate guards; only consider additive owner-local readback for proven technical writes. Preserve historical uncertainty.
+- **Agent modes:** The internal engine models the person/agent/connection intersection and sensitive-read restriction. The pinned protected and delegated-subject gate refuses agent kind; engine tests do not establish an operable public agent path. The current CCC detail is sensitive/run-only. A minimal profile-status projection is proposed default-off, not a risk downgrade or an entitlement.
+- **Workloads:** Exact registered binding, current incarnation, operation and receiving owner authority are different from a module credential. Historical recovery is a distinct minimal read, not another write.
+
+V2 overrides exact moved scope; #27 keeps attribution and actor modes. #95/#96 keep generic setup, #102 enrollment reachability, #25 real approval/execute, #41/#42 graph and generic release/isolation. #13 route configuration and #24 role adoption are sealed static context, not duplicate work. Pending receipts limit only dependent claims. Demo `NOT_RUN` / `NO_AGENT_ACCESS`, non-gating. Independent review is pending.

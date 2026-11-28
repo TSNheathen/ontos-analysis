@@ -1,0 +1,13 @@
+# PRIV-01 (#22) — source eligibility and standing Privacy policy
+
+**REVIEW · one bounded primary pass · 12 native cases BLOCKED · no product pass**
+
+The pinned Privacy Read accepts exact deployment-configured contexts, not a tenant-managed standing rule that derives evidence per occurrence. Its empty default fails closed. It checks one matching context against trusted tenant, selling Legal Entity, principal and auth method, then re-evaluates purpose, applicability, legal basis, relevant interventions and protection. The routine path should remove per-row setup, not remove those checks.
+
+**Pre-target is not target authorization.** The original Party create and the Party evidence recheck ask Privacy with no target. `CURRENT_SOURCE_PERSON` is narrower: Commerce may use it before a Retail profile exists, but only after actual Party admission. The outer Privacy target check invokes Party’s public source-person Read, which rechecks Privacy as `EVIDENCE_READ` with `target=null`. That inner request does not call the target-dependent Party proof again. The staged dependency remains mandatory; no broad graph or lock claim is made. A source-asserted Privacy subject is not a Party or a target `DATA_SUBJECT`.
+
+**Keep denial separate from failure.** Generic eligibility responses collapse several conditions, and adapters collapse more. Preserve fail-closed behavior, but distinguish missing setup, stale authority, legal blockers and dependency failure in a compatible, sanitized owner contract. Retry technical failure only; reconcile an uncertain native effect with the original receiver receipt before retrying. No current proof of atomic revocation versus a different owner’s commit.
+
+**Recommendation (proposed, not approved):** put bounded scope revisions, preview and revocation in Privacy. Validate a source’s public owner references and restrict controller, purpose/version, data categories, operations and target admission; derive exact decisions at each attempt. Do not turn Core or Symmy into legal-policy owners, copy Consent, or add a general approval engine. Product effect and recovery are #14; Privacy runtime authority binding is #32; #41/#42 consume the local edge observations for the generic graph and release work.
+
+See `leaf-results.json` for exact paths, symbols, lines and pin; `owner-contracts.json` for the staged trace, contract versions and conditions; `policy-options.json` for the proposed migration and safe reasons; and `acceptance.json` for named but unexecuted facilities. All four v2 incoming #43 references map into existing #22 IDs. No handoff was sent outside the parent coordination channel. Demo is separately NOT_RUN/NO_AGENT_ACCESS, non-gating under DEC-23.
