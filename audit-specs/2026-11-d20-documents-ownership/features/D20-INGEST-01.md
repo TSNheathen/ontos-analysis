@@ -194,6 +194,26 @@ When Root posuzuje ukončení analýzy a doporučení product closure.
 Then Dokončená analýza může být SEALED s PENDING_EXTERNAL; chybějící demo není blocker, chybějící povinný native důkaz se však nepřepíše na PASS ani na implemented.
 ```
 
+## Doplňující doménové review otázky — povinný handoff z umbrella #104
+
+**Povinná doménová review otázka, nikoli nový přijatý produktový requirement.** Všechny výsledky začínají `NOT_REVIEWED`. Doplň jen skutečně nepokrytou D20 delta; jinak `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, `NO_CHANGE`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` nebo `FUTURE_SCOPE` s přesnou evidencí. Nenahrazuje existující leaf/case ID a nemění jejich počet.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Tento child je jediný owner následujících otázek; jiné tasks smějí dodat pouze evidence nebo consume odpověď. Každou otázku uzavřít vlastní dispozicí + přesnou authority/source/evidence referencí, případný PO blocker explicitně. `#` odkazuje jen na GitHub issue.
+
+### D20-Q06 — Životnost upload intentu a pozdní retry (P0; LOCAL_CONTRACT_REVIEW)
+
+**Otázka:** Jaký přesný časový/identitní závazek má idempotence po timeoutu, restartu, ztrátě HTTP odpovědi nebo expiraci klíče? Co garantuje Core původnímu intentu a co musí uchovat klient?
+
+**Jediný odpovědný child:** [ontos-analysis#107](https://github.com/TechsioCZ/ontos-analysis/issues/107), task `D20-INGEST-01`; **existující leaf:** `D20-INGEST-01-T02`, `D20-INGEST-01-T07`; **existing cases:** `D20-INGEST-01-C02`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Provider commit je nejistý, klient se vrací s původním mediaAssetId po ztrátě odpovědi, ale nový confirm attempt používá jiný key. Ověřit podmínky reconcile původního účinku, durabilitu IDs a co se stane po expiraci evidence bez dalšího falešného ready či druhého seal.
+
+**Evidence / očekávaný výstup:** Durable action/confirm identities, request-hash conflict, storage read-back, skutečné expiration/cleanup code path a canonical ontos-analysis#34 retry receipt; UNKNOWN nedomýšlet jako neomezené časové SLA.
+
+**Scope boundary:** Žádný nový idempotency datastore, skrytá záruka neomezeného replay nebo druhý upload jako náhradní fix.
+
+**Rozhodovací eskalace:** Pokud je expiry business contract nezakotvený a může měnit efekt, specifikovat minimální PO otázku.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

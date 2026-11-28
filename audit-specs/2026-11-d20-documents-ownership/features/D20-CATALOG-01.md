@@ -218,6 +218,56 @@ When Požadujeme obecný důkaz oprávnění ke stažení/disclosure.
 Then Z assignmentu ani Current se neodvodí grant; použije se canonical #34 receipt, jinak PENDING_EXTERNAL bez duplicitního testu.
 ```
 
+## Doplňující doménové review otázky — povinný handoff z umbrella #104
+
+**Povinná doménová review otázka, nikoli nový přijatý produktový requirement.** Všechny výsledky začínají `NOT_REVIEWED`. Doplň jen skutečně nepokrytou D20 delta; jinak `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, `NO_CHANGE`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` nebo `FUTURE_SCOPE` s přesnou evidencí. Nenahrazuje existující leaf/case ID a nemění jejich počet.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Tento child je jediný owner následujících otázek; jiné tasks smějí dodat pouze evidence nebo consume odpověď. Každou otázku uzavřít vlastní dispozicí + přesnou authority/source/evidence referencí, případný PO blocker explicitně. `#` odkazuje jen na GitHub issue.
+
+### D20-Q01 — Historický Accepted Fact versus trvalá dostupnost bytes (P0; LOCAL_CONTRACT_REVIEW)
+
+**Otázka:** Garantuje historický Accepted Fact jen neměnnou identitu původního Media Assetu, nebo také trvalou možnost získat jeho bytes? Nepředpokládá některý konzument silnější závazek než publikovaný Core kontrakt?
+
+**Jediný odpovědný child:** [ontos-analysis#110](https://github.com/TechsioCZ/ontos-analysis/issues/110), task `D20-CATALOG-01`; **existující leaf:** `D20-CATALOG-01-T07`; **existing cases:** `D20-CATALOG-01-C06`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Catalog committuje Accepted Fact k Media Assetu A; následně může být aktuální přístup odvolán nebo objekt nedostupný. Prověřit, že historie stále ukazuje na A, ale nový download závisí na aktuální autorizaci a skutečně dostupných bytes.
+
+**Evidence / očekávaný výstup:** Exact Catalog history write/read, Core Current/download schema, podmínky dostupnosti a schválené owner/retention odpovědnosti; popsat nevyřčený silnější závazek jako rozhodovací otázku, nikoli jako automatický Launch requirement.
+
+**Scope boundary:** Žádná implicitní nekonečná retention garance, nový DMS, automatické mazání ani nový retention engine.
+
+**Rozhodovací eskalace:** Je-li skutečný aktivní business use-case vyžadující garantované uchování, eskalovat PO/ownerovi; jinak explicitní NO_CHANGE s garantovaným rozsahem.
+
+
+### D20-Q05 — Company / Legal Entity změny v čase (P0; LOCAL_CONTRACT_REVIEW)
+
+**Otázka:** Co nastane při změně selected company či business příslušnosti, jestliže Core asset nese původní scope? Může se business přiřazení automaticky stát grantem ke stejným bytes v jiné company?
+
+**Jediný odpovědný child:** [ontos-analysis#110](https://github.com/TechsioCZ/ontos-analysis/issues/110), task `D20-CATALOG-01`; **existující leaf:** `D20-CATALOG-01-T06`; **existing cases:** `D20-CATALOG-01-C05`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Asset A je potvrzen v company A; Catalog user následně operuje v company B nebo přesune business assignment. Prověřit přesný selected-company/subject flow a zákaz implicitního tenant-wide rozšíření či změny immutable owner identity.
+
+**Evidence / očekávaný výstup:** Exact company/Legal Entity fields a předání v Catalog three-phase→Core declared call; identify whether cross-company change is supported, forbidden or UNKNOWN, and use existing D20-CATALOG-01-C05 evidence only.
+
+**Scope boundary:** Žádný automatický asset transfer, company-less inference ani cross-company grant.
+
+**Rozhodovací eskalace:** Zjištěný real cross-company use-case bez schváleného kontraktu = HITL; neimplementovat přenos.
+
+
+### D20-Q10 — Výpadek jedné položky v Catalog Current batchi (P1; VERIFY_CONTRACT_CONSEQUENCE)
+
+**Otázka:** Je vědomě akceptován current fail-closed důsledek, že jediná nedoložená owner odpověď způsobí unavailable celého čtení? Není business konzument v rozporu s tímto kontraktem?
+
+**Jediný odpovědný child:** [ontos-analysis#110](https://github.com/TechsioCZ/ontos-analysis/issues/110), task `D20-CATALOG-01`; **existující leaf:** `D20-CATALOG-01-T04`; **existing cases:** `D20-CATALOG-01-C03`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Catalog požaduje A,B; Core nedoloží B nebo vrátí unsolicited entry. Audit potvrdí existující whole-read 503/OWNER_CHECK_REQUIRED a zjistí, zda nějaký reálný consumer předpokládá částečný validní výsledek.
+
+**Evidence / očekávaný výstup:** Existing Catalog truth table T04/C03, exact public response and affected real consumer; new partial response enum/protocol only after explicit decision.
+
+**Scope boundary:** Zachovat současný fail-closed kontrakt; žádná implicitní partial success ani nový public enum.
+
+**Rozhodovací eskalace:** Jen doložená business potřeba může otevřít PO volbu chování; absence potřeby = NO_CHANGE.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

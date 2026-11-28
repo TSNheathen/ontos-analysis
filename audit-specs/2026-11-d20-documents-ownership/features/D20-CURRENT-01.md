@@ -194,6 +194,56 @@ When Audit vyhodnotí compatibility pro své konkrétní D20 assertions.
 Then Pouze kompatibilní evidence se přijme; neslučit unit, single-process a real-Catalog chain úrovně ani vydat starý proof za nový provider PASS.
 ```
 
+## Doplňující doménové review otázky — povinný handoff z umbrella #104
+
+**Povinná doménová review otázka, nikoli nový přijatý produktový requirement.** Všechny výsledky začínají `NOT_REVIEWED`. Doplň jen skutečně nepokrytou D20 delta; jinak `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, `NO_CHANGE`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` nebo `FUTURE_SCOPE` s přesnou evidencí. Nenahrazuje existující leaf/case ID a nemění jejich počet.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Tento child je jediný owner následujících otázek; jiné tasks smějí dodat pouze evidence nebo consume odpověď. Každou otázku uzavřít vlastní dispozicí + přesnou authority/source/evidence referencí, případný PO blocker explicitně. `#` odkazuje jen na GitHub issue.
+
+### D20-Q04 — Časová platnost Current V1 a nové stažení (P0; LOCAL_CONTRACT_REVIEW)
+
+**Otázka:** Je owner-issued AVAILABLE Current okamžitý fact, nebo jej konzumenti mylně používají jako trvalý download grant? Kdy je potřeba nová autorizace a nové ověření bytes?
+
+**Jediný odpovědný child:** [ontos-analysis#109](https://github.com/TechsioCZ/ontos-analysis/issues/109), task `D20-CURRENT-01`; **existující leaf:** `D20-CURRENT-01-T01`; **existing cases:** `D20-CURRENT-01-C01`.
+
+**Kontrolní scénář (nepřidává nový case ID):** V T1 Current vrátí AVAILABLE; v T2 se změní oprávnění nebo dostupnost objektu; v T3 vznikne nový GET/HEAD. Prověřit, že starý Current není permanentní oprávnění ani nový důkaz integrity a že se správně vyhodnotí čerstvý request.
+
+**Evidence / očekávaný výstup:** Guarantee matrix currentness/permission vs. HEAD/GET, revocation claim z ontos-analysis#34 a explicitní distinction již probíhajícího autorizovaného streamu; nepřevzít cizí runtime test.
+
+**Scope boundary:** Žádný požadavek neustále reautorizovat již spuštěný stream; žádná nová revize nebo persistent Current pointer.
+
+**Rozhodovací eskalace:** Pokud public contract slibuje delší platnost, označit AUTHORITY_CONFLICT/decision, nikoli domyslet TTL.
+
+
+### D20-Q08 — Legacy pinless Media Asset po změně schématu (P1; VERIFY_EXISTING)
+
+**Otázka:** Je kompatibilita starších rows bez technického pinu a dodatečných metadat již správně explicitně vyhodnocena? Nevyžaduje se nový paralelní audit?
+
+**Jediný odpovědný child:** [ontos-analysis#109](https://github.com/TechsioCZ/ontos-analysis/issues/109), task `D20-CURRENT-01`; **existující leaf:** `D20-CURRENT-01-T04`; **existing cases:** `D20-CURRENT-01-C04`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Historický ready row nemá stabilní pin; Current a GET mohou legitimně poskytovat různé úrovně garance. Ověřit již naplánovaný D20-CURRENT-01-C04 proti canonical ontos-analysis#77.
+
+**Evidence / očekávaný výstup:** Existing T04/C04 proof a canonical receipt #77, source SHA; pouze označit coverage nebo gap.
+
+**Scope boundary:** Již pokryto v issue #109; žádný nový leaf/case, migrace ani nové testování bez prokázané unikátní delty.
+
+**Rozhodovací eskalace:** Pokud canonical proof chybí, PENDING_EXTERNAL, ne takeover.
+
+
+### D20-Q09 — Restore / přesun stejných bytes pod nový technický pin (P1; VERIFY_EXISTING)
+
+**Otázka:** Je již v existing pin truth-table vyřešena situace, kdy zůstane SHA256 bytes stejný, ale ETag/versionId se změní po provozní obnově?
+
+**Jediný odpovědný child:** [ontos-analysis#109](https://github.com/TechsioCZ/ontos-analysis/issues/109), task `D20-CURRENT-01`; **existující leaf:** `D20-CURRENT-01-T04`, `D20-CURRENT-01-T07`; **existing cases:** `D20-CURRENT-01-C05`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Stejné bytes jsou na jiném provider key nebo mají nový object version pin. Current může být unverifiable, ačkoli verified GET uspěje. Nepovažovat za automatický invariant violation nebo povolit tichý re-pin.
+
+**Evidence / očekávaný výstup:** Existing T04/T07/C05 and canonical ontos-analysis#77; zaznamenat přesnou provider a identity úroveň.
+
+**Scope boundary:** Již pokryto v issue #109; bez nového restore jobu, re-pinu, migration či fyzického delete.
+
+**Rozhodovací eskalace:** Případná silnější garance zůstává návrhem PO/owner decision.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

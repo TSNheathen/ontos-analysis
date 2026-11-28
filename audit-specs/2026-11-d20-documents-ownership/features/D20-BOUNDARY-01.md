@@ -225,6 +225,41 @@ When Požadujeme obecný důkaz link/disclosure a nedestruktivního chování.
 Then Převzít canonical #34 receipt; žádné automatické DELETE/PURGE/ANONYMIZE ani reaktivace #1438–1441; chybějící důkaz PENDING_EXTERNAL.
 ```
 
+## Doplňující doménové review otázky — povinný handoff z umbrella #104
+
+**Povinná doménová review otázka, nikoli nový přijatý produktový requirement.** Všechny výsledky začínají `NOT_REVIEWED`. Doplň jen skutečně nepokrytou D20 delta; jinak `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, `NO_CHANGE`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` nebo `FUTURE_SCOPE` s přesnou evidencí. Nenahrazuje existující leaf/case ID a nemění jejich počet.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Tento child je jediný owner následujících otázek; jiné tasks smějí dodat pouze evidence nebo consume odpověď. Každou otázku uzavřít vlastní dispozicí + přesnou authority/source/evidence referencí, případný PO blocker explicitně. `#` odkazuje jen na GitHub issue.
+
+### D20-Q02 — Jeden Media Asset sdílený více business ownery (P0; LOCAL_OWNER_REVIEW)
+
+**Otázka:** Co přesně se stane, když stejný asset využívá více nezávislých mikrovertikál? Může změna business reference jednoho ownermodulu ovlivnit jinou historickou vazbu, oprávnění nebo povinnosti uchování?
+
+**Jediný odpovědný child:** [ontos-analysis#111](https://github.com/TechsioCZ/ontos-analysis/issues/111), task `D20-BOUNDARY-01`; **existující leaf:** `D20-BOUNDARY-01-T01`, `D20-BOUNDARY-01-T07`, `D20-BOUNDARY-01-T08`; **existing cases:** `D20-BOUNDARY-01-C01`, `D20-BOUNDARY-01-C08`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Catalog má assignment k A a Communications má na A nezávislý historický odkaz. Catalog explicitně přepne živé přiřazení na B. Prověřit, že se bez zvláštního owner rozhodnutí nezmění Communications fakt ani Core bytes/Current a nevznikne sdílený business lifecycle.
+
+**Evidence / očekávaný výstup:** Owner fact/writer matrix a skutečné public link/disclosure handoffy; rozlišit podporovaný scénář od pouze hypotetického consumeru a neoznačit budoucí workflow za implementované.
+
+**Scope boundary:** Žádné nové cross-owner business transakce, společný retention coordinator ani automatické DELETE. Shared access/disclosure důkazy převzít z ontos-analysis#34.
+
+**Rozhodovací eskalace:** Pokud existující owner povinnosti pro shared asset kolidují, explicitní DOMAIN_DECISION_REQUIRED s affected mikrovertikálami.
+
+
+### D20-Q11 — Rolling upgrade / různé verze Core a consumer kontraktu (P1; VERIFY_EXTERNAL)
+
+**Otázka:** Je D20 consumer správně omezen na publikovanou exact operation/schemaVersion/served registration při mixed-version rollout a je obecná release kompatibilita kryta existujícím canonical auditem?
+
+**Jediný odpovědný child:** [ontos-analysis#111](https://github.com/TechsioCZ/ontos-analysis/issues/111), task `D20-BOUNDARY-01`; **existující leaf:** `D20-BOUNDARY-01-T03`, `D20-BOUNDARY-01-T04`; **existing cases:** `D20-BOUNDARY-01-C03`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Catalog a Core během rolling deploy nabízí odlišnou schemaVersion/buildMarker. Projít již naplánovanou receiver mismatch C03 a převzít kompatibilní release/graph receipt ontos-analysis#42; bez výjimky silent version fallback.
+
+**Evidence / očekávaný výstup:** Exact hosted receiver proof plus canonical release receipt #42; pokud chybí external receipt, PENDING_EXTERNAL.
+
+**Scope boundary:** Již pokryto v issue #111 se společným auditním ownerem #42; nespouštět nový globální release audit.
+
+**Rozhodovací eskalace:** Chybějící canonical approval řeší #42, nikoli nová D20 architektura.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

@@ -196,6 +196,26 @@ When Audit převezme specifický least-privilege a missing-identity receipt #77.
 Then Nevytvoří druhý enrollment audit; canonical proof jasně rozliší safe transfer abort a skutečný durable failed write. Neexistující receipt neznamená PASS.
 ```
 
+## Doplňující doménové review otázky — povinný handoff z umbrella #104
+
+**Povinná doménová review otázka, nikoli nový přijatý produktový requirement.** Všechny výsledky začínají `NOT_REVIEWED`. Doplň jen skutečně nepokrytou D20 delta; jinak `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, `NO_CHANGE`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` nebo `FUTURE_SCOPE` s přesnou evidencí. Nenahrazuje existující leaf/case ID a nemění jejich počet.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Tento child je jediný owner následujících otázek; jiné tasks smějí dodat pouze evidence nebo consume odpověď. Každou otázku uzavřít vlastní dispozicí + přesnou authority/source/evidence referencí, případný PO blocker explicitně. `#` odkazuje jen na GitHub issue.
+
+### D20-Q07 — Ready / validní hash není důkaz bezpečnosti obsahu (P0; LOCAL_TRUST_BOUNDARY_REVIEW)
+
+**Otázka:** Neinterpretuje Core, Shell nebo consumer state ready, ověřený SHA256 či klientský MIME jako malware-free, sanitizovaný nebo bezpečný k automatickému zobrazení?
+
+**Jediný odpovědný child:** [ontos-analysis#108](https://github.com/TechsioCZ/ontos-analysis/issues/108), task `D20-AUTH-01`; **existující leaf:** `D20-AUTH-01-T01`, `D20-AUTH-01-T08`; **existing cases:** `D20-AUTH-01-C03`.
+
+**Kontrolní scénář (nepřidává nový case ID):** Zabalený či aktivní soubor má integritně správné bytes a Core vrátí ready/Current. Prověřit, že deklarované oprávnění a integrity claim nejsou vynucením neexistujícího malware scanu nebo práva veřejně zobrazit obsah.
+
+**Evidence / očekávaný výstup:** Public response/status wording, Content-Type/Content-Disposition a downstream render/disclosure assumptions s exact code/issue; EXISTING_COVERAGE_REFERENCE pro společné access proofs ontos-analysis#34.
+
+**Scope boundary:** Nezavádět scanner, MIME policy, preview, public CDN ani Content implementation; nepřisuzovat Core neexistující garanci.
+
+**Rozhodovací eskalace:** Potřeba produkčního scanu nebo bezpečného rendereru je owner-specific follow-up dle roadmapy, nikoli automatická Launch chyba.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

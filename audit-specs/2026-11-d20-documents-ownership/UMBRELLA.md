@@ -64,11 +64,28 @@ Stávající follow-ups se znovu použijí: [Ontos #1553](https://github.com/Tec
 
 Jeden primární pass, nejvýše jedno cílené doplnění a jeden technický resume. Bez kompatibilního peer receiptu konkrétní PENDING_EXTERNAL, nikoli duplicitní provedení nebo čekání na celý cizí root.
 
+## Doplňující doménové review otázky (D20-Q01–D20-Q13)
+
+**Povinný doplněk auditní kontroly:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [machine-readable register](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). 13 otázkových ID jsou **review prompts**, ne GitHub issues ani nové formální leaf/case. `#` v odkazech označuje výhradně GitHub issue.
+
+| Canonical child issue | Vlastněné review otázky | Povaha |
+|---|---|---|
+| [ontos-analysis#106](https://github.com/TechsioCZ/ontos-analysis/issues/106) | `D20-Q03` | contract delta review |
+| [ontos-analysis#107](https://github.com/TechsioCZ/ontos-analysis/issues/107) | `D20-Q06` | contract delta review |
+| [ontos-analysis#108](https://github.com/TechsioCZ/ontos-analysis/issues/108) | `D20-Q07` | contract delta review |
+| [ontos-analysis#109](https://github.com/TechsioCZ/ontos-analysis/issues/109) | `D20-Q04`, `D20-Q08`, `D20-Q09` | contract delta review + existing/receipt |
+| [ontos-analysis#110](https://github.com/TechsioCZ/ontos-analysis/issues/110) | `D20-Q01`, `D20-Q05`, `D20-Q10` | contract delta review |
+| [ontos-analysis#111](https://github.com/TechsioCZ/ontos-analysis/issues/111) | `D20-Q02`, `D20-Q11` | contract delta review + existing/receipt |
+| [ontos-analysis#112](https://github.com/TechsioCZ/ontos-analysis/issues/112) | `D20-Q12`, `D20-Q13` | contract delta review |
+
+**Gates:** CTRL přiřadí 13/13 na jednoho ownera; child uloží evidence/disposition nebo exact unresolved; PROOF ověří, zda se nejedná o novou mandatory product acceptance; FIX sjednotí root causes; REPORT předvede 13/13 v HTML. Q08/Q09/Q11 již mají naplánované kontroly; nesmí vzniknout duplicitní trace/test ani automatická implementace. Demo NO_AGENT_ACCESS, non-blocking. Baseline 11 children / 92 leaf / 81 cases **se nemění**.
+
 ## Finální acceptance umbrella
 
 - Každý aktivní requirement #1428–#1447 má exact authority → code/symbol → merge → assertion/evidence → owner → verdict. Sedm historical not_planned potomků má explicitní exclusion a zůstává nedotčených.
 - Každý veřejný kontrakt má přesný field/schema/version, actor/tenant/company, currentness/completeness, typed errors, retry/idempotency, persistence writer, compatibility a konkrétní regression assertions.
 - Mikrovertikály drží své business canonical facts; Media Core jejich assignment/disclosure/historii nepřebírá. Neexistuje neodůvodněný private SQL/import/write fallback nebo nový centrální store.
+- Všech 13 D20-Q review otázek má přiřazeného ownera, přesnou evidence/disposition nebo explicitní unresolved; nejsou zaměněny za nová produktová AC.
 - Všechna leaf/case IDs mají disposition. Inherited evidence, own execution, návrh a hypotéza jsou odlišené; žádné fake PASS a žádná plošná closure podle test count.
 - Konkrétní defects mají owner-correct minimum návrhu, exact files/symbols, schema/migration či no-change, rollout/rollback a regression design. Existující canonical audit ani product follow-up se neduplikuje.
 - **Demo není closure blocker.** Skutečný nedostatek povinné acceptance je popsán samostatně. Ontos issues se při tomto auditu nemění ani neuzavírají.

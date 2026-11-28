@@ -205,6 +205,12 @@ When Rozlišuje se feature closure a provozní připravenost existujícího tena
 Then Nevznikne kopie #1553 ani automatické granty; každý verdict uvádí svůj scope a předpoklady.
 ```
 
+## Povinné zpracování D20-Q review registru
+
+PROOF u každé z 13 otázek vyhodnotí actual authority/code/evidence a coverage bez automatického PASS či rozšíření aktivních Ontos acceptance. Rozlišit `NOT_REVIEWED`, `COVERED_BY_EXISTING`, `PENDING_EXTERNAL`, skutečný defect a `DECISION_REQUIRED`.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Otázkový ID není GitHub issue; `#` jen pro GitHub issues. Žádná nová native issue vazba, žádné automatické aktivační změny; 92 leaf / 81 case IDs zůstává.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

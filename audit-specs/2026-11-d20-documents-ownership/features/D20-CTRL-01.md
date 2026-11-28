@@ -205,6 +205,12 @@ When Koordinátor vyhodnotí preflight a closure.
 Then Demo není blocker ani PASS; povinné dostupné Ontos acceptance se vyhodnotí samostatně.
 ```
 
+## Povinné zpracování D20-Q review registru
+
+CTRL ověří mapping všech D20-Q01–D20-Q13 na jeden canonical child a že se nepřevádějí na nové leaf/case ID; zaznamená shared-audit receipts a source authority. `D20-Q08`, `D20-Q09`, `D20-Q11` jsou already-covered review, nikoli další runtime scope.
+
+**Kanonický registr:** [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) · [question-register.json](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/control/question-register.json). Otázkový ID není GitHub issue; `#` jen pro GitHub issues. Žádná nová native issue vazba, žádné automatické aktivační změny; 92 leaf / 81 case IDs zůstává.
+
 ## Povinný záznam na nejnižší úrovni
 
 Každý leaf má disposition a source permalink + SHA + path/symbol. Každý contract record uvádí data/policy/storage/lifecycle ownera; public entrypoint a schema/version; pole/povinnost/validaci/tenant/ResourceRef; actor/company scope a permission; currentness a úplnost; typed errors; idempotency/retry/partial failure; DB writer/migraci; compatibility a outage behavior. Každý finding: requirement → code/contract → skutečný projev/evidence → impact → owner → minimální návrh → regression assertions → rollout/rollback či no-change. Nové rozhodnutí je PROPOSED, nikoli schválené.

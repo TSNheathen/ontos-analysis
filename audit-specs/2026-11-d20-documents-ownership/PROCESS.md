@@ -146,3 +146,13 @@ Pokud skutečná nápověda potvrzuje rozhraní a preflight souhlasí, explicitn
 ```
 
 Syntax --print a stdin je ověřená v [args.rs](https://github.com/TechsioCZ/ontos-analysis/blob/7e196636ae505c5f478ea6351344b2fa93cc920f/prime-agent/crates/pa-cli/src/args.rs), [initial_message.rs](https://github.com/TechsioCZ/ontos-analysis/blob/7e196636ae505c5f478ea6351344b2fa93cc920f/prime-agent/crates/pa-cli/src/initial_message.rs), [mode.rs](https://github.com/TechsioCZ/ontos-analysis/blob/7e196636ae505c5f478ea6351344b2fa93cc920f/prime-agent/crates/pa-cli/src/mode.rs). Instalovaný binary ani auditní běh nebyly během přípravy tohoto balíku spuštěné. Nepřidávat guessed --goal/--resume/--autonomous/system-prompt override.
+
+## 13. Povinné doplňující doménové review otázky
+
+Zpracovat [QUESTIONS.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md) a `control/question-register.json` bez přidávání dalších issues či automatické změny scope. Otázky `D20-Q01`–`D20-Q13` jsou auditní review IDs (nikoli GitHub čísla); `#` používat pouze u issue referencí. Stávající počet 92 leaf tasks a 81 akceptačních cases je nezměněný.
+
+- P0/CTRL: validovat úplnost 13/13 a jednoznačnou canonical owner assignment; ověřit, že Q08/Q09/Q11 jsou už pokryty existujícími cases/receipts, a přesně deduplikovat shared #34/#77/#42.
+- P1/workers: každou přiřazenou otázku vyhodnotit jako kontraktovou kontrolu s `authority/source_sha/evidence`, `COVERED_BY_EXISTING`, `NO_CHANGE`, `PENDING_EXTERNAL`, `EVIDENCE_GAP`, `AUTHORITY_CONFLICT`, `DECISION_REQUIRED` či `FUTURE_SCOPE`. Prokázaný deficit navázat na existující leaf/case a do FIX; neprovádět druhý test, nedoimplikovat nové product requirement.
+- PROOF: auditní otázka sama není aktivní Ontos acceptance ani automatický blocker closure. Skutečná nesplněná povinná acceptance či prokázaný defect zůstává samostatným blokátorem; demo vždy non-gating.
+- FIX/REPORT: 13/13 položek s verdict, owner, evidence nebo pending, product impact a případným HITL; prezentovat v závěrečném offline HTML. Po review STOP, žádné auto-requeue.
+

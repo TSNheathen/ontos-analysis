@@ -17,3 +17,5 @@ Jeden koordinátor vlastní ledger; jeden aktivní worker na task. Nejvýše min
 SEALED znamená dokončenou analýzu, nikoli produktový PASS. Result, level, origin, claim_type a scope routing jsou oddělené dimenze. Nevyvozovat runtime z GOLD/Closed/Merged nebo z přípravného HTML. Po konečném reportu STOP; žádné auto-requeue/heartbeat/schedule.
 
 Neprovádět native parent/sub-issue/dependency vazby. Strukturou je textový parent, odkazy a `root-structure.txt`. Nevytvářet další issues/PR bez dalšího konkrétního zadání; nynější založení specifikačního balíku bylo uživatelem výslovně autorizované.
+
+Doplňující povinné otázky: `audit-specs/2026-11-d20-documents-ownership/QUESTIONS.md` + `control/question-register.json` (D20-Q01–D20-Q13). Jede se ve stávajících 11 children, 92 leaf tasks a 81 cases; 13 review dispositions se musí propsat do závěrečného reportu. Q08/Q09/Q11 jsou existing/external coverage, nikoli nová práce. `#` znamená pouze GitHub issue číslo. Tato otázková kontrola neautorizuje nový produktový scope.
