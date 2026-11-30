@@ -1,0 +1,10 @@
+# Historical identity, not perpetual byte availability
+
+Exact frozen receipt CI-FROZEN / CI-TEST-001 passed the compiled Catalog HTTP chain (run https://github.com/TechsioCZ/ontos/actions/runs/46414658041, artifact https://github.com/TechsioCZ/ontos/actions/runs/46414658041/artifacts/15376733010, digest `704f81710562d09aadf275ec7c3dcef135c4e2e424b66cbc73f9195851b021cd`). The existing test uses Catalog public create/assign/remove/read routes and the real Shell/Core path with PostgreSQL, SpiceDB and MinIO. It uploads new B without changing A assignment; explicit remove+assign changes live usage; direct disposable DB readback checks A ACTIVE/REMOVED history and old Core A row still ready. No R2, deployed Worker or complete sign-in claim; identities/grants are seeded fixtures.
+
+A historical resource reference is not a fresh download permission or eternal retention contract. A future download can be denied or unavailable while history still identifies A. Shared business disclosure proof remains #34. Q01 needs no new retention engine.
+
+- [app/verticals/catalog/src/persistence/catalog-media-persistence.ts:91-109](https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/verticals/catalog/src/persistence/catalog-media-persistence.ts#L91-L109) — revisionValues
+- [app/verticals/catalog/src/persistence/catalog-media-persistence.ts:176-424](https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/verticals/catalog/src/persistence/catalog-media-persistence.ts#L176-L424) — saveRevision; incrementSet; updateRow; assign; reorder; remove
+- [app/scripts/integration/core-media-catalog-handoff.test.mts:390-508](https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/scripts/integration/core-media-catalog-handoff.test.mts#L390-L508) — realCatalogHandoff
+- [app/docs/architecture/CORE_MEDIA.md:102-109](https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/docs/architecture/CORE_MEDIA.md#L102-L109) — Download edge

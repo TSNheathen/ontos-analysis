@@ -1,0 +1,7 @@
+# Version model inventory — e204e62807a2485f962dc83b3a79d1ef7b24a288
+
+Inspected 72 D20 Media source/schema/Action/migration files listed in version-model-search.json. No DocumentVersion table, persistent Current pointer, revision-publish Action, V2 or replace-in-place business model found. Current uses MEDIA_CURRENT_REVISION=1 and MediaAssetRef in current-contract.ts20–85. This is static model inventory, not proof of all runtime traces.
+
+Exceptions are not violations: provider storageObjectVersionRef is internal technical evidence; Catalog catalog_media_assignments and assignment-set/revision rows are consumer-owned business facts; Core DB relational-query “v2” and trusted scope protocol v2 describe unrelated infrastructure. Historical ADR/document mentions reject versioned DMS scope. No global graph/private release audit was repeated.
+
+Sources: https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/packages/core-runtime/src/media/current-contract.ts#L20-L85; https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/packages/core-runtime/src/db/schema.ts#L1017-L1109; https://github.com/TechsioCZ/ontos/blob/e204e62807a2485f962dc83b3a79d1ef7b24a288/app/verticals/catalog/src/persistence/catalog-media-persistence.ts#L295-L357. CI-TEST-162 inherits only exact single-Current/new-upload assertion, not exhaustive architecture proof.

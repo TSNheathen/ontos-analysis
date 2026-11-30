@@ -1,0 +1,5 @@
+# New request versus existing stream — e204e62807a2485f962dc83b3a79d1ef7b24a288
+
+`api/index.ts:2937–3007` authenticates and invokes `assetDownloadRead` for every GET and HEAD. HEAD uses `checkConfirmedBytes`/stat, not SHA-256. GET opens a new stream. `Range`, If-Range, If-None-Match, If-Modified-Since and other conditional headers are not used; no partial/conditional response contract is promised. Reconnect is a new full request. After initial authorization no permission poll interrupts the same stream; GOLD #1436 H1=A permits it to finish.
+
+Current/metadata, old links and prior download success are not a grant. Direct exact-SHA CI-TEST-152/153 support revoke/new-request and running-stream behavior on MinIO with seeded identities; canonical #34 review remains PENDING_EXTERNAL. Conditional D22 LINK open requires its own Current owner/Core authorization, not reuse of Catalog credentials. No approved document-bearing production type was found (approved-registry.ts:30–97); no D22 bytes-chain PASS.
