@@ -17,6 +17,21 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Předstartovní integrační rozšíření D22 — závěrečné nezávislé review
+
+**Autorita:** [D22 PO R1/R7](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446) · [Ontos #1443 — Core handoff](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) · [Ontos #1446 — conditional E2E](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817) · [předstartovní evidence a source delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Ověřit aktuální body/comments na run freeze, ne předpokládat, že schválený target je již merged/passed.
+
+**Scoped gate:** Toto je přijatá **úzká** delta nad existujícím `status:now` scope #1443/#1446, nikoli nová obecná business doména. V1 Current `revision=1`, původní bytes/ResourceRef/Catalog port beze změny. Povinnost pozitivního document→Core→D21→D22 důkazu se váže na konkrétní schválený dokumentový typ/formu. ATTACHMENT bez samostatného schválení neaktivovat; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) je `status:later`. Chybějící schválený případ musí mít doloženou applicability, nikdy fake PASS nebo vymyšleného producenta. Core Access/SpiceDB, owner business policy a D21/D22 odpovědnosti nepřevádět mezi moduly. Obecné Media/access assertions patří [ontos-analysis #34](https://github.com/TechsioCZ/ontos-analysis/issues/34), integrity [#77](https://github.com/TechsioCZ/ontos-analysis/issues/77), release boundaries [#42](https://github.com/TechsioCZ/ontos-analysis/issues/42).
+
+**Doplnit do D20-REPORT-01-T01/T02/T03/T04/T05/T07/T08:**
+
+1. Reviewer **samostatně** revaliduje P0 source SHA/authority freeze, aktualizované komentáře GOLD/supersession a materialitu výchozího source diffu (pozn. k 30. 11. pozorováno 63 commitů/157 změněných souborů oproti `cb5fb21f`, nejde o vlastní run freeze). Každý `close_recommended=true` u #1443 a #1446 musí mít explicitní verdict pro jejich schválenou podmíněnou D22 deltu.
+2. Závěrečný HTML report musí odlišit: původní D20 Core Media/Catalog V1 PASS evidence, nový **APPROVED_TARGET** owner-mediated handoff, jeho skutečný `IMPLEMENTED_ON_MAIN/E2E_NATIVE/NOT_PROVEN` status a conditional applicability pro LINK/ATTACHMENT a schválený type/form. Bez schválení nesmí pozitivní důkaz vymyslet ani automaticky počítat neschválený ATTACHMENT jako blocker. Provider delivery/Privacy outcome není D20 E2E.
+3. Report zachová úplnost 11 children, 92 leaf tasks, 81 cases a 13 D20-Q questions (každý má disposition nebo unresolved); žádné přidávání case ID nebo fake PASS. Původní Ontos #1443/#1446 a zdroje D22 R1/R7 mají přesné permalinky; historický snapshot a současný run mají odlišné SHA. Demo zůstává non-gating; žádné mutace v Ontos, žádné native sub-issues.
+4. Nezávislé review porovná accepted target vs. observed code, případné PROPOSED fixy vs. existing owners, a specificky kontroluje, že nejde o nový DMS, blanket ACL, D22 Media bypass ani LATER #1668 aktivaci. Konkrétní authority konflikt vrátí na HITL; po bounded pass STOP.
+
+**Output:** `report/authority-delta.json`, `report/document-owner-handoff.html-section`, `review/d22-addendum-closure-checks.json` jako **plánované** artefakty finálního běhu, ne již existující PASS.
+
 ## Cíl a owner
 
 Vydat jeden srozumitelný, důkazně pravdivý výsledek kontroly D20, s ownership mapou, coverage a closure doporučeními. Přehled musí fungovat offline a rozlišovat specifikaci od vykonaného auditu.

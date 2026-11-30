@@ -17,6 +17,30 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Předstartovní integrační rozšíření D22 — Current/bytes pravdivost
+
+**Autorita:** [D22 PO R1/R7](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446) · [Ontos #1443 — Core handoff](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) · [Ontos #1446 — conditional E2E](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817) · [předstartovní evidence a source delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Ověřit aktuální body/comments na run freeze, ne předpokládat, že schválený target je již merged/passed.
+
+**Scoped gate:** Toto je přijatá **úzká** delta nad existujícím `status:now` scope #1443/#1446, nikoli nová obecná business doména. V1 Current `revision=1`, původní bytes/ResourceRef/Catalog port beze změny. Povinnost pozitivního document→Core→D21→D22 důkazu se váže na konkrétní schválený dokumentový typ/formu. ATTACHMENT bez samostatného schválení neaktivovat; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) je `status:later`. Chybějící schválený případ musí mít doloženou applicability, nikdy fake PASS nebo vymyšleného producenta. Core Access/SpiceDB, owner business policy a D21/D22 odpovědnosti nepřevádět mezi moduly. Obecné Media/access assertions patří [ontos-analysis #34](https://github.com/TechsioCZ/ontos-analysis/issues/34), integrity [#77](https://github.com/TechsioCZ/ontos-analysis/issues/77), release boundaries [#42](https://github.com/TechsioCZ/ontos-analysis/issues/42).
+
+**Rozšířit existující D20-CURRENT-01-T01/T02/T06/T08, C01/C02/C06 (nepřidávat nové IDs):**
+
+1. Srovnat přesně dostupné Core Current/metadata vs. nový download pro autentického document ownera. Current V1 `revision=1` ověřuje použitelný source fact v určeném okamžiku, neuděluje Permission pro bytes a není trvalým příslibem absence pozdější revoke/corruption.
+2. Pro autorizovaný LINK doložit, že samotné otevření linku znovu posuzuje Current permission; pro chráněné bytes/download potvrdit exact owner-qualified asset/pin/hash. Po revoke se nově iniciovaný read/reconnect/Range musí zastavit; již zahájený správně autorizovaný transfer **smí doběhnout**. U streaming integrovaného downloadu zachovat skutečné limity verified body (nepožadovat falešné zero-byte promise při pozdním digest mismatch).
+3. Z původního D20 receipt ani pozitivního Catalog Current nedělat důkaz document-owner byte path, nového workloadu, D21 disclosure či provider transportu. Existující pin/integrity/common runtime případy pouze převzít #34/#77 při kompatibilním SHA. Nové izolované delty identifikovat bez druhého obecného testu.
+
+```gherkin
+Given Current V1 pro A byl v T1 AVAILABLE a v T2 je oprávnění k bytes odvoláno.
+When V T3 document owner iniciuje nový read nebo LINK open.
+Then Dřívější Current neumožní nový nepovolený disclosure; výsledek odpovídá čerstvé autentizaci a přesné Core evidenci.
+
+Given A je stále identický Media Asset s původním pinem/hash a existuje skutečně schválený typ dokumentu.
+When Je owner-mediated chráněný download použit pro přípravu zprávy.
+Then Přesná byte identity/Current V1 jsou doloženy bez V2, přepisu A nebo záměny za nový dokument.
+```
+
+**Output:** `d22-owner-current-download-compatibility.md`: exact guarantees, auth moment, source/contract sha, potential true gap vs. #34/#77 receipt a applicability. Nehodnotit přípravu zprávy jako Core byte integrity PASS.
+
 ## Cíl a owner
 
 Přesně vymezit, co současná implementace dokazuje výrazem AVAILABLE Current V1, HEAD 200 a úspěšně dokončeným GET, a srovnat tyto garance s aktivní D20 specifikací a ratifikovaným streaming rozhodnutím. Technický storage pin není business verze, stat není SHA256 proof a nekompletní přenos není validní celý soubor. Společné access/Current runtime proof vlastní #34, corruption/recorder/pin behavior proof #77.

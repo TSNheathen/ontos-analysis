@@ -17,6 +17,33 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Předstartovní integrační rozšíření D22 — autentický document-owner caller
+
+**Autorita:** [D22 PO R1/R7](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446) · [Ontos #1443 — Core handoff](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) · [Ontos #1446 — conditional E2E](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817) · [předstartovní evidence a source delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Ověřit aktuální body/comments na run freeze, ne předpokládat, že schválený target je již merged/passed.
+
+**Scoped gate:** Toto je přijatá **úzká** delta nad existujícím `status:now` scope #1443/#1446, nikoli nová obecná business doména. V1 Current `revision=1`, původní bytes/ResourceRef/Catalog port beze změny. Povinnost pozitivního document→Core→D21→D22 důkazu se váže na konkrétní schválený dokumentový typ/formu. ATTACHMENT bez samostatného schválení neaktivovat; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) je `status:later`. Chybějící schválený případ musí mít doloženou applicability, nikdy fake PASS nebo vymyšleného producenta. Core Access/SpiceDB, owner business policy a D21/D22 odpovědnosti nepřevádět mezi moduly. Obecné Media/access assertions patří [ontos-analysis #34](https://github.com/TechsioCZ/ontos-analysis/issues/34), integrity [#77](https://github.com/TechsioCZ/ontos-analysis/issues/77), release boundaries [#42](https://github.com/TechsioCZ/ontos-analysis/issues/42).
+
+**Rozšířit existující local review D20-AUTH-01-T01/T04/T06/T08 a napojit na existující C01/C03/C04/C05 (bez nových leaf/case IDs):**
+
+1. V aktuálním `ontos/main` doložit exact veřejné entrypointy/declared call, **skutečně autentický document-owner workload** a jeho execution context, vlastní Core/SpiceDB Permission, přesný tenant/resource ID/účel a selected scope. Document owner nevolá Media pod person/Catalog credentials ani plošným D22 module grantem. `origin` nebo string workloadu není Permission; pokud legitimní public binding chybí, popsat konkrétní D20 contract gap pouze pro schválenou integraci, nikoli broad machine-agent enablement.
+2. Rozlišit metadata-only, Current V1 a nové **byte download** oprávnění. Přijatý `ready` nebo Current = 1 neznamená povolení k read/download. Zpřístupnění linku má vlastní Current auth; každý nový GET/HEAD/reconnect/separate Range je samostatný request, ale již autorizovaný stream může podle platné baseline doběhnout.
+3. Negativní situace: impersonace person/Catalog, tenant/Legal Entity mismatch, wrong ResourceRef, stale/absent workload enrollment, permission DENIED/UNAVAILABLE, metadata-only grant, revoke před novým byte přenosem. Doložit přesný expected typed result/zero unauthorized disclosure; neopisovat celou suite #34.
+4. Conditional owner type/form: zjistit, jaký **konkrétní** D21/D22 dokumentový typ a forma mají schválení a aktivní execution gate. Není-li, evidovat aplikovatelnost; neudělat blanket claim, že Core podporuje D22, ani neoznačit absence schválení za D20 runtime FAIL.
+
+**Kontrolní scénář pro stávající task/case ledger:**
+
+```gherkin
+Given Schválený document owner workload má Core Permission ke konkrétnímu Media Assetu A.
+When Pod vlastní autentickou workload identitou zavolá governovaný byte read.
+Then Může získat jen povolené přesné bytes A a oprávnění jiné osoby/Catalog calleru se na něj nepřevádí.
+
+Given Caller má metadata Current pro A, ale nemá byte Permission, nebo mu byla Permission odvolána před novým GET.
+When Požádá o download či nový reconnect.
+Then Nový požadavek je odmítnut bez disclosure, přičemž dříve řádně zahájený stream není automaticky přerušen.
+```
+
+**Výstup:** `d22-media-workload-authorization-matrix.md` s authority, current code path/symbol, required capability, typed failures, accepted vs implemented, external receipt applicability, conditional gap a přesným ownerem případné změny. Nikdy nedeklarovat test PASS bez faktického důkazu.
+
 ## Cíl a owner
 
 Prověřit, zda specifikace přesně popisuje současný D20 access model a jeho ratifikované transportní výjimky. Zachovat jedinou Core/SpiceDB autoritu i skutečnou separaci upload, confirm, metadata, download, rename a module Current; nepropagovat zavádějící univerzální tvrzení 'každý byte hop má fresh permission decision'. Vlastníkem všech společných auth/privacy runtime testů zůstává #34.

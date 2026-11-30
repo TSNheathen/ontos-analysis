@@ -17,6 +17,31 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Předstartovní integrační rozšíření D22 — producer/consumer hranice
+
+**Autorita:** [D22 PO R1/R7](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446) · [Ontos #1443 — Core handoff](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) · [Ontos #1446 — conditional E2E](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817) · [předstartovní evidence a source delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Ověřit aktuální body/comments na run freeze, ne předpokládat, že schválený target je již merged/passed.
+
+**Scoped gate:** Toto je přijatá **úzká** delta nad existujícím `status:now` scope #1443/#1446, nikoli nová obecná business doména. V1 Current `revision=1`, původní bytes/ResourceRef/Catalog port beze změny. Povinnost pozitivního document→Core→D21→D22 důkazu se váže na konkrétní schválený dokumentový typ/formu. ATTACHMENT bez samostatného schválení neaktivovat; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) je `status:later`. Chybějící schválený případ musí mít doloženou applicability, nikdy fake PASS nebo vymyšleného producenta. Core Access/SpiceDB, owner business policy a D21/D22 odpovědnosti nepřevádět mezi moduly. Obecné Media/access assertions patří [ontos-analysis #34](https://github.com/TechsioCZ/ontos-analysis/issues/34), integrity [#77](https://github.com/TechsioCZ/ontos-analysis/issues/77), release boundaries [#42](https://github.com/TechsioCZ/ontos-analysis/issues/42).
+
+**Doplnit do D20-BOUNDARY-01-T01/T02/T04/T06/T07/T08 a případů C01/C04/C05:**
+
+1. **Core Media** vlastní tenkou veřejnou governovanou byte/Current hranici, skutečný execution context, workload binding a Core Permission; **document owner** vlastní dokumentový business účel, recipient/disclosure decision a schválenou formu; **D21 Communications** koordinuje protected preparation a Current release; **D22 Messaging Adapter** dostává hotovou schválenou zprávu a provádí transport/provider evidence — nevytváří druhé document ACL ani přímo nečte Media pod person/Catalog credential.
+2. Zmapovat veřejné a privátní hrany exact SDK/Action/Read, workerd/Shell composition, protected preparation and transport boundary: kdo má přístup k asset reference, pin/content, bytes/link, credentials, tenant/workload scope, provider response. Chybějící přístup dokumentového ownera je skutečný contract gap jen pro schválenou integraci; žádný globální D22 access grant ani cross-owner DB transaction.
+3. **LINK**: příjemce/otevření linku má vlastní Current authorization, není automaticky public CDN. **ATTACHMENT**: jen při schváleném document type/form a owner policy; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) zůstává LATER, žádný nový producer/attachment engine. Bez schválení zaznamenat přesnou neaplikovatelnost, nikoliv vytvářet nový use-case.
+4. Revocation/Privacy Currentness před finálním external disclosure vlastní příslušný document/D21/Privacy owner; původní Core authorization na bytes není automatické právo D22 odeslat obsah. Generic inter-module release graph patří #41/#42; zde řešit jen lokální D20 handoff a případnou konkrétní soukromou hranu.
+
+```gherkin
+Given Document owner pro skutečně schválený typ připravil přesný povolený link nebo chráněné bytes.
+When D21 sestaví povolenou zprávu a D22 přijme hotový transportní vstup.
+Then Žádná vrstva D22 nesupluje Media ACL, nepoužije cizí Catalog identitu a nezmění původní pin/ResourceRef.
+
+Given Konkrétní document type ani ATTACHMENT není schválen.
+When Auditor kontroluje D22 integration handoff.
+Then Nesmí založit hypotetický producer, aktivovat Ontos #1668 nebo označit neexistující E2E důkaz za PASS.
+```
+
+**Output:** `d22-media-owner-boundary-handoff.json` s `owner, producer, consumer, public_contract, workload, exact scope, allowed_form, source+authority, effective_activation, missing_binding, resulting_evidence`, plus stávající #1409 a D23 handoff bez převzetí jejich implementace.
+
 ## Cíl a owner
 
 Doložit pro implementovaný D20 jeden owner na každé canonical fact a povolený veřejný přechod mezi ownery; zachovat samostatnost mikrovertikál a výslovně směrovat nehotové downstream smlouvy jejich vlastníkům. Core Documents zůstává Core capability.

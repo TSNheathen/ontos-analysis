@@ -17,6 +17,20 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Předstartovní integrační rozšíření D22 — ochrana stávajícího Catalog kontraktu
+
+**Autorita:** [D22 PO R1/R7](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446) · [Ontos #1443 — Core handoff](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) · [Ontos #1446 — conditional E2E](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817) · [předstartovní evidence a source delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Ověřit aktuální body/comments na run freeze, ne předpokládat, že schválený target je již merged/passed.
+
+**Scoped gate:** Toto je přijatá **úzká** delta nad existujícím `status:now` scope #1443/#1446, nikoli nová obecná business doména. V1 Current `revision=1`, původní bytes/ResourceRef/Catalog port beze změny. Povinnost pozitivního document→Core→D21→D22 důkazu se váže na konkrétní schválený dokumentový typ/formu. ATTACHMENT bez samostatného schválení neaktivovat; [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) je `status:later`. Chybějící schválený případ musí mít doloženou applicability, nikdy fake PASS nebo vymyšleného producenta. Core Access/SpiceDB, owner business policy a D21/D22 odpovědnosti nepřevádět mezi moduly. Obecné Media/access assertions patří [ontos-analysis #34](https://github.com/TechsioCZ/ontos-analysis/issues/34), integrity [#77](https://github.com/TechsioCZ/ontos-analysis/issues/77), release boundaries [#42](https://github.com/TechsioCZ/ontos-analysis/issues/42).
+
+**Připojit k D20-CATALOG-01-T01/T06/T07 a jejich existujícím scénářům:**
+
+- Nový autentický document-owner workload **nenahrazuje** existující produkční Catalog Current binding ani neznamená, že Catalog musí získat D21/D22 credentials, vlastnit bytes nebo provádět jinou mikrovertikální policy. Audit má prokázat stávající genuine person/Catalog request, selected company a three-phase revision safety po příslušných změnách na aktuálním `main`.
+- Zkontrolovat, že D21/D22 nepoužije Catalog caller jako zástupnou identitu document ownera; řešení případného chybějícího public workload bindingu patří Core/konkrétnímu ownerovi, nikoli Catalog fake/proxy.
+- Původní Catalog Current/assignment/history acceptance má i po dodatku #1443 vlastní nezměněný důkaz. Není-li Catalog code dotčen novou relevantní změnou, zdokumentovat `NO_CHANGE` s přesným diff/authority zdůvodněním; nepsat další test/protokol kvůli D22.
+
+**Review scénář:** Catalog assignment k A je stále dostupný přes veřejný owner Current V1; nezávislý document owner požaduje bytes pro schválenou D21 přípravu. Z toho neplyne sdílení identity, permission ani Catalog business assignmentu mezi těmito dvěma cestami. Předat jen přesně zjištěný rozpor do #108/#111.
+
 ## Cíl a owner
 
 Zrevidovat skutečný produkční Catalog→Core handoff po odstranění starého portu, zejména přesnou korelaci více referencí, bezpečnou projekci nedostupnosti a závod mezi změnou Catalog assignmentů a owner odpovědí.
