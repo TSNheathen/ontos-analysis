@@ -1,5 +1,8 @@
 # Přípravný source baseline — 28. 11. 2026
 
+> **NOVÝ PŘEDSTARTOVNÍ DODATEK (30. 11. 2026):** Přesný [source/authority delta](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md) je povinný preflight podklad. `cb5fb21f` je stále platný SHA pro níže zapsanou **historickou přípravu**, nikoli aktuální `ontos/main`; pozorovaný HEAD `e204e628` (63 commitů/157 souborů oproti baseline) se při skutečném P0 musí ověřit/připnout znovu. Nové účinné schválené D22 dodatky pro Ontos #1443 a #1446 z 29. 11. 2026 nebyly součástí níže uvedeného původního CI důkazu. Toto samo o sobě není důkaz produktové vady ani povolení nové downstream implementace.
+
+
 Tento dokument popisuje přečtené zdroje při tvorbě zadání. Není finálním auditem ani closure rozhodnutím. Nebyly spuštěné nové produktové testy; existující CI artefakt byl přímo stažen, přečten a checksum ověřen. Budoucí D20-CTRL-01 musí vytvořit skutečný run freeze.
 
 ## Repozitáře

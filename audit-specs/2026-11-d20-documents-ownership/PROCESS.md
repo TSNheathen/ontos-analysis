@@ -33,6 +33,12 @@ Zaznamenaná rozhodnutí z CORE_MEDIA.md s daty 19.–23. a 26. 11. 2026 musí m
 
 Přípravná mapa: 13 otevřených issues (6 tracking parents + 7 now leaves), sedm historical closed/not_planned. Při běhu ověřit aktuální stav. NOW = aktivní scope; TRACKING = orchestrace; PARK/LATER = jen hranice/activation handoff. Neaktivovat je z příbuznosti. Historical #1431/#1437/#1438/#1439/#1440/#1441/#1444 ponechat mimo implementační denominator s odůvodněním.
 
+## 3a. Novější zdroj a D22 owner-workload supersession (30. 11. 2026)
+
+Nejdřív povinně přečti [PRE-RUN-DELTA-2026-11-30.md](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). Preflight SOURCE baseline `cb5fb21f` je historická. Pozorovaný `e204e628` a 63 commitů/157 změněných souborů **nejsou** fixní run freeze; P0 znovu načte aktuální `main`, source/contract fingerprint a issue/comments. Nejde o blanket invalidaci všech D20 assertions; posoudit relevanci každé novější změny.
+
+D20 původní GOLD platí mimo úzkou schválenou D22-R1/R7 deltu v [Ontos #1443](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361) a [#1446](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817): autentický document-owner workload/Core Permission, zákaz person/Catalog impersonace, existující Current V1 a Catalog port beze změny. Pozitivní document→Core→D21→D22 test je podmíněn konkrétním schváleným document typem/formou; odložený ATTACHMENT [Ontos #1668](https://github.com/TechsioCZ/ontos/issues/1668) se neaktivuje. Evidence accepted requirement není runtime PASS. Přidej `effective-authority-matrix` a conditional applicability do P0 a #113 acceptance; nevytvářej druhou suite pro #34/#77/#42. Chybějící demo není blocker. Všechny výsledky/report označ přesným run SHA.
+
 ## 4. P0 — preflight, maintenance a freeze
 
 1. Ověř working cwd/remotes/new branch, SOURCE remote/main a izolaci kopie. Zapiš skutečné paths, SHA a clean/dirty stav; nedestruktivně zachovej uživatelské změny.

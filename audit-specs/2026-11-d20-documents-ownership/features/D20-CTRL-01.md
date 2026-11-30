@@ -17,6 +17,21 @@ Výstupem je kontrola a detailní návrh změn. Neprovádět product code/config
 **Výchozí stav:** auditní task `NOT_STARTED`, všechny níže navržené cases `NOT_RUN`. Již existující CI evidence je `INHERITED_EXECUTION`, nikdy nový test vykonaný v této přípravě. `SEALED` znamená dokončenou analýzu, nikoli implementaci PASS. Oddělovat result, evidence level, origin a claim type; žádný PASS ze samotného GOLD, closed, merged, schématu nebo test fixture.
 
 
+## Preflight aktualizace source/autority · 30. 11. 2026
+
+**Závazný vstup:** [ověřený source delta a nová D22 autorita](https://github.com/TechsioCZ/ontos-analysis/blob/audit/2026-11-d20-documents-ownership/audit-specs/2026-11-d20-documents-ownership/PRE-RUN-DELTA-2026-11-30.md). **Předstartovní informace (ověřeno 30. 11. 2026; nikoli run freeze):** `ontos/main` byl pozorován na `e204e62807a2485f962dc83b3a79d1ef7b24a288`; přípravný `cb5fb21fc6adb8ddb0364a3c1a13c5c9eb814afc` je historická reference. Porovnání zaznamenalo 63 následných commitů a 157 změněných souborů; jde o **repo-wide delta**, nikoli o 157 změn D20. Nejsou zjištěny soubory s názvem `core-media`/`media-asset` v seznamu změn, ale jsou tam cross-cutting `core-runtime` workload/identity a nesouvisející Catalog GTIN/Privacy změny; dopad na D20 musí být přezkoumán, nikoli odhadnut. Skutečný P0 připne **tehdy aktuální** `ontos/main` a nové issue/comment digests. Aktualizaci aplikace testů, evidence a closure provést proti source/authority pinned při **skutečném běhu**, nikdy proti tomuto pozorování jako fixnímu cíli.
+
+**Autority (přesné odkazy):** [schválené D22-R1/R7 v Ontos #1598](https://github.com/TechsioCZ/ontos/issues/1598#issuecomment-7253679446); [nový dodatek k Ontos #1443](https://github.com/TechsioCZ/ontos/issues/1443#issuecomment-7253941361); [nový dodatek k Ontos #1446](https://github.com/TechsioCZ/ontos/issues/1446#issuecomment-7253942817). Jsou to **přijaté cílové požadavky, nikoli důkaz implementace**.
+
+**Výslovné doplnění existujících leaf D20-CTRL-01-T03/T04/T05 a case map (nepřidávat nové IDs):**
+
+1. Před dispatch ověř aktuální `ontos/main` a skutečný analysis HEAD, na run SHA připni contracts/tests/build/lockfile, issue body/comments/GOLD+latest supersession digests a labels D20 aktivních issues. Přípravných 63 commitů/157 souborů znamená jen pozorovaný repo-wide diff; proveď přesný relevance test pro Core Media, Core workload, access/SpiceDB, Shell host, Catalog binding a CI. Uveď `MATERIAL/NON_MATERIAL_WITH_REASON/UNKNOWN` pro relevantní D20 assertion.
+2. Pro `status:now` Ontos #1443/#1446 vytvoř `effective-authority-matrix.json`: původní GOLD, novější konkrétní D22 dodatek, co přesně nahradil, conditional approved document type/form (LINK oproti ATTACHMENT), splatná acceptance, downstream owner, evidence, status. Schválení D22-R1/R7 není runtime ani změna dalších issues. #1668 je LATER; žádné proaktivní přesunutí jeho scope.
+3. Preflight Prime binary `--version/--help`, cwd/remotes, cizí sessions/state a statickou bezpečnost, konečný task budget a <=4 současní agenti včetně coordinator/reviewer. Samostatně disposable DB/RLS/SpiceDB/local object store před **jakýmkoli** existujícím testem. Neexistující runtime neblokuje static audit, pouze konkrétní test označit `BLOCKED/NOT_RUN`.
+4. Deduplikuj se společným auditním ownershipem #34/#77/#41/#42/#95–#98/#24. Q01–Q13 zůstávají povinné review dispositions, nepřidávat nové leaf/case jen pro D22; relevantní nově efektivní acceptance připoj k existing case/requirement ledgeru. Při konfliktu autority `AUTHORITY_CONFLICT` a jediná konkrétní HITL otázka, ne inventované rozhodnutí.
+
+**Output gate:** `preflight/source-head-and-delta.json`, `effective-authority-matrix.json`, `applicability-and-acceptance-map.json`, `agent-environment-preflight.json` s evidencí, nikoli tvrzení, že již existují. Fresh pin až při skutečném P0; `NOT_STARTED` v přípravě.
+
 ## Cíl a owner
 
 Založit jeden reprodukovatelný auditní běh a úplný registr aktivních požadavků D20. Oddělit skutečně sloučený produkt, historickou specifikaci, schválené odchylky a převzaté důkazy.
