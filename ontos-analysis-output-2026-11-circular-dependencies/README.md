@@ -1,5 +1,12 @@
 # Audit #39 · analytický archiv
 
+## Aktuální stav · `e204e628`
+
+- [Aktualizace všech 20 issues](FINDINGS-UPDATE-e204e628.md) · [Registr nálezů](findings.json) · [Nové výsledky testů](runs/root39-delta-e204e628/tests.json)
+- 39 historických nálezů zmapováno. SCC 8/12 přetrvávají, nesoulad CCC 10/11 potvrzen v izolované migraci. 9 cílených testů prošlo, ne plná akceptace.
+
+## Historické běhy
+
 - [Statický audit – HTML](runs/root39-20261126T162205Z-e8fe77fd/report/index.html) · [registr nálezů](runs/root39-20261126T162205Z-e8fe77fd/control/findings.json) · [grafy](runs/root39-20261126T162205Z-e8fe77fd/control/dependency-graph-index.json)
 - [Ověření před opravou](runs/root39-pre-fix-20261126T165144Z-f0026e/report/summary.md) · [testy a logy](runs/root39-pre-fix-20261126T165144Z-f0026e/tests/test-log-index.json) · [matice 109 produktových případů](runs/root39-pre-fix-20261126T165144Z-f0026e/control/acceptance-validation-delta.json)
 - [Vizuální přehled show-me](../ontos-analysis-show-me-2026-11-circular-dependencies/index.html)
