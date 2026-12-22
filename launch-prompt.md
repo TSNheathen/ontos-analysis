@@ -22,14 +22,22 @@ Samostatně proveď následující:
    Do něj zkopíruj audit-spec.md z aktuální šablony a vyplň AUDIT_ROOT.
    Ostatní pole ponech prázdná. Absolutní cestu k němu předej jako
    ONTOS_AUDIT_DIR podle README.
-5. Ověření instalace a kompatibility Prime Agentu.
-   Výchozí model je GPT 6.2 SOL s thinking high. Ověř dostupnost
-   přesného modelu a úrovně high v aktuální instalaci podle README.
-   Žádný tichý fallback. Aktualizaci prováděj pouze v případě
-   doložené potřeby a podle P0, uvnitř ontos-analysis.
-6. Přípravu izolovaného prostředí pro nový audit bez použití
+5. Přípravu izolovaného prostředí pro nový audit bez použití
    předchozích sessions. Stav, socket, dočasné soubory, diagnostiku
    a surové logy ulož do output/<run_id>/.private/ uvnitř ontos-analysis.
+   Nastav prostředí podle README ještě před jakýmkoli spuštěním runtime.
+6. Ověření instalace a kompatibility Prime Agentu v novém prostředí.
+   Launcher inicializuje settings z aktuální šablony
+   (onboardingShown: true). Přeskoč Prime Intellect onboarding
+   a nikdy neprováděj jejich login. Výchozí model je GPT 6.2 SOL
+   s thinking high výhradně přes ChatGPT/Codex předplatné (openai-codex, OAuth).
+   Použij jen platnou OpenAI Codex OAuth autorizaci. Pokud chybí,
+   použij výhradně /login → ChatGPT Plus/Pro (Codex Subscription)
+   podle README. Vyžaduje-li autorizace zásah uživatele, pozastav
+   spuštění s AUTH_REQUIRED. Neobcházej OAuth a nevyužívej Prime účet.
+   Ověř dostupnost přesného modelu a high přímo u openai-codex podle README.
+   Žádný fallback na jiného poskytovatele. Aktualizaci prováděj pouze
+   v případě doložené potřeby a podle P0, uvnitř ontos-analysis.
 7. Skutečné spuštění Prime Agentu s využitím aktuálního initial-prompt.md
    a RLM metodiky podle instrukcí repozitáře.
 8. Vyčkání na dokončení auditu a ověření lokálních výsledků
@@ -50,6 +58,9 @@ ZÁVAZNÁ PRAVIDLA:
 - Neupravuj main ani metodiku auditu. Nezakládej GitHub issues ani PR.
 - Nepoužívej výsledky předchozích auditů jako výchozí kontext.
 - Neprováděj audit samostatně místo Prime Agentu.
+- Prime Intellect/Prime Inference jsou zakázáni jako poskytovatelé
+  modelů i pro subagenty, záložní modely a pomocné úlohy. Nevyžaduj
+  Prime přihlášení, tým, API klíč či Prime Traces.
 - Nedotazuj se na informace, které lze samostatně dohledat.
 - Pokud nelze splnit bezpečnostní nebo technické předpoklady,
   zastav se a vypiš konkrétní překážku.

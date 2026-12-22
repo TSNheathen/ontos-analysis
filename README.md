@@ -26,9 +26,16 @@ Spouštěcí agent sám připraví čistý klon, novou lokální větev `audit/i
 
 ## Výchozí model
 
-**GPT 6.2 SOL — thinking high**, přes Prime Inference. Očekávaný selektor podle konvence katalogu je `prime-inference / openai/gpt-6.2-sol`. Před každým během ověř skutečnou dostupnost přesného ID v autentizovaném katalogu instalace a podporu high. Starší zabalený katalog nemusí nový model obsahovat; samotný název v této dokumentaci dostupnost nezaručuje.
+**GPT 6.2 SOL — thinking high**, výhradně přes poskytovatele `openai-codex` (ChatGPT/Codex předplatné, OAuth). Očekávaný selektor je `openai-codex / gpt-6.2-sol`. Před každým během ověř skutečnou dostupnost přesného ID v autentizovaném katalogu tohoto poskytovatele a podporu high. Zabalený katalog neprokazuje, že nabízí GPT 6.2 SOL přímo přes Codex; samotný název v této dokumentaci dostupnost nezaručuje. Prime Inference nepoužívej ani jako náhradní poskytovatel.
 
-[Launcher](prime-agent.sh) při zahájení print režimu příkazem `./prime-agent.sh --print` nebo `./prime-agent.sh -p` přidává výchozí výběr modelu a thinking. Explicitní kanonický příkaz auditu je uveden níže. RLM potomci standardně dědí model i úroveň thinking. Výchozí nastavení neměň bez pokynu uživatele. Pokud přesný model chybí, uveď `MODEL_UNAVAILABLE`; pokud není doložená podpora high nebo runtime úroveň sníží, uveď `THINKING_UNSUPPORTED`. Nespouštěj audit pod jiným modelem ani nesnižuj reasoning potichu.
+[Launcher](prime-agent.sh) při zahájení print režimu příkazem `./prime-agent.sh --print` nebo `./prime-agent.sh -p` přidává výchozí výběr modelu a thinking. Explicitní kanonický příkaz auditu je uveden níže. RLM potomci standardně dědí model i úroveň thinking. Výchozí model a thinking neměň bez pokynu uživatele; poskytovatel musí zůstat `openai-codex`. Pokud přesný model chybí, uveď `MODEL_UNAVAILABLE`; pokud není doložená podpora high nebo runtime úroveň sníží, uveď `THINKING_UNSUPPORTED`. Nespouštěj audit pod jiným modelem ani nesnižuj reasoning potichu.
+
+## Přihlášení — pouze ChatGPT/Codex OAuth
+
+- Launcher při prvním použití nové izolované složky stavu vytvoří `settings.json` z [šablony](templates/prime-agent-settings.json). `onboardingShown: true` přeskočí úvodní onboarding Prime Intellectu a nastaví výchozího poskytovatele `openai-codex`. Šablona omezuje modely v daemonu na tohoto poskytovatele a vypíná telemetry i Agent Traces. Existující settings launcher nepřepisuje. Při starém nebo konfliktním profilu použij nový izolovaný stav; před interaktivním startem ověř, že účinné settings obsahují `onboardingShown: true`, `defaultProvider: openai-codex` a že žádné projektové settings nepřesměrují model na Prime.
+- Agenti nikdy neotvírají Prime Intellect login, nevyužívají účet Prime, Prime API token, Prime Inference, jejich tým ani Prime Traces. Nepřebírej celé auth úložiště, settings ani sessions z předchozího běhu. Použij pouze platnou a bezpečně poskytnutou Codex OAuth autorizaci. Launcher nepředává ambientní `PRIME_API_KEY` ani `PRIME_TEAM_ID`. Poskytni pouze legitimní OAuth autorizaci OpenAI a potřebné read-only integrace; nepoužívej fallback poskytovatele.
+- Je-li v izolovaném stavu dostupná platná OAuth autorizace `openai-codex` připravená podporovaným způsobem, není nutné další přihlášení. Jinak před auditem v interaktivním terminálu stejného izolovaného běhu otevři `./prime-agent.sh --provider openai-codex`, zadej `/login` a vyber výslovně **ChatGPT Plus/Pro (Codex Subscription)**, nikoliv první položku Prime Inference. Dokonči pouze oficiální OpenAI OAuth v prohlížeči a ukonči přihlašovací TUI, aniž bys spouštěl analýzu.
+- Pokud OAuth potřebuje zásah uživatele, pozastav spuštění se stavem `AUTH_REQUIRED` a požádej pouze o autorizaci ChatGPT/Codex; neobcházej přihlášení. Nikdy nevypisuj tokeny ani neexportuj `auth.json`. Autentizace a případný lokální browser profil musí respektovat hranici zápisů v ontos-analysis. Pokud nelze OAuth nebo přeskočení onboardingu zajistit v dané instalaci, popiš překážku; nevracej se k Prime loginu.
 
 ## Před prvním použitím
 
@@ -63,7 +70,7 @@ cp templates/audit-specification.md "$ONTOS_AUDIT_DIR/audit-spec.md" || exit 1
 
 V `$ONTOS_AUDIT_DIR/audit-spec.md` vyplň **pouze povinné pole `AUDIT_ROOT`** kladným číslem, zápisem `#<číslo>` nebo úplnou URL issue v `TechsioCZ/ontos`. Zbývající pole můžeš ponechat prázdná. Celý strom, aktivní rozsah, potřebné kontrakty a ověření určí koordinátor. Nepřidávej tajné údaje.
 
-V tomtéž izolovaném shellu vytvoř samostatný soukromý stav a socket, dočasné adresáře a lokální domov pro podprocesy. Nekopíruj předchozí sessions. Profil a bezpečnou autorizaci modelu připrav podporovaným způsobem své instalace v novém stavu; nenastavuj přístup ke vzdálenému zápisu.
+V tomtéž izolovaném shellu vytvoř samostatný soukromý stav a socket, dočasné adresáře a lokální domov pro podprocesy. Nekopíruj předchozí sessions. Launcher inicializuje nový stav pomocí šablony s přeskočením onboardingu. Připrav pouze OAuth autorizaci OpenAI podle sekce výše; nenastavuj přístup ke vzdálenému zápisu.
 
 ```sh
 private_dir="$ONTOS_AUDIT_DIR/.private"
@@ -77,7 +84,7 @@ export PRIME_AGENT_CODING_AGENT_DIR="$private_dir/state" &&
 export PRIME_AGENT_DAEMON_SOCKET="$private_dir/daemon.sock" || exit 1
 ```
 
-Po přípravě modelového profilu ověř verzi, nápovědu, RLM, stdin, `--print`, `--provider`, `--model` a `--thinking`. Ověř v aktuálním katalogu přesný řádek provider `prime-inference`, model `openai/gpt-6.2-sol` a podporu reasoning; nepovažuj pouhý návratový kód seznamu modelů za důkaz dostupnosti. Podporu high ověř v dostupných modelových metadatech, protože sloupec thinking sám o sobě neprokazuje konkrétní úroveň. Jestliže je cesta k unix socketu příliš dlouhá, použij kratší cestu ke klonu ontos-analysis, nikoli socket mimo něj.
+Po přípravě OAuth profilu ověř verzi, nápovědu, RLM, stdin, `--print`, `--provider`, `--model` a `--thinking`. Ověř v aktuálním katalogu přesný řádek provider `openai-codex`, model `gpt-6.2-sol` a podporu reasoning; nepovažuj pouhý návratový kód seznamu modelů za důkaz dostupnosti. Podporu high ověř v dostupných modelových metadatech, protože sloupec thinking sám o sobě neprokazuje konkrétní úroveň. Jestliže je cesta k unix socketu příliš dlouhá, použij kratší cestu ke klonu ontos-analysis, nikoli socket mimo něj.
 
 ```sh
 ./prime-agent.sh --version
@@ -88,7 +95,7 @@ Po přípravě modelového profilu ověř verzi, nápovědu, RLM, stdin, `--prin
 Aktualizaci prováděj pouze při doložené potřebě a bezpečném postupu před spuštěním podle [P0](methodology/PROCESS.md). Pokud je model dostupný a high podporováno, ve stejném shellu spusť:
 
 ```sh
-./prime-agent.sh --provider prime-inference --model openai/gpt-6.2-sol --thinking high --print < initial-prompt.md
+./prime-agent.sh --provider openai-codex --model gpt-6.2-sol --thinking high --print < initial-prompt.md
 ```
 
 Koordinátor ověří skutečný model a thinking, zpracuje audit a ponechá výsledky výhradně na disku. Ověř, že nedošlo k žádnému commitu, vzdálenému zápisu ani změně verzovaných souborů. Report otevři offline jako `output/<run_id>/report/index.html`, strojově čitelný výstup je `output/<run_id>/findings.json`. Agent vrátí jejich absolutní lokální cesty a stav dokončení. Pracovní postup v produktu sestavuješ ručně.
