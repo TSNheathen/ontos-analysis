@@ -11,7 +11,7 @@ Při analýze dodržuj [pravidla auditu](../AGENTS.md). Zdrojový repozitář i 
 4. Odliš aktivní požadavky, podmíněné kroky a schválené odklady. Podmínku dolož zdrojem. Nejasný rozsah předej k rozhodnutí.
 5. Alternativní a chybové průchody přidej jen pro schválené chování, podstatný invariant nebo konkrétní zjištěné riziko.
 
-Koordinátor sestaví `runs/<run_id>/integrations/expected.json` podle [šablony mapy](../templates/integration-map.json).
+Koordinátor sestaví `output/<run_id>/integrations/expected.json` podle [šablony mapy](../templates/integration-map.json).
 Očekávání odvoď ze schválených zdrojů. Pokud zadání předepisuje jen výsledek, ponech technickou cestu otevřenou.
 Nevynucuj přímé volání mezi dvěma moduly, pokud totéž zajišťuje schválená kompozice.
 
@@ -27,7 +27,7 @@ Nevynucuj přímé volání mezi dvěma moduly, pokud totéž zajišťuje schvá
 ## P4 — Od skutečného volání k výsledku a zpět
 
 Z implementace na připnutém SHA nezávisle sestav skutečnou cestu. Zahrň i kroky, které očekávaná mapa nepředpověděla.
-Koordinátor sloučí doložené cesty do `runs/<run_id>/integrations/actual.json` podle stejné šablony. Původní očekávání zachovej.
+Koordinátor sloučí doložené cesty do `output/<run_id>/integrations/actual.json` podle stejné šablony. Původní očekávání zachovej.
 Pro společné rozhraní použij jednou [záznam kontraktu](../templates/owner-contract.json). Vyplň pouze relevantní části.
 
 ### 1. Průchod od vstupu k účinku

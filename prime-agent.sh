@@ -14,5 +14,12 @@ export UV_CACHE_DIR="$install_dir/cache/uv"
 export UV_PYTHON_INSTALL_DIR="$install_dir/data/uv/python"
 export PRIME_AGENT_DAEMON_SOCKET="${PRIME_AGENT_DAEMON_SOCKET:-$install_dir/daemon.sock}"
 
+# Bare print invocations use the audit defaults; explicit CLI flags can override.
+case "${1:-}" in
+  --print|-p)
+    set -- --provider prime-inference --model openai/gpt-6.2-sol --thinking high "$@"
+    ;;
+esac
+
 cd "$project_dir"
 exec "$install_dir/bin/prime-agent" "$@"

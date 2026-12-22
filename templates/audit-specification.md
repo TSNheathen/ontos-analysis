@@ -18,6 +18,6 @@ Ponech prázdné pro samostatný audit. Samotný odkaz na minulý audit výměnu
 
 - Výslovný pokyn ke sdílení a identifikátor kampaně:
 - Společný produktový SHA a zapojené analytické větve:
-- Rozdělení překryvů a dohodnuté soukromé místo pro výměnu:
+- Rozdělení překryvů a dohodnuté soukromé lokální místo pro výměnu uvnitř ontos-analysis/output/:
 
-Zadání je veřejně publikovatelný soubor. Neuváděj přístupové údaje ani osobní data. Žádné pole nemění pravidlo výhradně čtecího přístupu k `TechsioCZ/ontos`.
+Zadání je výhradně lokální soubor `output/<run_id>/audit-spec.md`. Neuváděj přístupové údaje ani osobní data. Žádné pole nemění pravidlo výhradně lokálních zápisů uvnitř ontos-analysis a read-only přístupu ke všem vzdáleným repozitářům.

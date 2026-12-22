@@ -13,7 +13,7 @@ Jeden průchod může prokázat více požadavků. Každý závěr musí být do
 
 ## 2. Nejdřív využij dostupné důkazy
 
-Vyhledej relevantní CI, testy a dostupné záznamy předchozích běhů. Stejnou podmínku ověřuj jednou a odkazuj se na její důkaz z dalších míst.
+Vyhledej relevantní CI, testy a záznamy předchozích běhů pouze při výslovně zadaném opakování nebo společné kampani. Stejnou podmínku ověřuj jednou a odkazuj se na její důkaz z dalších míst.
 
 1. Ověř původ výsledku. Dohledávej přesný commit sestavení a testu, běh, job, testovací případ, jeho výsledek a ověřené podmínky. Úspěch celého workflow nebo počet testů nestačí.
 2. Porovnej scénář, účinné zadání, verzi kontraktu, oprávnění, prostředí, režim poskytovatele a skutečné i nahrazené části.
@@ -36,8 +36,8 @@ Pro přípravu závislostí, sestavení, migrace, běžné testy i diagnostiku p
 Pokud existující důkazy nestačí, smíš ověřit konkrétní otázku jednorázovým diagnostickým testem. Platí [hranice oprávnění](../AGENTS.md) pro všechny agenty.
 
 1. Předem zapiš chybějící tvrzení, očekávaný výsledek a důvod, proč stávající testy nestačí.
-2. Použij samostatnou zahoditelnou kopii připnutého zdroje mimo produktový checkout. Bez Git metadat, napojení na původní pracovní strom, sdílených zapisovatelných svazků, přístupových údajů k repozitářům a živým službám. Povol jen izolované testovací služby se syntetickými daty. Zablokuj spojení na živé systémy.
-3. Ověř izolaci před spuštěním. Nelze-li ji doložit, označ dotčený případ jako BLOCKED a pokračuj v nezávislé práci.
+2. Použij samostatnou zahoditelnou kopii připnutého zdroje výhradně uvnitř `ontos-analysis/output/<run_id>/.private/diagnostics/` mimo produktový checkout. Všechny dočasné soubory, cache, dependencies, lokální testovací databáze, volumes a logy musí zůstat uvnitř povoleného lokálního kořene ontos-analysis; nepiš do systémového /tmp ani jinam. Bez Git metadat, napojení na původní pracovní strom, sdílených zapisovatelných svazků, přístupových údajů k repozitářům a živým službám. Povol jen izolované místní testovací služby se syntetickými daty. Existující důkaz ze sandboxu externího poskytovatele lze pouze číst; nevyvolávej vzdálené mutace. Zablokuj spojení na živé systémy.
+3. Ověř technicky vynucenou izolaci filesystemu a read-only vzdálené přístupy před spuštěním. Nelze-li ji doložit, označ dotčený případ jako BLOCKED a pokračuj v nezávislé práci.
 4. Přidej pouze dočasný test v kopii. Neměň testovanou implementaci, její ochrany, závislosti ani očekávané výsledky. Žádné zápisy do TechsioCZ/ontos ani jeho checkoutu, žádný commit v kopii.
 5. V poli `diagnostic_recipe` ulož očištěný popis dočasného testu včetně vstupů a očekávaných kontrol. V evidenci zachovej reprodukční postup, podmínky, příkaz, pozorování a omezení. Po skončení odstraň jen vlastní dočasné prostředky.
 6. Uveď původ DIAGNOSTIC a skutečnou úroveň průchodu. Diagnostika nedokládá existenci trvalého regresního testu ani splnění jiného povinného CI kroku.

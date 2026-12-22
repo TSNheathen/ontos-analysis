@@ -1,20 +1,21 @@
-# Výsledek auditu a bezpečná publikace
+# Výsledek auditu — pouze lokálně
 
-Výstup slouží člověku k rozhodnutí, jakou práci zadat v produktu. Dodrž [AGENTS.md](../AGENTS.md). `TechsioCZ/ontos` zůstává pro všechny agenty výhradně ke čtení. V žádném repozitáři nezakládej issues, PR ani komentáře.
+Výstup slouží člověku k rozhodnutí, jakou práci zadat v produktu. Dodrž [AGENTS.md](../AGENTS.md). Všechny vzdálené repozitáře včetně `TechsioCZ/ontos` a `TSNheathen/ontos-analysis` jsou výhradně ke čtení. Výsledky pouze ukládej lokálně; žádný commit, push ani publikace. V žádném repozitáři nezakládej issues, PR ani komentáře.
 
 ## Jediný zdroj výsledků
 
-Cesty v tabulce jsou relativní k `runs/<run_id>/` ve vlastní analytické větvi. Pracuj s platným JSON v UTF-8. Objekty šablon zkopíruj do konkrétních záznamů, odstraň `template_only` a prázdné ukázkové položky. Chybějící údaje nevymýšlej. Časy zapisuj v ISO 8601 UTC. Ve výstupech používej stabilní ID a odkazy, nikoli kopie stejného nálezu.
+Cesty v tabulce jsou relativní k `output/<run_id>/` v lokálním klonu ontos-analysis (`ONTOS_AUDIT_DIR`). Pracuj s platným JSON v UTF-8. Objekty šablon zkopíruj do konkrétních záznamů, odstraň `template_only` a prázdné ukázkové položky. Chybějící údaje nevymýšlej. Časy zapisuj v ISO 8601 UTC. Ve výstupech používej stabilní ID a odkazy, nikoli kopie stejného nálezu.
 
 | Soubor | Minimální obsah |
 |---|---|
-| `control/baseline.json` | Jeden objekt s run_id, časem, oběma výchozími SHA, větví, vstupem, verzemi a stavem přípravy. |
+| `audit-spec.md` | Lokální zadání běhu z aktuální šablony. |
+| `control/baseline.json` | Jeden objekt s run_id, časem, oběma výchozími SHA, lokální větví, vstupem, verzemi, skutečným modelem a thinking a stavem přípravy. |
 | `control/coverage.json` | Seznam uzlů stromu a jejich rodičů, zdroj, stav, rozsah, ID požadavků, pokrytí, omezení a otázky. |
 | `control/requirements.json` | Seznam požadavků s requirement_id, zdrojem, vlastníkem, účinným zněním, akceptací a vazbami na ověření. |
 | `control/decisions.json`, `control/assignments.json` | Seznamy rozhodnutí a práce podle šablon [authority](../templates/authority.json) a [assignment](../templates/assignment.json). |
 | `control/contracts.json` | Seznam sdílených [kontraktů](../templates/owner-contract.json) s odkazy na obě strany. |
 | `integrations/expected.json`, `integrations/actual.json` | Každá [mapa](../templates/integration-map.json) je jeden objekt s kind EXPECTED nebo ACTUAL. Porovnání je u skutečné vazby. Pro chybějící vazbu ponech její ID, prázdnou cestu a odůvodněný závěr. |
-| `tasks/<task_id>/result.json` | Očištěný dílčí výsledek, odkazy na ověření a případné protidůkazy. Pracovní poznámky a surová data zůstanou mimo publikovaný strom. |
+| `tasks/<task_id>/result.json` | Očištěný dílčí výsledek, odkazy na ověření a případné protidůkazy. Surová data a neveřejné pracovní soubory zůstanou v lokální `.private/` odděleně od reportu. |
 | `evidence/index.json` | Seznam [důkazů](../templates/evidence.json) včetně původu, nahrazených částí, výsledku a omezení. |
 | `findings.json` | Seznam konsolidovaných [nálezů](../templates/finding.json). Bez nálezů použij prázdné pole. |
 | `unresolved.json` | Seznam rozhodnutí, odkladů, blokovaných nebo neověřených částí včetně vlastníka, dopadu a podmínky návratu. |
@@ -42,12 +43,9 @@ Uveď doporučení podle [principů](PRINCIPLES.md), co využít, co lze vypusti
 3. V úvodu HTML ukaž hlavní scénář, závěr, první překážku, skutečně ověřený rozsah a nejdůležitější dopady. Dále zobraz strom a pokrytí, mapu očekávaných a skutečných vazeb, vlastníky, porušení, možnosti reuse, sporná ADR, návrhy oprav, odklady, otázky a evidenci testů. Uveď skutečné revize a finální kontrolu změn. Nevyžaduj vyplňování prázdných sekcí.
 4. Zkontroluj odkazy mezi ID, JSON, soulad reportu se zdroji, čitelnost na počítači, mobilu a při tisku v dostupném rozsahu. HTML musí fungovat bez sítě, externích skriptů, CDN a sledování. Všechna převzatá data bezpečně escapuj. Uveď skutečně provedené kontroly a jejich omezení.
 
-## Automatický commit a push po dokončení
+## Lokální dokončení bez commitu a push
 
-Publikaci provádí pouze koordinátor po dokončení všech kontrol. Vlastní analytický běh lze dokončit i s přiznanými mezerami. Bezpečnost publikace se posuzuje samostatně.
-
-1. Porovnej počáteční a aktuální lokální HEAD i větev. Ověř úplnou identitu cíle včetně efektivních fetch a push URL, případných přepisů URL a vícenásobných cílů. Jediný povolený cíl je GitHub repozitář `TSNheathen/ontos-analysis` a přesný ref `refs/heads/audit/<název>` zaznamenaný při startu. Vyluč zrcadlení, jiné refs, automatické tagy a neověřené vedlejší účinky hooků. Žádný zápis do produktu ani ověřovací push.
-2. Pro novou vzdálenou větev ověř její dosavadní neexistenci a původ z analytického main. Pro existující vlastní větev ověř shodu jejího HEAD se zahájením. Zkontroluj všechny odchozí commity i celý rozdíl proti základu. Pokud se větev mezitím pohnula nebo obsahuje cizí práci, zastav publikaci bez přepisování změn.
-3. Povol jen `audit-spec.md` a konkrétní soubory vlastního `runs/<run_id>/` uvedené výše. Zkontroluj bezpečné cesty a běžné soubory bez symlinků. Vyluč cizí změny, session, raw logy, exporty produktu, testovací data, soukromé podklady, osobní údaje, credentials a spustitelná diagnostická data. Ověř, že je vše vhodné pro veřejný repozitář. Při pochybnosti nepublikuj.
-4. Použij explicitní seznam cest, nikdy plošné přidání. Znovu zkontroluj celý připravený diff a index. Vytvoř jeden commit a automaticky jej odešli výhradně na plně určený vlastní ref běžným pushem bez force. Povol jen založení nové větve nebo fast-forward. Žádné průběžné pushování, slučování či úpravy jiné větve.
-5. Ověř, že vzdálený ref ukazuje na vytvořený commit. Teprve poté oznam `PUBLISHED`, přesné SHA a odkazy na výsledky. Při chybě rozliš neprovedenou publikaci od neověřeného výsledku odeslání, zachovej lokální stav, sděl cestu a důvod. Neprováděj slepý druhý push ani druhý commit pro zápis potvrzení. Skonči.
+1. Ověř nezměněný lokální HEAD, vlastní lokální větev, čistý index a nezměněné verzované soubory. Ověř, že výstupní adresář je ignorován Gitem a všechny zapisované cesty zůstaly pod skutečným lokálním kořenem ontos-analysis. Žádné symlinky či mounty s cestou mimo něj.
+2. Ověř úplnost a čitelnost souborů podle tabulky, bezpečné cesty a oddělení soukromého stavu, exportů produktu, testovacích dat, raw logů a diagnostiky v `.private/`. Do výsledného reportu ani findings nezahrnuj přístupové údaje, osobní data či surové relace. Chybějící ověření přiznej.
+3. Žádný commit, push, vzdálená větev, upload, zveřejnění ani pokusný zápis. Výstupy ponech na disku. Do `control/summary.json` zaznamenej stav kontroly, skutečný model a thinking a režim `LOCAL_ONLY`; neoznačuj výsledek jako publikovaný.
+4. Vrať lokální název větve, run_id, obě výchozí SHA, absolutní cesty k `report/index.html` a `findings.json`, stav analýzy a skutečné překážky. Je-li audit neúplný, označ konkrétní mezery a sděl existující lokální výsledky. Člověk rozhoduje o případném ručním přenosu mimo audit. Pak skonči.
